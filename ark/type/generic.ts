@@ -60,7 +60,9 @@ export type validateGenericArg<arg, param extends GenericParamAst, $> =
 	:	ErrorType<[`Invalid argument for ${param[0]}`, expected: param[1]]>
 
 export type satisfiesGenericConstraint<t, constraint> =
-	[distill.In<t>] extends [constraint] ? true
+	// any is unknown at runtime, which satisfies no constraint but unknown
+	unknown extends t ? false
+	: [distill.In<t>] extends [constraint] ? true
 	: stripConstraintDefaults<constraint> extends infer c ?
 		[constraintKindsOf<c>] extends [noConstraintKinds<"default">] ?
 			[constraintInput<t>] extends [c] ?
