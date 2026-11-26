@@ -434,7 +434,7 @@ const $priv = scope({
 })
 export const privOut = $priv.export()
 
-// unreferenced private alias with unsatisfiable intersection must not crash precompilation
+// an unreferenced private alias that can't be satisfied is reported as the ParseError its export throws
 const $unsat = scope({
 	"#p": "Partial<true & false>",
 	other: "string"
@@ -464,6 +464,7 @@ export const tuplePropOut = $tupleProp.export()`
 			attest(diagnosticsOf(source).map(d => d.split("\n")[0])).snap([
 				"/main.ts:12:2  `dates` has a narrow that `.partial()` drops",
 				"/main.ts:20:2  `dates` has a narrow that `.partial()` drops",
+				"/main.ts:30:25  $unsat.export() throws a ParseError",
 				"/main.ts:45:2  `dates` has a narrow that `.partial()` drops"
 			])
 		})
