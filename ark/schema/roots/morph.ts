@@ -110,6 +110,11 @@ export class MorphNode extends BaseRoot<Morph.Declaration> {
 	says: (Says | undefined)[] = this.morphs.map(morph =>
 		saysOf(this.meta, morph)
 	)
+	// each such morph as tTransform calls it, made once
+	saying: (Morph | undefined)[] = this.says.map((says, i) => {
+		const morph = this.morphs[i] as Fn
+		return says && ((In, at) => morph(In, at, says))
+	})
 
 	// a configured message or label is its output's errors' too
 	get travMorphs(): array<Morph | BaseRoot> {
@@ -258,18 +263,10 @@ export class MorphNode extends BaseRoot<Morph.Declaration> {
 				if (ctx._errors !== undefined && result === ctx._errors) return data
 				continue
 			}
-			const says = this.says[i]
 			const morphed =
 				this.contextFree[i] ?
 					(morph as Morph.ContextFree)(result as never)
-				:	callMorph(
-						ctx,
-						says === undefined ? morph : (
-							(In, at) => (morph as Fn)(In, at, says)
-						),
-						result,
-						this.meta.label
-					)
+				:	callMorph(ctx, this.saying[i] ?? morph, result, this.meta.label)
 			if (morphed instanceof ArkErrors) {
 				addErrors(ctx, morphed)
 				return data
