@@ -202,3 +202,15 @@ export type ExportedHelpers = [
 	Scope.infer.In<typeof types>,
 	Scope.infer.Out<typeof types>
 ]
+
+// each generic keyword, declared by its Hkt
+export const RecordOf = type.Record
+export const recordKeyword = keywords.Record
+export const pickKeyword = keywords.Pick
+export const omitKeyword = keywords.Omit
+export const partialKeyword = keywords.Partial
+export const requiredKeyword = keywords.Required
+export const excludeKeyword = keywords.Exclude
+export const extractKeyword = keywords.Extract
+export const mergeKeyword = keywords.Merge
+export const liftFromKeyword = keywords.Array.liftFrom

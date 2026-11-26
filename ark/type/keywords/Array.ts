@@ -13,7 +13,7 @@ import { regexStringNode } from "./string.ts"
 
 // as at runtime, an element that's an array isn't lifted, and the others are
 // lifted together, so a union's branches can be mixed in one array
-class liftFromHkt extends Hkt<[element: unknown]> {
+export class LiftFromHkt extends Hkt<[element: unknown]> {
 	declare body: Exclude<this[0], array> extends infer element ?
 		(In: element | element[]) => To<element[]>
 	:	never
@@ -30,7 +30,7 @@ const liftFrom = () =>
 				branch => branch.assertIs("morph").declareOut(lifted),
 				rootSchema
 			)
-	}, liftFromHkt)
+	}, LiftFromHkt)
 
 export const arkArray: arkArray.module = keywordModule(
 	{
@@ -48,7 +48,7 @@ type arkArray$ = {
 	root: unknown[]
 	readonly: readonly unknown[]
 	index: NonNegativeIntegerString
-	liftFrom: GenericAst<readonly [["element", unknown]], liftFromHkt, {}, {}>
+	liftFrom: GenericAst<readonly [["element", unknown]], LiftFromHkt, {}, {}>
 }
 
 export declare namespace arkArray {
