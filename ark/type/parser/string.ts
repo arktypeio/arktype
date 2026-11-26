@@ -357,6 +357,10 @@ export const fullStringParse = (s: RuntimeState): InnerParseResult => {
 
 	if (s.finalizer === "=") result = parseDefault(s as RootedRuntimeState)
 	else if (s.finalizer === "?") result = [result, "?"]
+	// only a generic's args end at ",", so one here is unexpected whatever
+	// follows it, as extractFinalizedResult has it (parseString reports ">")
+	else if (s.finalizer === ",")
+		throwParseError(writeUnexpectedCharacterMessage(","))
 
 	s.sc.skipSpace()
 	if (s.sc.peek) {
