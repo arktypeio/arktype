@@ -1,4 +1,4 @@
-import { arityOf, arrayEquals, isArray, type array } from "@ark/util"
+import { arityOf, arrayEquals, isArray, type array, type Fn } from "@ark/util"
 import type { BaseNode } from "../node.ts"
 import type { NodeCompiler } from "../shared/compile.ts"
 import type { declareNode, TypeMeta } from "../shared/declare.ts"
@@ -16,9 +16,11 @@ import {
 	callMorph,
 	pipe,
 	pipeOf,
+	saysOf,
 	transform,
 	type AliasDepth,
 	type InternalTraversal,
+	type Says,
 	type Traversal
 } from "../shared/traversal.ts"
 import { composing, hasArkKind } from "../shared/utils.ts"
@@ -101,6 +103,12 @@ export class MorphNode extends BaseRoot<Morph.Declaration> {
 	// fixed at creation, as ctxMorph is
 	contextFree: boolean[] = this.morphs.map(
 		morph => !hasArkKind(morph, "root") && arityOf(morph) === 1
+	)
+
+	// what the error each keyword's morph raises says in place of the
+	// keyword's text, passed to it as its third argument
+	says: (Says | undefined)[] = this.morphs.map(morph =>
+		saysOf(this.meta, morph)
 	)
 
 	// a configured message or label is its output's errors' too
@@ -211,11 +219,12 @@ export class MorphNode extends BaseRoot<Morph.Declaration> {
 					js.return("data")
 				)
 			} else {
+				const says = this.says[i]
+				const fn = js.ref(morph)
 				const call =
-					this.contextFree[i] ? `${js.ref(morph)}(${result})`
-					: label !== undefined ?
-						`${js.ref(callMorph)}(ctx, ${js.ref(morph)}, ${result}, ${JSON.stringify(label)})`
-					:	`${js.ref(callMorph)}(ctx, ${js.ref(morph)}, ${result})`
+					this.contextFree[i] ?
+						`${fn}(${result})`
+					:	`${js.ref(callMorph)}(ctx, ${says ? `(In, at) => ${fn}(In, at, ${JSON.stringify(says)})` : fn}, ${result}${label !== undefined ? `, ${JSON.stringify(label)}` : ""})`
 				js.const(morphed, call).if(
 					`${morphed} instanceof ${js.ref(ArkErrors)}`,
 					() =>
@@ -249,10 +258,18 @@ export class MorphNode extends BaseRoot<Morph.Declaration> {
 				if (ctx._errors !== undefined && result === ctx._errors) return data
 				continue
 			}
+			const says = this.says[i]
 			const morphed =
 				this.contextFree[i] ?
 					(morph as Morph.ContextFree)(result as never)
-				:	callMorph(ctx, morph, result, this.meta.label)
+				:	callMorph(
+						ctx,
+						says === undefined ? morph : (
+							(In, at) => (morph as Fn)(In, at, says)
+						),
+						result,
+						this.meta.label
+					)
 			if (morphed instanceof ArkErrors) {
 				addErrors(ctx, morphed)
 				return data
