@@ -1,4 +1,5 @@
 import { attest, contextualize } from "@ark/attest"
+import { emptyBrandNameMessage } from "@ark/schema"
 import { type, type Brand, type Json } from "arktype"
 
 contextualize(() => {
@@ -25,6 +26,15 @@ contextualize(() => {
 
 		const out = T(5)
 		attest<Brand<number, "cool"> | type.errors>(out)
+	})
+
+	it("empty name", () => {
+		// @ts-expect-error
+		attest(() => type("string").brand("")).throwsAndHasTypeError(
+			emptyBrandNameMessage
+		)
+		// @ts-expect-error
+		attest(() => type("string#")).throwsAndHasTypeError(emptyBrandNameMessage)
 	})
 
 	it("name with !", () => {
