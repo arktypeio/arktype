@@ -1003,6 +1003,24 @@ b must be removed`)
 			attest(Object.getPrototypeOf(out)).is(Object.prototype)
 		})
 
+		it("delete orders keys as declared for data with its own __proto__ key", () => {
+			for (const jitless of [false, true]) {
+				const T = scope({}, { jitless }).type({
+					"+": "delete",
+					a: "string",
+					"b?": "number"
+				})
+				// its first call isn't compiled
+				for (let i = 0; i < 2; i++) {
+					const out = T.assert(
+						JSON.parse('{"b":1,"__proto__":{"a":1},"z":1,"a":"x"}')
+					)
+					attest(Reflect.ownKeys(out)).equals(["a", "b"])
+					attest(Object.getPrototypeOf(out)).is(Object.prototype)
+				}
+			}
+		})
+
 		it("delete keeps a non-enumerable declared key beside a morphed index signature", () => {
 			for (const jitless of [false, true]) {
 				const T = scope({}, { jitless }).type({

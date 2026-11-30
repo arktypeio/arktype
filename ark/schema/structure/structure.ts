@@ -894,10 +894,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			}
 		}
 		if (this.undeclared !== "delete" || sliced) return out
-		// assigning "__proto__" to a built result would set its prototype
+		// a result is built of own values, so data's own "__proto__" is copied
+		// only where it's declared, as compiled
 		if (
 			Object.getPrototypeOf(out) !== Object.prototype ||
-			hasOwn(out, "__proto__")
+			(hasOwn(out, "__proto__") && this.declaresKey("__proto__"))
 		) {
 			const undeclaredKeys = ownKeysOf(data).filter(k => !this.declaresKey(k))
 			if (!undeclaredKeys.length) return out
