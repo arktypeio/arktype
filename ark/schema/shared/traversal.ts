@@ -1262,6 +1262,22 @@ export const applyValue = (
 	else node.tApply(data, ctx)
 }
 
+/**
+ * `node` as code compiled to write in place reaches it: with the traversals
+ * that write, which a node keeps apart from its own, which copy
+ */
+export const inPlaceShapeOf = (node: BaseNode): BaseNode => {
+	const { applyInPlace, transformInPlace } = node.c
+	if (!applyInPlace && !transformInPlace) return node
+	// defined, as a frozen node's own traversals can't be assigned over
+	const shape: BaseNode = Object.create(node)
+	if (applyInPlace)
+		Object.defineProperty(shape, "tApply", { value: applyInPlace })
+	if (transformInPlace)
+		Object.defineProperty(shape, "tTransform", { value: transformInPlace })
+	return shape
+}
+
 // past the visit bound data may be cyclic, which only a tracked traversal can tell
 export const allowsUntracked = (
 	node: BaseNode,

@@ -56,6 +56,7 @@ import {
 	addMorphErrs,
 	allowsInBranch,
 	applyValue,
+	inPlaceShapeOf,
 	transform,
 	transformedInApply,
 	transformsValid,
@@ -604,9 +605,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		trav: TraversalKind,
 		data: object,
 		ctx: InternalTraversal,
-		transformsKeys = true
+		transformsKeys = true,
+		// whether code compiled to write in place called it
+		inPlace = false
 	): boolean {
 		const errN = ctx?.errN ?? 0
+		const valueOf = (node: BaseRoot): BaseNode =>
+			inPlace ? inPlaceShapeOf(node) : node
 		const props = trav === "Allows" ? this.allowsProps : this.inOrder
 		for (let i = 0; i < props.length; i++) {
 			const prop = props[i]
@@ -618,7 +623,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				else if (prop.key in data) {
 					travKey(
 						prop.key,
-						() => applyValue(prop.value, data[prop.key as never], ctx, false),
+						() =>
+							applyValue(
+								valueOf(prop.value),
+								data[prop.key as never],
+								ctx,
+								false
+							),
 						ctx
 					)
 				} else if (prop.is("required"))
@@ -660,7 +671,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 									pathKey,
 									() =>
 										applyValue(
-											node.value,
+											valueOf(node.value),
 											data[k as never],
 											ctx,
 											transformsKeys
@@ -801,7 +812,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		inPlace: boolean | undefined = ctx.inPlace
 	): boolean {
 		const errN = ctx.errN
-		this._traverse("Apply", data, ctx, false)
+		this._traverse("Apply", data, ctx, false, inPlace)
 		for (const prop of this.inOrder)
 			if (prop.holdsValue(data)) this.tfSharedKey(data, prop.key, ctx, inPlace)
 		const isArray = Array.isArray(data)

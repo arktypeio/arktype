@@ -57,6 +57,28 @@ contextualize(() => {
 		}
 	})
 
+	it("writes into a valid object an invalid one beside an index signature holds, compiled or not", () => {
+		for (const mutatesInput of ["always", true] as const) {
+			for (const jitless of [false, true]) {
+				const T = scope({}, { mutatesInput, jitless }).type({
+					inner: { deep: { n: "string.numeric.parse" }, bad: "object" },
+					"[string]": "object"
+				})
+				// its first call isn't compiled
+				for (let call = 0; call < 3; call++) {
+					const input = { inner: { deep: { n: "1" }, bad: "x" }, m: "2" }
+					attest(T(input).toString()).equals(
+						"inner.bad must be an object\nm must be an object"
+					)
+					attest(input as object).equals({
+						inner: { deep: { n: 1 }, bad: "x" },
+						m: "2"
+					})
+				}
+			}
+		}
+	})
+
 	it("copies where a place could read what another wrote", () => {
 		const T = guarded.type({
 			a: { n: "string.numeric.parse" },
