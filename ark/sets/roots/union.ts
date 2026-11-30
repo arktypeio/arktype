@@ -93,10 +93,6 @@ export const unionImplementation: setImplementationOf<Union.Declaration> = {
 	},
 	intersections: {
 		union: (l, r, ctx) => {
-			if (l.isNever !== r.isNever) {
-				// if exactly one operand is never, we can use it to discriminate based on presence
-				return Disjoint.init("presence", l, r)
-			}
 			let resultBranches: readonly Union.ChildNode[] | Disjoint
 			if (l.ordered) {
 				if (r.ordered) {
