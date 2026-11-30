@@ -794,15 +794,20 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		)
 	}
 
-	applySharedKeys(data: object, ctx: InternalTraversal): boolean {
+	applySharedKeys(
+		data: object,
+		ctx: InternalTraversal,
+		// code compiled to write in place says so, as its ctx is any other's
+		inPlace: boolean | undefined = ctx.inPlace
+	): boolean {
 		const errN = ctx.errN
 		this._traverse("Apply", data, ctx, false)
 		for (const prop of this.inOrder)
-			if (prop.holdsValue(data)) this.tfSharedKey(data, prop.key, ctx)
+			if (prop.holdsValue(data)) this.tfSharedKey(data, prop.key, ctx, inPlace)
 		const isArray = Array.isArray(data)
 		for (const k of ownKeysOf(data)) {
 			if (!(k in this.byKey))
-				this.tfSharedKey(data, k, ctx, isArray ? arrayPathKeyOf(k) : k)
+				this.tfSharedKey(data, k, ctx, inPlace, isArray ? arrayPathKeyOf(k) : k)
 		}
 		return !ctx.failFast || ctx.errN === errN
 	}
@@ -812,6 +817,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		data: object,
 		k: Key,
 		ctx: InternalTraversal,
+		inPlace: boolean | undefined,
 		pathKey: PropertyKey = k
 	): void {
 		const prop = this.byKey[k]
@@ -848,7 +854,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				value === input || step.node.allows(value) ? value : input
 			const transformed = travKey(
 				pathKey,
-				() => transform(ctx, step.node, stepInput),
+				() =>
+					transform(
+						ctx,
+						inPlace ? writingInPlace(step.node) : step.node,
+						stepInput
+					),
 				ctx
 			)
 			value =
@@ -1039,7 +1050,9 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (js.trav === "Transform") return this.jsTf(js)
 		if (js.trav === "Apply" && this.sharesTfs) {
 			js.if(`${js.ref(transformsValid)}(ctx)`, () =>
-				js.return(`${js.ref(this)}.applySharedKeys(data, ctx)`)
+				js.return(
+					`${js.ref(this)}.applySharedKeys(data, ctx${js.inPlace ? ", true" : ""})`
+				)
 			)
 		}
 
@@ -1709,6 +1722,15 @@ const constructStructuralMorphCacheKey = (
 
 	return cacheKey
 }
+
+// a node compiled to write in place keeps the transform that copies as its
+// own, which is what a method reading the node would call
+const writingInPlace = (node: BaseNode): BaseNode =>
+	node.c.transformInPlace ?
+		Object.assign(Object.create(node) as BaseNode, {
+			tTransform: node.c.transformInPlace
+		})
+	:	node
 
 const getPossibleMorph = (
 	node: PartiallyInitializedStructure

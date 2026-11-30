@@ -31,6 +31,21 @@ contextualize(() => {
 		attest(input as object).snap({ inner: { n: 1 }, m: "2" })
 	})
 
+	it("writes into a valid object beside an index signature's invalid key, compiled or not", () => {
+		for (const jitless of [false, true]) {
+			const T = scope({}, { mutatesInput: true, jitless }).type({
+				inner: { n: "string.numeric.parse" },
+				"[string]": "object"
+			})
+			// its first data is checked before it compiles
+			for (let call = 0; call < 3; call++) {
+				const input = { inner: { n: "1" }, m: "2" }
+				attest(T(input).toString()).equals("m must be an object")
+				attest(input as object).equals({ inner: { n: 1 }, m: "2" })
+			}
+		}
+	})
+
 	it("copies where a place could read what another wrote", () => {
 		const T = guarded.type({
 			a: { n: "string.numeric.parse" },
