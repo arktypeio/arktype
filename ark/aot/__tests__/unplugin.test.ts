@@ -1673,6 +1673,25 @@ console.log(failed)
 		).equals(true)
 	})
 
+	it("vite skips declare when the build already failed", async () => {
+		const layouts = fromHere("declaredLayouts")
+		const message = await viteBuild({
+			...viteConfig(
+				{ cwd: layouts, declare: true, tsconfig: "tsconfig.outside.json" },
+				layouts
+			),
+			build: {
+				write: false,
+				lib: { entry: "src/does-not-exist.ts", formats: ["es"] }
+			}
+		}).then(
+			() => "",
+			(e: Error) => e.message
+		)
+		attest(message.includes("does-not-exist")).equals(true)
+		attest(message.includes("outside")).equals(false)
+	})
+
 	it("esbuild refuses declare", () => {
 		attest(() => precompile.esbuild({ declare: true })).throws(
 			writeDeclareFrameworkMessage("esbuild")

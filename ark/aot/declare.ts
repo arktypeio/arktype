@@ -5,7 +5,11 @@ import { createRequire } from "node:module"
 import { basename, dirname as nodeDirname, join, resolve } from "node:path"
 import { dirname, relative } from "node:path/posix"
 import type * as ts from "typescript"
-import { installedNativeChecker, openNative } from "./declareNative.ts"
+import {
+	discoverNativeProjects,
+	installedNativeChecker,
+	openNative
+} from "./declareNative.ts"
 import {
 	isElidedNode,
 	ShapeReferences,
@@ -71,6 +75,7 @@ export interface Frontend {
 	emitted: ts.SourceFile[]
 	root: string
 	sharedPath: string
+	sourceRoot?: string | undefined
 	declarationPathByFile: Record<string, string | undefined>
 	resolveModule?: ModuleResolver | undefined
 	// each module's declaration, by its path
@@ -98,9 +103,9 @@ export type OpenedDeclarationProject = Frontend | SolutionReferences
 
 const maxSettlePasses = 32
 const maxShapeSettlePasses = 256
-const maxSolutionProjects = 256
+export const maxSolutionProjects = 256
 
-const realpathLongestAncestor = (path: string, cwd?: string): string => {
+export const realpathLongestAncestor = (path: string, cwd?: string): string => {
 	const resolved = cwd ? resolve(cwd, path) : resolve(path)
 	try {
 		return realpathSync(resolved)
@@ -124,7 +129,7 @@ const realpathLongestAncestor = (path: string, cwd?: string): string => {
 	}
 }
 
-const canonicalConfigPath = (path: string, cwd?: string): string => {
+export const canonicalConfigPath = (path: string, cwd?: string): string => {
 	const normalized = tsPath(realpathLongestAncestor(path, cwd))
 	return process.platform === "win32" || process.platform === "darwin" ?
 			normalized.toLowerCase()
@@ -132,8 +137,8 @@ const canonicalConfigPath = (path: string, cwd?: string): string => {
 }
 
 // in-memory .d.ts overlay populated as upstream solution references emit, so
-// downstream tsjs programs resolve them without requiring a prior `tsc -b`
-class VirtualDeclarations {
+// downstream programs resolve them without requiring a prior `tsc -b`
+export class VirtualDeclarations {
 	readonly cwd: string
 	readonly files = new Map<string, string>()
 	readonly dirs = new Set<string>()
@@ -249,6 +254,47 @@ const referencePathsOf = (
 		:	ts.resolveProjectReferencePath(reference)
 	)
 
+const addOverlayForProject = (
+	overlay: VirtualDeclarations,
+	result: Declarations,
+	frontend: Frontend,
+	sourceRoot: string | undefined,
+	cwd: string
+): void => {
+	overlay.add(result.files)
+	// when a downstream composite project imports a referenced project's source
+	// file, TypeScript redirects it to the output .d.ts but resolves relative
+	// imports inside that .d.ts (like `./~arktype.js`) from the upstream source
+	// rootDir; expose the virtual ~arktype.d.ts there too so it resolves cleanly
+	const sharedText = result.files[frontend.sharedPath]
+	if (sharedText !== undefined && sourceRoot) {
+		const sourceSharedPath = `${tsPath(sourceRoot)}/${sharedDeclarationFile}`
+		if (
+			canonicalConfigPath(sourceSharedPath, cwd) !==
+			canonicalConfigPath(frontend.sharedPath, cwd)
+		)
+			overlay.addFile(sourceSharedPath, sharedText)
+	}
+}
+
+export type SourceRootOptions = {
+	rootDir?: string | undefined
+	composite?: boolean | undefined
+}
+
+export const sourceRootOf = (
+	configPath: string,
+	emitted: readonly { fileName: string }[],
+	options: SourceRootOptions
+): string =>
+	options.rootDir ??
+	(options.composite ?
+		dirname(tsPath(configPath))
+	:	commonDirOf(
+			emitted.map(file => dirname(tsPath(file.fileName))),
+			dirname(tsPath(configPath))
+		))
+
 const emitDeclarationsJs = (
 	cwd: string,
 	tsconfig: string | undefined
@@ -314,26 +360,13 @@ const emitDeclarationsJs = (
 	for (const { parsed, diagnostics: localDiagnostics } of ordered) {
 		const frontend = openParsedJs(ts, cwd, parsed, localDiagnostics, overlay)
 		const result = declareWith(frontend, cwd)
-		overlay.add(result.files)
-		// when a downstream composite project imports a referenced project's source
-		// file, TypeScript redirects it to the output .d.ts but resolves relative
-		// imports inside that .d.ts (like `./~arktype.js`) from the upstream source
-		// rootDir; expose the virtual ~arktype.d.ts there too so it resolves cleanly
-		const sharedText = result.files[frontend.sharedPath]
-		if (sharedText !== undefined) {
-			const sourceRoot =
-				parsed.options.rootDir ??
-				commonDirOf(
-					frontend.emitted.map(file => dirname(tsPath(file.fileName))),
-					dirname(tsPath(frontend.configPath))
-				)
-			const sourceSharedPath = `${tsPath(sourceRoot)}/${sharedDeclarationFile}`
-			if (
-				canonicalConfigPath(sourceSharedPath, cwd) !==
-				canonicalConfigPath(frontend.sharedPath, cwd)
-			)
-				overlay.addFile(sourceSharedPath, sharedText)
-		}
+		addOverlayForProject(
+			overlay,
+			result,
+			frontend,
+			sourceRootOf(frontend.configPath, frontend.emitted, parsed.options),
+			cwd
+		)
 		results.push(result)
 	}
 	return mergeDeclarationResults(results, diagnostics, errors, cwd)
@@ -343,47 +376,34 @@ export const emitDeclarations = (opts?: DeclareOptions): Declarations => {
 	const cwd = resolve(opts?.cwd ?? ".")
 	const checker = opts?.checker ?? defaultCheckerOf(cwd)
 	if (checker === "tsjs") return emitDeclarationsJs(cwd, opts?.tsconfig)
-	const queue: (string | undefined)[] = [opts?.tsconfig]
-	const enqueued = new Set<string>(
-		opts?.tsconfig ? [canonicalConfigPath(opts.tsconfig, cwd)] : []
-	)
-	const visited = new Set<string>()
-	const results: Declarations[] = []
-	const diagnostics: string[] = []
-	let errors = 0
-	for (let processed = 0; queue.length; processed++) {
-		if (processed >= maxSolutionProjects) {
-			throwError(
-				`Exceeded ${maxSolutionProjects} referenced projects while traversing project references. Run \`ark declare --tsconfig <path>\` for a single project.`
-			)
-		}
-		const opened = openNative(cwd, checker, queue.shift())
-		const key = canonicalConfigPath(opened.configPath, cwd)
-		if (visited.has(key)) {
-			if (!("references" in opened)) opened.dispose?.()
-			continue
-		}
-		visited.add(key)
-		enqueued.add(key)
-		if ("references" in opened) {
-			if (opened.diagnostics) diagnostics.push(opened.diagnostics)
-			errors += opened.errors
-			for (const ref of opened.references) {
-				const refKey = canonicalConfigPath(ref, cwd)
-				if (!visited.has(refKey) && !enqueued.has(refKey)) {
-					enqueued.add(refKey)
-					queue.push(ref)
-				}
-			}
-			continue
-		}
+	const entry = openNative(cwd, checker, opts?.tsconfig)
+	if (!("references" in entry)) {
 		try {
-			results.push(declareWith(opened, cwd))
+			return declareWith(entry, cwd)
+		} finally {
+			entry.dispose?.()
+		}
+	}
+	const discovered = discoverNativeProjects(cwd, checker, entry)
+	const overlay = new VirtualDeclarations(cwd)
+	const results: Declarations[] = []
+	for (const configPath of discovered.ordered) {
+		const opened = openNative(cwd, checker, configPath, overlay)
+		if ("references" in opened) continue
+		try {
+			const result = declareWith(opened, cwd)
+			addOverlayForProject(overlay, result, opened, opened.sourceRoot, cwd)
+			results.push(result)
 		} finally {
 			opened.dispose?.()
 		}
 	}
-	return mergeDeclarationResults(results, diagnostics, errors, cwd)
+	return mergeDeclarationResults(
+		results,
+		discovered.diagnostics,
+		discovered.errors,
+		cwd
+	)
 }
 
 // TypeScript 5.5 to 6 where it's installed as `typescript`, TypeScript 7's
@@ -664,7 +684,7 @@ const openParsedJs = (
 export const writeElidedMessage = (file: string, name: string): string =>
 	`${file}: warning: ${name} is declared with any where its type refers to itself, which TypeScript can't write. Bind the Type, Scope or Module it holds to a top-level const, export each class its definition names, or annotate ${name}.`
 
-const tsPath = (path: string) => path.split("\\").join("/")
+export const tsPath = (path: string): string => path.split("\\").join("/")
 
 export const writeNoTsconfigMessage = (cwd: string): string =>
 	`No tsconfig.json is in ${cwd} or a directory above it. Create ${join(cwd, "tsconfig.json")}, as { "compilerOptions": { "rootDir": "src", "outDir": "dist" }, "include": ["src"] }, or name the one tsc builds with as --tsconfig, or as "tsconfig" in ark.json.`
@@ -970,6 +990,16 @@ const inferredOf = (
 					if (ts.isBindingElement(element)) addBound(element, isAliasing)
 			}
 		}
+		// an overloaded function's implementation is never emitted to .d.ts
+		const overloadedFunctions = new Set<string>()
+		for (const statement of statements) {
+			if (
+				ts.isFunctionDeclaration(statement) &&
+				!statement.body &&
+				statement.name
+			)
+				overloadedFunctions.add(statement.name.text)
+		}
 		for (const statement of statements) {
 			if (ts.isVariableStatement(statement)) {
 				for (const declaration of statement.declarationList.declarations) {
@@ -987,6 +1017,7 @@ const inferredOf = (
 					statement.name &&
 					statement.body &&
 					!statement.type &&
+					!overloadedFunctions.has(statement.name.text) &&
 					checker.getSignatureFromDeclaration(statement)
 				if (signature) {
 					add(
@@ -1086,8 +1117,9 @@ const redeclarationOf = (
 			const inferred =
 				original !== declared ? inferredByNode.get(original)
 				: !name ? undefined
-				: name === defaultName ? defaultByFile.get(source)
-				: boundByFile.get(source)?.[name]
+				: name === defaultName ?
+					(defaultByFile.get(source) ?? boundByFile.get(source)?.[name])
+				:	boundByFile.get(source)?.[name]
 			if (!inferred) return
 			const retyped = retype(inferred, declared.type, source)
 			if (!retyped) return

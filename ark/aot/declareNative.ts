@@ -4,16 +4,23 @@ import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 import type * as ts from "typescript"
 import type * as tsgoAst from "typescript-7/ast"
+import type * as tsgoFs from "typescript-7/fs"
 import type * as tsgo from "typescript-7/sync"
 import {
+	canonicalConfigPath,
+	maxSolutionProjects,
+	realpathLongestAncestor,
 	sharedDeclarationFile,
+	sourceRootOf,
+	tsPath,
 	writeSharedCollisionMessage,
 	type Frontend,
 	type Inferred,
 	type NativeChecker,
 	type OpenedDeclarationProject,
 	type SolutionReferences,
-	type TypeScript
+	type TypeScript,
+	type VirtualDeclarations
 } from "./declare.ts"
 import type { ModuleResolver } from "./declareShapes.ts"
 
@@ -24,10 +31,12 @@ import type { ModuleResolver } from "./declareShapes.ts"
 
 type Sync = typeof tsgo
 type Ast = typeof tsgoAst
+type Fs = typeof tsgoFs
 
 interface Native {
 	sync: Sync
 	ast: Ast
+	fs: Fs
 	version: string
 }
 
@@ -100,6 +109,7 @@ const loadNative = (cwd: string, checker: NativeChecker): Native => {
 			return {
 				sync: require(`${entry}/sync`),
 				ast: require(`${entry}/ast`),
+				fs: require(`${entry}/fs`),
 				version
 			}
 		}
@@ -117,6 +127,7 @@ interface LayoutOptions {
 	declarationDir?: string | undefined
 	outDir?: string | undefined
 	rootDir?: string | undefined
+	composite?: boolean | undefined
 }
 
 // as TypeScript reads a path where it was built
@@ -516,9 +527,20 @@ const moduleResolverOf = (
 			false
 		)
 		if (ambient) return ambient
+		const implied = views.project.program.getSourceFileMetadata(
+			source.fileName
+		)?.impliedNodeFormat
+		const resolutionMode: tsgo.ResolutionMode | undefined =
+			(
+				implied === views.native.sync.ModuleKind.CommonJS ||
+				implied === views.native.sync.ModuleKind.ESNext
+			) ?
+				implied
+			:	undefined
 		const resolved = resolver.resolveModuleName(
 			specifier,
-			dirname(source.fileName)
+			dirname(source.fileName),
+			resolutionMode
 		).resolvedModule
 		const file = resolved && program.getSourceFile(resolved.resolvedFileName)
 		return file && checker.getSymbolAtLocation(file)
@@ -579,10 +601,88 @@ const referencedFilesOf = (
 	return excluded
 }
 
+const nativeOverlayFs = (
+	overlay: VirtualDeclarations,
+	serverFS: Fs["serverFS"],
+	cwd: string
+): tsgoFs.FileSystemCallbacks => ({
+	fileExists: path => (overlay.get(path) !== undefined ? true : serverFS.useOS),
+	readFile: path => overlay.get(path) ?? serverFS.useOS,
+	directoryExists: path => (overlay.hasDir(path) ? true : serverFS.useOS),
+	getAccessibleEntries: serverFS.useOS,
+	realpath: path =>
+		overlay.get(path) !== undefined || overlay.hasDir(path) ?
+			tsPath(realpathLongestAncestor(path, cwd))
+		:	serverFS.useOS,
+	stat: path =>
+		overlay.get(path) !== undefined || overlay.hasDir(path) ?
+			serverFS.fakeStat
+		:	serverFS.useOS,
+	writeFile: serverFS.noop,
+	removeFile: serverFS.noop
+})
+
+export interface DiscoveredNativeProjects {
+	ordered: string[]
+	diagnostics: string[]
+	errors: number
+}
+
+// discover referenced projects in dependency-first topological order (post-order
+// DFS) using a single native API process before opening each project
+export const discoverNativeProjects = (
+	cwd: string,
+	checker: NativeChecker,
+	entry: SolutionReferences
+): DiscoveredNativeProjects => {
+	const { sync } = loadNative(cwd, checker)
+	const api = new sync.API({ cwd })
+	const ordered: string[] = []
+	const diagnostics: string[] = entry.diagnostics ? [entry.diagnostics] : []
+	const errors = entry.errors
+	const visiting = new Set<string>()
+	const visited = new Set<string>([canonicalConfigPath(entry.configPath, cwd)])
+	let discovered = 1
+	const visit = (configPath: string): void => {
+		const resolvedPath = resolve(cwd, configPath)
+		const key = canonicalConfigPath(resolvedPath, cwd)
+		if (visited.has(key) || visiting.has(key)) return
+		if (discovered >= maxSolutionProjects) {
+			throwError(
+				`Exceeded ${maxSolutionProjects} referenced projects while traversing project references. Run \`ark declare --tsconfig <path>\` for a single project.`
+			)
+		}
+		discovered++
+		visiting.add(key)
+		let parsed: tsgo.ParsedCommandLine | undefined
+		try {
+			parsed = api.parseConfigFile(resolvedPath)
+		} catch {
+			// openNative reports unreadable configs through its normal diagnostics
+		}
+		for (const ref of parsed?.projectReferences ?? []) {
+			visit(
+				/\.json$/i.test(ref.path) ? ref.path : join(ref.path, "tsconfig.json")
+			)
+		}
+		visiting.delete(key)
+		visited.add(key)
+		if (!parsed || parsed.fileNames.length || !parsed.projectReferences?.length)
+			ordered.push(resolvedPath)
+	}
+	try {
+		for (const ref of entry.references) visit(ref)
+	} finally {
+		api.close()
+	}
+	return { ordered, diagnostics, errors }
+}
+
 export const openNative = (
 	cwd: string,
 	checker: NativeChecker,
-	tsconfig: string | undefined
+	tsconfig: string | undefined,
+	overlay?: VirtualDeclarations
 ): OpenedDeclarationProject => {
 	const native = loadNative(cwd, checker)
 	const { sync, ast } = native
@@ -593,7 +693,11 @@ export const openNative = (
 			throwError(
 				`No tsconfig.json is in ${cwd} or a directory above it. Create ${join(cwd, "tsconfig.json")}, as { "compilerOptions": { "rootDir": "src", "outDir": "dist" }, "include": ["src"] }, or name the one tsc builds with as --tsconfig, or as "tsconfig" in ark.json.`
 			))
-	const api = new sync.API({ cwd })
+	const fs =
+		overlay?.files.size ?
+			nativeOverlayFs(overlay, native.fs.serverFS, cwd)
+		:	undefined
+	const api = new sync.API(fs ? { cwd, fs } : { cwd })
 	const project =
 		api
 			.createSnapshot({ openProjects: [configPath] })
@@ -722,7 +826,9 @@ export const openNative = (
 				ast.isIdentifier(exported.expression) &&
 				exported.expression.text
 			const inferredNamed = (name: string) =>
-				name === defaultName ? index.default : index.byName[name]
+				name === defaultName ?
+					(index.default ?? index.byName[name])
+				:	index.byName[name]
 			const edits: Edit[] = []
 			// a type as TypeScript's checker writes it, parsed where it can be read
 			const writtenOf = (inferred: Inferred) => {
@@ -873,6 +979,7 @@ export const openNative = (
 		emitted: emitted as never,
 		root,
 		sharedPath,
+		sourceRoot: sourceRootOf(configPath, emitted, options),
 		declarationPathByFile,
 		resolveModule: moduleResolverOf(api, views, program),
 		emitModules,

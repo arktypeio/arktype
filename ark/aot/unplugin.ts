@@ -1771,7 +1771,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 					native.compiler.watchMode
 				:	(this as { meta?: { watchMode?: boolean } }).meta?.watchMode
 			if (isWatching === false) restart()
-			if (!opts?.declare || isWatching || isServing) return
+			if (error || !opts?.declare || isWatching || isServing) return
 			const declarations = declare(
 				(this as { environment?: { name: string } }).environment
 			)

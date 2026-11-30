@@ -1003,18 +1003,20 @@ export const qty: number = d.items[0].qty
 				join(wsDir, "packages", "shared"),
 				join(wsDir, "node_modules", "@pkg", "shared")
 			)
-			const res = emitDeclarations({ cwd: wsDir, checker: "tsjs" })
-			attest([res.diagnostics, res.errors]).equals(["", 0])
-			const apiIndex =
-				res.files[tsPath(join(wsDir, "packages/api/dist/index.d.ts"))]
-			attest(apiIndex.includes("export default _default;")).equals(true)
-			const apiShapes =
-				res.files[tsPath(join(wsDir, "packages/api/dist/~arktype.d.ts"))]
-			attest(apiShapes.includes("[k: string]: any")).equals(false)
-			attest(apiShapes.includes("id: string")).equals(true)
-			attest(apiShapes.includes("sku: string")).equals(true)
-			attest(apiShapes.includes("qty: number")).equals(true)
-			verifyTsc(wsDir, res.files)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: wsDir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const apiIndex =
+					res.files[tsPath(join(wsDir, "packages/api/dist/index.d.ts"))]
+				attest(apiIndex.includes("export default _default;")).equals(true)
+				const apiShapes =
+					res.files[tsPath(join(wsDir, "packages/api/dist/~arktype.d.ts"))]
+				attest(apiShapes.includes("[k: string]: any")).equals(false)
+				attest(apiShapes.includes("id: string")).equals(true)
+				attest(apiShapes.includes("sku: string")).equals(true)
+				attest(apiShapes.includes("qty: number")).equals(true)
+				if (checker === "tsjs") verifyTsc(wsDir, res.files)
+			}
 		} finally {
 			rmSync(wsDir, { recursive: true, force: true })
 		}
@@ -1308,6 +1310,179 @@ export const Order = type({ item: Item, helper: Helper })
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true })
+		}
+	}).timeout(120_000)
+
+	it("preserves composite default rootDir, identifier default exports, overloaded functions, and .mts dual-export resolution", () => {
+		const baseOptions = {
+			target: "esnext",
+			module: "nodenext",
+			moduleResolution: "nodenext",
+			strict: true,
+			skipLibCheck: true,
+			declaration: true,
+			composite: true
+		}
+
+		// 1. Composite solution where upstream omits rootDir (TS defaults rootDir to dirname(tsconfig))
+		const compDir = tempPath("declare-composite-no-rootdir")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"tsconfig.json": JSON.stringify({
+						files: [],
+						references: [
+							{ path: "./packages/app" },
+							{ path: "./packages/shared" }
+						]
+					}),
+					"packages/shared/tsconfig.json": JSON.stringify({
+						compilerOptions: { ...baseOptions, outDir: "out" },
+						include: ["src"]
+					}),
+					"packages/shared/src/index.ts": `import { scope } from "arktype"
+const s = scope({ Node: { value: "string", "next?": "Node" } }).export()
+export const Node = s.Node
+`,
+					"packages/app/tsconfig.json": JSON.stringify({
+						compilerOptions: { ...baseOptions, rootDir: "src", outDir: "out" },
+						include: ["src"],
+						references: [{ path: "../shared" }]
+					}),
+					"packages/app/src/index.ts": `import { type } from "arktype"
+import { Node } from "../../shared/src/index.js"
+export const AppNode = type({ root: Node })
+`
+				},
+				compDir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: compDir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const appDts =
+					res.files[tsPath(join(compDir, "packages/app/out/index.d.ts"))]
+				attest(appDts.includes("Type<any>")).equals(false)
+				const appShapes =
+					res.files[tsPath(join(compDir, "packages/app/out/~arktype.d.ts"))]
+				attest(appShapes.includes("root:")).equals(true)
+			}
+		} finally {
+			rmSync(compDir, { recursive: true, force: true })
+		}
+
+		// 2. Identifier `export default`, destructured `export default`, and overloaded functions
+		const edgeDir = tempPath("declare-default-and-overloads")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							target: "esnext",
+							module: "nodenext",
+							moduleResolution: "nodenext",
+							strict: true,
+							skipLibCheck: true,
+							declaration: true,
+							rootDir: "src",
+							outDir: "out"
+						},
+						include: ["src"]
+					}),
+					"src/identDefault.ts": `import { scope } from "arktype"
+const s = scope({ Node: { id: "string", "next?": "Node" } }).export()
+const NodeType = s.Node
+export default NodeType
+`,
+					"src/destructuredDefault.ts": `import { scope } from "arktype"
+const { Node } = scope({ Node: { id: "string", "next?": "Node" } }).export()
+export default Node
+`,
+					"src/overloads.ts": `import { type } from "arktype"
+export function make(x: "a"): { tag: "a" | "b" }
+export function make(x: "b"): { tag: "a" | "b"; n?: number }
+export function make(x: "a" | "b") {
+	return x === "a" ?
+		{ tag: "a" as const, schema: type("string") }
+	:	{ tag: "b" as const, n: 1, schema: type("number") }
+}
+`
+				},
+				edgeDir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: edgeDir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const identDts =
+					res.files[tsPath(join(edgeDir, "out/identDefault.d.ts"))]
+				attest(identDts.includes(": any")).equals(false)
+				attest(identDts.includes("/*elided*/")).equals(false)
+				const destrDts =
+					res.files[tsPath(join(edgeDir, "out/destructuredDefault.d.ts"))]
+				attest(destrDts.includes(": any")).equals(false)
+				attest(destrDts.includes("/*elided*/")).equals(false)
+				const overloadsDts =
+					res.files[tsPath(join(edgeDir, "out/overloads.d.ts"))]
+				attest(
+					overloadsDts.includes('export declare function make(x: "a"): {') &&
+						overloadsDts.includes('export declare function make(x: "b"): {')
+				).equals(true)
+				attest(overloadsDts.includes("schema:")).equals(false)
+			}
+		} finally {
+			rmSync(edgeDir, { recursive: true, force: true })
+		}
+
+		// 3. `.mts` in a CJS package importing a dual-export package resolves via ESM mode
+		const mtsDir = tempPath("declare-mts-dual-export")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "commonjs" }),
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							target: "esnext",
+							module: "nodenext",
+							moduleResolution: "nodenext",
+							strict: true,
+							skipLibCheck: true,
+							declaration: true,
+							rootDir: "src",
+							outDir: "out"
+						},
+						include: ["src"]
+					}),
+					"node_modules/dual/package.json": JSON.stringify({
+						name: "dual",
+						exports: {
+							".": {
+								import: { types: "./esm.d.mts", default: "./esm.mjs" },
+								require: { types: "./cjs.d.cts", default: "./cjs.cjs" }
+							}
+						}
+					}),
+					"node_modules/dual/esm.d.mts":
+						"export interface Box<T> { value: T }\nexport declare function box<T>(value: T): Box<T>\n",
+					"node_modules/dual/cjs.d.cts":
+						"export interface CjsOnly { nope: true }\n",
+					"src/a.mts": `import { scope } from "arktype"
+import { box } from "dual"
+const s = scope({ Node: { id: "string", "next?": "Node" } }).export()
+export const Wrapped = box(s.Node)
+`
+				},
+				mtsDir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: mtsDir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const aDts = res.files[tsPath(join(mtsDir, "out/a.d.mts"))]
+				attest(aDts.includes("Box<")).equals(true)
+				attest(aDts.includes("any")).equals(false)
+			}
+		} finally {
+			rmSync(mtsDir, { recursive: true, force: true })
 		}
 	}).timeout(120_000)
 

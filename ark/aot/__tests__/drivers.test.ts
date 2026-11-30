@@ -486,6 +486,8 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 		})
 
 		it("a workspace package configured with dependencies arktype under Node", () => {
+			const dir = tempPath("workspaceDepNode")
+			rmSync(dir, { recursive: true, force: true })
 			const root = writeFixture(
 				{
 					"package.json": JSON.stringify({ type: "module" }),
@@ -502,7 +504,7 @@ const Dyn = makeDyn("a")
 console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 `
 				},
-				tempPath("workspaceDepNode")
+				dir
 			)
 			mkdirSync(join(root, "node_modules/@acme"), { recursive: true })
 			symlinkSync(
