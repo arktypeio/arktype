@@ -244,7 +244,6 @@ export class GenericRoot<
 
 	// throws for an arg outside its parameter's constraint, once aliases still open can be compared
 	private checkArgs(key: string, argNodes: GenericArgResolutions<any>): void {
-		delete this.unchecked[key]
 		const deferred: (() => void)[] = []
 		for (let i = 0; i < this.names.length; i++) {
 			const constraint = this.constraints[i]
@@ -268,7 +267,12 @@ export class GenericRoot<
 				() => resolvedArg.extends(resolvedConstraint) || unsatisfied()
 			)
 		}
-		if (!deferred.length) return
+		// cleared only once every arg has passed, so an instantiation cached before
+		// one failed here is checked, and fails, each time it's asked for
+		if (!deferred.length) {
+			delete this.unchecked[key]
+			return
+		}
 		this.unchecked[key] = uncheckedDiscards()
 		queueUnchecked(() => {
 			for (const check of deferred) check()

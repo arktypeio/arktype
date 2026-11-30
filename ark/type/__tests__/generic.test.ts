@@ -577,6 +577,28 @@ contextualize(() => {
 			)
 		})
 
+		it("errors on each instantiation after an arg resolved by a cycle fails its constraint", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			const { box, node } = $.export()
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ next?: { value: string } }",
+				"{ value: number, next?: $node }"
+			)
+			// node is still an alias where this is parsed, so it's checked once it resolves
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// the instantiation was cached by then, and is checked again each time
+			// @ts-expect-error
+			attest(() => box(node)).throws(message)
+			// @ts-expect-error
+			attest(() => box(node)).throws(message)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
