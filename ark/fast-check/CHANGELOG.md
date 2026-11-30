@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fixed 5 soundness bugs in arbitrary generation: `unknown` predicates and JSON Schema `oneOf` handling, morph `declaredIn` and built-in parse keywords, empty-array additional properties, `±Infinity` and out-of-safe-integer bounds, and cyclic variadic tuples.
+- Fixed soundness and recursion bugs in arbitrary generation: `unknown` predicates and JSON Schema `oneOf` handling, morph `declaredIn` and built-in parse keywords, empty-array additional properties, `±Infinity` and large divisors beyond `MAX_SAFE_INTEGER` (respecting `!=` exclusions), cyclic union/tuple/numeric-index recursion with memoized finite-member checks and infinite union branch pruning, basis-less structure/sequence intersections, optional `Object.prototype` keys, and array length + numeric index intersections.
 
 ## 0.0.22-beta.2
 

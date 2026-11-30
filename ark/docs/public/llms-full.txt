@@ -4308,6 +4308,8 @@ const RecordWithSpecialKeys = type({
 RecordWithSpecialKeys.keyof().equals("string")
 ```
 
+An object's keys are its props and index signatures. An array's indices and a builtin's methods, like a `Date`'s, are neither, so `keyof` of one is an error unless it's intersected with props.
+
 > **ArkType's keyof never includes number**
 >
 > TypeScript's `keyof` can include `number`, but JavaScript has no numeric keys: `{ 4: true }` and `{ "4": true }` are the same object, and `Object.keys` returns `["4"]` for both. ArkType's `keyof` only returns `string` and `symbol` keys, the two kinds of key an object can have.
@@ -5069,7 +5071,7 @@ These are all the keywords `type` resolves. To define your own, see [scopes](htt
 | - | - |
 | `Array` | an array |
 | `Array.index` | an array index |
-| `Array.liftFrom` | a generic type for liftFromHkt |
+| `Array.liftFrom` | a generic type for LiftFromHkt |
 | `Array.readonly` | an array |
 | `ArrayBuffer` | an ArrayBuffer instance |
 
@@ -7565,6 +7567,7 @@ LineItem({ unitPriceCents: 0 })
 - A narrow saying what its value must be is labeled too: `type("string").narrow((s, ctx) => isPercent(s) || ctx.mustBe("between 0 and 100")).label("Percent")` reads `Percent must be between 0 and 100`, as does `ctx.reject({ expected })`. `ctx.reject({ message })` is said as written.
 - Like `.describe()`, `.label()` applies to the Type it's called on, not to the Types inside it: a label on an object names what isn't an object, and each key keeps its own. A union of branches labeled alike names them together.
 - `toJsonSchema` writes a label as the schema's `title` unless it has one.
+- An empty label is no label, so `.label("")` removes the one a Type has.
 
 ### expected
 

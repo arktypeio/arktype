@@ -4,7 +4,7 @@ NOTE: This changelog is incomplete, but will include notable attest-specific cha
 
 ## Unreleased
 
-- Fixed CLI `trace` and assertion edge cases (including Windows path handling and non-TTY stdout guards in `ProgressDisplay`) and exported `AttestFn` / `Bench` / `BenchFn` types (#1777, #1782).
+- Fixed CLI `trace` and assertion edge cases (including Windows path handling, non-TTY stdout guards in `ProgressDisplay`, and empty/prose JSDoc strings in `formatTypeString`) and exported `AttestFn` / `Bench` / `BenchFn` types (#1777, #1782).
 
 ## 0.59.0-beta.1
 
