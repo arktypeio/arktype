@@ -136,7 +136,7 @@ export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext>
 // intersects what it holds, which can be the Type itself
 const readingInputOf = new Set<BaseNode>()
 
-const inputOf = (node: BaseRoot): BaseRoot | undefined => {
+const unreadInputOf = (node: BaseRoot): BaseRoot | undefined => {
 	if (!node.hasAlias) return node._in
 	if (readingInputOf.has(node)) return
 	readingInputOf.add(node)
@@ -160,8 +160,8 @@ const disjointInputsOf = (
 	if (!l.isRoot() || !r.isRoot()) return
 	if (!(l.hasMorph && r.hasMorph) && !reachesDefault(l) && !reachesDefault(r))
 		return
-	const lIn = inputOf(l)
-	const rIn = lIn && inputOf(r)
+	const lIn = unreadInputOf(l)
+	const rIn = lIn && unreadInputOf(r)
 	// the operands are compared as they are while an input of theirs is read
 	if (!lIn || !rIn || (lIn === l && rIn === r)) return
 	const inputs = intersectOrPipeNodes(lIn, rIn, ctx)
