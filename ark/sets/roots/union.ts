@@ -136,6 +136,15 @@ const isCaseUnit = (node: Unit.Node): boolean =>
 
 const isUndefinedCase = (k: string) => k === "undefined" || k === '"undefined"'
 
+// an optional chain reads undefined at a missing key or below a non-object,
+// so below the root undefined is no case
+const isUnitCaseAt =
+	(depth: number) =>
+	(node: BaseRoot): node is Unit.Node =>
+		node.is("unit") &&
+		isCaseUnit(node) &&
+		!(depth && isUndefinedCase(node.jsUnit))
+
 export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 	if (node.branches.length < 2) return null
 	if (node.unitBranches.length === node.branches.length) {
@@ -218,9 +227,7 @@ export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 		// a pair's disjoint is its first differing key, so a branch may hold a case
 		// at a key no pair recorded
 		for (const candidate of candidates) {
-			const cases = Object.values(candidate.cases) as MutableCaseContext[]
-			const seen = new Set<number>()
-			for (const c of cases) for (const i of c.branchIndices) seen.add(i)
+			const seen = branchesHeldBy(candidate)
 			for (let i = 0; i < node.branches.length; i++) {
 				if (seen.has(i)) continue
 				for (const [k, condition] of casesHeldAt(node.branches[i], candidate))
@@ -314,10 +321,7 @@ const addUnitCases = (
 	lIndex: number,
 	rIndex: number
 ) => {
-	const isCase = (branch: BaseRoot): branch is Unit.Node =>
-		branch.is("unit") &&
-		isCaseUnit(branch) &&
-		!(entry.path.length && isUndefinedCase(branch.jsUnit))
+	const isCase = isUnitCaseAt(entry.path.length)
 	if (!entry.l.every(isCase) || !entry.r.every(isCase)) return
 	let candidate = candidates.find(
 		d => arrayEquals(d.path, entry.path) && d.kind === "unit"
@@ -347,31 +351,29 @@ const casesHeldAt = (
 		if (!prop?.required) return []
 		value = prop.value
 	}
-	const values = value.is("union") ? value.branches : [value]
+	const values = value.branches
 	if (kind === "unit") {
-		const units = values.filter(
-			(v): v is Unit.Node =>
-				v.is("unit") &&
-				isCaseUnit(v) &&
-				!(path.length && isUndefinedCase(v.jsUnit))
-		)
-		if (units.length !== values.length) return []
-		return units.map(unit => [unit.jsUnit, unit])
+		return values.every(isUnitCaseAt(path.length)) ?
+				values.map(unit => [unit.jsUnit, unit])
+			:	[]
 	}
 	const domains = new Set(values.map(domainCaseOf))
 	if (domains.size !== 1) return []
 	const [domain] = domains
 	if (!domain || (path.length && domain === "undefined")) return []
-	return [
-		[
-			`"${domain}"`,
-			value.is("domain") ? value
-			: domain === "undefined" || domain === "null" || domain === "boolean" ?
-				domain
-			:	$ark.kw[domain]
-		]
-	]
+	return [domainCase(value, domain)]
 }
+
+// a domain's case and what it's discriminated by
+const domainCase = (
+	node: BaseRoot,
+	domain: Domain
+): [k: string, condition: unknown] => [
+	`"${domain}"`,
+	node.is("domain") ? node
+	: domain === "undefined" || domain === "null" || domain === "boolean" ? domain
+	: $ark.kw[domain]
+]
 
 const domainCaseOf = (node: BaseRoot): Domain | undefined => {
 	if (node.is("unit")) return node.domain
@@ -453,9 +455,8 @@ const strictDomainCaseOf = (
 	hasPath: boolean
 ): [k: string, condition: unknown] | undefined => {
 	if (node.hasAlias) return
-	const values = node.is("union") ? node.branches : [node]
 	let domain: Domain | undefined
-	for (const v of values) {
+	for (const v of node.branches) {
 		if (v.is("proto") && !isOrdinaryProto(v)) return
 		if (
 			v.is("intersection") &&
@@ -468,14 +469,7 @@ const strictDomainCaseOf = (
 		if (domain === undefined) domain = d
 		else if (domain !== d) return
 	}
-	if (!domain) return
-	return [
-		`"${domain}"`,
-		node.is("domain") ? node
-		: domain === "undefined" || domain === "null" || domain === "boolean" ?
-			domain
-		:	$ark.kw[domain]
-	]
+	return domain && domainCase(node, domain)
 }
 
 // O(B * K) discovery of covering depth-0 or depth-1 discriminants for large
@@ -496,107 +490,61 @@ const fastCoveringCandidates = (
 			allObject = false
 		if (domainCovering) {
 			const domCase = strictDomainCaseOf(input, false)
-			if (domCase) {
-				const [k, cond] = domCase
-				const existing = depth0Domains[k]
-				if (existing) (existing.branchIndices as number[]).push(i)
-				else depth0Domains[k] = { branchIndices: [i], condition: cond as never }
-			} else domainCovering = false
+			if (domCase) addCase(depth0Domains, domCase[0], i, domCase[1])
+			else domainCovering = false
 		}
 	}
 	if (domainCovering && Object.keys(depth0Domains).length >= 2)
 		return [{ kind: "domain", path: [], cases: depth0Domains }]
 	if (!allObject) return
 
-	const firstRequired = (branches[0]._in as Intersection.Node).structure!
-		.required!
+	const structureAt = (i: number) =>
+		(branches[i]._in as Intersection.Node).structure!
+	const isCase = isUnitCaseAt(1)
 	const candidates: DiscriminantCandidate[] = []
-	for (const reqProp of firstRequired) {
-		const key = reqProp.key
+	for (const { key } of structureAt(0).required!) {
 		let unitCovering = true
 		let domainCoveringAtKey = true
-		let hasMultiUnit = false
 		const unitCases: CandidateCases = {}
 		const domainCases: CandidateCases = {}
 		let allRequired = true
 		for (let i = 0; i < branches.length; i++) {
-			const prop = (branches[i]._in as Intersection.Node).structure!.byKey[key]
+			const prop = structureAt(i).byKey[key]
 			if (!prop?.required || prop.value.hasAlias) {
 				allRequired = false
 				break
 			}
-			const value = prop.value
+			const values = prop.value.branches
 			if (unitCovering) {
-				const values = value.is("union") ? value.branches : [value]
-				if (
-					values.length > 0 &&
-					values.every(
-						(v): v is Unit.Node =>
-							v.is("unit") && isCaseUnit(v) && !isUndefinedCase(v.jsUnit)
-					)
-				) {
-					if (values.length > 1) hasMultiUnit = true
+				if (values.length > 0 && values.every(isCase))
 					for (const v of values) addCase(unitCases, v.jsUnit, i, v)
-				} else unitCovering = false
+				else unitCovering = false
 			}
 			if (domainCoveringAtKey) {
-				const domCase = strictDomainCaseOf(value, true)
-				if (domCase) {
-					const [k, cond] = domCase
-					const existing = domainCases[k]
-					if (existing) (existing.branchIndices as number[]).push(i)
-					else domainCases[k] = { branchIndices: [i], condition: cond as never }
-				} else domainCoveringAtKey = false
+				const domCase = strictDomainCaseOf(prop.value, true)
+				if (domCase) addCase(domainCases, domCase[0], i, domCase[1])
+				else domainCoveringAtKey = false
 			}
 			if (!unitCovering && !domainCoveringAtKey) break
 		}
 		if (!allRequired) continue
-		if (unitCovering) {
-			const unitKeys = Object.keys(unitCases)
-			if (unitKeys.length >= 2) {
-				if (!hasMultiUnit) {
-					candidates.push({ kind: "unit", path: [key], cases: unitCases })
-					continue
-				}
-				// verify at least one pair of branches is disjoint at this key,
-				// pivoting on the branch with the fewest units so a superset union
-				// in branches[0] does not hide a clean discriminant
-				let pivotIndex = 0
-				let pivotSize = Number.POSITIVE_INFINITY
-				for (let i = 0; i < branches.length; i++) {
-					const val = (branches[i]._in as Intersection.Node).structure!.byKey[
-						key
-					]!.value
-					const size = val.is("union") ? val.branches.length : 1
-					if (size < pivotSize) {
-						pivotSize = size
-						pivotIndex = i
-						if (size === 1) break
-					}
-				}
-				const pivotVal = (branches[pivotIndex]._in as Intersection.Node)
-					.structure!.byKey[key]!.value
-				const pivotUnits = new Set(
-					(pivotVal.is("union") ? pivotVal.branches : [pivotVal]).map(
-						v => (v as Unit.Node).jsUnit
-					)
+		if (unitCovering && Object.keys(unitCases).length >= 2) {
+			// at least one pair of branches is disjoint at this key, found from the
+			// branch with the fewest units so a superset union in branches[0] does
+			// not hide a clean discriminant
+			const unitsAt = (i: number) =>
+				structureAt(i).byKey[key]!.value.branches as Unit.Node[]
+			let pivot = unitsAt(0)
+			for (let i = 1; i < branches.length && pivot.length > 1; i++)
+				if (unitsAt(i).length < pivot.length) pivot = unitsAt(i)
+			const pivotUnits = new Set(pivot.map(v => v.jsUnit))
+			if (
+				branches.some((_, i) =>
+					unitsAt(i).every(v => !pivotUnits.has(v.jsUnit))
 				)
-				let hasDisjointPair = false
-				for (let i = 0; i < branches.length; i++) {
-					if (i === pivotIndex) continue
-					const val = (branches[i]._in as Intersection.Node).structure!.byKey[
-						key
-					]!.value
-					const vs = val.is("union") ? val.branches : [val]
-					if (vs.every(v => !pivotUnits.has((v as Unit.Node).jsUnit))) {
-						hasDisjointPair = true
-						break
-					}
-				}
-				if (hasDisjointPair) {
-					candidates.push({ kind: "unit", path: [key], cases: unitCases })
-					continue
-				}
+			) {
+				candidates.push({ kind: "unit", path: [key], cases: unitCases })
+				continue
 			}
 		}
 		if (domainCoveringAtKey && Object.keys(domainCases).length >= 2)
@@ -621,15 +569,9 @@ const isStrictlyCoveredAt = (
 	}
 	if (value.hasAlias) return false
 	if (candidate.kind === "unit") {
-		const values = value.is("union") ? value.branches : [value]
 		return (
-			values.length > 0 &&
-			values.every(
-				v =>
-					v.is("unit") &&
-					isCaseUnit(v) &&
-					!(candidate.path.length && isUndefinedCase(v.jsUnit))
-			)
+			value.branches.length > 0 &&
+			value.branches.every(isUnitCaseAt(candidate.path.length))
 		)
 	}
 	return strictDomainCaseOf(value, candidate.path.length > 0) !== undefined
@@ -653,7 +595,9 @@ const createCaseResolutionContext = (
 	node: Union.Node
 ): CaseResolutionContext => {
 	const covering = new Set(
-		viableCandidates.filter(c => holdsEveryBranch(c, node.branches.length))
+		viableCandidates.filter(
+			c => branchesHeldBy(c).size === node.branches.length
+		)
 	)
 	// shorter paths first, then keys every branch holds (no default case), then
 	// the most cases
@@ -672,9 +616,7 @@ const createCaseResolutionContext = (
 		pathStr: optionallyChainPropString(best.path)
 	}
 
-	const covered = new Set<number>()
-	for (const { branchIndices } of Object.values(best.cases))
-		for (const i of branchIndices) covered.add(i)
+	const covered = branchesHeldBy(best)
 
 	const defaultPairs: BranchEntry[] = []
 	for (
@@ -696,14 +638,11 @@ const createCaseResolutionContext = (
 	}
 }
 
-const holdsEveryBranch = (
-	candidate: DiscriminantCandidate,
-	branchCount: number
-): boolean => {
+const branchesHeldBy = (candidate: DiscriminantCandidate): Set<number> => {
 	const held = new Set<number>()
 	for (const { branchIndices } of Object.values(candidate.cases))
 		for (const i of branchIndices) held.add(i)
-	return held.size === branchCount
+	return held
 }
 
 const resolveCase = (
@@ -1085,10 +1024,7 @@ export const domainsOf = (node: BaseRoot): number => {
 	if (node.is("unit")) return unitBitsOf(node.domain)
 	if (node.is("domain")) return domainBits[node.domain]
 	if (node.is("proto")) {
-		return (
-				node.builtinName &&
-					node.proto[Symbol.hasInstance] === ordinaryHasInstance
-			) ?
+		return isOrdinaryProto(node) ?
 				domainBits.object
 			:	domainBits.object | anyUnit
 	}
