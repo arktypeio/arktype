@@ -210,11 +210,11 @@ type _finalizeCaseArg<
 > =
 	distill<t, endpoint> extends infer val ?
 		unknown extends ctx["input"] ?
-			ctx["key"] extends infer key extends PropertyKey ?
-				{ [k in key]: val }
+			ctx["key"] extends PropertyKey ?
+				{ [k in ctx["key"]]: val }
 			:	val
-		: ctx["key"] extends infer key extends PropertyKey ?
-			narrowAtKey<ctx["input"], key, val>
+		: ctx["key"] extends PropertyKey ?
+			narrowAtKey<ctx["input"], ctx["key"], val>
 		:	narrowInput<ctx["input"], val>
 	:	never
 
