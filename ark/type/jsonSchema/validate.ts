@@ -118,25 +118,48 @@ type ExplicitKeys<schema> = keyof {
 	[k in keyof schema as string extends k ? never : k]: 1
 }
 
-type RequiredExplicitKeys<schema> = keyof {
+/** whether a keyword's value is one literal, as only a schema that's written
+ * out has. A widened one, like `@types/json-schema`'s
+ * `type?: JSONSchema4TypeName | JSONSchema4TypeName[]`, says nothing about
+ * the schema that's read from it */
+type isLiteral<value, whole = value> =
+	[value] extends [never] ? false
+	: value extends string | number | boolean ?
+		[whole] extends [value] ?
+			string extends value ? false
+			: number extends value ? false
+			: true
+		:	false
+	:	false
+
+/** the explicit keywords an index-signature schema is checked by, together so
+ * each can read its siblings: the required ones, and an optional one whose
+ * value is a literal, checked as an optional keyword of any other schema is */
+type CheckedIndexKeys<schema> = keyof {
 	[k in keyof schema as string extends k ? never
-	: undefined extends schema[k] ? never
-	: k]: 1
+	: undefined extends schema[k] ?
+		isLiteral<Exclude<schema[k], undefined>> extends true ?
+			k
+		:	never
+	:	k]: 1
 }
 
-type validateIndexKeywords<schema, root> =
-	[RequiredExplicitKeys<schema>] extends [never] ?
+type validateIndexKeywords<
+	schema,
+	root,
+	checked extends keyof schema = CheckedIndexKeys<schema> & keyof schema
+> =
+	[checked] extends [never] ?
 		{ [k in ExplicitKeys<schema>]?: schema[k] } & {
 			readonly [k: string]: unknown
 		}
-	: validateKeywords<
-		Pick<schema, RequiredExplicitKeys<schema>>,
-		root,
-		"branch"
-	> extends infer validated ?
+	: validateKeywords<Pick<schema, checked>, root, "branch"> extends (
+		infer validated
+	) ?
 		{
-			[k in ExplicitKeys<schema>]?: undefined extends schema[k] ? schema[k]
-			:	validated[k & keyof validated]
+			[k in ExplicitKeys<schema>]?: k extends checked ?
+				validated[k & keyof validated]
+			:	schema[k]
 		} & { readonly [k: string]: unknown }
 	:	never
 

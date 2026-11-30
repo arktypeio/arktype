@@ -1267,6 +1267,21 @@ Type '"strin"' is not assignable to type 'TypeName | undefined'. Did you mean '"
 				$id: "https://x.test/a"
 				type: "strin"
 			}
+			// an optional keyword is checked where its value is a literal
+			interface IndexOptionalBad {
+				[k: string]: unknown
+				type?: "strin"
+			}
+			interface IndexOptionalOk {
+				[k: string]: unknown
+				type?: "number"
+				minimum?: 0
+				exclusiveMinimum?: true
+				title?: string
+				multipleOf?: number
+			}
+			attest<false, isValid<IndexOptionalBad>>()
+			attest<true, isValid<IndexOptionalOk>>()
 			attest<true, isValid<JSONSchema4>>()
 			attest<true, isValid<WidenedItems>>()
 			attest<true, isValid<IndexExcl>>()
