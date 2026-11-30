@@ -160,7 +160,7 @@ contextualize(() => {
 		)
 	})
 
-	it("keyof and omit read a branded object's props", () => {
+	it("keyof, omit and merge read a branded object's props", () => {
 		const User = type({ id: "string", "age?": "number" }).brand("user")
 		const Key = User.keyof()
 		attest<"id" | "age">(Key.t)
@@ -178,6 +178,41 @@ contextualize(() => {
 		const Either = type({ a: "string" }).brand("x").or({ a: "number", b: "1" })
 		attest<"a">(Either.keyof().t)
 		attest<{} | { b: 1 }>(Either.omit("a").t)
+		// nor is a merged copy branded, whichever operand was
+		const Named = User.merge({ name: "string" })
+		attest<{ id: string; age?: number; name: string }>(Named.t)
+		attest<{ id: string; age?: number; name: string }>(Named.inferIn)
+		attest(Named.expression).snap("{ id: string, name: string, age?: number }")
+		const NamedFirst = type({ name: "string" }).merge(User)
+		attest<{ name: string; id: string; age?: number }>(NamedFirst.t)
+		attest<{ name: string; id: string; age?: number }>(NamedFirst.inferIn)
+		const Pair = type.merge(User, { name: "string" })
+		attest<{ id: string; age?: number; name: string }>(Pair.t)
+		attest<{ id: string; age?: number; name: string }>(Pair.inferIn)
+		// a key in common is the later operand's, as for unbranded objects
+		const Triple = type.merge(User, { name: "string" }, { "id?": "number" })
+		attest<{ age?: number; name: string; id?: number }>(Triple.t)
+		attest<{ age?: number; name: string; id?: number }>(Triple.inferIn)
+		attest(Triple.expression).snap(
+			"{ name: string, age?: number, id?: number }"
+		)
+		attest<{ a: string; b: number; c: 1 }>(Twice.merge({ c: "1" }).t)
+		attest<{ c: 1; a: string; b: number }>(type({ c: "1" }).merge(Twice).t)
+		attest<{ a: string; c: 1 } | { a: number; b: 1; c: 1 }>(
+			Either.merge({ c: "1" }).t
+		)
+		// a spread and the Merge keyword copy the same way
+		const Spread = type({ "...": User, name: "string" })
+		attest<{ id: string; age?: number; name: string }>(Spread.t)
+		attest<{ id: string; age?: number; name: string }>(Spread.inferIn)
+		const merged = type.scope({
+			User,
+			Name: { name: "string" },
+			Merged: "Merge<User, Name>"
+		})
+		attest<{ id: string; age?: number; name: string }>(
+			merged.type("Merged").inferIn
+		)
 	})
 
 	it("preserves variant methods on branded types", () => {
