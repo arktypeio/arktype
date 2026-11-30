@@ -1282,19 +1282,9 @@ const prefixesAreDisjoint = (
 const mergeAlike = (
 	branches: readonly Union.ChildNode[]
 ): readonly Union.ChildNode[] => {
-	// only an intersection merges, with another or a unit extending its range
-	let intersections = 0
-	let units = 0
-	for (const branch of branches) {
-		if (branch.is("intersection")) intersections++
-		else if (
-			branch.is("unit") &&
-			(typeof branch.unit === "number" || branch.unit instanceof Date)
-		)
-			units++
-	}
-	if (!intersections || intersections + units < 2) return branches
-	const { rangeCandidates, propGroups } = mergeCandidates(branches)
+	const candidates = mergeCandidates(branches)
+	if (!candidates) return branches
+	const { rangeCandidates, propGroups } = candidates
 	for (let i = 0; i < branches.length; i++) {
 		for (const j of rangeCandidates[i]) {
 			const merged = mergeRangeBranches(branches[i], branches[j])
@@ -1320,12 +1310,17 @@ type PropMergeGroup = {
 	indices: number[]
 }
 
+type MergeCandidates = {
+	rangeCandidates: number[][]
+	propGroups: PropMergeGroup[]
+}
+
 // the later branches each could merge with: those sharing everything but a
 // range or one prop, and for a unit, which could extend any range, every
 // intersection
 const mergeCandidates = (
 	branches: readonly Union.ChildNode[]
-): { rangeCandidates: number[][]; propGroups: PropMergeGroup[] } => {
+): MergeCandidates | undefined => {
 	const ids = new Map<unknown, number>()
 	const signatureId = (hashOrKey: unknown) => {
 		let id = ids.get(hashOrKey)
@@ -1344,6 +1339,8 @@ const mergeCandidates = (
 		)
 			units.push(i)
 	}
+	// only an intersection merges, with another or a unit extending its range
+	if (!intersections.length || intersections.length + units.length < 2) return
 	const rangeAlike: Record<string, number[]> = {}
 	// a range merges with a branch sharing everything else, even with no range of its own
 	for (const [f, family] of rangeFamilies.entries()) {
@@ -1415,12 +1412,11 @@ const mergeCandidates = (
 			for (let b = a + 1; b < indices.length; b++) pair(indices[a], indices[b])
 	}
 	for (const u of units) for (const i of intersections) pair(u, i)
-	const propGroups: PropMergeGroup[] = []
-	for (const group of propGroupsBySig.values())
-		if (group.indices.length >= 2) propGroups.push(group)
 	return {
 		rangeCandidates: candidates.map(set => [...set].sort((l, r) => l - r)),
-		propGroups
+		propGroups: [...propGroupsBySig.values()].filter(
+			group => group.indices.length >= 2
+		)
 	}
 }
 
@@ -1444,9 +1440,7 @@ const mergePropGroup = (
 		)
 			continue
 		const metaKey = `${JSON.stringify(branch.metaJson)}\0${JSON.stringify(structure.metaJson)}\0${JSON.stringify(prop.metaJson)}`
-		const bucket = byMeta.get(metaKey)
-		if (bucket) bucket.push(idx)
-		else byMeta.set(metaKey, [idx])
+		pushAt(byMeta, metaKey, idx)
 	}
 	for (const bucket of byMeta.values()) {
 		if (bucket.length < 2) continue
