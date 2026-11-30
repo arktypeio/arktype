@@ -194,12 +194,17 @@ export const toJsonSchemaRecurse = (
 	return refTo(defName, ctx)
 }
 
-const refTo = (name: string, ctx: JsonSchemaContext): JsonSchema.Ref =>
-	({
+const emittedRefs = new WeakSet<object>()
+
+const refTo = (name: string, ctx: JsonSchemaContext): JsonSchema.Ref => {
+	const ref = {
 		$ref:
 			ctx.refPrefix +
 			encodeURIComponent(name.replace(/~/g, "~0").replace(/\//g, "~1"))
-	}) as JsonSchema.Ref
+	} as JsonSchema.Ref
+	emittedRefs.add(ref)
+	return ref
+}
 
 // the alias a cyclic definition's id starts with, without the count after it,
 // which follows an underscore where the alias ends in a digit. No lookbehind:
@@ -1178,8 +1183,10 @@ const writeDefault = (
 	if (jsonDefault === undefined) return schema
 	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores them
 	if (
-		"$ref" in schema &&
-		(ctx.target === "draft-07" || ctx.target === "openapi-3.0")
+		(ctx.target === "draft-07" || ctx.target === "openapi-3.0") &&
+		typeof schema === "object" &&
+		schema !== null &&
+		emittedRefs.has(schema)
 	)
 		return { allOf: [schema], default: jsonDefault }
 	schema.default = jsonDefault
