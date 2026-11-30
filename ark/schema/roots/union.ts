@@ -583,10 +583,13 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 					`${js.ref(this)}.applyDefault(data, ctx, ${value})`
 			} else {
 				const applyCase = member ? js.applyMember(v, member) : js.inv(v)
+				// a cycle member is applied as `enter ?? exit`, which can't be an
+				// operand of `||` unless it's parenthesized
 				caseResult =
-					fallback ?
-						`(${ownEnumGuard} && ${fallbackAllows}) || ${applyCase}`
-					:	applyCase
+					!fallback ? applyCase
+					: member?.hasAlias ?
+						`(${ownEnumGuard} && ${fallbackAllows}) || (${applyCase})`
+					:	`(${ownEnumGuard} && ${fallbackAllows}) || ${applyCase}`
 			}
 			written.push([caseCondition, caseResult])
 		}

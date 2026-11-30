@@ -1747,4 +1747,27 @@ Make their inputs disjoint (e.g. with a discriminant key or narrower morph input
 			}
 		}
 	})
+
+	it("compiles a cyclic case beside a default rejecting its discriminant key", () => {
+		for (const jitless of [false, true]) {
+			const U = scope(
+				{
+					node: { a: "number", "next?": "node" },
+					text: { a: "string" },
+					other: { "+": "reject", c: "string" },
+					u: "node | text | other"
+				},
+				{ jitless }
+			).type("u")
+			// its first call isn't compiled
+			for (let i = 0; i < 2; i++) {
+				attest(U({ a: 1, next: { a: 2 } })).equals({ a: 1, next: { a: 2 } })
+				attest(U({ c: "x" })).equals({ c: "x" })
+				attest(U({ a: 1, next: { a: "2" } }).toString()).snap(
+					"next.a must be a number"
+				)
+				attest(U.allows({ a: 1, next: 5 })).equals(false)
+			}
+		}
+	})
 })
