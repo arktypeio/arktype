@@ -135,6 +135,12 @@ contextualize(() => {
 		attest<[string?, number?]>(Tuple.inferIn)
 	})
 
+	it("partial and required map what a brand of a brand brands", () => {
+		const Twice = type({ a: "string" }).brand("id").brand("id").partial()
+		attest<{ a?: string }>(Twice.inferIn)
+		attest<Brand<Brand<{ a?: string }, "id">, "id">>(Twice.t)
+	})
+
 	it("partial and required map each branch of a union under its own brand", () => {
 		const Either = type({ a: "string" })
 			.brand("x")

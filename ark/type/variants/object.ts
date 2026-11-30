@@ -293,7 +293,8 @@ type mapProps<t, op extends keyof propMaps<unknown, unknown>, key = never> =
 	// each branch of a union as what it is, whether or not another is branded.
 	// an index signature has the brand's key among its own without being branded
 	t extends { readonly [brand]: [infer base, infer id] } ?
-		Brand<propMaps<base, key>[op], id>
+		// what it brands can be branded itself
+		Brand<mapProps<base, op, key>, id>
 	:	propMaps<t, key>[op]
 
 // read by name, so that only the one asked for is resolved
