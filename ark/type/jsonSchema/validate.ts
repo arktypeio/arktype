@@ -104,99 +104,117 @@ export type validateMember<schema, root, position extends SchemaPosition> =
 	: schema extends object ? validateKeywords<schema, root, position>
 	: ErrorMessage<writeInvalidSchemaMessage<domainOf<schema>>>
 
-export type validateKeywords<schema, root, position extends SchemaPosition> = {
-	[k in keyof schema | KeywordName]?: k extends keyof schema ?
-		k extends ValidatedKeyword ?
-			| (k extends "type" ? validateTypeKeyword<schema[k]>
-			  : k extends "required" ?
-					position extends "branch" ? completeRequired<schema[k], schema>
-					: schema extends SelfContainedSchema ?
-						validateRequired<schema[k], propertyKeyOf<schema["properties"]>>
-					:	completeRequired<schema[k], schema>
-			  : k extends "properties" ?
-					validateSchemaRecord<
-						schema[k],
-						root,
-						propertyPositionOf<schema, position>
-					>
-			  : k extends "additionalProperties" ?
-					validateSchema<schema[k], root, propertyPositionOf<schema, position>>
-			  : k extends "items" ?
-					validateItems<
-						schema[k],
-						root,
-						itemPositionOf<schema, position>,
-						hasActivePrefixItems<schema, root>
-					>
-			  : k extends "prefixItems" ?
+export type validateKeywords<schema, root, position extends SchemaPosition> =
+	string extends keyof schema ?
+		{
+			[k in keyof schema as string extends k ? never
+			:	k]?: validateKeywordValue<k, schema, root, "branch">
+		} & { readonly [k: string]: unknown }
+	:	{
+			[k in keyof schema | KeywordName]?: k extends keyof schema ?
+				validateKeywordValue<k, schema, root, position>
+			:	never
+		}
+
+type validateKeywordValue<
+	k extends keyof schema,
+	schema,
+	root,
+	position extends SchemaPosition
+> =
+	k extends ValidatedKeyword ?
+		| (k extends "type" ? validateTypeKeyword<schema[k]>
+		  : k extends "required" ?
+				position extends "branch" ? completeRequired<schema[k], schema>
+				: schema extends SelfContainedSchema ?
+					validateRequired<schema[k], propertyKeyOf<schema["properties"]>>
+				:	completeRequired<schema[k], schema>
+		  : k extends "properties" ?
+				validateSchemaRecord<
+					schema[k],
+					root,
+					propertyPositionOf<schema, position>
+				>
+		  : k extends "additionalProperties" ?
+				validateSchema<schema[k], root, propertyPositionOf<schema, position>>
+		  : k extends "items" ?
+				validateItems<
+					schema[k],
+					root,
+					itemPositionOf<schema, position>,
+					hasActivePrefixItems<schema, root>
+				>
+		  : k extends "prefixItems" ?
+				draftsOf<root> extends Pre2020Draft ?
+					schema[k]
+				:	validateSchemaList<schema[k], root, itemPositionOf<schema, position>>
+		  : k extends SchemaKeyword | BranchKeyword ?
+				validateSchema<schema[k], root, "branch">
+		  : k extends CompositionKeyword ?
+				validateSchemaList<schema[k], root, "branch">
+		  : k extends "$ref" ? validateRef<schema[k], root>
+		  : k extends "minContains" | "maxContains" ?
+				draftsOf<root> extends SiblinglessRefDraft ?
+					schema[k]
+				:	validateCount<schema[k], k>
+		  : k extends CountKeyword ? validateCount<schema[k], k>
+		  : k extends "multipleOf" ? validateMultipleOf<schema[k]>
+		  : k extends "nullable" ?
+				validateNullable<schema[k], schema["type" & keyof schema]>
+		  : k extends keyof KeywordValueTypes ? KeywordValueTypes[k]
+		  : k extends "dependentSchemas" ?
+				draftsOf<root> extends SiblinglessRefDraft ?
+					schema[k]
+				:	validateSchemaRecord<schema[k], root, "branch">
+		  : k extends SchemaRecordKeyword ?
+				validateSchemaRecord<schema[k], root, "branch">
+		  : k extends "dependencies" ? validateDependencies<schema[k], root>
+		  : k extends "dependentRequired" ?
+				draftsOf<root> extends SiblinglessRefDraft ?
+					schema[k]
+				:	validateDependentRequired<schema[k]>
+		  : k extends "additionalItems" ? validateSchema<schema[k], root, "branch">
+		  : k extends UnsupportedKeyword ?
+				// a widened schema type may omit it, and earlier drafts ignore newer keywords
+				undefined extends schema[k] ? schema[k]
+				: draftsOf<root> extends SiblinglessRefDraft ? schema[k]
+				: k extends "$dynamicRef" ?
 					draftsOf<root> extends Pre2020Draft ?
 						schema[k]
-					:	validateSchemaList<schema[k], root, itemPositionOf<schema, position>>
-			  : k extends SchemaKeyword | BranchKeyword ?
-					validateSchema<schema[k], root, "branch">
-			  : k extends CompositionKeyword ?
-					validateSchemaList<schema[k], root, "branch">
-			  : k extends "$ref" ? validateRef<schema[k], root>
-			  : k extends "minContains" | "maxContains" ?
-					draftsOf<root> extends SiblinglessRefDraft ?
-						schema[k]
-					:	validateCount<schema[k], k>
-			  : k extends CountKeyword ? validateCount<schema[k], k>
-			  : k extends "multipleOf" ? validateMultipleOf<schema[k]>
-			  : k extends "nullable" ?
-					validateNullable<schema[k], schema["type" & keyof schema]>
-			  : k extends keyof KeywordValueTypes ? KeywordValueTypes[k]
-			  : k extends "dependentSchemas" ?
-					draftsOf<root> extends SiblinglessRefDraft ?
-						schema[k]
-					:	validateSchemaRecord<schema[k], root, "branch">
-			  : k extends SchemaRecordKeyword ?
-					validateSchemaRecord<schema[k], root, "branch">
-			  : k extends "dependencies" ? validateDependencies<schema[k], root>
-			  : k extends "dependentRequired" ?
-					draftsOf<root> extends SiblinglessRefDraft ?
-						schema[k]
-					:	validateDependentRequired<schema[k]>
-			  : k extends "additionalItems" ?
-					validateSchema<schema[k], root, "branch">
-			  : k extends UnsupportedKeyword ?
-					// a widened schema type may omit it, and earlier drafts ignore newer keywords
-					undefined extends schema[k] ? schema[k]
-					: draftsOf<root> extends SiblinglessRefDraft ? schema[k]
-					: k extends "$dynamicRef" ?
-						draftsOf<root> extends Pre2020Draft ?
-							schema[k]
-						:	ErrorMessage<writeUnsupportedKeywordMessage<k>>
 					:	ErrorMessage<writeUnsupportedKeywordMessage<k>>
-			  : k extends ExclusiveBoundKeyword ?
-					validateExclusiveBound<
-						schema[k],
-						k extends "exclusiveMinimum" ? schema["minimum" & keyof schema]
-						:	schema["maximum" & keyof schema],
-						k,
-						root
-					>
-			  : k extends "propertyNames" ? validatePropertyNames<schema[k], root>
-			  : schema[k])
-			| (undefined extends schema[k] ? undefined : never)
-		: k extends "components" ?
-			position extends "document" ?
-				validateComponents<schema[k], root>
-			:	schema[k]
+				:	ErrorMessage<writeUnsupportedKeywordMessage<k>>
+		  : k extends ExclusiveBoundKeyword ?
+				validateExclusiveBound<
+					schema[k],
+					k extends "exclusiveMinimum" ? schema["minimum" & keyof schema]
+					:	schema["maximum" & keyof schema],
+					k,
+					root
+				>
+		  : k extends "propertyNames" ? validatePropertyNames<schema[k], root>
+		  : schema[k])
+		| (undefined extends schema[k] ? undefined : never)
+	: k extends "components" ?
+		position extends "document" ?
+			validateComponents<schema[k], root>
 		:	schema[k]
-	:	never
-}
+	:	schema[k]
 
 export type validateSchemaRecord<
 	schemas,
 	root,
-	position extends SchemaPosition
+	position extends SchemaPosition,
+	allKeys extends PropertyKey = schemas extends object ? keyof schemas : never
 > =
 	schemas extends array ? { readonly [k: string]: boolean | object }
 	: schemas extends StaticallyValidSchemaRecord ?
-		{ [k in keyof schemas]: StaticallyValidSchemaCompletions }
+		{ [k in keyof schemas]: StaticallyValidSchemaCompletions } & {
+			[k in Exclude<allKeys, keyof schemas>]?: never
+		}
 	: schemas extends object ?
-		{ [k in keyof schemas]: validateSchema<schemas[k], root, position> }
+		{ [k in keyof schemas]: validateSchema<schemas[k], root, position> } & {
+			[k in Exclude<allKeys, keyof schemas>]?: never
+		}
 	:	{ readonly [k: string]: boolean | object }
 
 /** schema lists (allOf, anyOf, oneOf, prefixItems and draft-07 items) must be non-empty */
@@ -387,7 +405,8 @@ export type escapePointerSegment<segment extends string> = replaceAll<
 >
 
 export type validatePropertyNames<schema, root> =
-	[nonStringNamesOf<schema>] extends [never] ?
+	JsonSchema extends schema ? schema
+	: [nonStringNamesOf<schema>] extends [never] ?
 		validateSchema<schema, root, "branch">
 	: nonStringNamesOf<schema> extends infer invalid ?
 		{
@@ -769,7 +788,12 @@ export type checkComponents<components, root> =
 	:	components
 
 export type checkPropertyNames<schema, root> =
-	[nonStringNamesOf<schema>] extends [never] ? checkSchema<schema, root> : never
+	JsonSchema extends schema ?
+		unknown extends schema ?
+			never
+		:	unknown
+	: [nonStringNamesOf<schema>] extends [never] ? checkSchema<schema, root>
+	: never
 
 export type checkCount<n> =
 	n extends number ?
@@ -824,7 +848,7 @@ export type includesNullType<type> =
 	: [type] extends ["null"] ? true
 	: false
 
-export type NonPositiveString = `-${string}` | "0"
+export type NonPositiveString = `-${string}` | "0" | "Infinity"
 
 export type checkRef<ref, root> =
 	ref extends LocalRef ?

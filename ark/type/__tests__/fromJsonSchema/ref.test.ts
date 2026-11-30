@@ -372,4 +372,25 @@ contextualize(() => {
 			"ParseError: #/$defs/A/allOf/0 has a shallow $ref cycle (#/$defs/B)"
 		)
 	})
+
+	it("switches dialect flags when entering an embedded resource with its own $schema", () => {
+		const S = {
+			$defs: {
+				inner: {
+					$schema: "http://json-schema.org/draft-07/schema#",
+					$id: "inner.json",
+					definitions: { n: { type: ["number", "string"] } },
+					type: "object",
+					unevaluatedProperties: false,
+					properties: { p: { $ref: "#/definitions/n", type: "number" } }
+				}
+			},
+			$ref: "#/$defs/inner"
+		} as const
+		const T = fromJsonSchema(S)
+		attest<{ p?: string | number }>(T.infer)
+		attest(T.allows({ p: "hi" })).equals(true)
+		attest(T.allows({ p: 42 })).equals(true)
+		attest(T.allows({ p: true })).equals(false)
+	})
 })

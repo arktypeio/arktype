@@ -1224,5 +1224,25 @@ Type '"strin"' is not assignable to type 'TypeName | undefined'. Did you mean '"
 				| { type: "string" }
 			attest<true, isValid<UnionSchema>>()
 		})
+
+		it("validates explicit keywords on index-signature interfaces, union schema records, and Infinity multipleOf", () => {
+			interface BadMeta extends JsonSchema.Meta {
+				type: "strin"
+				minLength: -1
+				unevaluatedProperties: false
+				$ref: "#/$defs/missing"
+			}
+			attest<false, isValid<BadMeta>>()
+
+			type BadRecordUnion = {
+				properties:
+					| { a: { type: "string" } }
+					| { a: { type: "string" }; b: { type: "strin" } }
+			}
+			attest<false, isValid<BadRecordUnion>>()
+
+			// eslint-disable-next-line no-loss-of-precision
+			attest<false, isValid<{ type: "number"; multipleOf: 1e999 }>>()
+		})
 	})
 })

@@ -66,9 +66,37 @@ interface ReadContext {
 	cycleNames: Set<string>
 }
 
+interface Dialect {
+	dialectBefore2019: boolean
+	dialectBefore2020: boolean
+	numericExclusiveBounds: boolean
+	idKey: "$id" | "id"
+}
+
 interface Resource {
 	schema: unknown
 	uri: string
+	dialect: Dialect
+}
+
+const dialectOf = ($schema: unknown, fallback?: Dialect): Dialect => {
+	if (typeof $schema !== "string" && fallback) return fallback
+	const s = String($schema)
+	const dialectBefore2019 = /draft-0[3-7]/.test(s)
+	return {
+		dialectBefore2019,
+		dialectBefore2020: dialectBefore2019 || /2019-09/.test(s),
+		numericExclusiveBounds: /draft-0[67]|2019-09|2020-12/.test(s),
+		idKey: /draft-0[34]/.test(s) ? "id" : "$id"
+	}
+}
+
+const setResource = (ctx: ReadContext, resource: Resource): void => {
+	ctx.resource = resource
+	ctx.dialectBefore2019 = resource.dialect.dialectBefore2019
+	ctx.dialectBefore2020 = resource.dialect.dialectBefore2020
+	ctx.numericExclusiveBounds = resource.dialect.numericExclusiveBounds
+	ctx.idKey = resource.dialect.idKey
 }
 
 // what a JSON Schema accepts can't depend on configure(). The scope pins the
@@ -112,17 +140,17 @@ export const readJsonSchema = (
 	schema: JsonSchema.Input,
 	document: JsonSchema.Input = schema
 ): BaseRoot => {
-	const $schema = String(
-		isJsonSchemaObject(document) && (document as dict).$schema
+	const documentDialect = dialectOf(
+		isJsonSchemaObject(document) ? (document as dict).$schema : undefined
 	)
-	const documentResource = { schema: document, uri: documentUri }
-	const dialectBefore2019 = /draft-0[3-7]/.test($schema)
+	const documentResource: Resource = {
+		schema: document,
+		uri: documentUri,
+		dialect: documentDialect
+	}
 	const ctx: ReadContext = {
 		document,
-		dialectBefore2019,
-		dialectBefore2020: dialectBefore2019 || /2019-09/.test($schema),
-		numericExclusiveBounds: /draft-0[67]|2019-09|2020-12/.test($schema),
-		idKey: /draft-0[34]/.test($schema) ? "id" : "$id",
+		...documentDialect,
 		documentResource,
 		resource: documentResource,
 		resourcesByUri: undefined,
@@ -161,16 +189,17 @@ const read = (schema: unknown, pointer: string, ctx: ReadContext): BaseRoot => {
 	const enclosing = ctx.resource
 	try {
 		const o = schema as dict
+		const id = schema === enclosing.schema ? undefined : idOf(o, ctx)
+		if (id !== undefined) {
+			setResource(ctx, {
+				schema,
+				uri: resolveUri(id, enclosing.uri, `${pointer}/${ctx.idKey}`),
+				dialect: dialectOf(o.$schema, enclosing.dialect)
+			})
+		}
 		for (const k in o) checkKeyword(o, k, pointer, ctx)
 		if (o.$ref !== undefined && ctx.dialectBefore2019)
 			return readRef(o.$ref as string, pointer, ctx)
-		const id = schema === enclosing.schema ? undefined : idOf(o, ctx)
-		if (id !== undefined) {
-			ctx.resource = {
-				schema,
-				uri: resolveUri(id, enclosing.uri, `${pointer}/${ctx.idKey}`)
-			}
-		}
 		let result = $ark.kw.unknown
 		for (const readKeywords of keywordReaders) {
 			const constraint = readKeywords(o, pointer, ctx)
@@ -180,7 +209,7 @@ const read = (schema: unknown, pointer: string, ctx: ReadContext): BaseRoot => {
 			result = unionOf([result, typeRoots().null])
 		return withAnnotations(result, o, pointer)
 	} finally {
-		ctx.resource = enclosing
+		setResource(ctx, enclosing)
 		ctx.depth--
 		ctx.reading.delete(schema)
 	}
@@ -228,7 +257,7 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	const prevReading = ctx.reading
 	const prevRef = ctx.currentRef
 	const hadShallow = ctx.shallowRefs.has(key)
-	ctx.resource = target.resource
+	setResource(ctx, target.resource)
 	ctx.reading = new Set()
 	ctx.currentRef = key
 	ctx.refsBeingRead.push(key)
@@ -241,7 +270,7 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 		ctx.refsBeingRead.pop()
 		ctx.currentRef = prevRef
 		ctx.reading = prevReading
-		ctx.resource = enclosing
+		setResource(ctx, enclosing)
 	}
 }
 
@@ -395,7 +424,7 @@ const resolveRef = (
 ): RefTarget => {
 	const refPointer = `${pointer}/$ref`
 	if (ref === "#" || ref.startsWith("#/"))
-		return resolvePointer(ref, ref.slice(1), ctx.resource, refPointer, ctx)
+		return resolvePointer(ref, ref.slice(1), ctx.resource, refPointer)
 	ctx.resourcesByUri ??= indexResources(ctx)
 	let uri: URL
 	try {
@@ -409,7 +438,7 @@ const resolveRef = (
 	if (!resource)
 		return throwParseError(writeUnsupportedRefMessage(ref, refPointer))
 	if (fragment === "" || fragment[0] === "/")
-		return resolvePointer(ref, fragment, resource, refPointer, ctx)
+		return resolvePointer(ref, fragment, resource, refPointer)
 	const anchored = ctx.resourcesByUri[`${uri.href}#${fragment}`]
 	return anchored ?
 			{ schema: anchored.schema, resource, fragment }
@@ -421,8 +450,7 @@ const resolvePointer = (
 	ref: string,
 	fragment: string,
 	from: Resource,
-	refPointer: string,
-	ctx: ReadContext
+	refPointer: string
 ): RefTarget => {
 	let resource = from
 	const target = fragment
@@ -430,9 +458,17 @@ const resolvePointer = (
 		.slice(1)
 		.reduce((target, segment) => {
 			if (target !== resource.schema) {
-				const id = idOf(target, ctx)
-				if (id !== undefined)
-					resource = { schema: target, uri: resolveUri(id, resource.uri, ref) }
+				const id = idOf(target, resource.dialect)
+				if (id !== undefined) {
+					resource = {
+						schema: target,
+						uri: resolveUri(id, resource.uri, ref),
+						dialect: dialectOf(
+							isJsonSchemaObject(target) ? (target as dict).$schema : undefined,
+							resource.dialect
+						)
+					}
+				}
 			}
 			const key = decodePointerSegment(segment, ref, refPointer)
 			return (
@@ -463,11 +499,11 @@ const decodePointerSegment = (
 const documentUri = "arksets:/document"
 
 // the $id that starts a new resource. One that's only a fragment is an anchor.
-const idOf = (schema: unknown, ctx: ReadContext): string | undefined => {
+const idOf = (schema: unknown, dialect: Dialect): string | undefined => {
 	if (!isJsonSchemaObject(schema)) return
 	const o = schema as dict
-	if (o.$ref !== undefined && ctx.dialectBefore2019) return
-	const id = o[ctx.idKey]
+	if (o.$ref !== undefined && dialect.dialectBefore2019) return
+	const id = o[dialect.idKey]
 	return typeof id === "string" && id[0] !== "#" ? id : undefined
 }
 
@@ -501,22 +537,26 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 		if (depth >= maxReadDepth) throwParseError(writeMaxDepthMessage(pointer))
 		visited.add(schema)
 		const o = schema as dict
-		const id = schema === ctx.document ? undefined : idOf(o, ctx)
+		const id = schema === ctx.document ? undefined : idOf(o, enclosing.dialect)
 		// an invalid $id throws where it's read
 		const uri = id === undefined ? undefined : uriOf(id, enclosing.uri)
-		const resource = uri === undefined ? enclosing : { schema, uri }
+		const resource: Resource =
+			uri === undefined ? enclosing : (
+				{ schema, uri, dialect: dialectOf(o.$schema, enclosing.dialect) }
+			)
 		if (uri !== undefined) resourcesByUri[uri] = resource
-		for (const anchor of anchorsOf(o, ctx)) {
+		for (const anchor of anchorsOf(o, resource.dialect)) {
 			resourcesByUri[`${resource.uri}#${anchor}`] = {
 				schema,
-				uri: resource.uri
+				uri: resource.uri,
+				dialect: resource.dialect
 			}
 		}
 		// a keyword's value is checked only where it's read, so one here may be invalid
 		for (const k in o) {
 			if (
-				(ctx.dialectBefore2019 && keywordsFrom2019.has(k)) ||
-				(ctx.dialectBefore2020 && k === "prefixItems")
+				(resource.dialect.dialectBefore2019 && keywordsFrom2019.has(k)) ||
+				(resource.dialect.dialectBefore2020 && k === "prefixItems")
 			)
 				continue
 			const kind = keywordValueKinds[k]
@@ -561,9 +601,9 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 }
 
 // before 2019-09, an anchor is an id that's only a fragment
-const anchorsOf = (o: dict, ctx: ReadContext): string[] => {
-	if (o.$ref !== undefined && ctx.dialectBefore2019) return []
-	const id = o[ctx.idKey]
+const anchorsOf = (o: dict, dialect: Dialect): string[] => {
+	if (o.$ref !== undefined && dialect.dialectBefore2019) return []
+	const id = o[dialect.idKey]
 	return [
 		o.$anchor,
 		o.$dynamicAnchor,

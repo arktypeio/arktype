@@ -478,5 +478,16 @@ contextualize(() => {
 				inferType<{ type: "array"; items: any; not: { type: "array" } }>()
 			).type.toString.snap("any[]")
 		})
+
+		it("optional pre-2020 $schema beside prefixItems unions both readings", () => {
+			attest(
+				inferType<{
+					$schema?: "http://json-schema.org/draft-07/schema#"
+					type: "array"
+					prefixItems: [{ type: "string" }]
+					items: { type: "number" }
+				}>()
+			).type.toString.snap("number[] | [string?, ...number[]]")
+		})
 	})
 })

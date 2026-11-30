@@ -298,10 +298,13 @@ export interface PrimitiveValuesSchema {
 }
 
 /** whether a ref in `nodes` or their inferred subschemas could recurse */
-export type containsRef<nodes> =
-	[nodes] extends [never] ? false
-	: true extends (nodes extends { $ref: unknown } ? true : false) ? true
-	: containsRef<subschemasOf<nodes>>
+export type containsRef<nodes, visited = never> =
+	[Exclude<nodes, visited>] extends [never] ? false
+	: Exclude<nodes, visited> extends infer next ?
+		true extends (next extends { $ref: unknown } ? true : false) ?
+			true
+		:	containsRef<subschemasOf<next>, visited | next>
+	:	false
 
 export type subschemasOf<node> =
 	node extends SubschemaNode ?
@@ -1136,9 +1139,11 @@ export type targetRefs<ref extends string, root> = eagerRefsIn<
 >
 
 /** an `any` node infers `any` without reading its refs */
-export type eagerRefsIn<nodes, refs> =
-	[nodes] extends [anyOrNever] ? refs
-	:	eagerRefsIn<eagerSubschemas<nodes>, refs | refsOf<nodes>>
+export type eagerRefsIn<nodes, refs, visited = never> =
+	[Exclude<nodes, visited>] extends [anyOrNever] ? refs
+	: Exclude<nodes, visited> extends infer next ?
+		eagerRefsIn<eagerSubschemas<next>, refs | refsOf<next>, visited | next>
+	:	refs
 
 export type refsOf<node> =
 	node extends ResourceNode ? string
@@ -1584,16 +1589,28 @@ export type inferArray<schema, root, seen, domains = never> =
 			inferArray<Omit<schema, "prefixItems">, root, seen, domains>
 		: draftsOf<root> extends Pre2020Draft ?
 			inferArray<Omit<schema, "prefixItems">, root, seen, domains>
-		: [Extract<schema["items" & keyof schema], array>] extends [never] ?
-			inferTupleSchema<
-				schema["prefixItems"],
-				minItemsOf<schema>,
-				schema extends RestItemsSchema ? schema["items"] : true,
-				root,
-				seen,
-				domains
-			>
-		:	unknown[] | domains
+		: [Extract<draftsOf<root>, Pre2020Draft>] extends [never] ?
+			[Extract<schema["items" & keyof schema], array>] extends [never] ?
+				inferTupleSchema<
+					schema["prefixItems"],
+					minItemsOf<schema>,
+					schema extends RestItemsSchema ? schema["items"] : true,
+					root,
+					seen,
+					domains
+				>
+			:	unknown[] | domains
+		:	| inferArray<Omit<schema, "prefixItems">, root, seen, domains>
+			| ([Extract<schema["items" & keyof schema], array>] extends [never] ?
+					inferTupleSchema<
+						schema["prefixItems"],
+						minItemsOf<schema>,
+						schema extends RestItemsSchema ? schema["items"] : true,
+						root,
+						seen,
+						domains
+					>
+			  :	unknown[] | domains)
 	: schema extends UnprefixedItemsSchema ?
 		{} extends schema["items"] ? inferWidened<schema["items"]>[] | domains
 		: schema["items"] extends array ?
