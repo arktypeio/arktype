@@ -382,18 +382,36 @@ export const registerPrecompiledUnits = (
 	bindPrecompiledUnits = bindRegisteredUnits
 }
 
+// a root that writes in place where it can't compile runs uncompiled to, as
+// only compiling writes in-place traversals. A unit copies, and binds each
+// root it calls along with its own, so one binding to root or to a root it
+// references would keep that root's transforms from writing in place
+const holdsUncompiledWriter = (root: BaseRoot): boolean => {
+	const inPlace = $ark.inPlace
+	if (!inPlace || !root.tfs) return false
+	for (const id in root.byId) {
+		const reference = root.byId[id]
+		if (
+			reference.tfs &&
+			reference.isRoot() &&
+			!canJit(reference.$.cfg) &&
+			inPlace.writesInPlace(reference)
+		)
+			return true
+	}
+	return false
+}
+
 // largest roots first, so their units bind the most nodes
 const bindRegisteredUnits = (values: readonly unknown[]): void => {
 	const sized: [root: BaseRoot, size: number][] = []
 	for (const value of values) {
-		// a cyclic unit keys its resolutions by node id; a jitless root that
-		// writes in place can't compile in-place traversals, so binding a
-		// copying unit would keep its transforms from writing in place
+		// a cyclic unit keys its resolutions by node id
 		if (
 			hasArkKind(value, "root") &&
 			!value.unitFn &&
 			!value.hasAlias &&
-			!($ark.inPlace?.writesInPlace(value) && !canJit(value.$.cfg))
+			!holdsUncompiledWriter(value)
 		)
 			sized.push([value, sizeOf(value)])
 	}

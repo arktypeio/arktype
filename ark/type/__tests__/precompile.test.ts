@@ -20,6 +20,7 @@ import {
 } from "@ark/util"
 import { keywords, scope, type } from "arktype"
 import * as keywordFunctions from "arktype/internal/keywords/functions.ts"
+import "arktype/mutatesInput"
 import {
 	precompileStandalone,
 	runtimeKeyOf
@@ -465,6 +466,40 @@ contextualize(() => {
 		attest(piped()('{ "a": "x", "b": { "a": 1 } }').toString()).snap(
 			"b.a must be a string"
 		)
+	})
+
+	it("leaves a jitless Type writing in place unbound, as it does one holding it", async () => {
+		const define = (config: { jitless?: true; mutatesInput?: true }) => {
+			const $ = scope({}, config)
+			const Inner = $.type({ n: "string.numeric.parse" })
+			// held at two keys, so it copies what Inner alone writes in place
+			const Outer = $.type({ a: Inner, b: Inner })
+			// deletes undeclared keys, so it copies and holds nothing that writes
+			const Copied = $.type({ "+": "delete", s: "string.trim" })
+			return { Inner, Outer, Copied }
+		}
+		const jit = define({})
+		const units = await precompileUnits([jit.Outer, jit.Copied])
+		const { Inner, Outer, Copied } = define({
+			jitless: true,
+			mutatesInput: true
+		})
+		// Outer's unit calls Inner's, so binding it would bind Inner to a copy
+		attest([
+			isPrecompiled(units, Inner.internal),
+			isPrecompiled(units, Outer.internal),
+			isPrecompiled(units, Copied.internal)
+		]).equals([false, false, true])
+		const input = { n: "1" }
+		attest(Inner(input) as object).is(input)
+		attest(input as object).equals({ n: 1 })
+		const shared = { n: "2" }
+		const held = { a: shared, b: shared }
+		attest(Outer(held)).equals({ a: { n: 2 }, b: { n: 2 } })
+		attest(held as object).equals({ a: { n: "2" }, b: { n: "2" } })
+		const copied = { s: " a ", extra: 1 }
+		attest(Copied(copied)).equals({ s: "a" })
+		attest(copied as object).equals({ s: " a ", extra: 1 })
 	})
 
 	it("a definition resolving aliases leaves a union's cases until it's used", () => {
