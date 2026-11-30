@@ -29,6 +29,7 @@ import type { NodeId } from "./parse.ts"
 import type { BaseRoot } from "./roots/root.ts"
 import type { BaseScope } from "./scope.ts"
 import {
+	canJit,
 	CompiledFunction,
 	isRefinedBasis,
 	NodeCompiler,
@@ -385,8 +386,15 @@ export const registerPrecompiledUnits = (
 const bindRegisteredUnits = (values: readonly unknown[]): void => {
 	const sized: [root: BaseRoot, size: number][] = []
 	for (const value of values) {
-		// a cyclic unit keys its resolutions by node id
-		if (hasArkKind(value, "root") && !value.unitFn && !value.hasAlias)
+		// a cyclic unit keys its resolutions by node id; a jitless mutatesInput
+		// root can't compile in-place traversals, so binding a copying unit
+		// would keep its transforms from writing in place
+		if (
+			hasArkKind(value, "root") &&
+			!value.unitFn &&
+			!value.hasAlias &&
+			!(value.tfs && value.$.cfg.mutatesInput && !canJit(value.$.cfg))
+		)
 			sized.push([value, sizeOf(value)])
 	}
 	sized.sort((l, r) => r[1] - l[1])
@@ -1024,6 +1032,16 @@ const compileContent = (
 		id === node.id ? "$" : `$${(positionsById[id] ??= calleeIds.push(id) - 1)}`
 	const link = createLinkage(positionOf, s.opts)
 	declareTraversals(link, node)
+	// vb and mb on a failSite cache compiled error builders on first failure, not content
+	const failSites = new Set<object>()
+	for (const id in node.byId) {
+		const site = node.byId[id].c.failSite
+		if (site) failSites.add(site)
+	}
+	for (const id in link.byId) {
+		const site = link.byId[id].c.failSite
+		if (site) failSites.add(site)
+	}
 	const serializing = new Set<object>()
 	let holdsIdentity = false
 	const serialize = (value: unknown): string => {
@@ -1054,10 +1072,13 @@ const compileContent = (
 			return `v${i}`
 		}
 		serializing.add(value as object)
+		const isFailSite = failSites.has(value as object)
 		const content =
 			isArray(value) ?
 				`[${value.map(serialize)}]`
-			:	`{${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${serialize(v)}`)}}`
+			:	`{${Object.entries(value)
+					.filter(([k]) => !isFailSite || (k !== "vb" && k !== "mb"))
+					.map(([k, v]) => `${JSON.stringify(k)}: ${serialize(v)}`)}}`
 		serializing.delete(value as object)
 		return content
 	}
@@ -1231,7 +1252,14 @@ const writePrecompiledUnit = (
 		for (const key of ["children", "otherRefs"] as const) {
 			const referenced = nodes[i][key]
 			for (let j = 0; j < referenced.length; j++) {
-				if (variablesByNode.has(referenced[j])) continue
+				// a morph's piped root can happen to be identical to its head in one
+				// scope while another scope holds distinct nodes with the same key,
+				// so keep otherRefs bound through otherRefs[j] for refs
+				if (
+					variablesByNode.has(referenced[j]) &&
+					!(key === "otherRefs" && nodes[i].is("morph"))
+				)
+					continue
 				const variable = `n${nodes.push(referenced[j]) - 1}`
 				variablesByNode.set(referenced[j], variable)
 				variablesById[referenced[j].id] ??= variable
