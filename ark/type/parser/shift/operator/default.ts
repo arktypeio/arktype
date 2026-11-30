@@ -110,6 +110,8 @@ export const parseDefault = (
 
 const parseDefaultArray = (s: RootedRuntimeState): (() => unknown[]) => {
 	const arrayStart = s.sc.location
+	const fail = () =>
+		s.error(writeNonLiteralDefaultMessage(s.sc.sliceChars(arrayStart).trim()))
 	// shift opening "["
 	s.sc.shift()
 	s.sc.skipSpace()
@@ -121,26 +123,16 @@ const parseDefaultArray = (s: RootedRuntimeState): (() => unknown[]) => {
 	while (true) {
 		s.sc.skipSpace()
 		const peek = s.sc.peek
-		if (peek in enclosingQuote) {
-			parseEnclosed(s, s.sc.shift() as EnclosingQuote)
-			const elemNode = s.unsetRoot()
-			if (!elemNode.is("unit")) {
-				return s.error(
-					writeNonLiteralDefaultMessage(s.sc.sliceChars(arrayStart).trim())
-				)
-			}
-			elements.push(elemNode.unit)
-		} else if (peek === "d" && s.sc.peekNext in enclosingQuote) {
+		const isDate = peek === "d" && s.sc.peekNext in enclosingQuote
+		if (isDate || peek in enclosingQuote) {
 			parseEnclosed(
 				s,
-				`${s.sc.shift()}${s.sc.shift()}` as EnclosingLiteralStartToken
+				(isDate ?
+					`${s.sc.shift()}${s.sc.shift()}`
+				:	s.sc.shift()) as EnclosingLiteralStartToken
 			)
 			const elemNode = s.unsetRoot()
-			if (!elemNode.is("unit")) {
-				return s.error(
-					writeNonLiteralDefaultMessage(s.sc.sliceChars(arrayStart).trim())
-				)
-			}
+			if (!elemNode.is("unit")) return fail()
 			elements.push(elemNode.unit)
 		} else {
 			const token = s.sc.shiftUntilNext(arrayElementTerminators)
@@ -151,31 +143,19 @@ const parseDefaultArray = (s: RootedRuntimeState): (() => unknown[]) => {
 			} else if (hasOwn(nonFiniteNumbers, token))
 				elements.push(nonFiniteNumbers[token as NonFiniteNumberLiteral])
 			else {
-				const maybeNumber = tryParseWellFormedNumber(token)
-				if (maybeNumber !== undefined) elements.push(maybeNumber)
-				else {
-					const maybeBigint = tryParseWellFormedBigint(token)
-					if (maybeBigint !== undefined) elements.push(maybeBigint)
-					else {
-						return s.error(
-							writeNonLiteralDefaultMessage(s.sc.sliceChars(arrayStart).trim())
-						)
-					}
-				}
+				const value =
+					tryParseWellFormedNumber(token) ?? tryParseWellFormedBigint(token)
+				if (value === undefined) return fail()
+				elements.push(value)
 			}
 		}
 		s.sc.skipSpace()
-		if (s.sc.peek === ",") {
-			s.sc.shift()
-			continue
-		}
 		if (s.sc.peek === "]") {
 			s.sc.shift()
 			break
 		}
-		return s.error(
-			writeNonLiteralDefaultMessage(s.sc.sliceChars(arrayStart).trim())
-		)
+		if (s.sc.peek !== ",") return fail()
+		s.sc.shift()
 	}
 	return makeMorph(arrayDefault as never, elements) as () => unknown[]
 }
