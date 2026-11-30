@@ -869,40 +869,41 @@ export abstract class BaseScope<$ extends {} = {}> {
 						: hasArkKind(def, "module") ? bindModule(def, this)
 						: this.maybeResolve(name)!
 				}
+				this._exported = resolutionsOfModule(this, this._exports)
+
+				Object.assign(this.res, this._exported)
+
+				if (!this._lazy) {
+					// every alias's resolution is now final, so compiling reads each once
+					this.resolved = true
+					const hasAlias = Object.values(this._exported).some(
+						resolution => isNode(resolution) && resolution.hasAlias
+					)
+					// resolves each alias they reach, which can throw
+					let uncompiled =
+						hasAlias || bindPrecompiledUnits ? this.references : []
+					if (bindPrecompiledUnits) {
+						// inline-compiled branches bind on their own
+						bindPrecompiledUnits(uncompiled)
+						uncompiled = uncompiled.filter(node => !node.unitFn)
+					}
+					if (canJit(this.cfg)) {
+						// resolving aliases can throw, so they compile on export
+						if (uncompiled.some(node => node.hasAlias))
+							this.unitFn = tryJit(() => precompile(uncompiled, this))
+						else {
+							for (const name in this._exported) {
+								const resolution = this._exported[name]
+								if (hasArkKind(resolution, "root") && !resolution.unitFn)
+									resolution.deferJit()
+							}
+						}
+					}
+				}
 			} catch (e) {
 				// so a later call throws the same error
 				this._exports = undefined
 				throw e
-			}
-
-			this._exported = resolutionsOfModule(this, this._exports)
-
-			Object.assign(this.res, this._exported)
-
-			if (!this._lazy) {
-				// every alias's resolution is now final, so compiling reads each once
-				this.resolved = true
-				const hasAlias = Object.values(this._exported).some(
-					resolution => isNode(resolution) && resolution.hasAlias
-				)
-				let uncompiled = hasAlias || bindPrecompiledUnits ? this.references : []
-				if (bindPrecompiledUnits) {
-					// inline-compiled branches bind on their own
-					bindPrecompiledUnits(uncompiled)
-					uncompiled = uncompiled.filter(node => !node.unitFn)
-				}
-				if (canJit(this.cfg)) {
-					// resolving aliases can throw, so they compile on export
-					if (uncompiled.some(node => node.hasAlias))
-						this.unitFn = tryJit(() => precompile(uncompiled, this))
-					else {
-						for (const name in this._exported) {
-							const resolution = this._exported[name]
-							if (hasArkKind(resolution, "root") && !resolution.unitFn)
-								resolution.deferJit()
-						}
-					}
-				}
 			}
 			$ark.reached?.store(mark, this, "export")
 		} else $ark.reached?.cached(this, "export")

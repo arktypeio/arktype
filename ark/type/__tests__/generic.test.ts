@@ -557,6 +557,26 @@ contextualize(() => {
 			)
 		})
 
+		it("errors on each export after an arg resolved by a cycle fails its constraint", () => {
+			const $ = scope({
+				"box<t extends string>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<later>", "self?": "outer" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage("t", "string", "$later")
+			)
+			// later has resolved by the time it's checked again
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"string",
+					"{ value: number, outer?: $outer }"
+				)
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
