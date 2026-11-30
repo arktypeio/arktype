@@ -122,15 +122,15 @@ export declare namespace regex {
 	export type infer<src extends string, flags extends string = ""> =
 		parse<src, flags> extends Regex<infer pattern> ? pattern : never
 
+	// the first check is not distributive, so it also returns never for a source
+	// that parses to never; Extract only runs for a union of results, where any
+	// branch's error (e.g. flags 'u' | 'g' with \p{L}) must still be reported.
+	// Inferring the parse result into a variable first costs ~100 instantiations
+	// on a single capture group, so keep the checks on parse<src, flags> directly
 	export type validate<src extends string, flags extends string = ""> =
-		parse<src, flags> extends infer parsed ?
-			[parsed] extends [never] ? never
-			: Extract<parsed, ErrorMessage> extends infer e extends ErrorMessage ?
-				[e] extends [never] ?
-					src
-				:	e
-			:	src
-		:	never
+		parse<src, flags> extends infer e extends ErrorMessage ? e
+		: [Extract<parse<src, flags>, ErrorMessage>] extends [never] ? src
+		: Extract<parse<src, flags>, ErrorMessage>
 
 	export type parse<src extends string, flags extends string = ""> =
 		string extends src ?
