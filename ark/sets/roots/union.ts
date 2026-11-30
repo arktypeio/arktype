@@ -1535,13 +1535,7 @@ const mergeRangeBranches = (
 	b: Union.ChildNode
 ): Union.ChildNode | undefined => {
 	const [l, r] = a.is("intersection") ? [a, b] : [b, a]
-	// bounds exclude NaN and invalid Dates, which the basis allows
-	if (
-		!l.is("intersection") ||
-		l.inner.domain?.numberAllowsNaN ||
-		l.inner.proto?.dateAllowsInvalid
-	)
-		return
+	if (!l.is("intersection") || allowsUnbounded(l)) return
 	const family = rangeFamilies.find(
 		family =>
 			rangeFamilyMatchesNode(family, l) &&
@@ -1561,11 +1555,7 @@ const mergeRangeBranches = (
 			:	typeof r.unit === "number") &&
 			rest.every(child => child.allowsUnused(r.unit as never))
 		) ?
-			{
-				lower: { value: (r.unit as number | Date).valueOf() },
-				upper: { value: (r.unit as number | Date).valueOf() },
-				excluded: []
-			}
+			pointRange((r.unit as number | Date).valueOf())
 		:	undefined
 	const range = rRange && mergeRange(rangeOf(l, family), rRange, family)
 	if (!range || !sameMeta([l, r])) return
@@ -1637,6 +1627,14 @@ const rangeFamilies: RangeFamily[] = [
 	}
 ]
 
+// bounds exclude NaN and invalid Dates, which the basis allows
+const allowsUnbounded = (node: Intersection.Node): boolean | undefined =>
+	node.inner.domain?.numberAllowsNaN || node.inner.proto?.dateAllowsInvalid
+
+const hasRange = (node: Intersection.Node, family: RangeFamily): boolean =>
+	rangeFamilyMatchesNode(family, node) &&
+	family.kinds.some(kind => node.inner[kind])
+
 const rangeFamilyMatchesNode = (
 	family: RangeFamily,
 	node: Intersection.Node
@@ -1671,6 +1669,12 @@ const rangeOf = (node: Intersection.Node, family: RangeFamily): Range => {
 		)
 	}
 }
+
+const pointRange = (value: number): Range => ({
+	lower: { value },
+	upper: { value },
+	excluded: []
+})
 
 const rangeIncludes = (range: Range, value: number) =>
 	(!range.lower ||
@@ -1791,41 +1795,39 @@ const partitionRoot = (
 	r: BaseRoot,
 	budget: PartitionBudget
 ): [extracted: BaseRoot, excluded: BaseRoot] => {
-	const extracted: Union.ChildNode[] = []
-	const excluded: Union.ChildNode[] = []
-	for (const branch of l.branches) {
-		const res = partitionBranch(branch, r, budget)
-		extracted.push(...res.extracted)
-		excluded.push(...res.excluded)
-	}
+	const { extracted, excluded } = partitionBranches(l.branches, r, budget)
 	return [l.$.schema(extracted) as BaseRoot, l.$.schema(excluded) as BaseRoot]
+}
+
+// each branch's partition in turn, after what result already holds
+const partitionBranches = (
+	branches: readonly Union.ChildNode[],
+	rNode: BaseRoot,
+	budget: PartitionBudget,
+	result: PartitionResult = { extracted: [], excluded: [] }
+): PartitionResult => {
+	for (const branch of branches) {
+		const { extracted, excluded } = partitionBranch(branch, rNode, budget)
+		result.extracted.push(...extracted)
+		result.excluded.push(...excluded)
+	}
+	return result
 }
 
 const partitionBranch = (
 	branch: Union.ChildNode,
 	rNode: BaseRoot,
 	budget: PartitionBudget
-): PartitionResult => {
-	if (branch.extends(rNode)) return { extracted: [branch], excluded: [] }
-	if (budget.remaining <= 0 || !branch.overlaps(rNode))
-		return { extracted: [], excluded: [branch] }
-	if (branch.is("morph")) {
-		return (
-			splitMorphBranch(branch, rNode, budget) ?? {
-				extracted: [],
-				excluded: [branch]
-			}
-		)
-	}
-	if (!branch.is("intersection")) return { extracted: [], excluded: [branch] }
-	return (
-		splitRangeBranch(branch, rNode, budget) ??
-		splitPropBranch(branch, rNode, budget) ?? {
-			extracted: [],
-			excluded: [branch]
-		}
-	)
-}
+): PartitionResult =>
+	branch.extends(rNode) ?
+		{ extracted: [branch], excluded: [] }
+	:	(budget.remaining > 0 &&
+			branch.overlaps(rNode) &&
+			(branch.is("morph") ? splitMorphBranch(branch, rNode, budget)
+			: branch.is("intersection") ?
+				(splitRangeBranch(branch, rNode, budget) ??
+				splitPropBranch(branch, rNode, budget))
+			:	undefined)) || { extracted: [], excluded: [branch] }
 
 const splitMorphBranch = (
 	branch: Morph.Node,
@@ -1912,25 +1914,17 @@ const normalizeRange = (
 	return { lower, upper, excluded }
 }
 
-const stricterLower = (
+// the limit allowing less, the greater of two lower ones (1) or the lesser of
+// two upper ones (-1)
+const stricterLimit = (
 	l: Limit | undefined,
-	r: Limit | undefined
+	r: Limit | undefined,
+	sign: 1 | -1
 ): Limit | undefined =>
 	!l ? r
 	: !r ? l
-	: l.value > r.value ? l
-	: r.value > l.value ? r
-	: l.exclusive ? l
-	: r
-
-const stricterUpper = (
-	l: Limit | undefined,
-	r: Limit | undefined
-): Limit | undefined =>
-	!l ? r
-	: !r ? l
-	: l.value < r.value ? l
-	: r.value < l.value ? r
+	: sign * l.value > sign * r.value ? l
+	: sign * r.value > sign * l.value ? r
 	: l.exclusive ? l
 	: r
 
@@ -1941,84 +1935,51 @@ const intersectRange = (
 ): Range | undefined =>
 	normalizeRange(
 		{
-			lower: stricterLower(l.lower, r.lower),
-			upper: stricterUpper(l.upper, r.upper),
+			lower: stricterLimit(l.lower, r.lower, 1),
+			upper: stricterLimit(l.upper, r.upper, -1),
 			excluded: [...l.excluded, ...r.excluded]
 		},
 		family
 	)
 
-const subtractRange = (l: Range, r: Range, family: RangeFamily): Range[] => {
-	const parts: Range[] = []
-	if (r.lower) {
-		const below = intersectRange(
-			l,
-			{
-				lower: undefined,
-				upper: {
-					value: r.lower.value,
-					exclusive: r.lower.exclusive ? undefined : true
-				},
-				excluded: []
-			},
-			family
-		)
-		if (below) parts.push(below)
-	}
-	if (r.upper) {
-		const above = intersectRange(
-			l,
-			{
-				lower: {
-					value: r.upper.value,
-					exclusive: r.upper.exclusive ? undefined : true
-				},
-				upper: undefined,
-				excluded: []
-			},
-			family
-		)
-		if (above) parts.push(above)
-	}
-	for (const v of r.excluded) {
-		if (rangeIncludes(l, v)) {
-			const point = normalizeRange(
-				{ lower: { value: v }, upper: { value: v }, excluded: [] },
+// a limit's other side, e.g. what > 5 leaves is <= 5
+const outside = (limit: Limit): Limit => ({
+	value: limit.value,
+	exclusive: limit.exclusive ? undefined : true
+})
+
+const subtractRange = (l: Range, r: Range, family: RangeFamily): Range[] =>
+	[
+		r.lower &&
+			intersectRange(
+				l,
+				{ lower: undefined, upper: outside(r.lower), excluded: [] },
 				family
-			)
-			if (point) parts.push(point)
-		}
-	}
-	return parts
-}
+			),
+		r.upper &&
+			intersectRange(
+				l,
+				{ lower: outside(r.upper), upper: undefined, excluded: [] },
+				family
+			),
+		...r.excluded.map(
+			v => rangeIncludes(l, v) && normalizeRange(pointRange(v), family)
+		)
+	].filter(part => !!part)
 
 const rRangeOf = (
 	r: Union.ChildNode,
 	family: RangeFamily
 ): Range | undefined => {
-	if (r.is("intersection")) {
-		if (
-			rangeFamilyMatchesNode(family, r) &&
-			family.kinds.some(kind => r.inner[kind])
-		)
-			return rangeOf(r, family)
-		return
-	}
-	if (r.is("unit")) {
-		if (family.lower === "after" && r.unit instanceof Date) {
-			const value = r.unit.valueOf()
-			return { lower: { value }, upper: { value }, excluded: [] }
-		}
-		if (family.lower === "min" && typeof r.unit === "number") {
-			return {
-				lower: { value: r.unit },
-				upper: { value: r.unit },
-				excluded: []
-			}
-		}
-		if (family.lower === "minLength" && r.unit === "")
-			return { lower: { value: 0 }, upper: { value: 0 }, excluded: [] }
-	}
+	if (r.is("intersection"))
+		return hasRange(r, family) ? rangeOf(r, family) : undefined
+	if (
+		r.is("unit") &&
+		(family.lower === "after" ? r.unit instanceof Date
+		: family.lower === "min" ? typeof r.unit === "number"
+		: r.unit === "")
+	)
+		return pointRange(Number(r.unit))
 }
 
 const branchWithRange = (
@@ -2061,14 +2022,8 @@ const splitRangeBranch = (
 	rNode: BaseRoot,
 	budget: PartitionBudget
 ): PartitionResult | undefined => {
-	if (
-		branch.inner.domain?.numberAllowsNaN ||
-		branch.inner.proto?.dateAllowsInvalid
-	)
-		return
-	const family = rangeFamilies.find(
-		f => rangeFamilyMatchesNode(f, branch) && f.kinds.some(k => branch.inner[k])
-	)
+	if (allowsUnbounded(branch)) return
+	const family = rangeFamilies.find(f => hasRange(branch, f))
 	if (!family) return
 	const lRange = rangeOf(branch, family)
 	const bounds = branch.children.filter(child =>
@@ -2096,27 +2051,17 @@ const splitRangeBranch = (
 		if (!inNode || hashesMatch(inNode, branch) || !inNode.extends(rNode))
 			continue
 		const outRanges = subtractRange(lRange, rRange, family)
-		const outNodes: Union.ChildNode[] = []
-		for (const outRange of outRanges) {
-			const outNode = branchWithRange(
-				branch,
-				outRange,
-				family,
-				boundMeta,
-				boundUnit
+		const outNodes = outRanges
+			.map(outRange =>
+				branchWithRange(branch, outRange, family, boundMeta, boundUnit)
 			)
-			if (outNode && !hashesMatch(outNode, branch)) outNodes.push(outNode)
-		}
+			.filter(outNode => !!outNode && !hashesMatch(outNode, branch))
 		if (outRanges.length && !outNodes.length) continue
 		budget.remaining--
-		const extracted: Union.ChildNode[] = [inNode]
-		const excluded: Union.ChildNode[] = []
-		for (const outNode of outNodes) {
-			const sub = partitionBranch(outNode, rNode, budget)
-			extracted.push(...sub.extracted)
-			excluded.push(...sub.excluded)
-		}
-		return { extracted, excluded }
+		return partitionBranches(outNodes as Union.ChildNode[], rNode, budget, {
+			extracted: [inNode],
+			excluded: []
+		})
 	}
 }
 
@@ -2126,10 +2071,8 @@ const replaceProp = (
 	kind: Prop.Kind,
 	value: BaseRoot
 ): Union.ChildNode | undefined => {
-	const structure: dict = {
-		...branch.structure!.inner,
-		order: branch.structure!.keyOrder
-	}
+	const structure = branch.structure!
+	const inner: dict = { ...structure.inner, order: structure.keyOrder }
 	const nextProp = branch.$.node(
 		kind,
 		{
@@ -2139,23 +2082,18 @@ const replaceProp = (
 		},
 		{ reduced: true }
 	)
-	if (kind === prop.kind) {
-		structure[prop.kind] = branch.structure![prop.kind]!.map(p =>
-			p === prop ? nextProp : p
-		)
-	} else {
-		const remaining = branch.structure![prop.kind]!.filter(p => p !== prop)
-		if (remaining.length) structure[prop.kind] = remaining
-		else delete structure[prop.kind]
-		structure[kind] = [
-			...((structure[kind] as Prop.Node[] | undefined) ?? []),
+	if (kind === prop.kind)
+		inner[kind] = structure[kind]!.map(p => (p === prop ? nextProp : p))
+	else {
+		const remaining = structure[prop.kind]!.filter(p => p !== prop)
+		if (remaining.length) inner[prop.kind] = remaining
+		else delete inner[prop.kind]
+		inner[kind] = [
+			...((inner[kind] as Prop.Node[] | undefined) ?? []),
 			nextProp
 		]
 	}
-	const nextStructInner = {
-		...structure,
-		meta: branch.structure!.meta
-	}
+	const nextStructInner = { ...inner, meta: structure.meta }
 	const reducedStruct = $ark.sets!.reduce(
 		"structure",
 		nextStructInner,
@@ -2276,39 +2214,29 @@ const splitPropBranch = (
 				hashesMatch(excludedVal, prop.value)
 			)
 				continue
-			const extractedKind: Prop.Kind =
-				prop.required ? "required"
-				: permitsMissing ? "optional"
-				: "required"
-			const excludedKind: Prop.Kind =
-				prop.required ? "required"
-				: permitsMissing ? "required"
-				: "optional"
 			const withExtracted = replaceProp(
 				branch,
 				prop,
-				extractedKind,
+				prop.required || !permitsMissing ? "required" : "optional",
 				extractedVal
 			)
-			const withExcluded = replaceProp(branch, prop, excludedKind, excludedVal)
+			const withExcluded = replaceProp(
+				branch,
+				prop,
+				prop.required || permitsMissing ? "required" : "optional",
+				excludedVal
+			)
 			if (
 				(withExtracted && hashesMatch(withExtracted, branch)) ||
 				(withExcluded && hashesMatch(withExcluded, branch))
 			)
 				continue
 			budget.remaining--
-			const left =
-				withExtracted ?
-					partitionBranch(withExtracted, rNode, budget)
-				:	{ extracted: [], excluded: [] }
-			const right =
-				withExcluded ?
-					partitionBranch(withExcluded, rNode, budget)
-				:	{ extracted: [], excluded: [] }
-			return {
-				extracted: [...left.extracted, ...right.extracted],
-				excluded: [...left.excluded, ...right.excluded]
-			}
+			return partitionBranches(
+				[withExtracted, withExcluded].filter(part => !!part),
+				rNode,
+				budget
+			)
 		}
 	}
 }
