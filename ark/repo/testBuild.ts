@@ -60,6 +60,17 @@ const entryUrls = (pkg: string) =>
 		path => pathToFileURL(path).href
 	)
 
+for (const pkg of packages) {
+	for (const file of readdirSync(fromPackage(pkg, "out"), {
+		recursive: true,
+		encoding: "utf8"
+	})) {
+		if (!file.endsWith(".js")) continue
+		if (readFileSync(fromPackage(pkg, `out/${file}`), "utf8").trim() === "")
+			throw new Error(`⚠️  ${pkg} ships an empty chunk out/${file}.`)
+	}
+}
+
 for (const url of packages.flatMap(entryUrls)) await import(url)
 
 for (const url of loadedUrls) {

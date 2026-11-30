@@ -1,6 +1,6 @@
 import { build, buildSync, type BuildOptions, type Plugin } from "esbuild"
 import { chmodSync } from "node:fs"
-import { join, relative } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import { ts } from "ts-morph"
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import {
@@ -112,21 +112,81 @@ export const bundle = async (): Promise<void> => {
 	for (const path of modulePaths) if (!kept.includes(path)) rmRf(path)
 	for (const bin of bins) chmodSync(bin, 0o755)
 	const loaded = precompiledSources()
-	for (const file of outputFiles) {
-		const js = nameSelfReferencingClasses(
-			reexportImports(importingIssueFeatures(file.text))
-		)
+	const outputs: BundledOutput[] = outputFiles.map(file => {
 		// the metafile separates a path's parts by / on Windows too, where one
 		// separated by \ matched no output, so every file was parsed lazily
 		const output = relative(process.cwd(), file.path).replace(/\\/g, "/")
 		if (!(output in metafile.outputs))
 			throw new Error(`esbuild's metafile has no output named ${output}`)
-		const inputs = Object.keys(metafile.outputs[output].inputs)
+		return {
+			path: file.path,
+			inputs: Object.keys(metafile.outputs[output].inputs),
+			js: nameSelfReferencingClasses(
+				reexportImports(importingIssueFeatures(file.text))
+			)
+		}
+	})
+	const emptyChunks = dropEmptyChunks(outputs)
+	for (const { path, inputs, js } of outputs) {
+		if (emptyChunks.has(path)) continue
 		writeFile(
-			file.path,
+			path,
 			inputs.some(input => loaded.has(sourceOf(input))) ? js : parsedLazily(js)
 		)
 	}
+}
+
+type BundledOutput = {
+	path: string
+	inputs: string[]
+	js: string
+}
+
+// esbuild splits shared type-only modules into empty chunks and emits bare
+// side-effect imports to them; drop those chunks and any bare import of them
+const dropEmptyChunks = (outputs: BundledOutput[]): Set<string> => {
+	const empty = new Set<string>()
+	while (true) {
+		let found = false
+		for (const output of outputs) {
+			if (
+				!empty.has(output.path) &&
+				/^chunk-[\w-]+\.js$/.test(basename(output.path)) &&
+				output.js.trim() === ""
+			) {
+				empty.add(output.path)
+				found = true
+			}
+		}
+		if (!found) break
+		for (const output of outputs) {
+			if (empty.has(output.path)) continue
+			output.js = stripBareImports(output.js, output.path, empty)
+		}
+	}
+	return empty
+}
+
+const stripBareImports = (
+	js: string,
+	filePath: string,
+	targets: Set<string>
+): string => {
+	const dir = dirname(filePath)
+	const file = parse(js)
+	const edits: Edit[] = []
+	for (const statement of file.statements) {
+		if (
+			!ts.isImportDeclaration(statement) ||
+			statement.importClause ||
+			!ts.isStringLiteral(statement.moduleSpecifier)
+		)
+			continue
+		if (!targets.has(resolve(dir, statement.moduleSpecifier.text))) continue
+		const end = statement.getEnd()
+		edits.push([statement.getStart(), js[end] === "\n" ? end + 1 : end, ""])
+	}
+	return edits.length ? applyEdits(js, edits) : js
 }
 
 // the sources a precompiled program loads, through any package's runtime
