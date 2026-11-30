@@ -14,6 +14,7 @@ export interface InPlaceTransforms {
 	// nodes the running uncompiled applies reach
 	readonly checking: ReadonlySet<BaseNode> | undefined
 	// root/runtime, writing in place where configured
+	writesInPlace(root: BaseRoot): boolean
 	applied(root: BaseRoot): BaseRoot
 	runtimeOf(root: BaseRoot, runtime: RootApplyRuntime): RootApplyRuntime
 }

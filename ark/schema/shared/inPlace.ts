@@ -339,7 +339,7 @@ const inPlaceRuntimeOf = (runtime: RootApplyRuntime): RootApplyRuntime => {
 	return inPlace
 }
 
-const writesInPlaceAsConfigured = (root: BaseRoot) =>
+const writesInPlaceAsConfigured = (root: BaseRoot): boolean =>
 	writesInPlace(root, root.$.cfg.mutatesInput)
 
 const isWriter = (node: BaseNode): boolean =>
@@ -399,6 +399,7 @@ export const inPlaceTransforms: InPlaceTransforms = {
 	get checking() {
 		return checking
 	},
+	writesInPlace: writesInPlaceAsConfigured,
 	applied: root => {
 		const { unbound } = root.c
 		root.c.unbound = undefined

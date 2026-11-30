@@ -386,14 +386,14 @@ export const registerPrecompiledUnits = (
 const bindRegisteredUnits = (values: readonly unknown[]): void => {
 	const sized: [root: BaseRoot, size: number][] = []
 	for (const value of values) {
-		// a cyclic unit keys its resolutions by node id; a jitless mutatesInput
-		// root can't compile in-place traversals, so binding a copying unit
-		// would keep its transforms from writing in place
+		// a cyclic unit keys its resolutions by node id; a jitless root that
+		// writes in place can't compile in-place traversals, so binding a
+		// copying unit would keep its transforms from writing in place
 		if (
 			hasArkKind(value, "root") &&
 			!value.unitFn &&
 			!value.hasAlias &&
-			!(value.tfs && value.$.cfg.mutatesInput && !canJit(value.$.cfg))
+			!($ark.inPlace?.writesInPlace(value) && !canJit(value.$.cfg))
 		)
 			sized.push([value, sizeOf(value)])
 	}
@@ -1238,15 +1238,15 @@ const writePrecompiledUnit = (
 	if (dependencies.some(([key]) => !unitsByKey[key])) return
 	const nodes: BaseNode[] = [root]
 	const variablesByNode = new Map<BaseNode, string>([[root, "n0"]])
+	const morphPipedVars = new Map<BaseNode, string>()
 	const variablesById: Record<string, string> = { [root.id]: "n0" }
 	// each node after the root, by the index of the node it's read from
 	const statements: [from: number, statement: string][] = []
 	for (let i = 0; i < nodes.length; i++) {
 		if (
 			i !== 0 &&
-			nodes[i].isRoot() &&
-			!nodes[i].jsCond &&
-			!isRefinedBasis(nodes[i])
+			(variablesByNode.get(nodes[i]) !== `n${i}` ||
+				(nodes[i].isRoot() && !nodes[i].jsCond && !isRefinedBasis(nodes[i])))
 		)
 			continue
 		for (const key of ["children", "otherRefs"] as const) {
@@ -1254,14 +1254,14 @@ const writePrecompiledUnit = (
 			for (let j = 0; j < referenced.length; j++) {
 				// a morph's piped root can happen to be identical to its head in one
 				// scope while another scope holds distinct nodes with the same key,
-				// so keep otherRefs bound through otherRefs[j] for refs
-				if (
-					variablesByNode.has(referenced[j]) &&
-					!(key === "otherRefs" && nodes[i].is("morph"))
-				)
-					continue
+				// so keep otherRefs bound through otherRefs[j] for refs without
+				// disturbing first-wins variables or re-expanding seen nodes
+				const isMorphOtherRef = key === "otherRefs" && nodes[i].is("morph")
+				const seen = variablesByNode.has(referenced[j])
+				if (seen && !isMorphOtherRef) continue
 				const variable = `n${nodes.push(referenced[j]) - 1}`
-				variablesByNode.set(referenced[j], variable)
+				if (!seen) variablesByNode.set(referenced[j], variable)
+				if (isMorphOtherRef) morphPipedVars.set(referenced[j], variable)
 				variablesById[referenced[j].id] ??= variable
 				statements.push([
 					i,
@@ -1277,6 +1277,8 @@ const writePrecompiledUnit = (
 	)
 		return
 	const accessorsByValue = accessorsOf(nodes, variablesByNode)
+	for (const [node, variable] of morphPipedVars)
+		accessorsByValue.set(node, variable)
 	const refs = unit.refs.map(value => accessorsByValue.get(value))
 	if (refs.includes(undefined)) return
 	const source = writeUnit(
