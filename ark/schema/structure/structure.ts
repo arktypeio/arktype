@@ -45,6 +45,7 @@ import {
 	copyOf,
 	keepOwn,
 	holdsOnlyIndices,
+	isDeletableKeyOf,
 	mergeTransformed,
 	setOwnValue,
 	TransformErrors
@@ -727,8 +728,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			const keyErrorCount = ctx.errN
 			const input: unknown = data[prop.key as never]
 			let value = input
-			for (const step of this.tfsOf(prop)) {
+			const steps = this.tfsOf(prop)
+			const listed =
+				steps.some(step => step.indexed) && isDeletableKeyOf(data, prop.key)
+			for (const step of steps) {
 				if (ctx.errN > keyErrorCount) break
+				if (step.indexed && !listed) continue
 				if (step.signature && !allowsInBranch(ctx, step.signature, prop.key))
 					continue
 				value = tfKey(
@@ -812,11 +817,17 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		const prop = this.byKey[k]
 		if (prop && !this.tfsOf(prop).length) return
 		const constraints: BaseNode[] = prop ? [prop.value] : []
-		for (const index of this.index!)
-			if (allowsInBranch(ctx, index.signature, k)) constraints.push(index.value)
+		// a declared key data inherits or hides is no key of an index signature
+		const listed = !prop || isDeletableKeyOf(data, k)
+		if (listed) {
+			for (const index of this.index!) {
+				if (allowsInBranch(ctx, index.signature, k))
+					constraints.push(index.value)
+			}
+		}
 		const steps: TransformStep[] =
 			prop ?
-				this.tfsOf(prop)
+				this.tfsOf(prop).filter(step => listed || !step.indexed)
 			:	constraints.filter(n => n.tfs).map(node => ({ node }))
 		const input: unknown = data[k as never]
 		if (
@@ -962,9 +973,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (!this.index) return tfs
 		for (const index of this.index) {
 			if (!index.value.tfs || index.value === prop.value) continue
-			if (index.signature.allowsCtx)
-				tfs.push({ node: index.value, signature: index.signature })
-			else if (index.signature.allows(prop.key)) tfs.push({ node: index.value })
+			if (index.signature.allowsCtx) {
+				tfs.push({
+					node: index.value,
+					signature: index.signature,
+					indexed: true
+				})
+			} else if (index.signature.allows(prop.key))
+				tfs.push({ node: index.value, indexed: true })
 		}
 		if (!isResolutionFinal()) return tfs
 		return ((this._tfsByKey ??= Object.create(null))[prop.key] = tfs)
@@ -1153,6 +1169,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				this.tfsOf(transformedProps[i]),
 				{
 					keyExpr,
+					ownKey: `Object.prototype.${typeof key === "symbol" ? "hasOwnProperty" : "propertyIsEnumerable"}.call(data, ${keyExpr})`,
 					...(optional ? { condition: prop.jsHoldsValue(js, "data") } : {}),
 					...(deletes ? {} : { onChange })
 				}

@@ -246,6 +246,8 @@ export interface TransformKeyOptions {
 	/** the expression of its path's key, if not keyExpr: an array's index's number */
 	pathKeyExpr?: string
 	condition?: string
+	/** the expression of whether data holds the key as its own enumerable one, which a step of an index signature needs */
+	ownKey?: string
 	onChange?: () => unknown
 }
 
@@ -254,6 +256,8 @@ export type SwitchCase = readonly [label: string, returned: string]
 export interface TransformStep {
 	node: BaseNode
 	signature?: BaseNode
+	/** the value of an index signature, which is checked of the keys data lists as its own */
+	indexed?: true
 }
 
 export const expectedOf = <description extends string | undefined>(
@@ -596,12 +600,14 @@ export abstract class NodeCompiler extends CompiledFunction<
 			if (nodes.slice(0, -1).some(node => node.tfCtx))
 				this.const(errN, `${this.ctx}.errN`)
 			for (let i = 0; i < steps.length; i++) {
-				const { node, signature } = steps[i]
+				const { node, signature, indexed } = steps[i]
 				const previous = nodes.slice(0, i)
-				const conditions =
-					signature ?
-						[this.inv(signature, { arg: keyExpr!, kind: "Allows" })]
-					:	[]
+				const conditions = indexed && opts?.ownKey ? [opts.ownKey] : []
+				if (signature) {
+					conditions.push(
+						this.inv(signature, { arg: keyExpr!, kind: "Allows" })
+					)
+				}
 				if (previous.some(returnsTransformErrors))
 					conditions.push(`!(${isTransformErrors()})`)
 				if (previous.some(node => node.tfCtx))
@@ -612,7 +618,12 @@ export abstract class NodeCompiler extends CompiledFunction<
 			}
 			return this
 		}
-		if (steps.length === 1 && !steps[0].signature && !opts?.condition)
+		if (
+			steps.length === 1 &&
+			!steps[0].signature &&
+			!(steps[0].indexed && opts?.ownKey) &&
+			!opts?.condition
+		)
 			assign(`const ${name}`, steps[0].node, input)
 		else {
 			this.let(name, input)

@@ -222,6 +222,29 @@ other must be a string`)
 		attest<{ [x: symbol]: string | number; [s]: number }>(T.infer)
 	})
 
+	it("morphs a declared key by its index signature only where data lists it", () => {
+		for (const jitless of [false, true]) {
+			const T = scope({}, { jitless }).type({
+				id: "unknown",
+				"[string]": "string.trim"
+			})
+			// its first call isn't compiled
+			for (let i = 0; i < 2; i++) {
+				attest(T({ id: " a ", b: " b " })).equals({ id: "a", b: "b" })
+				attest(T({ id: 1 }).toString()).snap("id must be a string")
+				// a signature checks the keys data lists, so not these
+				const inherits = Object.create({ id: 1 })
+				attest(T.allows(inherits)).equals(true)
+				attest(T(inherits)).is(inherits)
+				const hides: typeof T.inferIn = Object.defineProperty({}, "id", {
+					value: 1
+				}) as never
+				attest(T.allows(hides)).equals(true)
+				attest(T(hides)).is(hides)
+			}
+		}
+	})
+
 	it("fail-fast index branch", () => {
 		const $ = scope({})
 		const T = $.type({ kind: "'c'", p0: "boolean" }).or({

@@ -68,7 +68,7 @@ const deletableKeysOf = (data: object): (string | symbol)[] => [
 	...Object.getOwnPropertySymbols(data)
 ]
 
-const isDeletableKeyOf = (data: object, k: string | symbol): boolean =>
+export const isDeletableKeyOf = (data: object, k: string | symbol): boolean =>
 	typeof k === "symbol" ?
 		hasOwn(data, k)
 	:	Object.prototype.propertyIsEnumerable.call(data, k)
