@@ -912,9 +912,12 @@ export interface Draft2019KeywordCompletions
 
 type completionsFor<root> =
 	root extends unknown ?
-		draftsOf<root> extends SiblinglessRefDraft ? Draft07KeywordCompletions
-		: draftsOf<root> extends "2019-09" ? Draft2019KeywordCompletions
-		: KeywordCompletions
+		// most documents declare no $schema, and so can't be an earlier draft
+		"$schema" extends keyof root ?
+			draftsOf<root> extends SiblinglessRefDraft ? Draft07KeywordCompletions
+			: draftsOf<root> extends "2019-09" ? Draft2019KeywordCompletions
+			: KeywordCompletions
+		:	KeywordCompletions
 	:	never
 
 /** completions without an index signature, which would make the elements
