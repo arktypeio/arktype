@@ -135,6 +135,25 @@ contextualize(() => {
 		attest<[string?, number?]>(Tuple.inferIn)
 	})
 
+	it("partial and required map each branch of a union under its own brand", () => {
+		const Either = type({ a: "string" })
+			.brand("x")
+			.or(type({ b: "number" }).brand("y"))
+			.partial()
+		attest<Brand<{ a?: string }, "x"> | Brand<{ b?: number }, "y">>(Either.t)
+		attest<{ a?: string } | { b?: number }>(Either.inferIn)
+		// beside a branch with no brand
+		const Mixed = type({ "a?": "string" })
+			.brand("x")
+			.or({ "b?": "number" })
+			.required()
+		attest<Brand<{ a: string }, "x"> | { b: number }>(Mixed.t)
+		attest<{ a: string } | { b: number }>(Mixed.inferIn)
+		attest(Mixed({}).toString()).snap(
+			"a must be a string or b must be a number"
+		)
+	})
+
 	it("preserves variant methods on branded types", () => {
 		const Id = type("string#Id").atLeastLength(1)
 		attest<Brand<string, "Id">>(Id.infer)

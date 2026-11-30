@@ -277,12 +277,11 @@ type branchSelectiveKeyOf<t> =
 // with the rest of its keys it would go on recording the props as they were,
 // so what it brands is mapped and then branded again
 type mapProps<t, op extends keyof propMaps<unknown, unknown>, key = never> =
+	// each branch of a union as what it is, whether or not another is branded.
 	// an index signature has the brand's key among its own without being branded
-	[t] extends [{ readonly [brand]: unknown }] ?
-		Brand<propMaps<brandOf<t>[0], key>[op], brandOf<t>[1]>
+	t extends { readonly [brand]: [infer base, infer id] } ?
+		Brand<propMaps<base, key>[op], id>
 	:	propMaps<t, key>[op]
-
-type brandOf<t> = t[typeof brand & keyof t] & [base: unknown, id: unknown]
 
 // read by name, so that only the one asked for is resolved
 interface propMaps<t, key> {
