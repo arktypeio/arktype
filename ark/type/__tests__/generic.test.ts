@@ -16,6 +16,7 @@ import {
 	type Generic,
 	type GenericAst,
 	type Out,
+	type Scope,
 	type To
 } from "arktype"
 import { emptyGenericParameterMessage } from "arktype/internal/generic.ts"
@@ -972,6 +973,62 @@ contextualize(() => {
 				validateExternalGeneric("string", { numb: "numb" })
 			).completions({
 				numb: ["number"]
+			})
+		})
+
+		describe("recursive", () => {
+			interface Tree<t> {
+				value: t
+				children?: Tree<t>[]
+			}
+
+			class TreeHkt extends Hkt<[unknown]> {
+				declare body: Tree<this[0]>
+			}
+
+			const treeIn = ($: Scope<{}>) => {
+				// its body is first called as it's defined, before it can reference itself
+				const self: { tree?: (t: type.Any) => type.Any } = {}
+				const tree = $.generic("t")(
+					args =>
+						$.type.raw({
+							value: args.t,
+							"children?": self.tree?.(args.t).array() ?? "unknown[]"
+						}),
+					TreeHkt
+				)
+				self.tree = tree as never
+				return tree
+			}
+
+			it("instantiates itself with its own args from a function body", () => {
+				const T = treeIn(scope({}))("string")
+				attest<Tree<string>>(T.t)
+				attest(T.expression).snap(
+					"{ value: string, children?: generic<string>[] }"
+				)
+				const cyclic: Tree<string> = { value: "a" }
+				cyclic.children = [{ value: "b", children: [cyclic] }]
+				attest(T(cyclic)).equals(cyclic)
+				attest(
+					T({
+						value: "a",
+						children: [{ value: "b", children: [{ value: 0 }] }]
+					}).toString()
+				).snap("children[0].children[0].value must be a string")
+			})
+
+			it("jitless", () => {
+				const T = treeIn(scope({}, { jitless: true }))("string")
+				const cyclic: Tree<string> = { value: "a" }
+				cyclic.children = [{ value: "b", children: [cyclic] }]
+				attest(T(cyclic)).equals(cyclic)
+				attest(
+					T({
+						value: "a",
+						children: [{ value: "b", children: [{ value: 0 }] }]
+					}).toString()
+				).snap("children[0].children[0].value must be a string")
 			})
 		})
 

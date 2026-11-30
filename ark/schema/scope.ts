@@ -64,7 +64,8 @@ import {
 	type AttachedParseContext,
 	type BaseParseContext,
 	type BaseParseContextInput,
-	type BaseParseOptions
+	type BaseParseOptions,
+	type NodeId
 } from "./parse.ts"
 import { parseSchema, type RootSchema } from "./parseSchema.ts"
 import {
@@ -1035,6 +1036,34 @@ export abstract class BaseScope<$ extends {} = {}> {
 			}),
 			node
 		)
+	}
+
+	/**
+	 * parses the definition `define` returns to the node of `id`, which what
+	 * `define` builds can reference before it returns, as a generic's function
+	 * body does by instantiating its generic with the args it was passed
+	 */
+	parseReturned(define: () => unknown, id: NodeId): BaseRoot {
+		const ctx = registerParseContext(
+			this.createParseCtx({ def: undefined, prefix: id, id })
+		)
+		try {
+			// a definition is open while it runs, so a Type built there that
+			// references `id` isn't resolved before there's a node to find
+			let node = defining(() => this.parseDef(define()))
+			return resolving(() => {
+				if (!ctx.isReferencedById) {
+					nodesById.delete(id)
+					return node
+				}
+				if (node.topAlias && !inProgress.definitions)
+					node = resolveShallowAliases(node)
+				return publishNode(ctx, withId(node, id))
+			})
+		} catch (e) {
+			nodesById.delete(id)
+			throw e
+		}
 	}
 
 	openSynthetic(name: string | undefined): BaseParseContext {

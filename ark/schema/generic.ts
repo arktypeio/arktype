@@ -223,7 +223,9 @@ export class GenericRoot<
 		try {
 			const node =
 				this.defIsLazy() ?
-					this.arg$.parse(this.$.parseDef(this.bodyDef(argNodes)))
+					this.arg$.parse(
+						this.$.parseReturned(() => this.bodyDef(argNodes), id)
+					)
 				:	this.$.parse(this.bodyDef, { args: argNodes, id })
 			if (inProgress.definitions && node.topAlias)
 				delete this.instantiations[key]
