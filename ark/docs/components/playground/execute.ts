@@ -1,5 +1,6 @@
 import { unset } from "@ark/util"
 import * as arktypeExports from "arktype"
+import * as arktypeCodecs from "arktype/codecs"
 import type { ParseResult } from "./ParseResult.tsx"
 import type { TraverseResult } from "./TraverseResult.tsx"
 import {
@@ -15,7 +16,8 @@ export interface ExecutionResult {
 	js?: string
 }
 
-if (!("type" in globalThis)) Object.assign(globalThis, arktypeExports)
+if (!("type" in globalThis) || !("codec" in globalThis))
+	Object.assign(globalThis, arktypeExports, arktypeCodecs)
 
 /** the editor's code as a function body, arktype's exports being globals */
 export const isolate = (code: string): string =>
