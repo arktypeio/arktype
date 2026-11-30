@@ -886,6 +886,11 @@ contextualize(() => {
 			assertProperty(arkToArbitrary(node), node)
 		})
 
+		it("array length prop whose only lengths are past 256", () => {
+			const T = type("string[]").and({ length: "number % 500 >= 1" })
+			assertProperty(arkToArbitrary(T), T)
+		})
+
 		it("index prop partly overlapping a postfix element", () => {
 			const T = type(["...", "(string | number)[]", "string | boolean"]).and({
 				"0": "number | string"

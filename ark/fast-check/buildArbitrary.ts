@@ -294,12 +294,19 @@ export const buildStructureArbitrary = (
 		const lengthValue = lengthProp.value
 		const lo = fcArrayConstraints.minLength ?? 0
 		const searchHi = Math.min(
-			fcArrayConstraints.maxLength ?? lo + 256,
-			Math.max(lo + 256, 256),
+			fcArrayConstraints.maxLength ?? maxReasonableArrayLength,
 			maxReasonableArrayLength
 		)
+		// lengths within 256 of the lowest are preferred, but sparse ones, e.g.
+		// `number % 500`, are searched for up to the maximum
 		const validLengths: number[] = []
-		for (let len = lo; len <= searchHi && validLengths.length < 32; len++)
+		for (
+			let len = lo;
+			len <= searchHi &&
+			validLengths.length < 32 &&
+			(len <= lo + 256 || !validLengths.length);
+			len++
+		)
 			if (lengthValue.allows(len)) validLengths.push(len)
 		if (!validLengths.length) {
 			throwError(
