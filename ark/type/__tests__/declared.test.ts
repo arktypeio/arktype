@@ -816,22 +816,22 @@ contextualize(() => {
 			attest(() =>
 				// @ts-expect-error
 				declare<[string, number?]>().type(["string", "boolean?"])
-			).type.errors("declared: number; inferred: boolean")
+			).type.errors("declared: [string, number?]; inferred: [string, boolean?]")
 
 			attest(() =>
 				// @ts-expect-error
 				declare<[string, number?]>().type(["string", "number"])
-			).type.errors("not assignable to type 'OptionalPropertyDefinition'")
+			).type.errors("declared: [string, number?]; inferred: [string, number]")
 
 			attest(() =>
 				// @ts-expect-error
 				declare<[string, number?]>().type(["string"])
-			).type.errors("Source has 1 element(s) but target requires 2")
+			).type.errors("declared: [string, number?]; inferred: [string]")
 
 			attest(() =>
 				// @ts-expect-error
 				declare<[string, number]>().type(["string", "number?"])
-			).type.errors("declared: number; inferred: number | undefined")
+			).type.errors("declared: [string, number]; inferred: [string, number?]")
 		})
 
 		it("variadic tuple", () => {
@@ -981,28 +981,78 @@ contextualize(() => {
 					// @ts-expect-error
 					a: "number = 1"
 				})
-			).type.errors("declared: number; inferred: number | undefined")
+			).type.errors("declared: { a: number; }; inferred: { a?: number; }")
 
 			attest(() =>
 				declare<{ a: number }, { side: "in" }>().type({
 					// @ts-expect-error
 					a: ["number", "=", 1]
 				})
-			).type.errors("declared: number; inferred: number | undefined")
+			).type.errors("declared: { a: number; }; inferred: { a?: number; }")
 
 			attest(() =>
 				declare<{ a: number }>().type({
 					// @ts-expect-error
 					a: "number?"
 				})
-			).type.errors("declared: number; inferred: number | undefined")
+			).type.errors("declared: { a: number; }; inferred: { a?: number; }")
 
 			attest(() =>
 				declare<{ "@": number }, { side: "in" }>().type({
 					// @ts-expect-error
 					"\\@": "number = 1"
 				})
-			).type.errors("declared: number; inferred: number | undefined")
+			).type.errors(`declared: { "@": number; }; inferred: { "@"?: number; }`)
+		})
+	})
+
+	describe("a key or element optional on one side only", () => {
+		it("default in on required element", () => {
+			attest(
+				declare<[string, number], { side: "in" }>().type(
+					// @ts-expect-error
+					["string", "number = 5"]
+				)
+			).type.errors(`declared: [string, number]; inferred: [string, number?]`)
+		})
+
+		it("comparator in", () => {
+			attest(() =>
+				declare<{ a?: string }, { side: "in" }>().type({
+					// @ts-expect-error
+					a: "number >= 3"
+				})
+			).type.errors("not assignable to type 'OptionalPropertyDefinition'")
+			attest(() =>
+				declare<{ a?: number }, { side: "in" }>().type({
+					// @ts-expect-error
+					a: "number == 3"
+				})
+			).type.errors("not assignable to type 'OptionalPropertyDefinition'")
+		})
+
+		it("quoted = in", () => {
+			type Expected = { a?: string }
+			const T = declare<Expected, { side: "in" }>().type({
+				a: "string = 'a=b'"
+			})
+			attest<(In: Expected) => Out<{ a: string }>>(T.t)
+			attest(T.assert({})).equals({ a: "a=b" })
+			attest(() =>
+				declare<Expected, { side: "in" }>().type({
+					// @ts-expect-error
+					a: "'a=b'"
+				})
+			).type.errors("not assignable to type 'OptionalPropertyDefinition'")
+		})
+
+		it("required key with an optional value", () => {
+			attest(() =>
+				declare<{ id: string }, { assignable: true }>().type({
+					// @ts-expect-error
+					id: "string?"
+				})
+			).type.errors("declared: { id: string; }; inferred: { id?: string; }")
 		})
 	})
 })

@@ -23,8 +23,10 @@ import type {
 } from "./parser/definition.ts"
 import type { MetaKey } from "./parser/objectLiteral.ts"
 import type {
+	DefaultablePropertyTuple,
 	isDefaultable,
-	OptionalPropertyDefinition
+	OptionalPropertyDefinition,
+	PossibleDefaultableStringDefinition
 } from "./parser/property.ts"
 import type {
 	ArgTwoOperator,
@@ -178,6 +180,7 @@ type validateArrayInference<
 	ctx extends DeclareContext
 > =
 	ctx["assignable"] extends true ?
+		// anything is assignable to unknown, and any array to object
 		unknown extends declared ? unknown
 		: true extends (
 			declared extends unknown ?
@@ -185,35 +188,17 @@ type validateArrayInference<
 			:	never
 		) ?
 			unknown
-		: Extract<declared, array> extends infer branch extends array ?
+		: // an array is assignable to a union where it is to its arrays
+		Extract<declared, array> extends infer branch extends array ?
 			[branch] extends [never] ?
 				show<declarationMismatch<inferDefinition<def, $, args>, declared>>
-			:	validateAssignableArrayBranch<def, branch, $, args, ctx>
+			:	validateArrayBranch<def, branch, $, args, ctx>
 		:	show<declarationMismatch<inferDefinition<def, $, args>, declared>>
 	: [declared] extends [never] ?
 		show<declarationMismatch<inferDefinition<def, $, args>, declared>>
-	: [declared] extends [infer d extends array] ?
-		true extends isUnion<d> ?
-			validateShallowInference<inferDefinition<def, $, args>, declared, ctx>
-		:	validateArrayBranch<def, d, $, args, ctx>
+	: [declared] extends [infer branch extends array] ?
+		validateArrayBranch<def, branch, $, args, ctx>
 	:	show<declarationMismatch<inferDefinition<def, $, args>, declared>>
-
-type isUnion<t, full = t> =
-	t extends unknown ?
-		[full] extends [t] ?
-			false
-		:	true
-	:	never
-
-type validateAssignableArrayBranch<
-	def extends array,
-	branch extends array,
-	$,
-	args,
-	ctx extends DeclareContext
-> =
-	branch extends unknown ? validateArrayBranch<def, branch, $, args, ctx>
-	:	never
 
 type validateArrayBranch<
 	def extends array,
@@ -222,24 +207,20 @@ type validateArrayBranch<
 	args,
 	ctx extends DeclareContext
 > =
-	"..." extends def[number] ?
-		validateArrayShallowInference<inferDefinition<def, $, args>, declared, ctx>
-	: number extends declared["length"] ?
-		validateArrayShallowInference<inferDefinition<def, $, args>, declared, ctx>
-	: ctx["assignable"] extends true ?
+	// mapped over a union of tuples, each element would be checked against
+	// one member or another's, so the definition is checked as a whole
+	true extends isUnion<declared> ?
+		validateShallowInference<inferDefinition<def, $, args>, declared, ctx>
+	: isElementwise<def, declared, ctx> extends true ?
 		{
 			[i in keyof declared]: i extends keyof def ?
-				validateAssignableTupleElement<def[i], declared, i, $, args, ctx>
+				validateInference<def[i], declared[i], $, args, ctx>
 			:	declared[i]
 		}
-	:	{
-			[i in keyof declared]-?: i extends keyof def ?
-				validateExactTupleElement<def[i], declared, i, $, args, ctx>
-			:	declared[i]
-		}
+	:	validateArrayShallowInference<inferDefinition<def, $, args>, declared, ctx>
 
-// tuple literals infer mutable arrays, so ignore top-level readonly on variadic
-// declared arrays just as the element-wise branch above does for fixed tuples
+// a tuple literal infers a mutable array, so a declared array's own readonly
+// is ignored here as checking a fixed tuple's elements one by one ignores it
 type validateArrayShallowInference<
 	t,
 	declared extends array,
@@ -256,58 +237,38 @@ type validateArrayShallowInference<
 		unknown
 	:	show<declarationMismatch<inferred, declared>>
 
-type validateAssignableTupleElement<
-	elDef,
-	declared extends array,
-	i extends keyof declared,
-	$,
-	args,
-	ctx extends DeclareContext
-> =
-	i extends optionalKeyOf<declared> ?
-		validateInference<
-			elDef,
-			| Required<declared>[i]
-			| ({ [_ in i]: undefined } extends Pick<declared, i> ? undefined : never),
-			$,
-			args,
-			ctx
-		>
-	: isDeclaredOptionalValue<elDef, $, args, ctx> extends true ?
-		show<
-			declarationMismatch<
-				inferDefinition<elDef, $, args> | undefined,
-				declared[i]
-			>
-		>
-	:	validateInference<elDef, declared[i], $, args, ctx>
+type isUnion<t, full = t> =
+	t extends unknown ?
+		[full] extends [t] ?
+			false
+		:	true
+	:	never
 
-type validateExactTupleElement<
-	elDef,
+// a tuple's elements can be checked against those at the same index only where
+// each is required on both sides. an optional element's declared value includes
+// `undefined` that its definition doesn't, and whether it is optional at all is
+// lost comparing values, while a variadic element maps to every index past the
+// fixed ones and a spread shifts those after it, so either is checked as a whole.
+// so is a default on the input side, where its element is optional, and since
+// only parsing tells whether a string has one, any string with an `=`
+type isElementwise<
+	def extends array,
 	declared extends array,
-	i extends keyof declared,
-	$,
-	args,
 	ctx extends DeclareContext
 > =
-	i extends optionalKeyOf<declared> ?
-		isDeclaredOptionalValue<elDef, $, args, ctx> extends true ?
-			validateInference<
-				elDef,
-				declaredOptionalValue<declared, i, elDef, $, args, ctx>,
-				$,
-				args,
-				ctx
+	number extends declared["length"] ? false
+	: declared["length"] extends Required<declared>["length"] ?
+		[
+			Extract<
+				def[number],
+				| "..."
+				| (ctx["side"] extends "in" ? PossibleOptionalValue
+				  :	OptionalPropertyDefinition)
 			>
-		:	OptionalPropertyDefinition
-	: isDeclaredOptionalValue<elDef, $, args, ctx> extends true ?
-		show<
-			declarationMismatch<
-				inferDefinition<elDef, $, args> | undefined,
-				declared[i]
-			>
-		>
-	:	validateInference<elDef, declared[i], $, args, ctx>
+		] extends [never] ?
+			true
+		:	false
+	:	false
 
 type validateObjectInference<
 	def extends object,
@@ -317,30 +278,55 @@ type validateObjectInference<
 	ctx extends DeclareContext
 > =
 	ctx["assignable"] extends true ?
+		// anything is assignable to unknown, and any object to `object`, which
+		// declares no key to check
 		unknown extends declared ? unknown
-		: Exclude<Extract<declared, object>, array> extends infer branch ?
-			[branch] extends [never] ?
-				show<declarationMismatch<inferDefinition<def, $, args>, declared>>
-			:	validateAssignableObjectBranch<def, branch, $, args, ctx>
-		:	never
+		: true extends (
+			declared extends unknown ?
+				exactEquals<declared, object>
+			:	never
+		) ?
+			unknown
+		:	show<
+				validateObjectMembers<
+					def,
+					declaredObjectOf<declared, ctx>,
+					$,
+					args,
+					ctx
+				> &
+					DeclaredObjectSettings
+			>
 	:	show<
-			validateObjectKeys<def, declared, $, args, ctx> & DeclaredObjectSettings
+			validateObjectMembers<
+				def,
+				declaredObjectOf<declared, ctx>,
+				$,
+				args,
+				ctx
+			> &
+				DeclaredObjectSettings
 		>
 
-type validateAssignableObjectBranch<
+// an object is assignable to a union where it is to one of its members, so
+// each is checked on its own
+type validateObjectMembers<
 	def extends object,
-	branch,
+	declared,
 	$,
 	args,
 	ctx extends DeclareContext
 > =
-	branch extends unknown ?
-		exactEquals<branch, object> extends true ?
-			unknown
-		:	show<
-				validateObjectKeys<def, branch, $, args, ctx> & DeclaredObjectSettings
-			>
-	:	never
+	ctx["assignable"] extends true ?
+		declared extends unknown ?
+			validateObjectKeys<def, declared, $, args, ctx>
+		:	never
+	:	validateObjectKeys<def, declared, $, args, ctx>
+
+// an object is assignable to `T | undefined` exactly where it is to `T`
+type declaredObjectOf<declared, ctx extends DeclareContext> =
+	ctx["assignable"] extends true ? Exclude<declared, null | undefined>
+	:	declared
 
 type validateObjectKeys<
 	def extends object,
@@ -372,6 +358,8 @@ type validateIndexedDeclaredKeys<
 		keyof def,
 		literalKey | `${literalKey & string}?` | MetaKey
 	>]: validateInference<def[k], declared[string & keyof declared], $, args, ctx>
+	// an index signature whose values are narrower than unknown has to be
+	// written, or the Type would allow keys the declaration constrains
 } & (unknown extends declared[string & keyof declared] ? unknown
 	: "[string]" extends keyof def ? unknown
 	: ctx["assignable"] extends true ?
@@ -393,49 +381,51 @@ type validateDeclaredKeys<
 	$,
 	args,
 	ctx extends DeclareContext
-> = validateRequiredKeys<def, declared, $, args, ctx> &
-	(ctx["assignable"] extends true ?
-		validateAssignableOptionalKeys<def, declared, $, args, ctx>
-	:	{
-			[k in optionalKeyOf<declared> & string as declaredOptionalKeySuggestion<
-				k,
-				def,
-				$,
-				args,
-				ctx
-			>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
-		})
+> = {
+	[k in requiredKeyOf<declared>]: k extends keyof def ?
+		validateInference<def[k], declared[k], $, args, ctx>
+	:	declared[k]
+} & (ctx["assignable"] extends true ?
+	validateAssignableOptionalKeys<def, declared, $, args, ctx>
+: ctx["side"] extends "in" ?
+	{
+		[k in optionalKeyOf<declared> &
+			string as declaredInputOptionalKeySuggestion<
+			k,
+			def
+		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+	}
+:	{
+		[k in optionalKeyOf<declared> & string as declaredOptionalKeySuggestion<
+			k,
+			def
+		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+	}) &
+	validateRequiredKeyValues<def, declared, $, args, ctx>
 
-type validateRequiredKeys<
+// a key declared required can't be defined as optional, which the check of
+// its value misses: `"number?"` infers `number`, and so does the input of
+// `"number = 1"`. testing every value for that as it is checked costs enough
+// that only a definition with a value that could be optional pays it, here,
+// where the mismatch is intersected with the key's
+type validateRequiredKeyValues<
 	def extends object,
 	declared,
 	$,
 	args,
 	ctx extends DeclareContext
 > =
-	ctx["side"] extends "in" ?
-		validateGuardedRequiredKeys<def, declared, $, args, ctx>
-	: [Extract<def[keyof def], OptionalPropertyDefinition>] extends [never] ?
-		{
-			[k in requiredKeyOf<declared>]: k extends keyof def ?
-				validateInference<def[k], declared[k], $, args, ctx>
-			:	declared[k]
+	[Extract<def[keyof def], PossibleOptionalValue>] extends [never] ? unknown
+	:	{
+			[k in requiredKeyOf<declared> & keyof def as isOptionalValue<
+				def[k],
+				$,
+				args,
+				ctx
+			> extends true ?
+				k
+			:	never]: optionalValueMismatch<def[k], k, declared, $, args, ctx>
 		}
-	:	validateGuardedRequiredKeys<def, declared, $, args, ctx>
-
-type validateGuardedRequiredKeys<
-	def extends object,
-	declared,
-	$,
-	args,
-	ctx extends DeclareContext
-> = {
-	[k in requiredKeyOf<declared>]: k extends keyof def ?
-		isDeclaredOptionalValue<def[k], $, args, ctx> extends true ?
-			show<declarationMismatch<declared[k] | undefined, declared[k]>>
-		:	validateInference<def[k], declared[k], $, args, ctx>
-	:	declared[k]
-}
 
 // a key declared optional may be left out, or written required or optional,
 // and either way its value may be narrower than the one declared
@@ -481,14 +471,15 @@ type validateEscapedDeclaredKeys<
 	[k in requiredKeyOf<declared> as declaredKey<k>]: declaredKey<k> extends (
 		keyof def
 	) ?
-		isDeclaredOptionalValue<def[declaredKey<k>], $, args, ctx> extends true ?
-			show<declarationMismatch<declared[k] | undefined, declared[k]>>
+		isOptionalValue<def[declaredKey<k>], $, args, ctx> extends true ?
+			optionalValueMismatch<def[declaredKey<k>], k, declared, $, args, ctx>
 		:	validateInference<def[declaredKey<k>], declared[k], $, args, ctx>
 	:	declared[k]
 } & {
 	// an escaped key can only be optional through its value
 	[k in optionalKeyOf<declared> & string as k extends MetaKey ? declaredKey<k>
-	:	declaredOptionalKeySuggestion<k, def, $, args, ctx>]: k extends MetaKey ?
+	: ctx["side"] extends "in" ? declaredInputOptionalKeySuggestion<k, def>
+	: declaredOptionalKeySuggestion<k, def>]: k extends MetaKey ?
 		declaredEscapedOptionalValueSuggestion<def, k, declared, $, args, ctx>
 	:	declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
 }
@@ -501,23 +492,53 @@ type DeclaredObjectSettings = {
 
 type declaredKey<k> = k extends MetaKey ? `${Backslash}${k}` : k
 
-type isDeclaredOptionalValue<val, $, args, ctx extends DeclareContext> =
-	val extends OptionalPropertyDefinition ? true
-	: ctx["side"] extends "in" ? isDefaultable<val, $, args>
-	: false
-
-type declaredOptionalKeySuggestion<
-	k extends string,
-	def,
-	$,
-	args,
-	ctx extends DeclareContext
-> =
+type declaredOptionalKeySuggestion<k extends string, def> =
 	k extends keyof def ?
-		isDeclaredOptionalValue<def[k], $, args, ctx> extends true ?
+		def[k] extends OptionalPropertyDefinition ?
 			k
 		:	`${k}?`
 	:	`${k}?`
+
+// on the input side, a key with a default is optional. whether a string has
+// one is only known parsing it, which costs too much to do for a key's name,
+// so a key keeps its name for any string with an `=` and its value is rejected
+// if that isn't a default
+type declaredInputOptionalKeySuggestion<k extends string, def> =
+	k extends keyof def ?
+		def[k] extends PossibleOptionalValue ?
+			k
+		:	`${k}?`
+	:	`${k}?`
+
+// a definition that may make its key optional. a string with an `=` only does
+// if it parses as a default: `"number >= 3"` and `"'a=b'"` don't
+type PossibleOptionalValue =
+	| OptionalPropertyDefinition
+	| DefaultablePropertyTuple
+	| PossibleDefaultableStringDefinition
+
+type isOptionalValue<def, $, args, ctx extends DeclareContext> =
+	def extends OptionalPropertyDefinition ? true
+	: ctx["side"] extends "in" ? isDefaultable<def, $, args>
+	: false
+
+// what a required key is compared with where its definition makes it optional
+type optionalValueMismatch<
+	valueDef,
+	k extends keyof declared,
+	declared,
+	$,
+	args,
+	ctx extends DeclareContext,
+	t = inferDefinition<valueDef, $, args>
+> = show<
+	declarationMismatch<
+		{
+			[_ in k]?: ctx["side"] extends distill.Side ? distill<t, ctx["side"]> : t
+		},
+		{ [_ in k]: declared[k] }
+	>
+>
 
 type declaredEscapedOptionalValueSuggestion<
 	def,
@@ -527,12 +548,7 @@ type declaredEscapedOptionalValueSuggestion<
 	args,
 	ctx extends DeclareContext
 > =
-	isDeclaredOptionalValue<
-		def[declaredKey<k> & keyof def],
-		$,
-		args,
-		ctx
-	> extends true ?
+	isOptionalValue<def[declaredKey<k> & keyof def], $, args, ctx> extends true ?
 		validateInference<
 			def[declaredKey<k> & keyof def],
 			declaredOptionalValue<
@@ -540,8 +556,7 @@ type declaredEscapedOptionalValueSuggestion<
 				k,
 				def[declaredKey<k> & keyof def],
 				$,
-				args,
-				ctx
+				args
 			>,
 			$,
 			args,
@@ -558,19 +573,22 @@ type declaredOptionalValueSuggestion<
 	ctx extends DeclareContext
 > =
 	k extends keyof def ?
-		isDeclaredOptionalValue<def[k], $, args, ctx> extends true ?
+		isOptionalValue<def[k], $, args, ctx> extends true ?
 			validateInference<
 				def[k],
-				declaredOptionalValue<declared, k, def[k], $, args, ctx>,
+				declaredOptionalValue<declared, k, def[k], $, args>,
 				$,
 				args,
 				ctx
 			>
+		: // the input side kept this key's name for a string that isn't a default
+		[ctx["side"], def[k]] extends ["in", PossibleDefaultableStringDefinition] ?
+			OptionalPropertyDefinition
 		:	declared[k]
 	: `${k}?` extends keyof def ?
 		validateInference<
 			def[`${k}?`],
-			declaredOptionalValue<declared, k, def[`${k}?`], $, args, ctx>,
+			declaredOptionalValue<declared, k, def[`${k}?`], $, args>,
 			$,
 			args,
 			ctx
@@ -586,14 +604,9 @@ type declaredOptionalValue<
 	k extends keyof declared,
 	valueDef,
 	$,
-	args,
-	ctx extends DeclareContext
+	args
 > =
-	undefined extends (
-		ctx["side"] extends distill.Side ?
-			distill<inferDefinition<valueDef, $, args>, ctx["side"]>
-		:	inferDefinition<valueDef, $, args>
-	) ?
+	undefined extends inferDefinition<valueDef, $, args> ?
 		{ [_ in k]: undefined } extends Pick<declared, k> ?
 			declared[k]
 		:	Required<declared>[k]
