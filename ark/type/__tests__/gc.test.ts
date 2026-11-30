@@ -204,6 +204,15 @@ contextualize(() => {
 		}
 	})
 
+	it("json of a dropped cyclic type", async () => {
+		const create = () => type({ name: "string", "next?": "this" }).json
+		const json = create()
+		await collect()
+		attest(
+			String(type.schema(json as never)({ name: "a", next: { name: 1 } }))
+		).snap("next.name must be a string")
+	})
+
 	it("values captured by definitions that throw", async () => {
 		const value = (captured: object) => ["object", "=", () => captured] as const
 		const capture = (create: (captured: object) => unknown) => {
