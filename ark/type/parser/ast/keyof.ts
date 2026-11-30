@@ -103,6 +103,12 @@ export type unbrandKeyofOperand<t> =
 	// most operands have no brand to infer a base from
 	t extends { readonly [brand]: unknown } ?
 		t extends Brand<infer base, unknown> ?
-			base
+			// which can be branded itself. Read by name rather than by recursion,
+			// which TypeScript can't compare two Types' keyof methods through
+			base extends { readonly [brand]: unknown } ?
+				base extends Brand<infer twice, unknown> ?
+					twice
+				:	base
+			:	base
 		:	t
 	:	t

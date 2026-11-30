@@ -72,12 +72,14 @@ interface Type<out t extends object = object, in out $ = {}>
 	// t is read from the receiver: Type<object>'s keys are never, so returning
 	// arkKeyOf<t> would keep an array or Date Type, which TS relates to
 	// Type<object> structurally rather than by variance, from being assignable
-	keyof<o extends object>(this: { t: o }): instantiateType<arkKeyOf<o>, $>
+	keyof<o extends object>(this: {
+		t: o
+	}): instantiateType<arkKeyOf<unbrandKeyofOperand<o>>, $>
 	// a union of Types has a t per member, and inference would pick one of them
 	// for o, which the other members then fail. Indexing gives their union
 	keyof<self extends { t: object }>(
 		this: self
-	): instantiateType<arkKeyOf<self["t"]>, $>
+	): instantiateType<arkKeyOf<unbrandKeyofOperand<self["t"]>>, $>
 
 	/**
 	 * #### the Type at a key, or at a path of up to three keys
@@ -151,7 +153,9 @@ interface Type<out t extends object = object, in out $ = {}>
 		...keys: (key | type.cast<key>)[]
 	): Type<
 		{
-			[k in keyof t as Exclude<toArkKey<t, k>, key>]: t[k]
+			// a brand's key isn't a prop: like one picked from, a branded
+			// object's copy isn't branded
+			[k in keyof t as Exclude<toArkKey<t, k>, key | typeof brand>]: t[k]
 		},
 		$
 	>

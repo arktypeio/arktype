@@ -160,6 +160,26 @@ contextualize(() => {
 		)
 	})
 
+	it("keyof and omit read a branded object's props", () => {
+		const User = type({ id: "string", "age?": "number" }).brand("user")
+		const Key = User.keyof()
+		attest<"id" | "age">(Key.t)
+		attest(Key.expression).snap('"age" | "id"')
+		// like one picked from, the copy isn't branded
+		const Anonymous = User.omit("id")
+		attest<{ age?: number }>(Anonymous.t)
+		attest<{ age?: number }>(Anonymous.inferIn)
+		attest(Anonymous.expression).snap("{ age?: number }")
+		// through a brand of a brand
+		const Twice = type({ a: "string", b: "number" }).brand("id").brand("id")
+		attest<"a" | "b">(Twice.keyof().t)
+		attest<{ b: number }>(Twice.omit("a").t)
+		// each branch of a union under its own
+		const Either = type({ a: "string" }).brand("x").or({ a: "number", b: "1" })
+		attest<"a">(Either.keyof().t)
+		attest<{} | { b: 1 }>(Either.omit("a").t)
+	})
+
 	it("preserves variant methods on branded types", () => {
 		const Id = type("string#Id").atLeastLength(1)
 		attest<Brand<string, "Id">>(Id.infer)
