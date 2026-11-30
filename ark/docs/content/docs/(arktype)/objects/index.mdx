@@ -516,6 +516,8 @@ const RecordWithSpecialKeys = type({
 RecordWithSpecialKeys.keyof().equals("string")
 ```
 
+An object's keys are its props and index signatures. An array's indices and a builtin's methods, like a `Date`'s, are neither, so `keyof` of one is an error unless it's intersected with props.
+
 <Callout type="warn" title="ArkType's keyof never includes number">
 
 TypeScript's `keyof` can include `number`, but JavaScript has no numeric keys: `{ 4: true }` and `{ "4": true }` are the same object, and `Object.keys` returns `["4"]` for both. ArkType's `keyof` only returns `string` and `symbol` keys, the two kinds of key an object can have.

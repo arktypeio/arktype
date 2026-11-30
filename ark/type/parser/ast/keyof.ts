@@ -1,14 +1,68 @@
-import type { writeNonStructuralOperandMessage } from "@ark/schema"
-import type { Brand, ErrorMessage, typeToString } from "@ark/util"
-import type { InferredMorph } from "../../attributes.ts"
+import type {
+	writeNonStructuralOperandMessage,
+	writeUnsatisfiableExpressionError
+} from "@ark/schema"
+import type {
+	arkKeyOf,
+	array,
+	Brand,
+	ErrorMessage,
+	typeToString
+} from "@ark/util"
+import type {
+	InferredMorph,
+	TerminallyInferredObject
+} from "../../attributes.ts"
 import type { inferAstRoot } from "./infer.ts"
+import type { astToString } from "./utils.ts"
 import type { validateAst } from "./validate.ts"
 
 export type validateKeyof<operandAst, $, args> =
 	inferAstRoot<operandAst, $, args> extends infer data ?
 		isKeyofOperand<data> extends true ?
-			validateAst<operandAst, $, args>
+			isKeylessBuiltin<unbrandKeyofOperand<data>> extends true ?
+				ErrorMessage<
+					writeUnsatisfiableExpressionError<`keyof ${astToString<operandAst>}`>
+				>
+			:	validateAst<operandAst, $, args>
 		:	writeKeyofOperandError<data>
+	:	never
+
+/**
+ * Whether t has keys in TypeScript that keyof can't read at runtime, where
+ * it's unsatisfiable: the keys of an object are its props and index
+ * signatures, which an array's indices and a builtin's methods aren't. An
+ * object TypeScript gives no keys either, like {}, isn't one: its keyof is
+ * inferred as never
+ */
+export type isKeylessBuiltin<t> =
+	true extends (t extends unknown ? isKeylessBuiltinBranch<t> : never) ?
+		[arkKeyOf<t>] extends [never] ?
+			false
+		:	true
+	:	false
+
+type isKeylessBuiltinBranch<branch> =
+	branch extends array ?
+		[Exclude<keyof branch, keyof unknown[] | `${number}`>] extends [never] ?
+			true
+		:	never
+	: branch extends BuiltinObject ?
+		[Exclude<keyof branch, builtinKeyOf<branch>>] extends [never] ?
+			true
+		:	never
+	:	never
+
+// TerminallyInferredObject leaves out Function so that a morph is distilled
+export type BuiltinObject = TerminallyInferredObject | Function
+
+type builtinKeyOf<branch> =
+	BuiltinObject extends infer builtin ?
+		builtin extends unknown ?
+			branch extends builtin ?
+				keyof builtin
+			:	never
+		:	never
 	:	never
 
 /**

@@ -4,7 +4,8 @@ import {
 	writeUnresolvableMessage,
 	writeUnsatisfiableExpressionError
 } from "@ark/schema"
-import { scope, type } from "arktype"
+import type { ErrorType } from "@ark/util"
+import { scope, type, type Type } from "arktype"
 import { writeMissingRightOperandMessage } from "arktype/internal/parser/shift/operand/unenclosed.ts"
 
 contextualize(() => {
@@ -48,6 +49,52 @@ contextualize(() => {
 		)
 		const emptyKeyof = () => OmittedEmpty.keyof().infer
 		attest<() => never>(emptyKeyof)
+	})
+
+	it("a builtin whose TypeScript keys aren't props", () => {
+		// @ts-expect-error
+		attest(() => type("keyof Date")).throwsAndHasTypeError(
+			writeUnsatisfiableExpressionError("keyof Date")
+		)
+		// @ts-expect-error
+		attest(() => type("(keyof string[])[]")).throwsAndHasTypeError(
+			writeUnsatisfiableExpressionError("keyof string[]")
+		)
+		// @ts-expect-error
+		attest(() => type(["keyof", ["string", "number"]]))
+			.throws(writeUnsatisfiableExpressionError("keyof [string, number]"))
+			.type.errors(writeUnsatisfiableExpressionError("keyof"))
+		// @ts-expect-error
+		attest(() => type("keyof", "Date"))
+			.throws(writeUnsatisfiableExpressionError("keyof Date"))
+			.type.errors(writeUnsatisfiableExpressionError("keyof"))
+	})
+
+	it("a builtin whose TypeScript keys aren't props, chained", () => {
+		const mapKeyof = () => type("Map").keyof()
+		attest(mapKeyof).throws(writeUnsatisfiableExpressionError("keyof Map"))
+		attest<() => ErrorType<writeUnsatisfiableExpressionError<"keyof">>>(
+			mapKeyof
+		)
+		const tupleKeyof = () => type(["string", "number"]).keyof()
+		attest(tupleKeyof).throws(
+			writeUnsatisfiableExpressionError("keyof [string, number]")
+		)
+		attest<() => ErrorType<writeUnsatisfiableExpressionError<"keyof">>>(
+			tupleKeyof
+		)
+	})
+
+	it("a builtin intersected with props", () => {
+		const T = type("string[]").and({ a: "1" }).keyof()
+		attest(T.expression).snap('"a"')
+		const FromString = type("keyof", type({ a: "1" }).and("Date"))
+		attest(FromString.expression).snap('"a"')
+	})
+
+	it("a receiver known only as an object Type", () => {
+		const keysOf = <T extends Type<object>>(T: T) => T.keyof().array()
+		attest(keysOf(type({ a: "1" })).expression).snap('"a"[]')
 	})
 
 	it("overlapping union", () => {

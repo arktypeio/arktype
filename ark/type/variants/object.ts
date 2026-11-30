@@ -2,7 +2,8 @@ import type {
 	ArkEnv,
 	BaseMappedPropInner,
 	OptionalMappedPropInner,
-	Prop
+	Prop,
+	writeUnsatisfiableExpressionError
 } from "@ark/schema"
 import type {
 	anyOrNever,
@@ -33,6 +34,7 @@ import type {
 	withoutDefault
 } from "../attributes.ts"
 import type { type } from "../keywords/keywords.ts"
+import type { BuiltinObject, isKeylessBuiltin } from "../parser/ast/keyof.ts"
 import type { inferDefinition } from "../parser/definition.ts"
 import type { ArrayType } from "./array.ts"
 import type { BaseType } from "./base.ts"
@@ -48,6 +50,14 @@ interface Type<out t extends object = object, in out $ = {}>
 			$
 		>
 
+	// a builtin whose keys aren't props, as an overload of its own: a
+	// conditional return on the one below would be deferred for a receiver
+	// known only as an object Type, leaving the Type of its keys unusable
+	keyof<self extends { t: array | BuiltinObject }>(
+		this: self
+	): isKeylessBuiltin<self["t"]> extends true ?
+		ErrorType<writeUnsatisfiableExpressionError<"keyof">>
+	:	instantiateType<arkKeyOf<self["t"]>, $>
 	// t is read from the receiver: Type<object>'s keys are never, so returning
 	// arkKeyOf<t> would keep an array or Date Type, which TS relates to
 	// Type<object> structurally rather than by variance, from being assignable

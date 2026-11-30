@@ -11,7 +11,8 @@ import {
 	type PrivateDeclaration,
 	type StandardSchemaV1,
 	type TypeMeta,
-	type unwrapDefault
+	type unwrapDefault,
+	type writeUnsatisfiableExpressionError
 } from "@ark/schema"
 import {
 	hasOwn,
@@ -52,6 +53,7 @@ import {
 } from "./ast/validate.ts"
 import type {
 	isKeyofOperand,
+	isKeylessBuiltin,
 	unbrandKeyofOperand,
 	writeKeyofOperandError
 } from "./ast/keyof.ts"
@@ -123,7 +125,9 @@ export type validatePrefixExpression<def extends IndexZeroExpression, $, args> =
 export type validateKeyofOperand<operandDef, $, args> =
 	inferDefinition<operandDef, $, args> extends infer data ?
 		isKeyofOperand<data> extends true ?
-			validateDefinition<operandDef, $, args>
+			isKeylessBuiltin<unbrandKeyofOperand<data>> extends true ?
+				ErrorMessage<writeUnsatisfiableExpressionError<"keyof">>
+			:	validateDefinition<operandDef, $, args>
 		:	writeKeyofOperandError<data>
 	:	never
 
