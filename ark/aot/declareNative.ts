@@ -516,9 +516,12 @@ const moduleResolverOf = (
 	program: ts.Program
 ): ModuleResolver => {
 	const checker = program.getTypeChecker()
-	const resolver = api.createModuleResolver(
-		views.project.program.getCompilerOptions()
-	)
+	const options = views.project.program.getCompilerOptions()
+	const { ModuleKind, ModuleResolutionKind } = views.native.sync
+	const isNodeResolution =
+		options.moduleResolution === ModuleResolutionKind.Node16 ||
+		options.moduleResolution === ModuleResolutionKind.NodeNext
+	const resolver = api.createModuleResolver(options)
 	return (specifier, source) => {
 		const ambient = checker.resolveName(
 			`"${specifier}"`,
@@ -527,14 +530,15 @@ const moduleResolverOf = (
 			false
 		)
 		if (ambient) return ambient
-		const implied = views.project.program.getSourceFileMetadata(
-			source.fileName
-		)?.impliedNodeFormat
+		const implied =
+			isNodeResolution ?
+				views.project.program.getSourceFileMetadata(source.fileName)
+					?.impliedNodeFormat
+			:	undefined
 		const resolutionMode: tsgo.ResolutionMode | undefined =
-			(
-				implied === views.native.sync.ModuleKind.CommonJS ||
-				implied === views.native.sync.ModuleKind.ESNext
-			) ?
+			/\.(?:m[jt]s|d\.mts)$/i.test(source.fileName) ? ModuleKind.ESNext
+			: /\.(?:c[jt]s|d\.cts)$/i.test(source.fileName) ? ModuleKind.CommonJS
+			: implied === ModuleKind.CommonJS || implied === ModuleKind.ESNext ?
 				implied
 			:	undefined
 		const resolved = resolver.resolveModuleName(
