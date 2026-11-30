@@ -1181,6 +1181,29 @@ console.log(
 			})
 		})
 
+		it("reads a method of a Type frozen before its read as the one it read", () => {
+			const Frozen = Object.freeze(type({ frozenMethod: "string" }))
+			// read by name, as `traverse` isn't among a Type's public members
+			const members: Record<string, unknown> = Frozen as never
+			const methods = [
+				"array",
+				"traverse",
+				"equals",
+				"assert",
+				"allows"
+			] as const
+			// before it has built its node, then after
+			for (let i = 0; i < 2; i++) {
+				for (const method of methods) {
+					attest([method, members[method] === members[method]]).equals([
+						method,
+						true
+					])
+				}
+			}
+			attest(Frozen.array().expression).snap("{ frozenMethod: string }[]")
+		})
+
 		it("supports Object.freeze on unread chained, cyclic, sealed, and eager Types", () => {
 			const Chained = Object.freeze(type({ sealedProp: "string" }))
 			const Combined = Chained.or("number")

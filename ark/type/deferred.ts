@@ -102,6 +102,8 @@ interface Deferred extends DeferredShell {
 	resolve: (() => BaseRoot) | undefined
 	/** materialized node when the shell was made non-extensible before first read */
 	target?: BaseRoot | undefined
+	/** each of that node's methods it's read, bound to it */
+	bound?: WeakMap<Function, Function>
 }
 
 const deferred = new WeakMap<object, Deferred>()
@@ -1366,22 +1368,32 @@ for (const k of [
 	}
 }
 
-const delegateGet = (target: BaseRoot, k: PropertyKey): unknown => {
+const delegateGet = (
+	d: Deferred,
+	target: BaseRoot,
+	k: PropertyKey
+): unknown => {
 	const value = Reflect.get(target, k, target)
 	if (
-		typeof value === "function" &&
-		k !== "constructor" &&
-		k !== "pipe" &&
-		!isNode(value)
+		typeof value !== "function" ||
+		k === "constructor" ||
+		k === "pipe" ||
+		isNode(value)
 	)
-		return value.bind(target)
-	return value
+		return value
+	// bound once, so it reads as the method it read before, as any Type's does.
+	// Keyed by the function, so one that compiling replaces isn't answered with
+	// what was bound before it
+	let bound = d.bound?.get(value)
+	if (!bound)
+		(d.bound ??= new WeakMap()).set(value, (bound = value.bind(target)))
+	return bound
 }
 
 const shellProto = new Proxy(Object.create(proto), {
 	get: (target, k, receiver) => {
 		const d = deferred.get(receiver)
-		if (d?.target) return delegateGet(d.target, k)
+		if (d?.target) return delegateGet(d, d.target, k)
 		// while it's becoming a node
 		if (!d?.resolve) return Reflect.get(target, k, receiver)
 		// a method's memo on it is only a read of what it's bound to
@@ -1397,7 +1409,7 @@ const shellProto = new Proxy(Object.create(proto), {
 		if (typeof k === "string" && (deferredMethods[k] || deferredForms[k]))
 			return target[k]
 		const resolved = settled(receiver)
-		return resolved === receiver ? receiver[k] : delegateGet(resolved, k)
+		return resolved === receiver ? receiver[k] : delegateGet(d, resolved, k)
 	},
 	set: (_, k, v, receiver) => {
 		const resolved = settled(receiver)
