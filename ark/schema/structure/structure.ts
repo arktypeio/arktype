@@ -1457,11 +1457,16 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			}
 			for (const node of this.defaultable)
 				unchanged.push(node.jsHoldsValue(js, "data"))
-			if (this.sequence.defaultables) {
-				unchanged.push(
-					`data.length >= ${this.sequence.preLen + this.sequence.defLen}`
-				)
-			}
+			const sequence = this.sequence
+			if (sequence.defaultsUndefined) {
+				// an undefined element is replaced too, so each is checked on its own
+				for (let i = 0; i < sequence.defLen; i++) {
+					unchanged.push(
+						`(${sequence.jsHoldsElement(true, sequence.preLen + i)})`
+					)
+				}
+			} else if (sequence.defaultables)
+				unchanged.push(`data.length >= ${sequence.preLen + sequence.defLen}`)
 			js.if(unchanged.join(" && "), () => js.return("data"))
 			deleteFromCopy(js)
 			return

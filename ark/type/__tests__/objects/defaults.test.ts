@@ -420,6 +420,22 @@ contextualize(() => {
 		}
 	})
 
+	it("replaces an undefined element of a tuple deleting undeclared keys", () => {
+		for (const jitless of [false, true]) {
+			const T = scope({}, { exactOptionalPropertyTypes: false, jitless })
+				.type(["string", "number = 1", "boolean = true"])
+				.onUndeclaredKey("delete")
+			// its first call isn't compiled
+			for (let call = 0; call < 2; call++) {
+				attest(T(["a", undefined])).equals(["a", 1, true])
+				attest(T(["a", 2, undefined])).equals(["a", 2, true])
+				attest(T(["a", undefined, false])).equals(["a", 1, false])
+				const held: [string, number, boolean] = ["a", 2, false]
+				attest(T(held)).is(held)
+			}
+		}
+	})
+
 	describe("string parsing", () => {
 		it("number", () => {
 			const T = type({ key: "number = 42" })
