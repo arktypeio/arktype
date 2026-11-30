@@ -226,6 +226,24 @@ contextualize(() => {
 		attest(T({ a: 1 }).toString()).snap("a is invalid")
 	})
 
+	it("a Standard Schema parsed twice is one morph", () => {
+		const Doubled: StandardSchemaV1<unknown, number> = {
+			"~standard": {
+				version: 1,
+				vendor: "other",
+				validate: v =>
+					typeof v === "number" ?
+						{ value: v * 2 }
+					:	{ issues: [{ message: "not a number" }] }
+			}
+		}
+		attest(type(Doubled).equals(type(Doubled))).equals(true)
+		// a key two morphs meet at is inferred as never, though a morph meets itself
+		const Both: type.Any = type({ n: Doubled }).and({ n: Doubled, s: "string" })
+		attest(Both({ n: 1, s: "" })).equals({ n: 2, s: "" })
+		attest(Both({ n: "1", s: "" }).toString()).snap("n: not a number")
+	})
+
 	it("an embedded Standard Schema returning any thenable throws", () => {
 		const standardReturning = (result: () => unknown) =>
 			type({

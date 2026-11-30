@@ -191,6 +191,12 @@ const parseForeignRoot = (def: object, ctx: BaseParseContext): BaseRoot =>
 		parseStandardSchema(def as never, ctx, true)
 	:	throwParseError(writeForeignArkMessage("This Type"))
 
+type StandardMorph = (v: unknown, ctx: Traversal) => unknown
+
+// a Standard Schema is validated by one morph however often it's parsed, so
+// Types holding the same one are equal, and intersect as one holding it once
+const standardMorphs = new WeakMap<object, StandardMorph>()
+
 // a Type from another copy of arktype, like 2.x, is foreign: it has its
 // arkKind but not its methods, so it validates through its Standard Schema
 const parseStandardSchema = (
@@ -198,7 +204,9 @@ const parseStandardSchema = (
 	ctx: BaseParseContext,
 	isForeign?: true
 ): BaseRoot => {
-	const validate = (v: unknown, ctx: Traversal) => {
+	const parsed = standardMorphs.get(def)
+	if (parsed) return ctx.$.intrinsic.unknown.pipe(parsed)
+	const validate: StandardMorph = (v, ctx) => {
 		const result = def["~standard"].validate(v)
 
 		if (isThenable(result)) {
@@ -257,6 +265,7 @@ const parseStandardSchema = (
 		}
 		return firstError
 	}
+	standardMorphs.set(def, validate)
 	if (isForeign) foreignTypesByMorph.set(validate, def)
 	return ctx.$.intrinsic.unknown.pipe(validate)
 }
