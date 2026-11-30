@@ -890,6 +890,41 @@ contextualize(() => {
 		}
 	})
 
+	it("undefined case as the only discriminant on a nested path", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			const T = $.type({ a: "2" }).or({ a: "undefined" })
+
+			attest(T(0).toString()).snap("must be an object")
+			attest(T({}).toString()).snap("a must be undefined or 2 (was missing)")
+			attest(T({ a: undefined })).equals({ a: undefined })
+
+			const Deep = $.type({ a: { b: "2" } }).or({ a: { b: "undefined" } })
+
+			attest(Deep.allows({})).equals(false)
+			attest(Deep.allows({ a: 0 })).equals(false)
+			attest(Deep({ a: {} }).toString()).snap(
+				"a.b must be undefined or 2 (was missing)"
+			)
+			attest(Deep({ a: { b: undefined } })).equals({ a: { b: undefined } })
+		}
+	})
+
+	it("undefined domain case keeps the other branches' checks", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			const T = $.type({ a: "string", b: "1" })
+				.or({ a: "undefined" })
+				.or({ a: "number", b: "2" })
+
+			attest(T(0).toString()).snap("must be an object")
+			attest(T({}).toString()).snap("a must be a number, a string or undefined")
+			attest(T({ a: undefined })).equals({ a: undefined })
+			attest(T({ a: "x", b: 2 }).toString()).snap("b must be 1")
+			attest(T({ a: 5, b: 2 })).equals({ a: 5, b: 2 })
+		}
+	})
+
 	it("primitive with discriminant key", () => {
 		const $ = scope({})
 		const T = $.type({ length: "3", x: "string" }).or({
