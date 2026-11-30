@@ -384,7 +384,10 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				:	fixed === JSON.stringify([inlined, opts?.allowUnsafe])))
 		if (!redoes) {
 			changedSettings = writeWatchedSettingsMessage(
-				printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, settingsFile)),
+				printablePathOf(
+					realCwd(),
+					settingsFileOf(cwd) ?? join(realCwd(), settingsFile)
+				),
 				meta.framework
 			)
 			return

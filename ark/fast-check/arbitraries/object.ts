@@ -29,21 +29,28 @@ export const buildCyclicArbitrary = (
 // an alias already being resolved can't contribute to a finite member
 export const hasFiniteMember = (
 	node: BaseNode,
-	resolving: Set<string>
+	resolving: Set<string>,
+	memo: Map<string, boolean> = new Map()
 ): boolean => {
 	if (node.is("alias")) {
 		const id = node.resolution.id
+		const cached = memo.get(id)
+		if (cached !== undefined) return cached
 		if (resolving.has(id)) return false
+		const hadResolving = resolving.size > 0
 		resolving.add(id)
-		const result = hasFiniteMember(node.resolution, resolving)
+		const result = hasFiniteMember(node.resolution, resolving, memo)
 		resolving.delete(id)
+		// `true` holds under any superset of resolving; `false` is exact when
+		// nothing outside `id` was blocked
+		if (result || !hadResolving) memo.set(id, result)
 		return result
 	}
 	if (node.is("union"))
-		return node.children.some(child => hasFiniteMember(child, resolving))
+		return node.children.some(child => hasFiniteMember(child, resolving, memo))
 	if (node.is("morph")) {
 		const input = node.declaredIn ?? node.head
-		return !input || hasFiniteMember(input, resolving)
+		return !input || hasFiniteMember(input, resolving, memo)
 	}
 	if (!node.is("intersection") || !node.structure) return true
 	const structure = node.structure
@@ -52,14 +59,14 @@ export const hasFiniteMember = (
 	const sequence = structure.sequence
 	if (
 		structure.required?.every(prop =>
-			hasFiniteMember(prop.value, resolving)
+			hasFiniteMember(prop.value, resolving, memo)
 		) === false
 	)
 		return false
 	if (!sequence) return true
 	if (
-		sequence.prefix?.some(el => !hasFiniteMember(el, resolving)) ||
-		sequence.postfix?.some(el => !hasFiniteMember(el, resolving))
+		sequence.prefix?.some(el => !hasFiniteMember(el, resolving, memo)) ||
+		sequence.postfix?.some(el => !hasFiniteMember(el, resolving, memo))
 	)
 		return false
 	// omitting an optional tuple element omits every element after it, so
@@ -67,12 +74,12 @@ export const hasFiniteMember = (
 	const needed = Math.max(0, minLength - sequence.preLen - sequence.postLen)
 	const requiredMaybeCount = Math.min(needed, sequence.maybes.length)
 	for (let i = 0; i < requiredMaybeCount; i++)
-		if (!hasFiniteMember(sequence.maybes[i], resolving)) return false
+		if (!hasFiniteMember(sequence.maybes[i], resolving, memo)) return false
 
 	if (needed > sequence.maybes.length) {
 		return (
 			sequence.variadic !== undefined &&
-			hasFiniteMember(sequence.variadic, resolving)
+			hasFiniteMember(sequence.variadic, resolving, memo)
 		)
 	}
 	return true

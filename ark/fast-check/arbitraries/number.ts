@@ -1,4 +1,4 @@
-import type { IntersectionNode } from "arktype/schema"
+import type { IntersectionNode, nodeOfKind } from "arktype/schema"
 import { hasKey, nearestFloat, throwInternalError } from "arktype/util"
 import * as fc from "fast-check"
 import type { DomainInputNode } from "./domain.ts"
@@ -68,16 +68,16 @@ export const buildNumberArbitrary = (
 	const safeMax = Math.min(rawMax, Number.MAX_SAFE_INTEGER)
 	const kMin = Math.ceil(safeMin / d)
 	const kMax = Math.floor(safeMax / d)
+	const excluded = node.is("intersection") ? node.inner.notEqual : undefined
 
 	if (safeMin > safeMax || kMin > kMax) {
-		const outside = buildOutsideSafeRangeArbitrary(rawMin, rawMax, d)
+		const outside = buildOutsideSafeRangeArbitrary(rawMin, rawMax, d, excluded)
 		if (outside) return outside
 		throw new Error(
 			`No values within range ${min} - ${max} are divisible by ${divisor}.`
 		)
 	}
 
-	const excluded = node.is("intersection") ? node.inner.notEqual : undefined
 	if (excluded?.length && kMax - kMin <= 1024) {
 		const valid: number[] = []
 		for (let k = kMin; k <= kMax; k++) {
@@ -85,7 +85,12 @@ export const buildNumberArbitrary = (
 			if (excluded.every(ex => ex.tAllows(value as never))) valid.push(value)
 		}
 		if (!valid.length) {
-			const outside = buildOutsideSafeRangeArbitrary(rawMin, rawMax, d)
+			const outside = buildOutsideSafeRangeArbitrary(
+				rawMin,
+				rawMax,
+				d,
+				excluded
+			)
 			if (outside) return outside
 			throw new Error(
 				`No values within range ${min} - ${max} divisible by ${divisor} satisfy != constraints.`
@@ -97,10 +102,17 @@ export const buildNumberArbitrary = (
 	return fc.integer({ min: kMin, max: kMax }).map(k => (k === 0 ? 0 : k * d))
 }
 
+const isAllowedNumber = (
+	value: number,
+	excluded: readonly nodeOfKind<"notEqual">[] | undefined
+): boolean =>
+	!excluded?.length || excluded.every(ex => ex.tAllows(value as never))
+
 const buildOutsideSafeRangeArbitrary = (
 	rawMin: number,
 	rawMax: number,
-	d: number
+	d: number,
+	excluded: readonly nodeOfKind<"notEqual">[] | undefined
 ): fc.Arbitrary<number> | undefined => {
 	const outsideRanges: [number, number][] = []
 	if (rawMax > Number.MAX_SAFE_INTEGER)
@@ -109,19 +121,25 @@ const buildOutsideSafeRangeArbitrary = (
 	if (rawMin < Number.MIN_SAFE_INTEGER)
 		outsideRanges.push([rawMin, Math.min(rawMax, Number.MIN_SAFE_INTEGER - 1)])
 
+	const arbs: fc.Arbitrary<number>[] = []
 	for (const [lo, hi] of outsideRanges) {
 		if (lo > hi) continue
 		if (d === 1) {
-			return fc.double({
-				min: lo,
-				max: hi,
-				noNaN: true,
-				noDefaultInfinity: true
-			})
+			if (lo === hi && !isAllowedNumber(lo, excluded)) continue
+			arbs.push(
+				fc.double({
+					min: lo,
+					max: hi,
+					noNaN: true,
+					noDefaultInfinity: true
+				})
+			)
+			continue
 		}
-		const bigArb = buildLargeDivisorArbitrary(lo, hi, d)
-		if (bigArb) return bigArb
+		arbs.push(...buildLargeDivisorArbitraries(lo, hi, d, excluded))
 	}
+	if (!arbs.length) return
+	return arbs.length === 1 ? arbs[0] : fc.oneof(...arbs)
 }
 
 const gcdBigInt = (a: bigint, b: bigint): bigint => {
@@ -132,11 +150,12 @@ const gcdBigInt = (a: bigint, b: bigint): bigint => {
 // For ranges outside safe integers with divisor d > 1, every double in a binade
 // is a multiple of its ULP (a power of 2). Multiples of lcm(ulp, d) inside that
 // binade are exact doubles divisible by d.
-const buildLargeDivisorArbitrary = (
+const buildLargeDivisorArbitraries = (
 	min: number,
 	max: number,
-	d: number
-): fc.Arbitrary<number> | undefined => {
+	d: number,
+	excluded: readonly nodeOfKind<"notEqual">[] | undefined
+): fc.Arbitrary<number>[] => {
 	const dBig = BigInt(d)
 	let anchor =
 		min > 0 ?
@@ -145,7 +164,8 @@ const buildLargeDivisorArbitrary = (
 			:	min
 		: -d < max && -d >= min ? -d
 		: max
-	for (let stepCount = 0; stepCount < 64; stepCount++) {
+	const arbs: fc.Arbitrary<number>[] = []
+	for (let stepCount = 0; stepCount < 64 && arbs.length < 6; stepCount++) {
 		const ulp =
 			Math.abs(anchor) === Number.MAX_VALUE ?
 				Math.abs(anchor - nearestFloat(anchor, anchor > 0 ? "-" : "+"))
@@ -165,19 +185,31 @@ const buildLargeDivisorArbitrary = (
 			const kMinNum = Number(kMin)
 			const kMaxNum = Number(kMax)
 			if (Number.isSafeInteger(kMinNum) && Number.isSafeInteger(kMaxNum)) {
-				return fc
-					.integer({ min: kMinNum, max: kMaxNum })
-					.map(k => Number(BigInt(k) * step))
+				if (excluded?.length && kMaxNum - kMinNum <= 1024) {
+					const valid: number[] = []
+					for (let k = kMinNum; k <= kMaxNum; k++) {
+						const v = Number(BigInt(k) * step)
+						if (isAllowedNumber(v, excluded)) valid.push(v)
+					}
+					if (valid.length) arbs.push(fc.constantFrom(...valid))
+				} else {
+					arbs.push(
+						fc
+							.integer({ min: kMinNum, max: kMaxNum })
+							.map(k => Number(BigInt(k) * step))
+					)
+				}
 			}
 		}
 		if (anchor > 0) {
-			if (binEnd >= max || binEnd === Number.MAX_VALUE) return
+			if (binEnd >= max || binEnd === Number.MAX_VALUE) break
 			anchor = nearestFloat(binEnd, "+")
 		} else {
-			if (binLow <= min || binLow === -Number.MAX_VALUE) return
+			if (binLow <= min || binLow === -Number.MAX_VALUE) break
 			anchor = nearestFloat(binLow, "-")
 		}
 	}
+	return arbs
 }
 
 const getFastCheckNumberConstraints = (node: IntersectionNode) => {

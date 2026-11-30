@@ -81,9 +81,15 @@ export const buildArbitrary = (
 			const added = !ctx.activeIds.has(node.id)
 			ctx.activeIds.add(node.id)
 			try {
+				// drop branches that have no finite member at all so oneof never picks them
+				const finiteChildren = node.children.filter(child =>
+					hasFiniteMember(child, new Set())
+				)
+				const branches =
+					finiteChildren.length ? finiteChildren : [...node.children]
 				const unionArbitrary = fc.oneof(
 					{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
-					...[...node.children]
+					...[...branches]
 						.sort(
 							(l, r) =>
 								branchRecursionRank(l, ctx) - branchRecursionRank(r, ctx)
@@ -205,7 +211,8 @@ export const buildStructureArbitrary = (
 			}
 		} else if (isArrayIndexKey(prop.key)) {
 			const index = Number(prop.key)
-			const baseEl = elementNodeAt(structure?.sequence, index)
+			const seq = structure?.sequence
+			const baseEl = elementNodeAt(seq, index)
 			const value = (
 				baseEl ?
 					prop.value.intersect(baseEl).toNeverIfDisjoint()
@@ -227,6 +234,25 @@ export const buildStructureArbitrary = (
 						index + 1
 					)
 				}
+				// if a postfix element could land at `index` and is disjoint from `value`,
+				// push minLength past the postfix overlap so `index` lands in the variadic range
+				if (seq?.postLen && seq.variadic && index >= seq.preLen) {
+					for (let p = 0; p < seq.postLen; p++) {
+						const collidingLength = index - p + seq.postLen
+						if (collidingLength < seq.preLen + seq.postLen) continue
+						if (
+							prop.value
+								.intersect(seq.postfix![p])
+								.toNeverIfDisjoint()
+								.isNever()
+						) {
+							fcArrayConstraints.minLength = Math.max(
+								fcArrayConstraints.minLength ?? 0,
+								collidingLength + 1
+							)
+						}
+					}
+				}
 				indexProps.push({ index, optional: prop.optional, value })
 			}
 		} else extraProps.push(prop)
@@ -242,37 +268,86 @@ export const buildStructureArbitrary = (
 		)
 	}
 
-	let arrArbitrary: fc.Arbitrary<unknown[]>
-	if (fcArrayConstraints.maxLength === 0) arrArbitrary = fc.tuple()
-	else {
-		arrArbitrary =
-			structure?.sequence ?
-				buildArrayArbitrary(structure.sequence, fcArrayConstraints, ctx)
-			:	fc.array(fc.anything(), fcArrayConstraints)
+	const maxReasonableArrayLength = 10_000
+	if ((fcArrayConstraints.minLength ?? 0) > maxReasonableArrayLength) {
+		throwError(
+			`Cannot generate array with minLength ${fcArrayConstraints.minLength} (exceeds maximum ${maxReasonableArrayLength}).`
+		)
 	}
 
-	if (indexProps.length) {
-		const idxArbs = indexProps.map(({ index, value }) =>
-			buildArbitrary(value, ctx).map(v => [index, v] as const)
-		)
-		arrArbitrary = fc.tuple(arrArbitrary, ...idxArbs).map(([arr, ...pairs]) => {
-			const out = [...arr]
-			for (const [index, val] of pairs) if (index < out.length) out[index] = val
+	const buildArrOf = (
+		constraints: fc.ArrayConstraints
+	): fc.Arbitrary<unknown[]> =>
+		constraints.maxLength === 0 ? fc.tuple()
+		: structure?.sequence ?
+			buildArrayArbitrary(structure.sequence, constraints, ctx)
+		:	fc.array(fc.anything(), constraints)
 
+	let arrArbitrary: fc.Arbitrary<unknown[]>
+	if (lengthProp) {
+		const lengthValue = lengthProp.value
+		const lo = fcArrayConstraints.minLength ?? 0
+		const searchHi = Math.min(
+			fcArrayConstraints.maxLength ?? lo + 256,
+			Math.max(lo + 256, 256),
+			maxReasonableArrayLength
+		)
+		const validLengths: number[] = []
+		for (let len = lo; len <= searchHi && validLengths.length < 32; len++)
+			if (lengthValue.allows(len)) validLengths.push(len)
+		if (!validLengths.length) {
+			throwError(
+				`No array length within ${lo}..${searchHi} satisfies ${lengthValue.expression}.`
+			)
+		}
+		arrArbitrary = fc
+			.constantFrom(...validLengths)
+			.chain(len => buildArrOf({ minLength: len, maxLength: len }))
+	} else arrArbitrary = buildArrOf(fcArrayConstraints)
+
+	if (indexProps.length) {
+		const minLen = fcArrayConstraints.minLength ?? 0
+		const idxArbs = indexProps.map(({ index, optional, value }) => {
+			const elemArb =
+				optional && ctx.tieStack.length && value.hasAlias && index >= minLen ?
+					fc.oneof(
+						{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
+						fc.constant(unset),
+						buildArbitrary(value, ctx)
+					)
+				:	buildArbitrary(value, ctx)
+			return elemArb.map(v => [index, v] as const)
+		})
+		arrArbitrary = fc.tuple(arrArbitrary, ...idxArbs).map(([arr, ...pairs]) => {
+			let out = [...arr]
+			for (const [index, val] of pairs) {
+				if (val === unset) {
+					if (index < out.length) out = out.slice(0, index)
+				} else if (index < out.length) out[index] = val
+			}
 			return out
 		})
 	}
 
-	if (lengthProp) {
-		const lengthValue = lengthProp.value
-		arrArbitrary = arrArbitrary.filter(arr => lengthValue.allows(arr.length))
-	}
-
 	if (extraProps.length) {
+		// Array.prototype keys like `toString` / `valueOf` / `constructor` are
+		// always present via inheritance, so an optional prop whose value rejects
+		// the inherited prototype member must be written as an own property
+		const forceRequired = new Set<PropertyKey>()
+		for (const prop of extraProps) {
+			if (
+				prop.optional &&
+				typeof prop.key === "string" &&
+				prop.key in emptyArray &&
+				!prop.value.allows(emptyArray[prop.key as never] as never)
+			)
+				forceRequired.add(prop.key)
+		}
 		const objectArbitrary = buildPropsArbitrary(
 			extraProps,
 			structure?.index,
-			ctx
+			ctx,
+			forceRequired
 		)
 		return fc.tuple(arrArbitrary, objectArbitrary).map(([arr, record]) => {
 			const out = [...arr]
@@ -284,6 +359,8 @@ export const buildStructureArbitrary = (
 
 	return arrArbitrary
 }
+
+const emptyArray: unknown[] = []
 
 const isArrayIndexKey = (key: PropertyKey): key is string =>
 	typeof key === "string" &&
@@ -299,7 +376,12 @@ const elementNodeAt = (
 	const maybeIndex = index - sequence.preLen
 	if (maybeIndex < sequence.maybes.length)
 		return sequence.maybes[maybeIndex] as never
-	if (!sequence.postLen) return sequence.variadic as never
+	if (sequence.variadic) return sequence.variadic as never
+	if (sequence.postLen) {
+		const postIndex = index - sequence.preLen
+		if (postIndex >= 0 && postIndex < sequence.postLen)
+			return sequence.postfix?.[postIndex] as never
+	}
 	return undefined
 }
 
@@ -374,7 +456,8 @@ const emptyObject: Record<string, unknown> = {}
 const buildPropsArbitrary = (
 	props: readonly nodeOfKind<"required" | "optional">[],
 	indexNodes: readonly nodeOfKind<"index">[] | undefined,
-	ctx: Ctx
+	ctx: Ctx,
+	forceRequired?: ReadonlySet<PropertyKey>
 ): fc.Arbitrary<Record<string, unknown>> => {
 	const requiredKeys: PropertyKey[] = []
 	const arbitrariesByKey: Record<PropertyKey, fc.Arbitrary<unknown>> = {}
@@ -386,16 +469,17 @@ const buildPropsArbitrary = (
 		const value = indexedValueOf(indexNodes, prop)
 		// an optional key no index value allows is left out
 		if (value.isNever()) continue
-		if (!prop.optional) requiredKeys.push(prop.key)
+		const isRequired = !prop.optional || Boolean(forceRequired?.has(prop.key))
+		if (isRequired) requiredKeys.push(prop.key)
 		if (prop.key === "__proto__") hasProtoKey = true
 		if (
-			prop.optional &&
+			!isRequired &&
 			typeof prop.key === "string" &&
 			prop.key in emptyObject &&
 			!value.allows(emptyObject[prop.key] as never)
 		)
 			protoConflictKeys.push(prop.key)
-		if (prop.optional && ctx.tieStack.length && value.hasAlias) {
+		if (!isRequired && ctx.tieStack.length && value.hasAlias) {
 			hasDepthBoundedOptional = true
 			requiredKeys.push(prop.key)
 			defineValue(

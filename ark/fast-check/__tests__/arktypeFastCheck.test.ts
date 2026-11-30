@@ -832,11 +832,48 @@ contextualize(() => {
 
 			const OptIndex = type("string[]").and({ "0?": "'hello'" })
 			assertProperty(arkToArbitrary(OptIndex), OptIndex)
+
+			const StepLen = type("string[]").and({ length: "number % 50 >= 1" })
+			assertProperty(arkToArbitrary(StepLen), StepLen)
+
+			attest(() =>
+				arkToArbitrary(type("string[]").and({ length: "string" }))
+			).throws(/No array length/)
+			attest(() =>
+				arkToArbitrary(type("string[]").and({ length: "number > 100000000" }))
+			).throws(/exceeds maximum/)
+
+			const PostfixOverlap = type(["...", "string[]", "number"]).and({
+				"0": "string"
+			})
+			assertProperty(arkToArbitrary(PostfixOverlap), PostfixOverlap)
+
+			const ArrayProtoKeys = type("string[]").and({
+				"toString?": "string",
+				"constructor?": "string"
+			})
+			assertProperty(arkToArbitrary(ArrayProtoKeys), ArrayProtoKeys)
+
+			const CyclicOptIdx = scope({
+				obj: { list: ["unknown[]", "&", { "0?": "obj" }] }
+			}).export().obj
+			assertProperty(arkToArbitrary(CyclicOptIdx), CyclicOptIdx)
+
+			const InfiniteUnionBranch = scope({
+				a: "b | true",
+				b: { k: "b" }
+			}).export().a
+			assertProperty(arkToArbitrary(InfiniteUnionBranch), InfiniteUnionBranch)
 		})
 
-		it("generates large divisors beyond safe integer bounds", () => {
+		it("generates diverse large divisors beyond safe integer bounds respecting != exclusions", () => {
 			const LargeNonZero = type("number % 10000000000000000 != 0")
 			assertProperty(arkToArbitrary(LargeNonZero), LargeNonZero)
+
+			const LargeExcl = type("number % 10000000000000000 != 0").and(
+				"number != 10000000000000000"
+			)
+			assertProperty(arkToArbitrary(LargeExcl), LargeExcl)
 
 			const HugeDivisor = type.schema({
 				domain: "number",

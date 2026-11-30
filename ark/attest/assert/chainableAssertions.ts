@@ -247,7 +247,7 @@ export class ChainableAssertions implements AssertionRecord {
 		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
 
 		this.ctx.versionableActual = new TypeAssertionMapping(data => ({
-			actual: formatTypeString(data.jsdoc ?? "")
+			actual: data.jsdoc ?? ""
 		}))
 		this.ctx.allowRegex = true
 		return this.immediateOrChained()
@@ -282,23 +282,17 @@ export class ChainableAssertions implements AssertionRecord {
 
 const declarationPrefix = "type T = "
 
-const formatTypeString = (typeString: string) => {
-	if (!typeString) return ""
-	try {
-		return prettier
-			.format(`${declarationPrefix}${typeString}`, {
-				semi: false,
-				printWidth: 60,
-				trailingComma: "none",
-				parser: "typescript",
-				...getConfig().typeToStringFormat
-			})
-			.slice(declarationPrefix.length)
-			.trimEnd()
-	} catch {
-		return typeString
-	}
-}
+const formatTypeString = (typeString: string) =>
+	prettier
+		.format(`${declarationPrefix}${typeString}`, {
+			semi: false,
+			printWidth: 60,
+			trailingComma: "none",
+			parser: "typescript",
+			...getConfig().typeToStringFormat
+		})
+		.slice(declarationPrefix.length)
+		.trimEnd()
 
 export type AssertionKind = "value" | "type"
 

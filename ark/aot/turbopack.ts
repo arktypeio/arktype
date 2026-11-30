@@ -133,7 +133,10 @@ export default function (
 		if ((settingsByOptions[key] ??= settings) !== settings) {
 			throwBuildError(
 				writeChangedSettingsMessage(
-					printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, "ark.json"))
+					printablePathOf(
+						realPathOf(cwd),
+						settingsFileOf(cwd) ?? join(realPathOf(cwd), "ark.json")
+					)
 				)
 			)
 		}
