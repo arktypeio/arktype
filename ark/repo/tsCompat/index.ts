@@ -105,6 +105,26 @@ export const DeclaredUndefinable = type
 		"\\@": "number | undefined?"
 	})
 
+// so can one whose definition allows undefined only on the side declared: a
+// morph's output, a morph's input or the input of a default
+export const DeclaredUndefinableOut = type
+	.declare<{ f?: string | undefined }, { side: "out" }>()
+	.type({
+		"f?": ["string", "=>", (s: string): string | undefined => s]
+	})
+
+export const DeclaredUndefinableIn = type
+	.declare<{ f?: string | undefined }, { side: "in" }>()
+	.type({
+		"f?": ["string | undefined", "=>", (s: string | undefined) => s ?? ""]
+	})
+
+export const DeclaredUndefinableDefault = type
+	.declare<{ f?: string | undefined }, { side: "in" }>()
+	.type({
+		f: ["string | undefined", "=", "x"]
+	})
+
 const boxOf = type("<t>", { box: "t" })
 export const StringBox = boxOf("string")
 

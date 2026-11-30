@@ -556,7 +556,8 @@ type declaredEscapedOptionalValueSuggestion<
 				k,
 				def[declaredKey<k> & keyof def],
 				$,
-				args
+				args,
+				ctx
 			>,
 			$,
 			args,
@@ -576,7 +577,7 @@ type declaredOptionalValueSuggestion<
 		isOptionalValue<def[k], $, args, ctx> extends true ?
 			validateInference<
 				def[k],
-				declaredOptionalValue<declared, k, def[k], $, args>,
+				declaredOptionalValue<declared, k, def[k], $, args, ctx>,
 				$,
 				args,
 				ctx
@@ -588,25 +589,39 @@ type declaredOptionalValueSuggestion<
 	: `${k}?` extends keyof def ?
 		validateInference<
 			def[`${k}?`],
-			declaredOptionalValue<declared, k, def[`${k}?`], $, args>,
+			declaredOptionalValue<declared, k, def[`${k}?`], $, args, ctx>,
 			$,
 			args,
 			ctx
 		>
 	:	declared[k]
 
-// Required<declared>[k] distinguishes { foo?: true } from { foo?: true | undefined }.
-// Without exactOptionalPropertyTypes, TS reads both as the second, and drops
-// undefined from both with Required, so a definition allowing undefined is
-// checked against the key with it wherever the key allows it
+// what the definition infers is read on the side being declared: a morph or a
+// default allows undefined through its input or output, which neither is
+// before it is distilled. The side is tested out here rather than within the
+// check below, where it costs each optional key about 30 instantiations more
 type declaredOptionalValue<
 	declared,
 	k extends keyof declared,
 	valueDef,
 	$,
-	args
+	args,
+	ctx extends DeclareContext
 > =
-	undefined extends inferDefinition<valueDef, $, args> ?
+	ctx["side"] extends distill.Side ?
+		declaredOptionalValueOf<
+			declared,
+			k,
+			distill<inferDefinition<valueDef, $, args>, ctx["side"]>
+		>
+	:	declaredOptionalValueOf<declared, k, inferDefinition<valueDef, $, args>>
+
+// Required<declared>[k] distinguishes { foo?: true } from { foo?: true | undefined }.
+// Without exactOptionalPropertyTypes, TS reads both as the second, and drops
+// undefined from both with Required, so a definition allowing undefined is
+// checked against the key with it wherever the key allows it
+type declaredOptionalValueOf<declared, k extends keyof declared, inferred> =
+	undefined extends inferred ?
 		{ [_ in k]: undefined } extends Pick<declared, k> ?
 			declared[k]
 		:	Required<declared>[k]
