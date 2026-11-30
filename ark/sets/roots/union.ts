@@ -189,37 +189,23 @@ export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 						continue
 					}
 
-					let lSerialized: string
-					let rSerialized: string
+					if (entry.kind !== "domain" && entry.kind !== "unit") continue
 
-					if (entry.kind === "domain") {
-						const lValue = entry.l as Domain.Node | Domain.Enumerable
-						const rValue = entry.r as Domain.Node | Domain.Enumerable
-						lSerialized = `"${typeof lValue === "string" ? lValue : lValue.domain}"`
-						rSerialized = `"${typeof rValue === "string" ? rValue : rValue.domain}"`
-					} else if (entry.kind === "unit") {
-						const lUnit = entry.l as Unit.Node
-						const rUnit = entry.r as Unit.Node
-						if (!isCaseUnit(lUnit) || !isCaseUnit(rUnit)) continue
-						lSerialized = lUnit.jsUnit
-						rSerialized = rUnit.jsUnit
-					} else continue
+					const lSerialized = serializedCaseOf(entry.kind, entry.l as never)
+					const rSerialized = serializedCaseOf(entry.kind, entry.r as never)
 
 					// an optional chain reads undefined at a missing key or below a non-object
 					if (
-						entry.path.length &&
-						(isUndefinedCase(lSerialized) || isUndefinedCase(rSerialized))
+						!lSerialized ||
+						!rSerialized ||
+						(entry.path.length &&
+							(isUndefinedCase(lSerialized) || isUndefinedCase(rSerialized)))
 					)
 						continue
 
-					const matching = candidates.find(
-						d => arrayEquals(d.path, entry.path) && d.kind === entry.kind
-					)
-					const cases = matching?.cases ?? {}
+					const { cases } = candidateAt(candidates, entry.kind, entry.path)
 					addCase(cases, lSerialized, lIndex, entry.l)
 					addCase(cases, rSerialized, rIndex, entry.r)
-					if (!matching)
-						candidates.push({ kind: entry.kind, cases, path: entry.path })
 				}
 			}
 		}
@@ -313,6 +299,29 @@ export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 	)
 }
 
+// the case of a domain or of a unit a switch can match
+const serializedCaseOf = (
+	kind: DiscriminantKind,
+	condition: Domain.Node | Domain.Enumerable | Unit.Node
+): string | undefined =>
+	kind === "domain" ?
+		`"${typeof condition === "string" ? condition : (condition as Domain.Node).domain}"`
+	: isCaseUnit(condition as Unit.Node) ? (condition as Unit.Node).jsUnit
+	: undefined
+
+// the candidate of a kind at a path, added if this is its first case
+const candidateAt = (
+	candidates: DiscriminantCandidate[],
+	kind: DiscriminantKind,
+	path: PropertyKey[]
+): DiscriminantCandidate => {
+	let candidate = candidates.find(
+		d => arrayEquals(d.path, path) && d.kind === kind
+	)
+	if (!candidate) candidates.push((candidate = { kind, cases: {}, path }))
+	return candidate
+}
+
 // each unit of literal unions disjoint at a path is its own case, so data
 // matching none misses every branch
 const addUnitCases = (
@@ -323,13 +332,7 @@ const addUnitCases = (
 ) => {
 	const isCase = isUnitCaseAt(entry.path.length)
 	if (!entry.l.every(isCase) || !entry.r.every(isCase)) return
-	let candidate = candidates.find(
-		d => arrayEquals(d.path, entry.path) && d.kind === "unit"
-	)
-	if (!candidate) {
-		candidate = { kind: "unit", cases: {}, path: entry.path }
-		candidates.push(candidate)
-	}
+	const candidate = candidateAt(candidates, "unit", entry.path)
 	for (const unit of entry.l)
 		addCase(candidate.cases, unit.jsUnit, lIndex, unit)
 	for (const unit of entry.r)
