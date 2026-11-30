@@ -46,6 +46,17 @@ contextualize(() => {
 		}
 	})
 
+	it("writes into a frozen Type's valid object beside an invalid key, compiled or not", () => {
+		const $ = scope({}, { mutatesInput: true })
+		const Inner = Object.freeze($.type({ n: "string.numeric.parse" }))
+		const T = $.type({ inner: Inner, "[string]": "object" })
+		for (let call = 0; call < 3; call++) {
+			const input = { inner: { n: "1" }, m: "2" }
+			attest(T(input).toString()).equals("m must be an object")
+			attest(input as object).equals({ inner: { n: 1 }, m: "2" })
+		}
+	})
+
 	it("copies where a place could read what another wrote", () => {
 		const T = guarded.type({
 			a: { n: "string.numeric.parse" },

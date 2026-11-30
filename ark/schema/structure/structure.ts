@@ -1732,9 +1732,8 @@ const constructStructuralMorphCacheKey = (
 // own, which is what a method reading the node would call
 const writingInPlace = (node: BaseNode): BaseNode =>
 	node.c.transformInPlace ?
-		Object.assign(Object.create(node) as BaseNode, {
-			tTransform: node.c.transformInPlace
-		})
+		// defined, since a frozen node's own can't be assigned over
+		Object.create(node, { tTransform: { value: node.c.transformInPlace } })
 	:	node
 
 const getPossibleMorph = (
