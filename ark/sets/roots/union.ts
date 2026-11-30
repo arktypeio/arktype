@@ -1055,6 +1055,18 @@ const pureDomainBitOf = (mask: number): number => {
 		:	0
 }
 
+// appends to the list a map holds at a key
+const pushAt = <k, v>(map: Map<k, v[]>, key: k, value: v): void => {
+	const list = map.get(key)
+	if (list) list.push(value)
+	else map.set(key, [value])
+}
+
+const requiresProps = (branch: Union.ChildNode): branch is Intersection.Node =>
+	branch.is("intersection") &&
+	!branch.hasAlias &&
+	!!branch.structure?.required?.length
+
 export const reduceBranches = ({
 	branches,
 	ordered
@@ -1071,147 +1083,102 @@ export const reduceBranches = ({
 
 	const checkPair = (i: number, j: number): void => {
 		if (!uniquenessByIndex[j] || !(domains[i] & domains[j])) return
+		const l = branches[i]
+		const r = branches[j]
 		// its props hold the same inputs, except where reading an alias could throw,
 		// so that's left for after what would first read one
 		const readsInputs =
-			branches[i].is("intersection") &&
-			branches[j].is("intersection") &&
-			!branches[i].hasAlias &&
-			!branches[j].hasAlias
-		if (readsInputs && requireDisjointProps(branches[i], branches[j], inputOf))
-			return
-		if (branches[i].equals(branches[j])) {
-			// if one copy has meta and the other does not, keep the undescribed copy;
-			// otherwise prefer a copy carrying a custom bound unit
-			if (
-				!ordered &&
-				((!hasNoMeta(branches[i].meta) && hasNoMeta(branches[j].meta)) ||
-					(hasNoMeta(branches[i].meta) === hasNoMeta(branches[j].meta) &&
-						!hasCustomBoundUnit(branches[i]) &&
-						hasCustomBoundUnit(branches[j])))
-			) {
-				uniquenessByIndex[i] = false
-				return
-			}
-			// if the two branches are equal, only one is marked as
-			// redundant so at least one copy could still be included in
-			// the final set of branches.
-			uniquenessByIndex[j] = false
+			l.is("intersection") && r.is("intersection") && !l.hasAlias && !r.hasAlias
+		if (readsInputs && requireDisjointProps(l, r, inputOf)) return
+		if (l.equals(r)) {
+			// only one of two equal branches is marked redundant, so a copy is still
+			// included: the undescribed one if only one has meta, otherwise one
+			// carrying a custom bound unit, and in an ordered union the first
+			uniquenessByIndex[
+				(
+					!ordered &&
+					((!hasNoMeta(l.meta) && hasNoMeta(r.meta)) ||
+						(hasNoMeta(l.meta) === hasNoMeta(r.meta) &&
+							!hasCustomBoundUnit(l) &&
+							hasCustomBoundUnit(r)))
+				) ?
+					i
+				:	j
+			] = false
 			return
 		}
 		// units that aren't equal are disjoint
-		if (branches[i].is("unit") && branches[j].is("unit")) return
+		if (l.is("unit") && r.is("unit")) return
 		// an alias branch is reduced once the union is rebuilt from its resolution
-		if (branches[i].topAlias || branches[j].topAlias) return
-		if (
-			!readsInputs &&
-			requireDisjointProps(branches[i]._in, branches[j]._in, valueOf)
-		)
-			return
-		const intersection = intersectNodesRoot(
-			branches[i]._in,
-			branches[j]._in,
-			branches[0].$
-		)!
+		if (l.topAlias || r.topAlias) return
+		if (!readsInputs && requireDisjointProps(l._in, r._in, valueOf)) return
+		const intersection = intersectNodesRoot(l._in, r._in, branches[0].$)!
 		if (intersection instanceof Disjoint) return
 
-		const joined =
-			!ordered && assertDeterminateOverlap(branches[i], branches[j])
+		const joined = !ordered && assertDeterminateOverlap(l, r)
 
 		// a joined branch whose input is a subtype of another's keeps keys the
 		// other deletes, unless that one deletes none
-		if (intersection.equals(branches[i]._in)) {
+		if (intersection.equals(l._in)) {
 			// of two with the same input, the one deleting none is kept
-			if (joined && !branches[i].alters && intersection.equals(branches[j]._in))
+			if (joined && !l.alters && intersection.equals(r._in))
 				uniquenessByIndex[j] = false
 			// preserve ordered branches that are a subtype of a subsequent branch
-			else uniquenessByIndex[i] = !!ordered || (joined && branches[j].alters)
-		} else if (intersection.equals(branches[j]._in))
-			uniquenessByIndex[j] = joined && branches[i].alters
+			else uniquenessByIndex[i] = !!ordered || (joined && r.alters)
+		} else if (intersection.equals(r._in))
+			uniquenessByIndex[j] = joined && l.alters
 	}
 
 	const reducePairwise = (indices: readonly number[]): void => {
 		for (let a = 0; a < indices.length; a++) {
 			const i = indices[a]
-			if (!uniquenessByIndex[i]) continue
 			for (let b = a + 1; b < indices.length && uniquenessByIndex[i]; b++)
 				checkPair(i, indices[b])
 		}
 	}
 
+	// many objects are compared only with those alike at a key each requires as
+	// a unit, or as one domain: the rest are disjoint there
 	const reduceObjectSubset = (
 		indices: number[],
 		splitKeys: ReadonlySet<Key>,
 		depth: number
 	): void => {
-		if (indices.length < 16 || depth >= 32) {
-			reducePairwise(indices)
-			return
-		}
-		const firstReq = (branches[indices[0]] as Intersection.Node).structure!
-			.required!
-		for (let r = 0; r < firstReq.length; r++) {
-			const key = firstReq[r].key
-			if (splitKeys.has(key)) continue
-			let allRequired = true
-			let allUnits = true
-			let allPureDomain = true
-			for (let k = 0; k < indices.length; k++) {
-				const prop = (branches[indices[k]] as Intersection.Node).structure!
-					.byKey[key]
-				if (!prop?.required) {
-					allRequired = false
-					break
+		if (indices.length >= 16 && depth < 32) {
+			const structureAt = (i: number) =>
+				(branches[i] as Intersection.Node).structure!
+			for (const { key } of structureAt(indices[0]).required!) {
+				if (splitKeys.has(key)) continue
+				let allRequired = true
+				let allUnits = true
+				let allPureDomain = true
+				for (const i of indices) {
+					const prop = structureAt(i).byKey[key]
+					if (!prop?.required) {
+						allRequired = false
+						break
+					}
+					if (allUnits && !prop.value.is("unit")) allUnits = false
+					if (allPureDomain && !pureDomainBitOf(domainsOf(prop.value)))
+						allPureDomain = false
+					if (!allUnits && !allPureDomain) break
 				}
-				if (allUnits && !prop.value.is("unit")) allUnits = false
-				if (allPureDomain && !pureDomainBitOf(domainsOf(prop.value)))
-					allPureDomain = false
-				if (!allUnits && !allPureDomain) break
-			}
-			if (!allRequired) continue
-			if (allUnits) {
+				if (!allRequired || (!allUnits && !allPureDomain)) continue
 				const buckets = new Map<unknown, number[]>()
-				for (let k = 0; k < indices.length; k++) {
-					const idx = indices[k]
-					const unitKey = (
-						(branches[idx] as Intersection.Node).structure!.byKey[key]!
-							.value as Unit.Node
-					).unitJson
-					const bucket = buckets.get(unitKey)
-					if (bucket) bucket.push(idx)
-					else buckets.set(unitKey, [idx])
-				}
-				if (buckets.size > 1) {
-					const nextSplitKeys = new Set(splitKeys)
-					nextSplitKeys.add(key)
-					for (const bucket of buckets.values()) {
-						if (bucket.length > 1)
-							reduceObjectSubset(bucket, nextSplitKeys, depth + 1)
-					}
-
-					return
-				}
-			} else if (allPureDomain) {
-				const buckets = new Map<number, number[]>()
-				for (let k = 0; k < indices.length; k++) {
-					const idx = indices[k]
-					const domBit = pureDomainBitOf(
-						domainsOf(
-							(branches[idx] as Intersection.Node).structure!.byKey[key]!.value
-						)
+				for (const i of indices) {
+					const { value } = structureAt(i).byKey[key]!
+					pushAt(
+						buckets,
+						allUnits ?
+							(value as Unit.Node).unitJson
+						:	pureDomainBitOf(domainsOf(value)),
+						i
 					)
-					const bucket = buckets.get(domBit)
-					if (bucket) bucket.push(idx)
-					else buckets.set(domBit, [idx])
 				}
 				if (buckets.size > 1) {
-					const nextSplitKeys = new Set(splitKeys)
-					nextSplitKeys.add(key)
-					for (const bucket of buckets.values()) {
-						if (bucket.length > 1)
-							reduceObjectSubset(bucket, nextSplitKeys, depth + 1)
-					}
-
+					const nextSplitKeys = new Set(splitKeys).add(key)
+					for (const bucket of buckets.values())
+						reduceObjectSubset(bucket, nextSplitKeys, depth + 1)
 					return
 				}
 			}
@@ -1219,60 +1186,26 @@ export const reduceBranches = ({
 		reducePairwise(indices)
 	}
 
-	let partitioned = false
-	if (branches.length >= 16) {
-		if (
-			branches.every(
-				b =>
-					b.is("intersection") && !b.hasAlias && !!b.structure?.required?.length
+	const all = branches.map((_, i) => i)
+	const byDomain = new Map<number, number[]>()
+	if (branches.every(requiresProps)) reduceObjectSubset(all, new Set(), 0)
+	else if (
+		branches.length >= 16 &&
+		domains.every((mask, i) => {
+			const bit = pureDomainBitOf(mask)
+			if (bit) pushAt(byDomain, bit, i)
+			return bit
+		})
+	) {
+		for (const [bit, bucket] of byDomain) {
+			if (
+				bit === domainBits.object &&
+				bucket.every(i => requiresProps(branches[i]))
 			)
-		) {
-			partitioned = true
-			reduceObjectSubset(
-				branches.map((_, i) => i),
-				new Set(),
-				0
-			)
-		} else {
-			const byDomain = new Map<number, number[]>()
-			let allPure = true
-			for (let i = 0; i < branches.length; i++) {
-				const bit = pureDomainBitOf(domains[i])
-				if (!bit) {
-					allPure = false
-					break
-				}
-				const bucket = byDomain.get(bit)
-				if (bucket) bucket.push(i)
-				else byDomain.set(bit, [i])
-			}
-			if (allPure) {
-				partitioned = true
-				for (const [domBit, bucket] of byDomain) {
-					if (bucket.length < 2) continue
-					if (
-						domBit === domainBits.object &&
-						bucket.length >= 16 &&
-						bucket.every(
-							i =>
-								branches[i].is("intersection") &&
-								!branches[i].hasAlias &&
-								!!branches[i].structure?.required?.length
-						)
-					)
-						reduceObjectSubset(bucket, new Set(), 0)
-					else reducePairwise(bucket)
-				}
-			}
+				reduceObjectSubset(bucket, new Set(), 0)
+			else reducePairwise(bucket)
 		}
-	}
-
-	if (!partitioned) {
-		for (let i = 0; i < branches.length; i++) {
-			for (let j = i + 1; j < branches.length && uniquenessByIndex[i]; j++)
-				checkPair(i, j)
-		}
-	}
+	} else reducePairwise(all)
 
 	const uniqueBranches = branches.filter((_, i) => uniquenessByIndex[i])
 	return ordered ? uniqueBranches : mergeAlike(uniqueBranches)
