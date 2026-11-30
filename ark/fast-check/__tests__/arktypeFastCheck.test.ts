@@ -866,6 +866,15 @@ contextualize(() => {
 			assertProperty(arkToArbitrary(InfiniteUnionBranch), InfiniteUnionBranch)
 		})
 
+		it("cyclic array with a length prop builds its arbitrary once", () => {
+			// inferring a length prop on an array of its own cycle is circular
+			const { a }: { a: type.Any } = scope({
+				a: ["c[]", "&", { length: "number % 2" }],
+				c: "(a | null)[] >= 1"
+			} as never).export() as never
+			assertProperty(arkToArbitrary(a), a)
+		})
+
 		it("generates diverse large divisors beyond safe integer bounds respecting != exclusions", () => {
 			const LargeNonZero = type("number % 10000000000000000 != 0")
 			assertProperty(arkToArbitrary(LargeNonZero), LargeNonZero)

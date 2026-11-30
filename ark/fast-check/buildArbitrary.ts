@@ -275,13 +275,14 @@ export const buildStructureArbitrary = (
 		)
 	}
 
+	const sequenceArbitraryOf =
+		structure?.sequence && sequenceArbitraryFor(structure.sequence, ctx)
 	const buildArrOf = (
 		constraints: fc.ArrayConstraints
 	): fc.Arbitrary<unknown[]> =>
 		constraints.maxLength === 0 ? fc.tuple()
-		: structure?.sequence ?
-			buildArrayArbitrary(structure.sequence, constraints, ctx)
-		:	fc.array(fc.anything(), constraints)
+		: sequenceArbitraryOf ? sequenceArbitraryOf(constraints)
+		: fc.array(fc.anything(), constraints)
 
 	let arrArbitrary: fc.Arbitrary<unknown[]>
 	if (lengthProp) {
@@ -300,9 +301,24 @@ export const buildStructureArbitrary = (
 				`No array length within ${lo}..${searchHi} satisfies ${lengthValue.expression}.`
 			)
 		}
-		arrArbitrary = fc
-			.constantFrom(...validLengths)
-			.chain(len => buildArrOf({ minLength: len, maxLength: len }))
+		// each length's arbitrary is built here, once, rather than in a .chain
+		// at generation time: there the tie stack is empty, so a cyclic
+		// element would rebuild its whole letrec, unbounded by maxDepth, per value.
+		// In a cycle, only the shortest few lengths are offered, and past
+		// maxDepth oneof takes the shortest, so nesting stays small
+		const lengths =
+			ctx.tieStack.length ? validLengths.slice(0, 4) : validLengths
+		const byLength = lengths.map(len =>
+			buildArrOf({ minLength: len, maxLength: len })
+		)
+		arrArbitrary =
+			byLength.length === 1 ? byLength[0]
+			: ctx.tieStack.length ?
+				fc.oneof(
+					{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
+					...byLength
+				)
+			:	fc.oneof(...byLength)
 	} else arrArbitrary = buildArrOf(fcArrayConstraints)
 
 	if (indexProps.length) {
@@ -576,31 +592,30 @@ const getDictionaryArbitrary = (node: nodeOfKind<"index">, ctx: Ctx) => {
 		:	dictionaryArbitrary
 }
 
-const buildArrayArbitrary = (
+type SequenceArbitraryOf = (
+	refinements: fc.ArrayConstraints
+) => fc.Arbitrary<unknown[]>
+
+// builds the sequence's element arbitraries once, on first use, so arrays of
+// several lengths can share them
+const sequenceArbitraryFor = (
 	node: nodeOfKind<"sequence">,
-	refinements: fc.ArrayConstraints,
 	ctx: Ctx
-): fc.Arbitrary<unknown[]> => {
-	//Arrays will always have a single element and the kind will be variadic
-	if (node.tuple.length === 1 && node.tuple[0].kind === "variadic") {
-		const elementsArbitrary = buildArbitrary(node.tuple[0].node as never, ctx)
-
-		const arrArbitrary = fc.array(elementsArbitrary, refinements)
-
-		return getPossiblyWeightedArray(arrArbitrary, node, refinements, ctx)
+): SequenceArbitraryOf => {
+	let elementArbitraries: fc.Arbitrary<unknown>[] | undefined
+	return refinements => {
+		elementArbitraries ??= node.tuple.map(element =>
+			buildArbitrary(element.node as never, ctx)
+		)
+		//Arrays will always have a single element and the kind will be variadic
+		if (node.tuple.length === 1 && node.tuple[0].kind === "variadic") {
+			return getPossiblyWeightedArray(
+				fc.array(elementArbitraries[0], refinements),
+				node,
+				refinements,
+				ctx
+			)
+		}
+		return spreadVariadicElements(elementArbitraries, node, refinements, ctx)
 	}
-
-	return getSpreadVariadicElementsTuple(node, refinements, ctx)
 }
-
-const getSpreadVariadicElementsTuple = (
-	node: nodeOfKind<"sequence">,
-	refinements: fc.ArrayConstraints,
-	ctx: Ctx
-) =>
-	spreadVariadicElements(
-		node.tuple.map(element => buildArbitrary(element.node as never, ctx)),
-		node,
-		refinements,
-		ctx
-	)
