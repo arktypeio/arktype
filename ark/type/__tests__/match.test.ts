@@ -710,6 +710,22 @@ contextualize(() => {
 		attest<null>(parseNum(12.34)).equals(null)
 	})
 
+	it("branded in", () => {
+		const id = match.in("string#id").match({
+			string: s => s,
+			default: "assert"
+		})
+
+		attest(id).type.toString.snap(`Match<
+	Brand<string, "id">,
+	[(In: Brand<string, "id">) => Brand<string, "id">]
+>`)
+		// @ts-expect-error
+		attest(() => id("foo")).type.errors(
+			`Argument of type 'string' is not assignable to parameter of type 'Brand<string, "id">'.`
+		)
+	})
+
 	it("fluent morph", () => {
 		const parseInt = match
 			.case("string.integer.parse", function _matchFluentMorph1(valid) {

@@ -13,7 +13,6 @@ import {
 	type conform,
 	type ErrorMessage,
 	type ErrorType,
-	type exactEquals,
 	type isDisjoint,
 	type Key,
 	type mutable,
@@ -23,7 +22,7 @@ import {
 	type unionToTuple,
 	type unset
 } from "@ark/util"
-import type { distill, Out } from "./attributes.ts"
+import type { distill, isDistillableOn, Out } from "./attributes.ts"
 import type { type } from "./keywords/keywords.ts"
 import type {
 	inferDefinition,
@@ -59,16 +58,14 @@ declare namespace ctx {
 		key: null
 	}>
 
+	// a definition's input is validated, then its output matched. They differ
+	// where it has a morph or a default, which is asked of its shape: a brand
+	// changes only its input side, so a branded input is called with its brand
 	export type initDef<$, def> =
 		inferDefinition<def, $> extends infer inferred ?
-			init<
-				$,
-				distill.Out<inferred>,
-				true,
-				exactEquals<distill.In<inferred>, distill.Out<inferred>> extends true ?
-					unset
-				:	distill.In<inferred>
-			>
+			isDistillableOn<inferred, "out"> extends true ?
+				init<$, distill.Out<inferred>, true, distill.In<inferred>>
+			:	init<$, inferred, true>
 		:	never
 
 	export type atKey<ctx extends MatchParserContext, key extends string> = from<{
