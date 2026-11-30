@@ -15,15 +15,46 @@ type matching<t extends string, pattern, $> =
 		Type<narrowed, $>
 	:	never
 
+type flagsOf<schema> =
+	schema extends { flags?: infer flags } ?
+		undefined extends flags ?
+			Exclude<flags, undefined> extends infer defined extends string ?
+				[defined] extends [never] ? ""
+				: string extends defined ? string
+				: defined | ""
+			:	""
+		: flags extends string ? flags
+		: ""
+	:	""
+
+type validatePatternSchema<schema> =
+	schema extends string ? regex.validate<schema>
+	: schema extends RegExp ? schema
+	: schema extends Pattern.ExpandedSchema ?
+		{
+			readonly [k in keyof schema]: k extends "rule" ?
+				string extends flagsOf<schema> ?
+					schema[k]
+				:	regex.validate<schema[k] & string, flagsOf<schema>>
+			:	schema[k]
+		}
+	:	Pattern.Schema
+
 /** @ts-ignore cast variance */
 interface Type<out t extends string = string, in out $ = {}>
 	extends BaseType<t, $> {
-	matching<const schema extends Pattern.Schema>(
-		schema: schema,
+	matching<const schema>(
+		schema: validatePatternSchema<schema>,
 		message?: MessageConfig<"pattern">
 	): schema extends string ? matching<t, regex.infer<schema>, $>
-	: schema extends { rule: infer pattern extends string } ?
-		matching<t, regex.infer<pattern>, $>
+	: schema extends RegExp ?
+		schema extends { infer: infer pattern extends string } ?
+			matching<t, pattern, $>
+		:	this
+	: schema extends Pattern.ExpandedSchema ?
+		string extends flagsOf<schema> ?
+			this
+		:	matching<t, regex.infer<schema["rule"], flagsOf<schema>>, $>
 	:	this
 
 	atLeastLength(

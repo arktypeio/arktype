@@ -91,18 +91,45 @@ contextualize(() => {
 			const Expected = type("/foo/")
 			attest<typeof Expected>(T)
 			attest(T.json).equals(Expected.json)
+
+			const CaseInsensitive = type("string").matching({
+				rule: "^a$",
+				flags: "i"
+			})
+			attest<"a" | "A">(CaseInsensitive.infer)
+			attest(CaseInsensitive.allows("A")).equals(true)
+
+			const FromArkRegex = type("string").matching(regex("^ok$", "i"))
+			attest<"ok" | "oK" | "Ok" | "OK">(FromArkRegex.infer)
+			attest(FromArkRegex.allows("OK")).equals(true)
+
+			const dynFlags = "i" as string
+			const DynamicFlags = type("string").matching({
+				rule: "^a$",
+				flags: dynFlags
+			})
+			attest<string>(DynamicFlags.infer)
+			attest(DynamicFlags.allows("A")).equals(true)
 		})
 
 		it("invalid pattern", () => {
 			// as a regex literal in a definition throws
-			attest(() => type("string").matching("a{2,1}")).throws.snap(
-				"ParseError: SyntaxError: Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier"
-			)
-			attest(() =>
-				type("string").matching({ rule: "a", flags: "zz" } as never)
-			).throws.snap(
-				"ParseError: SyntaxError: Invalid flags supplied to RegExp constructor 'zz'"
-			)
+			// @ts-expect-error
+			attest(() => type("string").matching("a{2,1}"))
+				.throws.snap(
+					"ParseError: SyntaxError: Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier"
+				)
+				.type.errors("Quantifier {2,1} min cannot exceed max")
+			// @ts-expect-error
+			attest(() => type("string").matching("("))
+				.throws("Unterminated group")
+				.type.errors("Missing )")
+			// @ts-expect-error
+			attest(() => type("string").matching({ rule: "a", flags: "zz" }))
+				.throws.snap(
+					"ParseError: SyntaxError: Invalid flags supplied to RegExp constructor 'zz'"
+				)
+				.type.errors("Flag 'z' must be one of")
 		})
 
 		it("invalid operand", () => {
