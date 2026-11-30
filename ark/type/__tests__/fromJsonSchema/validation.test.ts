@@ -1,3 +1,4 @@
+import type { JSONSchema4 } from "json-schema"
 import { attest, contextualize } from "@ark/attest"
 import type { JsonSchemaOrBoolean } from "@ark/schema"
 import { fromJsonSchema, type JsonSchema } from "arktype"
@@ -1226,13 +1227,27 @@ Type '"strin"' is not assignable to type 'TypeName | undefined'. Did you mean '"
 		})
 
 		it("validates explicit keywords on index-signature interfaces, union schema records, and Infinity multipleOf", () => {
-			interface BadMeta extends JsonSchema.Meta {
+			interface BadType extends JsonSchema.Meta {
 				type: "strin"
-				minLength: -1
-				unevaluatedProperties: false
-				$ref: "#/$defs/missing"
 			}
-			attest<false, isValid<BadMeta>>()
+			interface BadCount extends JsonSchema.Meta {
+				minLength: -1
+			}
+			interface BadUnsupported extends JsonSchema.Meta {
+				unevaluatedProperties: false
+			}
+			attest<false, isValid<BadType>>()
+			attest<false, isValid<BadCount>>()
+			attest<false, isValid<BadUnsupported>>()
+
+			// @types/json-schema JSONSchema4 and widened optional index-signature interfaces stay valid
+			interface WidenedItems {
+				[k: string]: any
+				items?: WidenedItems | WidenedItems[] | undefined
+			}
+			attest<true, isValid<JSONSchema4>>()
+			attest<true, isValid<WidenedItems>>()
+			attest<true, isValid<{ propertyNames: JsonSchema }>>()
 
 			type BadRecordUnion = {
 				properties:

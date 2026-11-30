@@ -56,7 +56,7 @@ interface ReadContext {
 	// at entry, to reject shallow cycles through combinators/predicates
 	shallowRefPredDepth: Map<string, number>
 	shallowEdgesByRef: Record<string, { plain: Set<string>; pred: Set<string> }>
-	shallowReachesBackEdge: Set<string>
+	shallowBackEdgesByRef: Record<string, Set<string>>
 	currentRef: string | undefined
 	inPredicate: number
 	refInPredicate: number
@@ -160,7 +160,7 @@ export const readJsonSchema = (
 		refsBeingRead: [],
 		shallowRefPredDepth: new Map(),
 		shallowEdgesByRef: {},
-		shallowReachesBackEdge: new Set(),
+		shallowBackEdgesByRef: {},
 		currentRef: undefined,
 		inPredicate: 0,
 		refInPredicate: 0,
@@ -243,19 +243,22 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	if (hasOwn(ctx.rootsByRef, key)) {
 		if (hasShallowPredicateCycle(key, ctx))
 			return throwParseError(writeShallowCycleMessage(ref, pointer))
-		if (ctx.shallowReachesBackEdge.has(key)) {
-			for (const active of ctx.shallowRefPredDepth.keys())
-				ctx.shallowReachesBackEdge.add(active)
+		const targets = ctx.shallowBackEdgesByRef[key]
+		if (targets?.size) {
+			for (const active of ctx.shallowRefPredDepth.keys()) {
+				const activeTargets = (ctx.shallowBackEdgesByRef[active] ??= new Set())
+				for (const t of targets) activeTargets.add(t)
+			}
 		}
 		return ctx.rootsByRef[key]
 	}
 	// a ref within its own target is a cycle, resolved once that's read
 	if (ctx.refsBeingRead.includes(key)) {
 		const entryDepth = ctx.shallowRefPredDepth.get(key)
-		if (entryDepth !== undefined && ctx.inPredicate > entryDepth)
+		if (entryDepth !== undefined && ctx.inPredicate > 0)
 			return throwParseError(writeShallowCycleMessage(ref, pointer))
 		for (const active of ctx.shallowRefPredDepth.keys())
-			ctx.shallowReachesBackEdge.add(active)
+			(ctx.shallowBackEdgesByRef[active] ??= new Set()).add(key)
 		ctx.cyclesByRef[key] ??= jsonSchemaScope().openSynthetic(
 			cycleNameOf(target, key, ref, pointer, ctx)
 		)
@@ -268,18 +271,17 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	const prevReading = ctx.reading
 	const prevRef = ctx.currentRef
 	const prevRefInPredicate = ctx.refInPredicate
-	const hadShallow = ctx.shallowRefPredDepth.has(key)
 	setResource(ctx, target.resource)
 	ctx.reading = new Set()
 	ctx.currentRef = key
 	ctx.refInPredicate = ctx.inPredicate
 	ctx.refsBeingRead.push(key)
-	if (!hadShallow) ctx.shallowRefPredDepth.set(key, ctx.inPredicate)
+	ctx.shallowRefPredDepth.set(key, ctx.inPredicate)
 	try {
 		const root = read(target.schema, ref, ctx)
 		return (ctx.rootsByRef[key] = root)
 	} finally {
-		if (!hadShallow) ctx.shallowRefPredDepth.delete(key)
+		ctx.shallowRefPredDepth.delete(key)
 		ctx.refsBeingRead.pop()
 		ctx.refInPredicate = prevRefInPredicate
 		ctx.currentRef = prevRef
@@ -288,20 +290,40 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	}
 }
 
+const reachesActiveShallowRef = (
+	startKey: string,
+	ctx: ReadContext
+): boolean => {
+	const initial = ctx.shallowBackEdgesByRef[startKey]
+	if (!initial?.size) return false
+	const seen = new Set<string>()
+	const stack = [...initial]
+	while (stack.length) {
+		const target = stack.pop()!
+		if (ctx.shallowRefPredDepth.has(target)) return true
+		if (seen.has(target)) continue
+		seen.add(target)
+		// follow targets that have since finished reading to catch transitive cycles
+		if (hasOwn(ctx.rootsByRef, target)) {
+			const next = ctx.shallowBackEdgesByRef[target]
+			if (next) for (const t of next) if (!seen.has(t)) stack.push(t)
+		}
+	}
+	return false
+}
+
 const hasShallowPredicateCycle = (
 	startKey: string,
 	ctx: ReadContext
 ): boolean => {
 	if (
 		ctx.shallowRefPredDepth.size === 0 ||
-		!ctx.shallowReachesBackEdge.has(startKey) ||
+		!reachesActiveShallowRef(startKey, ctx) ||
 		!ctx.shallowEdgesByRef[startKey]
 	)
 		return false
-	const hitsCycle = (target: string, sawPred: boolean): boolean => {
-		const entryDepth = ctx.shallowRefPredDepth.get(target)
-		return entryDepth !== undefined && (sawPred || ctx.inPredicate > entryDepth)
-	}
+	const hitsCycle = (target: string, sawPred: boolean): boolean =>
+		ctx.shallowRefPredDepth.has(target) && (sawPred || ctx.inPredicate > 0)
 	const seenPlain = new Set<string>([startKey])
 	const seenPred = new Set<string>()
 	const queue: [ref: string, sawPred: boolean][] = [[startKey, false]]

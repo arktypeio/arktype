@@ -297,13 +297,34 @@ export interface PrimitiveValuesSchema {
 	[k: string]: unknown
 }
 
+type invariant<t> = (_: t) => t
+
+type unvisited<nodes, visited> =
+	[visited] extends [never] ? nodes
+	: Exclude<nodes extends unknown ? invariant<nodes> : never, visited> extends (
+		infer boxed
+	) ?
+		boxed extends invariant<infer node> ?
+			node
+		:	never
+	:	never
+
 /** whether a ref in `nodes` or their inferred subschemas could recurse */
-export type containsRef<nodes, visited = never> =
-	[Exclude<nodes, visited>] extends [never] ? false
-	: Exclude<nodes, visited> extends infer next ?
-		true extends (next extends { $ref: unknown } ? true : false) ?
-			true
-		:	containsRef<subschemasOf<next>, visited | next>
+export type containsRef<nodes, depth extends 1[] = []> =
+	[nodes] extends [never] ? false
+	: true extends (nodes extends { $ref: unknown } ? true : false) ? true
+	: depth["length"] extends 16 ? containsRefTracked<subschemasOf<nodes>, never>
+	: containsRef<subschemasOf<nodes>, [...depth, 1]>
+
+type containsRefTracked<nodes, visited> =
+	[nodes] extends [never] ? false
+	: unvisited<nodes, visited> extends infer next ?
+		[next] extends [never] ? false
+		: true extends (next extends { $ref: unknown } ? true : false) ? true
+		: containsRefTracked<
+				subschemasOf<next>,
+				visited | (next extends unknown ? invariant<next> : never)
+			>
 	:	false
 
 export type subschemasOf<node> =
@@ -1139,10 +1160,22 @@ export type targetRefs<ref extends string, root> = eagerRefsIn<
 >
 
 /** an `any` node infers `any` without reading its refs */
-export type eagerRefsIn<nodes, refs, visited = never> =
-	[Exclude<nodes, visited>] extends [anyOrNever] ? refs
-	: Exclude<nodes, visited> extends infer next ?
-		eagerRefsIn<eagerSubschemas<next>, refs | refsOf<next>, visited | next>
+export type eagerRefsIn<nodes, refs, depth extends 1[] = []> =
+	[nodes] extends [anyOrNever] ? refs
+	: depth["length"] extends 16 ?
+		eagerRefsInTracked<eagerSubschemas<nodes>, refs | refsOf<nodes>, never>
+	:	eagerRefsIn<eagerSubschemas<nodes>, refs | refsOf<nodes>, [...depth, 1]>
+
+type eagerRefsInTracked<nodes, refs, visited> =
+	[nodes] extends [anyOrNever] ? refs
+	: unvisited<nodes, visited> extends infer next ?
+		[next] extends [anyOrNever] ?
+			refs
+		:	eagerRefsInTracked<
+				eagerSubschemas<next>,
+				refs | refsOf<next>,
+				visited | (next extends unknown ? invariant<next> : never)
+			>
 	:	refs
 
 export type refsOf<node> =

@@ -108,11 +108,11 @@ export type validateMember<schema, root, position extends SchemaPosition> =
 	:	ErrorMessage<writeInvalidSchemaMessage<domainOf<schema>>>
 
 type validateIndexKeywords<schema, root> = {
-	[k in keyof schema as string extends k ? never : k]?: validateKeywords<
-		Pick<schema, k>,
-		root,
-		"branch"
-	>[k]
+	[k in keyof schema as string extends k ? never : k]?: undefined extends (
+		schema[k]
+	) ?
+		schema[k]
+	:	validateKeywords<Pick<schema, k>, root, "branch">[k]
 } & { readonly [k: string]: unknown }
 
 export type validateKeywords<schema, root, position extends SchemaPosition> = {

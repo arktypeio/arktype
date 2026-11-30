@@ -1,4 +1,5 @@
 import { attest, contextualize, getChecker } from "@ark/attest"
+import { fromJsonSchema } from "arktype"
 import { inferred, type jsonSchema } from "./utils.ts"
 
 contextualize(() => {
@@ -509,6 +510,52 @@ contextualize(() => {
 				const: [{ a: 1 }]
 			}>
 			attest({} as T).type.toString.snap("[{ a: 1 }]")
+		})
+
+		it("visited tracking preserves refs inside subtypes of wider sibling nodes", () => {
+			const B = fromJsonSchema({
+				$defs: {
+					expr: {
+						anyOf: [
+							{ type: "array" },
+							{ $ref: "#/$defs/lit" },
+							{ $ref: "#/$defs/name" },
+							{
+								anyOf: [
+									{ type: "array", prefixItems: [{ $ref: "#/$defs/term" }] }
+								]
+							}
+						]
+					},
+					term: {
+						type: "array",
+						prefixItems: [{ const: "not" }, { $ref: "#/$defs/expr" }]
+					},
+					lit: { type: "string" },
+					name: { type: "null" }
+				},
+				$ref: "#/$defs/term"
+			} as const)
+			attest(B.allows(["not", "x"])).equals(true)
+			attest(B.allows(["not", ["not", null]])).equals(true)
+
+			const C = fromJsonSchema({
+				type: "object",
+				properties: {
+					list: { type: "array" },
+					wrap: {
+						type: "object",
+						properties: {
+							children: { type: "array", items: { $ref: "#" } }
+						}
+					}
+				},
+				enum: [{ list: [] }, { wrap: { children: [{ list: [1] }, "bad"] } }]
+			} as const)
+			attest(C.allows({ list: [] })).equals(true)
+			attest(C.allows({ wrap: { children: [{ list: [1] }, "bad"] } })).equals(
+				false
+			)
 		})
 	})
 

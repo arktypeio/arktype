@@ -380,6 +380,23 @@ contextualize(() => {
 			"ParseError: #/$defs/A/allOf/0 has a shallow $ref cycle (#/$defs/B)"
 		)
 
+		// a plain cycle entered inside an outer predicate must reject at parse time
+		attest(() =>
+			fromJsonSchema({
+				not: { $ref: "#/$defs/A" },
+				$defs: { A: { type: "object", $ref: "#/$defs/A" } }
+			})
+		).throws.snap("ParseError: #/$defs/A has a shallow $ref cycle (#/$defs/A)")
+		attest(() =>
+			fromJsonSchema({
+				not: { $ref: "#/$defs/A" },
+				$defs: {
+					A: { type: "object", allOf: [{ $ref: "#/$defs/B" }] },
+					B: { $ref: "#/$defs/A" }
+				}
+			})
+		).throws.snap("ParseError: #/$defs/B has a shallow $ref cycle (#/$defs/A)")
+
 		// caching a ref under an outer property's `not` must not taint a plain cycle
 		const PlainCycle = fromJsonSchema({
 			$defs: {
