@@ -2472,41 +2472,30 @@ const describeIndiscriminableDetails = (
 	l: Union.ChildNode,
 	r: Union.ChildNode
 ): string | undefined => {
-	const lFlat = l.flatMorphs
-	const rFlat = r.flatMorphs
 	const conflictPaths = new Set<string>()
-	const lFlatAt = new Map<string, FlatRef<Morph.Node | Intersection.Node>[]>()
-	const rFlatAt = new Map<string, FlatRef<Morph.Node | Intersection.Node>[]>()
-
-	for (const ref of lFlat) {
-		if (!rFlat.some(other => flatMorphsAllowAlike(ref, other))) {
-			const formatted = formatFlatPath(ref.path)
-			conflictPaths.add(formatted)
-			;(
-				lFlatAt.get(formatted) ?? lFlatAt.set(formatted, []).get(formatted)!
-			).push(ref)
+	// the refs of one that none of the other's is like, by path
+	const unmatched = <ref extends FlatRef>(
+		refs: readonly ref[],
+		others: readonly ref[],
+		isAlike: (l: ref, r: ref) => boolean
+	) => {
+		const byPath = new Map<string, ref[]>()
+		for (const ref of refs) {
+			if (!others.some(other => isAlike(ref, other))) {
+				const formatted = formatFlatPath(ref.path)
+				conflictPaths.add(formatted)
+				pushAt(byPath, formatted, ref)
+			}
 		}
+		return byPath
 	}
-	for (const ref of rFlat) {
-		if (!lFlat.some(other => flatMorphsAllowAlike(ref, other))) {
-			const formatted = formatFlatPath(ref.path)
-			conflictPaths.add(formatted)
-			;(
-				rFlatAt.get(formatted) ?? rFlatAt.set(formatted, []).get(formatted)!
-			).push(ref)
-		}
-	}
+	const lFlatAt = unmatched(l.flatMorphs, r.flatMorphs, flatMorphsAllowAlike)
+	const rFlatAt = unmatched(r.flatMorphs, l.flatMorphs, flatMorphsAllowAlike)
 
 	const lAliases = transformingAliasRefsOf(l)
 	const rAliases = transformingAliasRefsOf(r)
-	for (const ref of lAliases) {
-		if (!rAliases.some(other => flatRefsAreEqual(ref, other)))
-			conflictPaths.add(formatFlatPath(ref.path))
-	}
-	for (const ref of rAliases) {
-		if (!lAliases.some(other => flatRefsAreEqual(ref, other)))
-			conflictPaths.add(formatFlatPath(ref.path))
-	}
+	unmatched(lAliases, rAliases, flatRefsAreEqual)
+	unmatched(rAliases, lAliases, flatRefsAreEqual)
 
 	for (const k of differingDefaultKeys(l, r)) conflictPaths.add(k)
 
@@ -2528,9 +2517,7 @@ const describeIndiscriminableDetails = (
 			if (lName && rName && lName !== rName)
 				return `Conflicting morph at ${path}: ${lName} vs ${rName}`
 		}
-		return sameExpression ?
-				`Conflicting morph at ${path} (distinct morphs with identical expressions)`
-			:	`Conflicting morph at ${path}`
+		return `Conflicting morph at ${path}${sameExpression ? " (distinct morphs with identical expressions)" : ""}`
 	}
 
 	if (paths.length > 1) {
@@ -2546,11 +2533,8 @@ const describeIndiscriminableDetails = (
 		const rName = morphLabelOf(r.piped as Morph[])
 		if (lName && rName && lName !== rName)
 			return `Conflicting morphs: ${lName} vs ${rName}`
-		if (sameExpression) {
-			return l.inverse !== r.inverse ?
-					"Left and Right have distinct codec encoders despite identical expressions"
-				:	"Left and Right have distinct morphs despite identical expressions"
-		}
+		if (sameExpression)
+			return `Left and Right have distinct ${l.inverse !== r.inverse ? "codec encoders" : "morphs"} despite identical expressions`
 	}
 
 	return undefined
