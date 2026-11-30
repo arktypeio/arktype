@@ -171,4 +171,14 @@ contextualize(() => {
 		// @ts-expect-error
 		attest(() => IdOrCents.pick).type.errors("Property 'pick' does not exist")
 	})
+
+	it("union of a branded primitive and an object isn't an object", () => {
+		const IdOrIds = type("string#id | string[]")
+		attest<Brand<string, "id"> | string[]>(IdOrIds.infer)
+		// @ts-expect-error
+		attest(() => IdOrIds.pick).type.errors("Property 'pick' does not exist")
+		// a branded object still is
+		const Tags = type("string[]#tags").atLeastLength(1)
+		attest<Brand<string[], "tags">>(Tags.infer)
+	})
 })
