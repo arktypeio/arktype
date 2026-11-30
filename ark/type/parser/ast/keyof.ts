@@ -5,6 +5,7 @@ import type {
 import type {
 	arkKeyOf,
 	array,
+	brand,
 	Brand,
 	ErrorMessage,
 	typeToString
@@ -99,4 +100,9 @@ export type writeKeyofOperandError<data> = ErrorMessage<
  * key. keyof reads what was branded, as at runtime
  */
 export type unbrandKeyofOperand<t> =
-	t extends Brand<infer base, unknown> ? base : t
+	// most operands have no brand to infer a base from
+	t extends { readonly [brand]: unknown } ?
+		t extends Brand<infer base, unknown> ?
+			base
+		:	t
+	:	t
