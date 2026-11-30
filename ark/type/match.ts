@@ -349,8 +349,8 @@ interface ChainableMatchParser<ctx extends MatchParserContext> {
 }
 
 interface ChainedCaseParser<
-	ctx extends MatchParserContext,
-	cases extends Morph[]
+	in out ctx extends MatchParserContext,
+	in out cases extends Morph[]
 > {
 	case: CaseParser<ctx, cases>
 	match: CaseMatchParser<withCases<ctx, cases>>
