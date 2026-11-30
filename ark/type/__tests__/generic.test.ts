@@ -1077,6 +1077,23 @@ contextualize(() => {
 			})
 		})
 
+		it("is bound once to a scope that references it", () => {
+			const instantiated: string[] = []
+			const list = generic("t")(
+				args => {
+					instantiated.push(args.t.expression)
+					return args.t.array()
+				},
+				class extends Hkt<[unknown]> {
+					declare body: this[0][]
+				}
+			)
+			const types = scope({ list, strings: "list<string>" }).export()
+			attest<string[]>(types.strings.t)
+			// once with its constraints as it's defined, and again as it's bound
+			attest(instantiated).snap(["unknown", "unknown", "string"])
+		})
+
 		it("describes a generic by its class", () => {
 			const List = generic(["t", "string"])(
 				args => args.t.array(),

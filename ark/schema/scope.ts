@@ -521,7 +521,13 @@ export abstract class BaseScope<$ extends {} = {}> {
 	bindRef<reference extends BaseNode | GenericRoot>(
 		reference: reference
 	): reference {
-		if (reference.$ === this || (isNode(reference) && reference.is("alias")))
+		if (
+			reference.$ === this ||
+			(isNode(reference) ?
+				reference.is("alias")
+				// a generic bound to this scope keeps the one it was defined in as its $
+			:	reference.arg$ === this)
+		)
 			return reference
 		let bound = this.boundRefs.get(reference)
 		if (!bound) {
