@@ -35,7 +35,8 @@ import {
 	hasArkKind,
 	inProgress,
 	isIoFinal,
-	isResolutionFinal
+	isResolutionFinal,
+	ownUnchecked
 } from "../shared/utils.ts"
 import { BaseRoot } from "./root.ts"
 
@@ -142,21 +143,21 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 			resolution = this._resolve()
 			if (resolution.is("alias")) resolution = resolution.resolution
 			if (this.resolve) resolution.c.isAliasResolution = true
-			if (this.resolve ? isFinal : this.$.resolved)
+			if (this.resolve ? isFinal : this.$.resolved) {
 				this.c.resolution = resolution
+				// kept before what's waiting to be checked is, here or by whatever
+				// is resolving it, so if that fails it's resolved, and checked,
+				// again rather than read as if it had passed
+				ownUnchecked(() => {
+					this.c.resolution = undefined
+				})
+			}
 		} finally {
 			resolvingAliases.pop()
 			inProgress.resolutions--
 			if (readsIo) inProgress.ioReads--
 		}
-		try {
-			assertUnchecked()
-		} catch (e) {
-			// kept before what resolving it left to check was, so it's resolved,
-			// and checked, again rather than read as if it had passed
-			this.c.resolution = undefined
-			throw e
-		}
+		assertUnchecked()
 		return resolution
 	}
 

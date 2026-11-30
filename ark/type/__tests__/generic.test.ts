@@ -599,6 +599,31 @@ contextualize(() => {
 			attest(() => box(node)).throws(message)
 		})
 
+		it("errors wherever an alias whose arg failed its constraint is reached again", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				outer: { f: "foo & object", "self?": "outer" },
+				// @ts-expect-error
+				foo: "box<arg> | string",
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" },
+				fine: { a: "string" }
+			})
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ item: { value: string } }",
+				"$arg"
+			)
+			attest(() => $.export()).throws(message)
+			// foo had resolved to its instantiation before its arg was checked
+			attest(() => $.type("outer")).throws(message)
+			attest(() => $.type({ nested: "foo" })).throws(message)
+			// an alias that doesn't reach it is unaffected
+			attest($.type("fine").expression).snap("{ a: string }")
+			attest($.type("linked").expression).snap("{ item: { value: string } }")
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error

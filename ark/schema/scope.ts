@@ -90,8 +90,10 @@ import {
 	hasArkKind,
 	inProgress,
 	isNode,
+	ownUnchecked,
 	printSelfAsThis,
 	resolving,
+	uncheckedPending,
 	withoutHoleNames
 } from "./shared/utils.ts"
 import { bindPrecompiledUnits, precompile, precompileRoot } from "./units.ts"
@@ -634,11 +636,25 @@ export abstract class BaseScope<$ extends {} = {}> {
 			return this.node("alias", { reference: pending.id }, { reduced: true })
 		const ctx = nodesById.get(pending.id) as BaseParseContext
 		const mark = $ark.reached?.mark()
-		const resolution = resolving(() =>
-			this.resolveContext(name, ctx, resolveShallowAliases(pending))
-		)
-		$ark.reached?.store(mark, this.res, name)
-		return resolution
+		// resolving it can instantiate a generic whose args are checked later,
+		// by when what that check would fail is its resolution
+		const unchecked = ownUnchecked(e => {
+			ctx.phase = "failed"
+			ctx.error = e
+			// registered again, so an alias holding what it resolved to throws too
+			nodesById.set(ctx.id, ctx)
+			this.res[name] = ctx
+		}, uncheckedPending())
+		try {
+			const resolution = resolving(() =>
+				this.resolveContext(name, ctx, resolveShallowAliases(pending))
+			)
+			$ark.reached?.store(mark, this.res, name)
+			return resolution
+		} finally {
+			// what's queued from here on isn't its own
+			unchecked[2] = uncheckedPending()
+		}
 	}
 
 	maybeResolve(
@@ -675,6 +691,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 		registerParseContext(ctx).phase = "resolving"
 		ctx.index = ctx.lowlink = openDefinitions.push(ctx) - 1
 		const membersStart = openMembers.length
+		const uncheckedStart = uncheckedPending()
 		let node: BaseRoot
 		try {
 			node = this.parseOpenDef(ctx.def, ctx)
@@ -695,8 +712,18 @@ export abstract class BaseScope<$ extends {} = {}> {
 		}
 		ctx.phase = "resolved"
 		const component = [ctx]
+		// a deferred check failed; reparsing would reuse checked nodes
+		const fail = (e: unknown) => {
+			for (const failed of component) {
+				failed.phase = "failed"
+				failed.error = e
+				// registered again, so an alias holding what it resolved to throws too
+				nodesById.set(failed.id, failed)
+				failed.$.res[failed.alias!] = failed
+			}
+		}
 		try {
-			return resolving(() => {
+			const resolved = resolving(() => {
 				// it reaches no definition still open, so its component closes with it
 				if (ctx.lowlink === ctx.index) {
 					const members = openMembers.splice(membersStart)
@@ -716,14 +743,12 @@ export abstract class BaseScope<$ extends {} = {}> {
 					recordFirstType(resolved, undefined, name)
 				return resolved
 			})
+			// those its definitions left for a parse still open fail it the same way
+			if (uncheckedPending() > uncheckedStart)
+				ownUnchecked(fail, uncheckedStart, uncheckedPending())
+			return resolved
 		} catch (e) {
-			// a deferred check failed; reparsing would reuse checked nodes
-			for (const failed of component) {
-				failed.phase = "failed"
-				failed.error = e
-				nodesById.delete(failed.id)
-				failed.$.res[failed.alias!] = failed
-			}
+			fail(e)
 			throw e
 		}
 	}
@@ -907,8 +932,10 @@ export abstract class BaseScope<$ extends {} = {}> {
 					}
 				}
 			} catch (e) {
-				// so a later call throws the same error
+				// so a later call throws the same error, and nothing resolved since
+				// is kept as if every alias had
 				this._exports = undefined
+				if (!this._lazy) this.resolved = false
 				throw e
 			}
 			$ark.reached?.store(mark, this, "export")

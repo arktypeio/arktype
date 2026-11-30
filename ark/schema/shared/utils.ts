@@ -114,6 +114,31 @@ export const markUnchecked = (node: BaseNode): void => {
 	})
 }
 
+export type UncheckedOwner = [
+	fail: (e: unknown) => void,
+	from: number,
+	to: number
+]
+
+const uncheckedOwners: UncheckedOwner[] = []
+
+/** how many deferred checks are waiting to run */
+export const uncheckedPending = (): number => uncheckedAssertions.length
+
+/**
+ * `fail` is called with what a waiting check throws, if it's one of those from
+ * `from` up to `to`, so what was kept while it waited isn't read as if it passed
+ */
+export const ownUnchecked = (
+	fail: (e: unknown) => void,
+	from = 0,
+	to = Infinity
+): UncheckedOwner => {
+	const owner: UncheckedOwner = [fail, from, to]
+	uncheckedOwners.push(owner)
+	return owner
+}
+
 let assertingUnchecked = false
 
 export const assertUnchecked = (): void => {
@@ -122,10 +147,14 @@ export const assertUnchecked = (): void => {
 	if (!isResolutionFinal() || assertingUnchecked) return
 	assertingUnchecked = true
 	let passed = false
+	let i = 0
 	try {
-		for (let i = 0; i < uncheckedAssertions.length; i++)
-			uncheckedAssertions[i]()
+		for (; i < uncheckedAssertions.length; i++) uncheckedAssertions[i]()
 		passed = true
+	} catch (e) {
+		for (const [fail, from, to] of uncheckedOwners)
+			if (from <= i && i < to) fail(e)
+		throw e
 	} finally {
 		assertingUnchecked = false
 		discardUnchecked(passed)
@@ -144,6 +173,7 @@ export const uncheckedDiscards = (): number => discards
 const discardUnchecked = (passed?: boolean): void => {
 	if (!passed && uncheckedAssertions.length) discards++
 	uncheckedAssertions.length = 0
+	uncheckedOwners.length = 0
 	uncheckedKeys = {}
 }
 
