@@ -25,7 +25,8 @@ import { $ark } from "./shared/registry.ts"
 import {
 	inProgress,
 	isResolutionFinal,
-	queueUnchecked
+	queueUnchecked,
+	uncheckedDiscards
 } from "./shared/utils.ts"
 
 export type GenericParamAst<
@@ -103,6 +104,9 @@ export class GenericRoot<
 	description: string
 	alias: string | undefined
 	private instantiations: Record<string, BaseRoot | NodeId> = {}
+	// the checks discarded as of when each instantiation's args were queued to
+	// be checked, until they pass
+	private unchecked: Record<string, number> = {}
 
 	constructor(
 		paramDefs: array<GenericParamDef>,
@@ -187,11 +191,18 @@ export class GenericRoot<
 				{ reduced: true }
 			)
 		}
-		if (instantiation) {
+		// cached before its args' queued check ran, so if that was discarded
+		// before it passed, by its own failure or its definition's, nothing
+		// would check them again
+		if (
+			instantiation &&
+			(this.unchecked[key] === undefined ||
+				this.unchecked[key] === uncheckedDiscards())
+		) {
 			$ark.reached?.cached(this.instantiations, key)
 			return instantiation
 		}
-		this.checkArgs(argNodes)
+		this.checkArgs(key, argNodes)
 		const open = openInstancesByGeneric.get(this) ?? 0
 		if (
 			Math.max(open, depth) === maxOpenInstantiations ||
@@ -230,7 +241,9 @@ export class GenericRoot<
 	}
 
 	// throws for an arg outside its parameter's constraint, once aliases still open can be compared
-	private checkArgs(argNodes: GenericArgResolutions<any>): void {
+	private checkArgs(key: string, argNodes: GenericArgResolutions<any>): void {
+		delete this.unchecked[key]
+		const deferred: (() => void)[] = []
 		for (let i = 0; i < this.names.length; i++) {
 			const constraint = this.constraints[i]
 			if (constraint.isUnknown()) continue
@@ -249,10 +262,16 @@ export class GenericRoot<
 				)
 			if (isResolutionFinal() || !mayExtend(resolvedArg, resolvedConstraint))
 				unsatisfied()
-			queueUnchecked(
+			deferred.push(
 				() => resolvedArg.extends(resolvedConstraint) || unsatisfied()
 			)
 		}
+		if (!deferred.length) return
+		this.unchecked[key] = uncheckedDiscards()
+		queueUnchecked(() => {
+			for (const check of deferred) check()
+			delete this.unchecked[key]
+		})
 	}
 
 	defIsLazy(): this is GenericRoot<params, LazyGenericBody> {

@@ -464,6 +464,73 @@ contextualize(() => {
 			attest(() => $.type("g")).throws(message)
 		})
 
+		it("rejects an arg each time its constraint is checked once its cycle resolves", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ next?: { value: string } }",
+				"{ value: number, next?: $node }"
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// @ts-expect-error
+			attest(() => $.type({ nested: "box<node>" })).throws(message)
+		})
+
+		it("rejects an arg whose constraint check another error discarded", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			attest(() =>
+				// @ts-expect-error
+				$.type({ a: "box<node>", b: ["null", "&", "string"] })
+			).throws.snap(
+				"ParseError: Intersection of null and string results in an unsatisfiable type"
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ next?: { value: string } }",
+					"{ value: number, next?: $node }"
+				)
+			)
+		})
+
+		it("rejects an arg after the export that first checked it failed", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<arg>", "self?": "outer" },
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"$arg"
+				)
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<arg>")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
