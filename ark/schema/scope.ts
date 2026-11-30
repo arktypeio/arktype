@@ -619,7 +619,23 @@ export abstract class BaseScope<$ extends {} = {}> {
 		const dotIndex = name.indexOf(".")
 		if (dotIndex !== -1 && hasOwn(this.aliases, name.slice(0, dotIndex))) return
 		const keyword = maybeResolveSubalias(this.ambient, name)
-		return keyword && (this.res[name] = this.bindKw(keyword))
+		return keyword && this.holdAmbient(name, this.bindKw(keyword))
+	}
+
+	// an ambient module can be another scope's, read lazily, whose alias a
+	// check still waiting could fail or leave unchecked, so what this scope
+	// keeps of it is dropped with it
+	private holdAmbient<resolution extends BaseRoot | GenericRoot>(
+		name: string,
+		resolution: resolution
+	): resolution {
+		this.res[name] = resolution
+		if (uncheckedPending()) {
+			ownUnchecked(() => {
+				if (this.res[name] === resolution) delete this.res[name]
+			})
+		}
+		return resolution
 	}
 
 	get ambient(): InternalModule {
@@ -859,15 +875,14 @@ export abstract class BaseScope<$ extends {} = {}> {
 
 		if (hasArkKind(def, "module")) {
 			if (!def.root) throwParseError(writeMissingSubmoduleAccessMessage(name))
-			return (this.res[name] = this.fin(
-				isScopeAlias ? this.bindRef(def.root) : this.bindKw(def.root)
-			))
+			return isScopeAlias ?
+					(this.res[name] = this.fin(this.bindRef(def.root)))
+				:	this.holdAmbient(name, this.fin(this.bindKw(def.root)))
 		}
 
-		return (this.res[name] =
-			isScopeAlias ?
-				this.parse(def, { alias: name })
-			:	this.fin(this.bindKw(def as BaseRoot)))
+		return isScopeAlias ?
+				(this.res[name] = this.parse(def, { alias: name }))
+			:	this.holdAmbient(name, this.fin(this.bindKw(def as BaseRoot)))
 	}
 
 	protected createParseCtx<input extends BaseParseContextInput>(
@@ -1259,10 +1274,14 @@ const bindModuleLazily = (
 /**
  * whether a module's member can hold `resolution`: an alias referencing a
  * definition still resolving is a placeholder, read while that definition's
- * expression is written, which the member would otherwise hold for good
+ * expression is written, which the member would otherwise hold for good. So
+ * would one read while a check that could still fail it waits, e.g. by
+ * another scope's definition, whose throwing un-resolves the alias but
+ * couldn't reach the member
  */
 export const isFinalResolution = (resolution: unknown): boolean =>
-	!hasArkKind(resolution, "root") || isResolvable(resolution)
+	!hasArkKind(resolution, "root") ||
+	(isResolvable(resolution) && !uncheckedPending())
 
 export const finalizeExport = (
 	$: BaseScope,

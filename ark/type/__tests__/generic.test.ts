@@ -717,6 +717,31 @@ contextualize(() => {
 			attest(() => $.type("holder0")).throws(unboxable(0))
 		})
 
+		it("checks an alias again that another scope read lazily and left unchecked", () => {
+			// as the keywords' modules are exported
+			const lazy = boxedBy("number", "string").internal.exportLazily() as any
+			const $ = scope(
+				{ unsatisfiable: ["0", "&", "1"] } as never,
+				{
+					ambient: lazy
+				} as never
+			) as Scope<any>
+			for (const held of ["holder0", "holder1"]) {
+				attest(() => $.type({ held, fail: "unsatisfiable" })).throws(
+					"Intersection of 0 and 1"
+				)
+			}
+			// neither the module nor the scope that read it keeps what was unchecked
+			attest(() => lazy.holder0).throws(unboxable(0))
+			attest(() => $.type({ held: "holder0" })).throws(unboxable(0))
+			attest($.type({ held: "holder1" }).expression).snap(
+				"{ held: { y: string | { boxed: { item: $later1 } }, self?: $holder1 } }"
+			)
+			attest(lazy.holder1.expression).snap(
+				"{ y: string | { boxed: { item: $later1 } }, self?: $holder1 }"
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
