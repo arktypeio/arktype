@@ -1,5 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { check } from "@ark/aot/internal/check.ts"
+import type { PrecompilePluginOptions } from "@ark/aot/internal/driver.ts"
 import { optedInPackagesOf, realPathOf } from "@ark/aot/internal/host.ts"
 import { writeVariantImportMessage } from "@ark/aot/internal/messages.ts"
 import { withEnvironment } from "@ark/aot/internal/presets.ts"
@@ -417,9 +418,9 @@ contextualize(() => {
 		rmSync(link, { recursive: true, force: true })
 		symlinkSync(root, link, "junction")
 		try {
-			attest(withSettingsFile({ cwd: link }).config).equals(
-				realPathOf(join(root, "src/config.ts"))
-			)
+			attest(
+				withSettingsFile<PrecompilePluginOptions>({ cwd: link }).config
+			).equals(realPathOf(join(root, "src/config.ts")))
 			const report = check([], { cwd: link })
 			attest(report.errors).equals(0)
 			attest(report.accepted).equals(1)

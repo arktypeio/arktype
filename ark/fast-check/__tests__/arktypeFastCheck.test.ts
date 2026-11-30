@@ -770,28 +770,28 @@ contextualize(() => {
 				node: "post | nullWrap",
 				post: ["...", "string[]", "node"],
 				nullWrap: { x: "node | null" }
-			}).export().node
+			} as never).type("node" as never)
 			assertProperty(arkToArbitrary(RecursivePostfix), RecursivePostfix)
 		})
 
 		it("rejects infinitely deep cyclic tuples forced by minLength on optional elements", () => {
 			const CyclicOpt1 = scope({
 				node: [["node?", "node?"], "&", "unknown[] >= 1"]
-			}).export().node
+			} as never).type("node" as never)
 			attest(() => arkToArbitrary(CyclicOpt1)).throws(
 				"Infinitely deep cycles are not supported."
 			)
 
 			const CyclicOpt2 = scope({
 				node: [["string", "node?"], "&", "unknown[] >= 2"]
-			}).export().node
+			} as never).type("node" as never)
 			attest(() => arkToArbitrary(CyclicOpt2)).throws(
 				"Infinitely deep cycles are not supported."
 			)
 
 			const FiniteOpt = scope({
 				node: [["string?", "node?"], "&", "unknown[] >= 1"]
-			}).export().node
+			} as never).type("node" as never)
 			assertProperty(arkToArbitrary(FiniteOpt), FiniteOpt)
 		})
 

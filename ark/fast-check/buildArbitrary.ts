@@ -392,7 +392,7 @@ const buildPropsArbitrary = (
 			prop.optional &&
 			typeof prop.key === "string" &&
 			prop.key in emptyObject &&
-			!value.allows(emptyObject[prop.key])
+			!value.allows(emptyObject[prop.key] as never)
 		)
 			protoConflictKeys.push(prop.key)
 		if (prop.optional && ctx.tieStack.length && value.hasAlias) {
@@ -415,7 +415,9 @@ const buildPropsArbitrary = (
 		return base
 	return base.map(record => {
 		const needsNullProto = protoConflictKeys.some(
-			key => !Object.hasOwn(record, key) || record[key as never] === unset
+			key =>
+				!Object.prototype.hasOwnProperty.call(record, key) ||
+				record[key as never] === unset
 		)
 		const out: Record<PropertyKey, unknown> =
 			needsNullProto ? Object.create(null) : {}
