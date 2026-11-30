@@ -36,6 +36,7 @@ import {
 	inProgress,
 	isIoFinal,
 	isResolutionFinal,
+	leaveResolution,
 	ownUnchecked
 } from "../shared/utils.ts"
 import { BaseRoot } from "./root.ts"
@@ -139,6 +140,7 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 		inProgress.resolutions++
 		if (readsIo) inProgress.ioReads++
 		let resolution: BaseRoot
+		let resolved = false
 		try {
 			resolution = this._resolve()
 			if (resolution.is("alias")) resolution = resolution.resolution
@@ -146,15 +148,16 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 			if (this.resolve ? isFinal : this.$.resolved) {
 				this.c.resolution = resolution
 				// kept before what's waiting to be checked is, here or by whatever
-				// is resolving it, so if that fails it's resolved, and checked,
-				// again rather than read as if it had passed
+				// is resolving it, so if that fails or is discarded it's resolved,
+				// and checked, again rather than read as if it had passed
 				ownUnchecked(() => {
 					this.c.resolution = undefined
 				})
 			}
+			resolved = true
 		} finally {
 			resolvingAliases.pop()
-			inProgress.resolutions--
+			leaveResolution(resolved)
 			if (readsIo) inProgress.ioReads--
 		}
 		assertUnchecked()

@@ -624,6 +624,84 @@ contextualize(() => {
 			attest($.type("linked").expression).snap("{ item: { value: string } }")
 		})
 
+		const boxedBy = (...values: string[]) =>
+			scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				...Object.fromEntries(
+					values.flatMap((value, i) => [
+						[
+							`holder${i}`,
+							{ y: `box<arg${i}> | string`, "self?": `holder${i}` }
+						],
+						[`arg${i}`, { item: `later${i}` }],
+						[`later${i}`, { value, "arg?": `arg${i}` }]
+					])
+				)
+			} as never) as Scope<any>
+
+		const unboxable = (i: number) =>
+			writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ item: { value: string } }",
+				`{ item: $later${i} }`
+			)
+
+		it("checks an alias again whose arg was left unchecked by its definition throwing", () => {
+			const $ = boxedBy("number", "string")
+			const unsatisfiable = (held: string) =>
+				({ held, fail: ["null", "&", "string"] }) as never
+			// each holder resolved before the definition naming it threw, which
+			// discarded the check of its arg
+			attest(() => $.type(unsatisfiable("holder0"))).throws(
+				"Intersection of null and string"
+			)
+			attest(() => $.type("holder0")).throws(unboxable(0))
+			attest(() => $.type(unsatisfiable("holder1"))).throws(
+				"Intersection of null and string"
+			)
+			const Held = $.type("holder1")
+			attest(Held({ y: { boxed: { item: { value: 5 } } } }).toString()).snap(
+				"y.boxed.item.value must be a string"
+			)
+		})
+
+		it("checks an alias again whose arg was left unchecked by another's failing", () => {
+			const $ = boxedBy("number", "string", "boolean")
+			attest(() => $.type({ a: "holder0", b: "holder1", c: "holder2" })).throws(
+				unboxable(0)
+			)
+			attest(() => $.type("holder0")).throws(unboxable(0))
+			// neither passed by default nor failed by the first's error
+			attest($.type("holder1").expression).snap(
+				"{ y: string | { boxed: { item: $later1 } }, self?: $holder1 }"
+			)
+			attest(() => $.type("holder2")).throws(unboxable(2))
+		})
+
+		it("checks an alias again whose arg was left unchecked by an export throwing", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				first: { held: "holder", missing: "nope" },
+				holder: { y: "box<arg> | string", "self?": "holder" },
+				arg: { item: "later" },
+				later: { value: "number", "arg?": "arg" }
+			} as never) as Scope<any>
+			attest(() => $.export()).throws(writeUnresolvableMessage("nope"))
+			// nor is its check left to fail whatever resolves next
+			attest(scope({ a: { "next?": "a" } }).export().a.expression).snap(
+				"{ next?: $a }"
+			)
+			attest(() => $.type("holder")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error

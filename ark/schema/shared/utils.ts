@@ -117,7 +117,8 @@ export const markUnchecked = (node: BaseNode): void => {
 export type UncheckedOwner = [
 	fail: (e: unknown) => void,
 	from: number,
-	to: number
+	to: number,
+	unrun: () => void
 ]
 
 const uncheckedOwners: UncheckedOwner[] = []
@@ -127,14 +128,18 @@ export const uncheckedPending = (): number => uncheckedAssertions.length
 
 /**
  * `fail` is called with what a waiting check throws, if it's one of those from
- * `from` up to `to`, so what was kept while it waited isn't read as if it passed
+ * `from` up to `to`, so what was kept while it waited isn't read as if it passed.
+ * `unrun` is called instead if those are discarded before any of them threw
+ * and before all of them ran, whether another's check threw first or what
+ * they waited on did: nothing has failed, and nothing will check it again
  */
 export const ownUnchecked = (
 	fail: (e: unknown) => void,
 	from = 0,
-	to = Infinity
+	to = Infinity,
+	unrun: () => void = fail as never
 ): UncheckedOwner => {
-	const owner: UncheckedOwner = [fail, from, to]
+	const owner: UncheckedOwner = [fail, from, to, unrun]
 	uncheckedOwners.push(owner)
 	return owner
 }
@@ -152,8 +157,12 @@ export const assertUnchecked = (): void => {
 		for (; i < uncheckedAssertions.length; i++) uncheckedAssertions[i]()
 		passed = true
 	} catch (e) {
-		for (const [fail, from, to] of uncheckedOwners)
+		for (const [fail, from, to, unrun] of uncheckedOwners) {
 			if (from <= i && i < to) fail(e)
+			// those up to i passed, so one whose checks all came before it did too
+			else if (i < from && from < to) unrun()
+		}
+		uncheckedOwners.length = 0
 		throw e
 	} finally {
 		assertingUnchecked = false
@@ -171,7 +180,10 @@ let discards = 0
 export const uncheckedDiscards = (): number => discards
 
 const discardUnchecked = (passed?: boolean): void => {
-	if (!passed && uncheckedAssertions.length) discards++
+	if (!passed && uncheckedAssertions.length) {
+		discards++
+		for (const [, from, to, unrun] of uncheckedOwners) if (from < to) unrun()
+	}
 	uncheckedAssertions.length = 0
 	uncheckedOwners.length = 0
 	uncheckedKeys = {}
@@ -180,13 +192,25 @@ const discardUnchecked = (passed?: boolean): void => {
 export const resolving = <t>(resolve: () => t): t => {
 	inProgress.resolutions++
 	let result: t
+	let resolved = false
 	try {
 		result = resolve()
+		resolved = true
 	} finally {
-		inProgress.resolutions--
+		leaveResolution(resolved)
 	}
 	assertUnchecked()
 	return result
+}
+
+/**
+ * what a resolution that threw left waiting is discarded with it, where
+ * nothing is left open to do so: it would otherwise fail whatever resolves
+ * next, whose checks they aren't
+ */
+export const leaveResolution = (resolved: boolean): void => {
+	inProgress.resolutions--
+	if (!resolved && isResolutionFinal()) discardUnchecked()
 }
 
 // a check left from a parse that threw would read its unresolved aliases

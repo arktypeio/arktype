@@ -292,6 +292,16 @@ $ark.ambient ??= {} as never
 // the context of an alias cached as a union or morph of one yet to resolve
 const pendingContexts = new WeakMap<BaseRoot, BaseParseContext>()
 
+// a resolved alias whose checks were discarded before they ran is resolved
+// again by its next reference, which queues them again. Registered, so that
+// an alias holding what it resolved to reaches the same resolution
+const unresolve = (ctx: BaseParseContext): void => {
+	if (ctx.phase !== "resolved") return
+	ctx.phase = "unresolved"
+	nodesById.set(ctx.id, ctx)
+	ctx.$.res[ctx.alias!] = ctx
+}
+
 const registerParseContext = <ctx extends BaseParseContext>(ctx: ctx): ctx =>
 	nodesById.pin(ctx.id, ctx) as ctx
 
@@ -650,13 +660,18 @@ export abstract class BaseScope<$ extends {} = {}> {
 		const mark = $ark.reached?.mark()
 		// resolving it can instantiate a generic whose args are checked later,
 		// by when what that check would fail is its resolution
-		const unchecked = ownUnchecked(e => {
-			ctx.phase = "failed"
-			ctx.error = e
-			// registered again, so an alias holding what it resolved to throws too
-			nodesById.set(ctx.id, ctx)
-			this.res[name] = ctx
-		}, uncheckedPending())
+		const unchecked = ownUnchecked(
+			e => {
+				ctx.phase = "failed"
+				ctx.error = e
+				// registered again, so an alias holding what it resolved to throws too
+				nodesById.set(ctx.id, ctx)
+				this.res[name] = ctx
+			},
+			uncheckedPending(),
+			Infinity,
+			() => unresolve(ctx)
+		)
 		try {
 			const resolution = resolving(() =>
 				this.resolveContext(name, ctx, resolveShallowAliases(pending))
@@ -760,8 +775,11 @@ export abstract class BaseScope<$ extends {} = {}> {
 				return resolved
 			})
 			// those its definitions left for a parse still open fail it the same way
-			if (uncheckedPending() > uncheckedStart)
-				ownUnchecked(fail, uncheckedStart, uncheckedPending())
+			if (uncheckedPending() > uncheckedStart) {
+				ownUnchecked(fail, uncheckedStart, uncheckedPending(), () => {
+					for (const unchecked of component) unresolve(unchecked)
+				})
+			}
 			return resolved
 		} catch (e) {
 			fail(e)
