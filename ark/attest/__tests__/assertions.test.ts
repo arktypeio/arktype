@@ -234,15 +234,20 @@ Actual: ArkErrors`)
 		type O = {
 			/** FOO */
 			foo: string
+			/** A prose JSDoc description */
+			prose: string
 			bar: number
 		}
 
 		const o: O = {
 			foo: "foo",
+			prose: "prose",
 			bar: 5
 		}
 
 		attest(o.foo).jsdoc.equals("FOO")
+		attest(o.prose).jsdoc.equals("A prose JSDoc description")
+		attest(o.bar).jsdoc.equals("")
 
 		assert.throws(
 			() => attest(o.bar).jsdoc.equals("BAR"),

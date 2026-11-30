@@ -282,17 +282,23 @@ export class ChainableAssertions implements AssertionRecord {
 
 const declarationPrefix = "type T = "
 
-const formatTypeString = (typeString: string) =>
-	prettier
-		.format(`${declarationPrefix}${typeString}`, {
-			semi: false,
-			printWidth: 60,
-			trailingComma: "none",
-			parser: "typescript",
-			...getConfig().typeToStringFormat
-		})
-		.slice(declarationPrefix.length)
-		.trimEnd()
+const formatTypeString = (typeString: string) => {
+	if (!typeString) return ""
+	try {
+		return prettier
+			.format(`${declarationPrefix}${typeString}`, {
+				semi: false,
+				printWidth: 60,
+				trailingComma: "none",
+				parser: "typescript",
+				...getConfig().typeToStringFormat
+			})
+			.slice(declarationPrefix.length)
+			.trimEnd()
+	} catch {
+		return typeString
+	}
+}
 
 export type AssertionKind = "value" | "type"
 
