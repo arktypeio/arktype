@@ -250,30 +250,40 @@ type showIfSafelyMappable<t> =
 	: show<t> extends infer shown extends t ? shown
 	: t
 
-type addCaseToContext<ctx extends MatchParserContext, caseIn, ret> = {
+// the context a chain of .case() calls began with, with the cases added since
+type withCases<ctx extends MatchParserContext, cases extends Morph[]> = {
 	$: ctx["$"]
 	input: ctx["input"]
 	callInput: ctx["callInput"]
-	cases: [
-		...ctx["cases"],
-		(
-			In: [ctx["callInput"]] extends [unset] ? caseIn
-			: [caseIn] extends [never] ? never
-			: ctx["callInput"]
-		) => ret
-	]
+	cases: cases
 	checked: ctx["checked"]
 	key: ctx["key"]
 }
 
-type CaseParser<ctx extends MatchParserContext> = <
-	const def,
-	ret,
-	next = addCaseToContext<ctx, inferCaseArg<def, ctx, "in">, ret>
->(
+// a chained .case() leaves ctx as it is and adds to cases beside it. A context
+// rebuilt for each case would read every other key from the one before it, a
+// reference as deep as the chain is long once something resolves it (TS2589
+// from about 46 cases)
+type CaseParser<
+	ctx extends MatchParserContext,
+	cases extends Morph[] = ctx["cases"]
+> = <const def, ret>(
 	def: type.validate<def, ctx["$"]>,
 	resolve: (In: inferCaseArg<def, ctx, "out">) => ret
-) => ChainableMatchParser<next extends MatchParserContext ? next : never>
+) => ChainedCaseParser<
+	ctx,
+	[
+		...cases,
+		[ctx["callInput"]] extends [unset] ?
+			// inferring caseIn resolves it as the case is added, where written
+			// as the parameter's type it would wait for the matcher's first call
+			inferCaseArg<def, ctx, "in"> extends infer caseIn ?
+				(In: caseIn) => ret
+			:	never
+		: [inferCaseArg<def, ctx, "in">] extends [never] ? (In: never) => ret
+		: (In: ctx["callInput"]) => ret
+	]
+>
 
 type validateKey<key extends Key, ctx extends MatchParserContext> =
 	ctx["key"] extends Key ? ErrorMessage<doubleAtMessage>
@@ -336,6 +346,17 @@ interface ChainableMatchParser<ctx extends MatchParserContext> {
 	default: DefaultMethod<ctx>
 	at: AtParser<ctx>
 	strings: StringsParser<ctx>
+}
+
+interface ChainedCaseParser<
+	ctx extends MatchParserContext,
+	cases extends Morph[]
+> {
+	case: CaseParser<ctx, cases>
+	match: CaseMatchParser<withCases<ctx, cases>>
+	default: DefaultMethod<withCases<ctx, cases>>
+	at: AtParser<withCases<ctx, cases>>
+	strings: StringsParser<withCases<ctx, cases>>
 }
 
 export type DefaultCaseKeyword = "never" | "assert" | "reject"
