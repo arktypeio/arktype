@@ -171,9 +171,11 @@ contextualize(() => {
 		attest<{ age?: number }>(Anonymous.inferIn)
 		attest(Anonymous.expression).snap("{ age?: number }")
 		// through a brand of a brand
-		const Twice = type({ a: "string", b: "number" }).brand("id").brand("id")
-		attest<"a" | "b">(Twice.keyof().t)
-		attest<{ b: number }>(Twice.omit("a").t)
+		const Twice = type({ left: "string", right: "number" })
+			.brand("id")
+			.brand("id")
+		attest<"left" | "right">(Twice.keyof().t)
+		attest<{ right: number }>(Twice.omit("left").t)
 		// each branch of a union under its own
 		const Either = type({ a: "string" }).brand("x").or({ a: "number", b: "1" })
 		attest<"a">(Either.keyof().t)
