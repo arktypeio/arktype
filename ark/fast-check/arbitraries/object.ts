@@ -27,7 +27,10 @@ export const buildCyclicArbitrary = (
 }
 
 // an alias already being resolved can't contribute to a finite member
-const hasFiniteMember = (node: BaseNode, resolving: Set<string>): boolean => {
+export const hasFiniteMember = (
+	node: BaseNode,
+	resolving: Set<string>
+): boolean => {
 	if (node.is("alias")) {
 		const id = node.resolution.id
 		if (resolving.has(id)) return false
@@ -47,22 +50,30 @@ const hasFiniteMember = (node: BaseNode, resolving: Set<string>): boolean => {
 	const minLength =
 		node.inner.minLength?.rule ?? node.inner.exactLength?.rule ?? 0
 	const sequence = structure.sequence
-	const finiteNonVariadicCount =
-		sequence ?
-			sequence.preLen +
-			sequence.postLen +
-			sequence.maybes.filter(maybe => hasFiniteMember(maybe, resolving)).length
-		:	0
-	return (
+	if (
 		structure.required?.every(prop =>
 			hasFiniteMember(prop.value, resolving)
-		) !== false &&
-		(sequence?.tuple ?? []).every(element => {
-			if (element.kind === "prefix" || element.kind === "postfix")
-				return hasFiniteMember(element.node, resolving)
-			if (element.kind === "variadic" && minLength > finiteNonVariadicCount)
-				return hasFiniteMember(element.node, resolving)
-			return true
-		})
+		) === false
 	)
+		return false
+	if (!sequence) return true
+	if (
+		sequence.prefix?.some(el => !hasFiniteMember(el, resolving)) ||
+		sequence.postfix?.some(el => !hasFiniteMember(el, resolving))
+	)
+		return false
+	// omitting an optional tuple element omits every element after it, so
+	// reaching minLength requires the first `needed` maybes (and variadic if more)
+	const needed = Math.max(0, minLength - sequence.preLen - sequence.postLen)
+	const requiredMaybeCount = Math.min(needed, sequence.maybes.length)
+	for (let i = 0; i < requiredMaybeCount; i++)
+		if (!hasFiniteMember(sequence.maybes[i], resolving)) return false
+
+	if (needed > sequence.maybes.length) {
+		return (
+			sequence.variadic !== undefined &&
+			hasFiniteMember(sequence.variadic, resolving)
+		)
+	}
+	return true
 }

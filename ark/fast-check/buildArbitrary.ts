@@ -13,7 +13,7 @@ import {
 	spreadVariadicElements
 } from "./arbitraries/array.ts"
 import { buildDomainArbitrary } from "./arbitraries/domain.ts"
-import { buildCyclicArbitrary } from "./arbitraries/object.ts"
+import { buildCyclicArbitrary, hasFiniteMember } from "./arbitraries/object.ts"
 import { buildProtoArbitrary } from "./arbitraries/proto.ts"
 import type { Ctx } from "./fastCheckContext.ts"
 
@@ -24,40 +24,50 @@ export const buildArbitrary = (
 	if (node.hasAlias && !ctx.tieStack.length)
 		return buildCyclicArbitrary(node, () => buildArbitrary(node, ctx), ctx)
 	switch (node.kind) {
-		case "intersection":
+		case "intersection": {
 			ctx.seenIntersectionIds[node.id] = true
+			const added = !ctx.activeIds.has(node.id)
+			ctx.activeIds.add(node.id)
+			try {
+				// unknown and narrowed unknown are intersections with no basis;
+				// a basis-less intersection with a structure still constrains object/array shape
+				const basisArbitrary =
+					node.basis === null ?
+						node.structure ?
+							buildStructureArbitrary(node, ctx)
+						:	fc.anything()
+					: node.basis.kind === "domain" ?
+						buildDomainArbitrary[node.basis.domain](node, ctx)
+					:	buildProtoArbitrary(node.basis.proto, node, ctx)
 
-			// unknown and narrowed unknown are intersections with no basis
-			const basisArbitrary =
-				node.basis === null ? fc.anything()
-				: node.basis.kind === "domain" ?
-					buildDomainArbitrary[node.basis.domain](node, ctx)
-				:	buildProtoArbitrary(node.basis.proto, node, ctx)
+				// generated around the values a != excludes or a narrow filters
+				const excluded = [
+					...(node.inner.notEqual ?? []),
+					...(node.inner.notEqualLength ?? [])
+				]
+				const predicates = node.inner.predicate ?? []
+				const intersectionArbitrary =
+					excluded.length || predicates.length ?
+						basisArbitrary.filter(
+							data =>
+								excluded.every(ex => ex.tAllows(data as never)) &&
+								predicates.every(pred => pred.allows(data as never))
+						)
+					:	basisArbitrary
 
-			// generated around the values a != excludes or a narrow filters
-			const excluded = [
-				...(node.inner.notEqual ?? []),
-				...(node.inner.notEqualLength ?? [])
-			]
-			const predicates = node.inner.predicate ?? []
-			const intersectionArbitrary =
-				excluded.length || predicates.length ?
-					basisArbitrary.filter(
-						data =>
-							excluded.every(ex => ex.tAllows(data as never)) &&
-							predicates.every(pred => pred.allows(data as never))
-					)
-				:	basisArbitrary
+				ctx.arbitrariesByIntersectionId[node.id] = intersectionArbitrary
 
-			ctx.arbitrariesByIntersectionId[node.id] = intersectionArbitrary
-
-			return intersectionArbitrary
+				return intersectionArbitrary
+			} finally {
+				if (added) ctx.activeIds.delete(node.id)
+			}
+		}
 		case "domain":
 			if (node.domain in buildDomainArbitrary)
 				return buildDomainArbitrary[node.domain](node, ctx)
 
 			return throwInternalError(`${node.domain} is not supported`)
-		case "union":
+		case "union": {
 			if (!node.children.length)
 				throwError("Cannot generate values for an unsatisfiable type ('never')")
 			if (!ctx.tieStack.length) {
@@ -65,14 +75,27 @@ export const buildArbitrary = (
 					...node.children.map(child => buildArbitrary(child, ctx))
 				)
 			}
+			ctx.seenIntersectionIds[node.id] = true
 			// past maxDepth, oneof only takes its first branch, so branches that
-			// can't recurse (or can terminate without required recursion) come first
-			return fc.oneof(
-				{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
-				...[...node.children]
-					.sort((l, r) => branchRecursionRank(l) - branchRecursionRank(r))
-					.map(child => buildArbitrary(child, ctx))
-			)
+			// can't recurse (or can terminate without recursing into an active cycle) come first
+			const added = !ctx.activeIds.has(node.id)
+			ctx.activeIds.add(node.id)
+			try {
+				const unionArbitrary = fc.oneof(
+					{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
+					...[...node.children]
+						.sort(
+							(l, r) =>
+								branchRecursionRank(l, ctx) - branchRecursionRank(r, ctx)
+						)
+						.map(child => buildArbitrary(child, ctx))
+				)
+				ctx.arbitrariesByIntersectionId[node.id] = unionArbitrary
+				return unionArbitrary
+			} finally {
+				if (added) ctx.activeIds.delete(node.id)
+			}
+		}
 		case "unit":
 			return fc.constant(node.unit)
 		case "proto":
@@ -125,7 +148,7 @@ export const buildStructureArbitrary = (
 ): fc.Arbitrary<unknown> => {
 	const structure = node.structure
 
-	if (node.basis?.is("domain")) {
+	if (node.basis?.is("domain") || (!node.basis && !structure?.sequence)) {
 		if (structure === undefined)
 			throwInternalError("Expected a structure node.")
 
@@ -139,7 +162,8 @@ export const buildStructureArbitrary = (
 		return fc
 			.tuple(indexArbitrary, buildObjectArbitrary(structure, ctx))
 			.map(([indexed, declared]) => {
-				const result: Record<PropertyKey, unknown> = {}
+				const result: Record<PropertyKey, unknown> =
+					Object.getPrototypeOf(declared) === null ? Object.create(null) : {}
 				for (const key of Reflect.ownKeys(indexed))
 					defineValue(result, key, indexed[key as never])
 				for (const prop of structure.props) delete result[prop.key]
@@ -149,27 +173,107 @@ export const buildStructureArbitrary = (
 			})
 	}
 
-	let arrArbitrary: fc.Arbitrary<unknown[]>
-	if (node.inner.exactLength?.rule === 0) arrArbitrary = fc.tuple()
-	else {
-		const fcArrayConstraints: fc.ArrayConstraints = {}
-		if (node.inner.exactLength) {
-			fcArrayConstraints.minLength = node.inner.exactLength.rule
-			fcArrayConstraints.maxLength = node.inner.exactLength.rule
-		}
-		if (node.inner.minLength)
-			fcArrayConstraints.minLength = node.inner.minLength.rule
-		if (node.inner.maxLength)
-			fcArrayConstraints.maxLength = node.inner.maxLength.rule
+	const fcArrayConstraints: fc.ArrayConstraints = {}
+	if (node.inner.exactLength) {
+		fcArrayConstraints.minLength = node.inner.exactLength.rule
+		fcArrayConstraints.maxLength = node.inner.exactLength.rule
+	}
+	if (node.inner.minLength)
+		fcArrayConstraints.minLength = node.inner.minLength.rule
+	if (node.inner.maxLength)
+		fcArrayConstraints.maxLength = node.inner.maxLength.rule
 
+	let lengthProp: nodeOfKind<"required" | "optional"> | undefined
+	const indexProps: IndexedArrayProp[] = []
+	const extraProps: nodeOfKind<"required" | "optional">[] = []
+
+	for (const prop of structure?.props ?? []) {
+		if (prop.key === "length") {
+			lengthProp = prop
+			const bounds = extractLengthBounds(prop.value as never)
+			if (bounds.min !== undefined) {
+				fcArrayConstraints.minLength = Math.max(
+					fcArrayConstraints.minLength ?? 0,
+					bounds.min
+				)
+			}
+			if (bounds.max !== undefined) {
+				fcArrayConstraints.maxLength =
+					fcArrayConstraints.maxLength !== undefined ?
+						Math.min(fcArrayConstraints.maxLength, bounds.max)
+					:	bounds.max
+			}
+		} else if (isArrayIndexKey(prop.key)) {
+			const index = Number(prop.key)
+			const baseEl = elementNodeAt(structure?.sequence, index)
+			const value = (
+				baseEl ?
+					prop.value.intersect(baseEl).toNeverIfDisjoint()
+				:	prop.value) as nodeOfKind<NodeKind>
+			if (value.isNever()) {
+				if (!prop.optional) {
+					throwError(
+						`No array element at index ${index} satisfies the intersected constraints.`
+					)
+				}
+				fcArrayConstraints.maxLength =
+					fcArrayConstraints.maxLength !== undefined ?
+						Math.min(fcArrayConstraints.maxLength, index)
+					:	index
+			} else {
+				if (!prop.optional) {
+					fcArrayConstraints.minLength = Math.max(
+						fcArrayConstraints.minLength ?? 0,
+						index + 1
+					)
+				}
+				indexProps.push({ index, optional: prop.optional, value })
+			}
+		} else extraProps.push(prop)
+	}
+
+	if (
+		fcArrayConstraints.minLength !== undefined &&
+		fcArrayConstraints.maxLength !== undefined &&
+		fcArrayConstraints.minLength > fcArrayConstraints.maxLength
+	) {
+		throwError(
+			`No array length satisfies constraints (${fcArrayConstraints.minLength}..${fcArrayConstraints.maxLength}).`
+		)
+	}
+
+	let arrArbitrary: fc.Arbitrary<unknown[]>
+	if (fcArrayConstraints.maxLength === 0) arrArbitrary = fc.tuple()
+	else {
 		arrArbitrary =
 			structure?.sequence ?
 				buildArrayArbitrary(structure.sequence, fcArrayConstraints, ctx)
 			:	fc.array(fc.anything(), fcArrayConstraints)
 	}
 
-	if (structure?.required || structure?.optional) {
-		const objectArbitrary = buildObjectArbitrary(structure, ctx)
+	if (indexProps.length) {
+		const idxArbs = indexProps.map(({ index, value }) =>
+			buildArbitrary(value, ctx).map(v => [index, v] as const)
+		)
+		arrArbitrary = fc.tuple(arrArbitrary, ...idxArbs).map(([arr, ...pairs]) => {
+			const out = [...arr]
+			for (const [index, val] of pairs) if (index < out.length) out[index] = val
+
+			return out
+		})
+	}
+
+	if (lengthProp) {
+		const lengthValue = lengthProp.value
+		arrArbitrary = arrArbitrary.filter(arr => lengthValue.allows(arr.length))
+	}
+
+	if (extraProps.length) {
+		const objectArbitrary = buildPropsArbitrary(
+			extraProps,
+			structure?.index,
+			ctx
+		)
 		return fc.tuple(arrArbitrary, objectArbitrary).map(([arr, record]) => {
 			const out = [...arr]
 			for (const key of Reflect.ownKeys(record))
@@ -181,31 +285,116 @@ export const buildStructureArbitrary = (
 	return arrArbitrary
 }
 
-const branchRecursionRank = (branch: nodeOfKind<NodeKind>): number => {
-	if (!branch.hasAlias) return 0
-	if (!branch.is("intersection") || !branch.structure) return 2
-	const struct = branch.structure
-	if (struct.sequence) {
-		const req = struct.sequence.prefix?.some(el => el.hasAlias)
-		return req ? 2 : 1
-	}
-	return struct.required?.some(p => p.value.hasAlias) ? 2 : 1
+const isArrayIndexKey = (key: PropertyKey): key is string =>
+	typeof key === "string" &&
+	/^(?:0|[1-9]\d*)$/.test(key) &&
+	Number(key) < 0xffffffff
+
+const elementNodeAt = (
+	sequence: nodeOfKind<"sequence"> | undefined,
+	index: number
+): nodeOfKind<NodeKind> | undefined => {
+	if (!sequence) return undefined
+	if (index < sequence.preLen) return sequence.prefix?.[index] as never
+	const maybeIndex = index - sequence.preLen
+	if (maybeIndex < sequence.maybes.length)
+		return sequence.maybes[maybeIndex] as never
+	if (!sequence.postLen) return sequence.variadic as never
+	return undefined
 }
+
+type IndexedArrayProp = {
+	index: number
+	optional: boolean
+	value: nodeOfKind<NodeKind>
+}
+
+type LengthBounds = {
+	min?: number
+	max?: number
+}
+
+const extractLengthBounds = (node: nodeOfKind<NodeKind>): LengthBounds => {
+	if (node.is("unit")) {
+		const u = node.unit
+		if (typeof u !== "number" || !Number.isInteger(u) || u < 0)
+			throwError(`No array length satisfies ${String(u)}.`)
+		return { min: u, max: u }
+	}
+	if (node.is("intersection")) {
+		const out: LengthBounds = {}
+		if (node.inner.min) {
+			const r = node.inner.min.rule
+			const min = node.inner.min.exclusive ? Math.floor(r) + 1 : Math.ceil(r)
+			out.min = Math.max(0, min)
+		}
+		if (node.inner.max) {
+			const r = node.inner.max.rule
+			const max = node.inner.max.exclusive ? Math.ceil(r) - 1 : Math.floor(r)
+			if (max < 0) throwError(`No array length satisfies <= ${max}.`)
+			out.max = max
+		}
+		return out
+	}
+	if (node.is("union")) {
+		let min: number | undefined
+		let max: number | undefined
+		let minUnbounded = false
+		let maxUnbounded = false
+		for (const child of node.children) {
+			const b = extractLengthBounds(child as never)
+			if (b.min === undefined) minUnbounded = true
+			else if (!minUnbounded)
+				min = min === undefined ? b.min : Math.min(min, b.min)
+			if (b.max === undefined) maxUnbounded = true
+			else if (!maxUnbounded)
+				max = max === undefined ? b.max : Math.max(max, b.max)
+		}
+		return {
+			...(!minUnbounded && min !== undefined ? { min } : {}),
+			...(!maxUnbounded && max !== undefined ? { max } : {})
+		}
+	}
+	return {}
+}
+
+const branchRecursionRank = (branch: nodeOfKind<NodeKind>, ctx: Ctx): number =>
+	!branch.hasAlias ? 0
+	: hasFiniteMember(branch, new Set(ctx.activeIds)) ? 1
+	: 2
 
 export const buildObjectArbitrary = (
 	node: nodeOfKind<"structure">,
 	ctx: Ctx
+): fc.Arbitrary<Record<string, unknown>> =>
+	buildPropsArbitrary(node.props, node.index, ctx)
+
+const emptyObject: Record<string, unknown> = {}
+
+const buildPropsArbitrary = (
+	props: readonly nodeOfKind<"required" | "optional">[],
+	indexNodes: readonly nodeOfKind<"index">[] | undefined,
+	ctx: Ctx
 ): fc.Arbitrary<Record<string, unknown>> => {
-	const requiredKeys = [...node.requiredKeys]
+	const requiredKeys: PropertyKey[] = []
 	const arbitrariesByKey: Record<PropertyKey, fc.Arbitrary<unknown>> = {}
+	const protoConflictKeys: PropertyKey[] = []
 	let hasDepthBoundedOptional = false
 	let hasProtoKey = false
 
-	for (const prop of node.props) {
-		const value = indexedValueOf(node, prop)
+	for (const prop of props) {
+		const value = indexedValueOf(indexNodes, prop)
 		// an optional key no index value allows is left out
 		if (value.isNever()) continue
+		if (!prop.optional) requiredKeys.push(prop.key)
 		if (prop.key === "__proto__") hasProtoKey = true
+		if (
+			prop.optional &&
+			typeof prop.key === "string" &&
+			prop.key in emptyObject &&
+			!value.allows(emptyObject[prop.key])
+		)
+			protoConflictKeys.push(prop.key)
 		if (prop.optional && ctx.tieStack.length && value.hasAlias) {
 			hasDepthBoundedOptional = true
 			requiredKeys.push(prop.key)
@@ -222,9 +411,14 @@ export const buildObjectArbitrary = (
 	}
 
 	const base = fc.record(arbitrariesByKey, { requiredKeys } as never)
-	if (!hasDepthBoundedOptional && !hasProtoKey) return base
+	if (!hasDepthBoundedOptional && !hasProtoKey && !protoConflictKeys.length)
+		return base
 	return base.map(record => {
-		const out: Record<PropertyKey, unknown> = {}
+		const needsNullProto = protoConflictKeys.some(
+			key => !Object.hasOwn(record, key) || record[key as never] === unset
+		)
+		const out: Record<PropertyKey, unknown> =
+			needsNullProto ? Object.create(null) : {}
 		for (const key of Reflect.ownKeys(record)) {
 			const val = record[key as never]
 			if (val !== unset) defineValue(out, key, val)
@@ -235,10 +429,10 @@ export const buildObjectArbitrary = (
 
 // a key an index signature also matches must satisfy both values
 const indexedValueOf = (
-	node: nodeOfKind<"structure">,
+	indexNodes: readonly nodeOfKind<"index">[] | undefined,
 	prop: nodeOfKind<"required" | "optional">
 ): nodeOfKind<NodeKind> => {
-	const matching = node.index?.filter(index => index.signature.allows(prop.key))
+	const matching = indexNodes?.filter(index => index.signature.allows(prop.key))
 	if (!matching?.length) return prop.value as never
 	return matching.reduce(
 		(value, index) => value.intersect(index.value).toNeverIfDisjoint(),

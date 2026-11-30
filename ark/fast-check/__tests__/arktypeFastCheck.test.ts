@@ -757,6 +757,94 @@ contextualize(() => {
 			)
 			assertProperty(arkToArbitrary(UrlCaseInsensitive), UrlCaseInsensitive)
 		})
+
+		it("cyclic unions with nested terminating wrappers and recursive postfixes", () => {
+			const NestedWrap = scope({
+				node: "branch | optWrapper",
+				branch: { next: "node" },
+				optWrapper: { wrapped: { val: "node | null" } }
+			}).export().node
+			assertProperty(arkToArbitrary(NestedWrap), NestedWrap)
+
+			const RecursivePostfix = scope({
+				node: "post | nullWrap",
+				post: ["...", "string[]", "node"],
+				nullWrap: { x: "node | null" }
+			}).export().node
+			assertProperty(arkToArbitrary(RecursivePostfix), RecursivePostfix)
+		})
+
+		it("rejects infinitely deep cyclic tuples forced by minLength on optional elements", () => {
+			const CyclicOpt1 = scope({
+				node: [["node?", "node?"], "&", "unknown[] >= 1"]
+			}).export().node
+			attest(() => arkToArbitrary(CyclicOpt1)).throws(
+				"Infinitely deep cycles are not supported."
+			)
+
+			const CyclicOpt2 = scope({
+				node: [["string", "node?"], "&", "unknown[] >= 2"]
+			}).export().node
+			attest(() => arkToArbitrary(CyclicOpt2)).throws(
+				"Infinitely deep cycles are not supported."
+			)
+
+			const FiniteOpt = scope({
+				node: [["string?", "node?"], "&", "unknown[] >= 1"]
+			}).export().node
+			assertProperty(arkToArbitrary(FiniteOpt), FiniteOpt)
+		})
+
+		it("generates values for basis-less structure and sequence intersections", () => {
+			const StructOnly = type.schema({
+				required: [{ key: "a", value: "string" }]
+			})
+			assertProperty(arkToArbitrary(StructOnly), StructOnly)
+
+			const SeqOnly = type.schema({
+				sequence: { prefix: ["number"] }
+			})
+			assertProperty(arkToArbitrary(SeqOnly), SeqOnly)
+		})
+
+		it("generates valid objects for optional Object.prototype keys", () => {
+			const OptProto = type({ "__proto__?": "string", a: "number" })
+			assertProperty(arkToArbitrary(OptProto), OptProto)
+
+			const OptBuiltins = type({
+				"toString?": "string",
+				"constructor?": "string",
+				"valueOf?": "number",
+				a: "number"
+			})
+			assertProperty(arkToArbitrary(OptBuiltins), OptBuiltins)
+		})
+
+		it("generates arrays intersected with length and numeric index properties", () => {
+			const ExactLen = type("string[]").and({ length: "2" })
+			assertProperty(arkToArbitrary(ExactLen), ExactLen)
+
+			const MinLen = type("string[]").and({ length: "number >= 2" })
+			assertProperty(arkToArbitrary(MinLen), MinLen)
+
+			const ReqIndex = type("string[]").and({ "2": "'hello'" })
+			assertProperty(arkToArbitrary(ReqIndex), ReqIndex)
+
+			const OptIndex = type("string[]").and({ "0?": "'hello'" })
+			assertProperty(arkToArbitrary(OptIndex), OptIndex)
+		})
+
+		it("generates large divisors beyond safe integer bounds", () => {
+			const LargeNonZero = type("number % 10000000000000000 != 0")
+			assertProperty(arkToArbitrary(LargeNonZero), LargeNonZero)
+
+			const HugeDivisor = type.schema({
+				domain: "number",
+				divisor: 2 ** 120,
+				min: 1
+			})
+			assertProperty(arkToArbitrary(HugeDivisor), HugeDivisor)
+		})
 	})
 })
 

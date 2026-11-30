@@ -70,32 +70,8 @@ export const buildNumberArbitrary = (
 	const kMax = Math.floor(safeMax / d)
 
 	if (safeMin > safeMax || kMin > kMax) {
-		const outsideRanges: [number, number][] = []
-		if (rawMax > Number.MAX_SAFE_INTEGER) {
-			outsideRanges.push([
-				Math.max(rawMin, Number.MAX_SAFE_INTEGER + 1),
-				rawMax
-			])
-		}
-		if (rawMin < Number.MIN_SAFE_INTEGER) {
-			outsideRanges.push([
-				rawMin,
-				Math.min(rawMax, Number.MIN_SAFE_INTEGER - 1)
-			])
-		}
-		for (const [lo, hi] of outsideRanges) {
-			if (lo > hi) continue
-			if (d === 1) {
-				return fc.double({
-					min: lo,
-					max: hi,
-					noNaN: true,
-					noDefaultInfinity: true
-				})
-			}
-			const bigArb = buildLargeDivisorArbitrary(lo, hi, d)
-			if (bigArb) return bigArb
-		}
+		const outside = buildOutsideSafeRangeArbitrary(rawMin, rawMax, d)
+		if (outside) return outside
 		throw new Error(
 			`No values within range ${min} - ${max} are divisible by ${divisor}.`
 		)
@@ -109,6 +85,8 @@ export const buildNumberArbitrary = (
 			if (excluded.every(ex => ex.tAllows(value as never))) valid.push(value)
 		}
 		if (!valid.length) {
+			const outside = buildOutsideSafeRangeArbitrary(rawMin, rawMax, d)
+			if (outside) return outside
 			throw new Error(
 				`No values within range ${min} - ${max} divisible by ${divisor} satisfy != constraints.`
 			)
@@ -117,6 +95,33 @@ export const buildNumberArbitrary = (
 	}
 
 	return fc.integer({ min: kMin, max: kMax }).map(k => (k === 0 ? 0 : k * d))
+}
+
+const buildOutsideSafeRangeArbitrary = (
+	rawMin: number,
+	rawMax: number,
+	d: number
+): fc.Arbitrary<number> | undefined => {
+	const outsideRanges: [number, number][] = []
+	if (rawMax > Number.MAX_SAFE_INTEGER)
+		outsideRanges.push([Math.max(rawMin, Number.MAX_SAFE_INTEGER + 1), rawMax])
+
+	if (rawMin < Number.MIN_SAFE_INTEGER)
+		outsideRanges.push([rawMin, Math.min(rawMax, Number.MIN_SAFE_INTEGER - 1)])
+
+	for (const [lo, hi] of outsideRanges) {
+		if (lo > hi) continue
+		if (d === 1) {
+			return fc.double({
+				min: lo,
+				max: hi,
+				noNaN: true,
+				noDefaultInfinity: true
+			})
+		}
+		const bigArb = buildLargeDivisorArbitrary(lo, hi, d)
+		if (bigArb) return bigArb
+	}
 }
 
 const gcdBigInt = (a: bigint, b: bigint): bigint => {
@@ -133,7 +138,13 @@ const buildLargeDivisorArbitrary = (
 	d: number
 ): fc.Arbitrary<number> | undefined => {
 	const dBig = BigInt(d)
-	let anchor = min > 0 ? min : max
+	let anchor =
+		min > 0 ?
+			d > min && d <= max ?
+				d
+			:	min
+		: -d < max && -d >= min ? -d
+		: max
 	for (let stepCount = 0; stepCount < 64; stepCount++) {
 		const ulp =
 			Math.abs(anchor) === Number.MAX_VALUE ?
