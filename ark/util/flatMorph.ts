@@ -82,7 +82,7 @@ export const flatMorph: FlatMorph = (
 ): any => {
 	const result: any = {}
 	const inputIsArray = Array.isArray(o)
-	let outputShouldBeArray = false
+	let outputShouldBeArray: boolean | undefined
 
 	const entries = Object.entries(o)
 	for (let i = 0; i < entries.length; i++) {
@@ -91,8 +91,6 @@ export const flatMorph: FlatMorph = (
 			inputIsArray ?
 				flatMapEntry(i, entry[1])
 			:	flatMapEntry(entry[0], entry[1], i)
-
-		outputShouldBeArray ||= typeof mapped[0] === "number"
 
 		const flattenedEntries =
 			Array.isArray(mapped[0]) || mapped.length === 0 ?
@@ -106,6 +104,8 @@ export const flatMorph: FlatMorph = (
 		for (let j = 0; j < flattenedEntries.length; j++) {
 			const k = flattenedEntries[j][0]
 			const v = flattenedEntries[j][1]
+			outputShouldBeArray =
+				outputShouldBeArray !== false && typeof k === "number"
 			if (typeof k === "object") {
 				const existing = hasOwn(result, k.group) ? result[k.group] : undefined
 				defineValue(result, k.group, append(existing, v))
