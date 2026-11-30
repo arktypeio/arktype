@@ -6,7 +6,9 @@ import {
 import { regex, type Regex } from "arkregex"
 import {
 	emptyCharacterSetMessage,
+	invalidClassDashMessage,
 	invalidClassRangeMessage,
+	invalidClassSetOperationMessage,
 	invalidClassStringDisjunctionMessage,
 	invalidDecimalEscapeMessage,
 	loneClosingBracketMessage,
@@ -2432,5 +2434,95 @@ contextualize(() => {
 			attest<[start: number, end: number] | undefined>(indices[2])
 			attest([indices[1], indices[2]]).equals([undefined, [0, 1]])
 		})
+	})
+
+	it("rejects union flags when any branch errors", () => {
+		const flags = "g" as "u" | "g"
+		// @ts-expect-error
+		attest(() => regex("^\\p{L}$", flags)).type.errors(
+			writeUnicodePropertyRequiresFlagMessage("p")
+		)
+	})
+
+	it("accepts wide string source as Regex<string>", () => {
+		const dynamic = "^hello$" as string
+		const Plain = regex(dynamic)
+		attest<Regex<string, {}>>(Plain)
+		attest(Plain.test("hello")).equals(true)
+
+		const Global = regex(dynamic, "g")
+		attest<Regex<string, { flags: "g" }>>(Global)
+
+		// @ts-expect-error
+		attest(() => regex(dynamic, "z"))
+			.throws("Invalid flags")
+			.type.errors(writeInvalidFlagMessage("z"))
+	})
+
+	it("rejects escaped dash outside character classes", () => {
+		// @ts-expect-error
+		attest(() => regex("^\\-$", "u"))
+			.throws("Invalid escape")
+			.type.errors(writeUnnecessaryEscapeMessage("-"))
+		// @ts-expect-error
+		attest(() => regex("^\\-$", "v"))
+			.throws("Invalid escape")
+			.type.errors(writeUnnecessaryEscapeMessage("-"))
+		// @ts-expect-error
+		attest(() => regex("^\\-$")).type.errors(writeUnnecessaryEscapeMessage("-"))
+	})
+
+	it("validates v-flag character class dashes, double punctuators and set operands", () => {
+		// @ts-expect-error
+		attest(() => regex("^[-]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassDashMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a-]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassDashMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^-a]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassDashMessage)
+		// @ts-expect-error
+		attest(() => regex("^[!!]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^^^]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a--]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[&&a]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a&&&b]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a--\\1]$", "v"))
+			.throws("Invalid decimal escape")
+			.type.errors(writeUnnecessaryEscapeMessage("1"))
+		// @ts-expect-error
+		attest(() => regex("^[a&&\\1]$", "v"))
+			.throws("Invalid decimal escape")
+			.type.errors(writeUnnecessaryEscapeMessage("1"))
+
+		attest<Regex<string, { flags: "v" }>>(regex("^[^]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^^]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[a--b--c]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[a&&b&&c]$", "v"))
+	})
+
+	it("shares cased-char expansion budget across sibling (?i:...) groups", () => {
+		const Siblings = regex("^(?i:abcde)(?i:abcde)(?i:abcde)(?i:abcde)$")
+		const ok: typeof Siblings.infer = "abcdeABCDEabcdeABCDE"
+		attest(Siblings.test(ok)).equals(true)
 	})
 })

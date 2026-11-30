@@ -36,8 +36,7 @@ export declare namespace State {
 		branches: []
 		sequence: SequenceTree.Empty
 		root: ""
-		caseInsensitive: contains<flags, "i"> extends true ? CasedBudget.Initial
-		:	false
+		caseInsensitive: [contains<flags, "i">, [], []]
 		multiline: contains<flags, "m">
 		flags: flags
 	}>
@@ -90,15 +89,7 @@ export declare namespace State {
 
 export type Boundary = Anchor | "(" | ")" | "[" | "]"
 export type Anchor = "^" | "$"
-export type Control =
-	| QuantifyingChar
-	| Boundary
-	| "|"
-	| "."
-	| "{"
-	| "}"
-	| "-"
-	| "\\"
+export type Control = QuantifyingChar | Boundary | "|" | "." | "{" | "}" | "\\"
 
 export type AnchorMarker<inner extends Anchor = Anchor> =
 	`<${ZeroWidthSpace}${inner}${ZeroWidthSpace}>`
@@ -107,51 +98,49 @@ export type StartAnchorMarker = AnchorMarker<"^">
 export type EndAnchorMarker = AnchorMarker<"$">
 
 /**
- * Tracks case-insensitive expansion budget as `[currentBranchCased, maxBranchCased]`
- * when case-insensitive matching is active, or `false` when case-sensitive.
+ * Tracks whether case-insensitive matching is active alongside the cased-char
+ * expansion budget `[active, currentBranchCased, maxBranchCased]` so sibling
+ * `(?i:...)` groups share the budget instead of resetting it to zero.
  */
-export type CaseInsensitiveState = false | CasedBudget
-
-export type CasedBudget = [cased: 1[], maxCased: 1[]]
-
-export declare namespace CasedBudget {
-	export type Initial = [[], []]
-}
+export type CaseInsensitiveState = [active: boolean, cased: 1[], maxCased: 1[]]
 
 type longerTuple<a extends 1[], b extends 1[]> =
 	a extends [...b, ...1[]] ? a : b
 
 type resetBranchCased<
 	groups extends State.Group[],
-	budget extends CasedBudget
+	budget extends CaseInsensitiveState
 > = [
+	budget[0],
 	groups extends [...unknown[], infer parent extends State.Group] ?
-		parent["caseInsensitive"] extends [infer parentCased extends 1[], 1[]] ?
-			parentCased
-		:	[]
+		parent["caseInsensitive"][1]
 	:	[],
-	longerTuple<budget[1], budget[0]>
+	longerTuple<budget[2], budget[1]>
 ]
 
 type pushGroupCaseInsensitive<
 	current extends CaseInsensitiveState,
 	modifier extends boolean | undefined
 > =
-	modifier extends false ? false
-	: modifier extends true ?
-		current extends [infer cased extends 1[], 1[]] ?
-			[cased, cased]
-		:	CasedBudget.Initial
-	: current extends [infer cased extends 1[], 1[]] ? [cased, cased]
-	: false
+	modifier extends boolean ? [modifier, current[1], current[1]]
+	: current[1] extends [] ? current
+	: [current[0], current[1], current[1]]
 
 type popGroupCaseInsensitive<last extends State.Group, inner extends State> =
-	last["caseInsensitive"] extends infer lastBudget extends CasedBudget ?
-		inner["capture"] extends LookaroundKind ? lastBudget
-		: inner["caseInsensitive"] extends infer innerBudget extends CasedBudget ?
-			[longerTuple<innerBudget[1], innerBudget[0]>, lastBudget[1]]
-		:	lastBudget
-	:	false
+	inner["capture"] extends LookaroundKind ? last["caseInsensitive"]
+	: inner["caseInsensitive"][1] extends [] ?
+		inner["caseInsensitive"][2] extends [] ?
+			last["caseInsensitive"]
+		:	[
+				last["caseInsensitive"][0],
+				inner["caseInsensitive"][2],
+				last["caseInsensitive"][2]
+			]
+	:	[
+			last["caseInsensitive"][0],
+			longerTuple<inner["caseInsensitive"][2], inner["caseInsensitive"][1]>,
+			last["caseInsensitive"][2]
+		]
 
 export declare namespace s {
 	export type error<message extends string> = State.from<{
@@ -161,7 +150,7 @@ export declare namespace s {
 		branches: []
 		sequence: SequenceTree.Empty
 		root: ""
-		caseInsensitive: false
+		caseInsensitive: [false, [], []]
 		multiline: false
 		flags: ""
 	}>
@@ -193,9 +182,11 @@ export declare namespace s {
 		branches: s["branches"]
 		sequence: pushQuantifiable<s["sequence"], s["root"]>
 		root: root
-		caseInsensitive: s["caseInsensitive"] extends CasedBudget ?
-			[[...s["caseInsensitive"][0], 1], s["caseInsensitive"][1]]
-		:	false
+		caseInsensitive: [
+			s["caseInsensitive"][0],
+			[...s["caseInsensitive"][1], 1],
+			s["caseInsensitive"][2]
+		]
 		multiline: s["multiline"]
 		flags: s["flags"]
 	}>
@@ -251,11 +242,8 @@ export declare namespace s {
 		branches: [...s["branches"], pushQuantifiable<s["sequence"], s["root"]>]
 		sequence: SequenceTree.Empty
 		root: ""
-		caseInsensitive: s["caseInsensitive"] extends (
-			infer budget extends CasedBudget
-		) ?
-			resetBranchCased<s["groups"], budget>
-		:	false
+		caseInsensitive: s["caseInsensitive"][1] extends [] ? s["caseInsensitive"]
+		:	resetBranchCased<s["groups"], s["caseInsensitive"]>
 		multiline: s["multiline"]
 		flags: s["flags"]
 	}>

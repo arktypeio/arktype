@@ -18,7 +18,7 @@ import type {
 	writeUnnecessaryEscapeMessage
 } from "./escape.ts"
 import type { Flags, UnicodeFlag } from "./regex.ts"
-import type { CasedBudget, Control, s, State } from "./state.ts"
+import type { Control, s, State } from "./state.ts"
 
 type CharsetMode = "" | UnicodeFlag
 
@@ -109,7 +109,7 @@ type parseScannedCharset<
 	) ?
 		[result] extends [never] ? s.error<emptyCharacterSetMessage>
 		: result extends ErrorMessage ? s.error<result>
-		: s["caseInsensitive"] extends false ?
+		: s["caseInsensitive"][0] extends false ?
 			s.shiftQuantifiable<s, result, remaining>
 		:	shiftCaseInsensitiveCharset<s, result, remaining>
 	:	never
@@ -120,9 +120,15 @@ type parseNegatedCharset<
 	remaining extends string,
 	mode extends CharsetMode
 > =
-	body extends (
-		`${string}${mode extends UnicodeFlag ? "-" | Backslash : "-"}${string}`
-	) ?
+	body extends "" ? s.shiftQuantifiable<s, string, remaining>
+	: (
+		mode extends "v" ? true
+		: body extends (
+			`${string}${mode extends UnicodeFlag ? "-" | Backslash : "-"}${string}`
+		) ?
+			true
+		:	false
+	) extends true ?
 		parseNonNegatedCharset<body, never, null, mode> extends (
 			infer result extends ErrorMessage
 		) ?
@@ -138,11 +144,9 @@ type shiftCaseInsensitiveCharset<
 	string extends chars ? s.shiftQuantifiable<s, chars, remaining>
 	: expandCharsetCasing<chars> extends infer expanded extends string ?
 		[expanded] extends [chars] ? s.shiftQuantifiable<s, chars, remaining>
-		: s["caseInsensitive"] extends CasedBudget ?
-			s["caseInsensitive"][0]["length"] extends 5 ?
-				s.shiftQuantifiable<s, string, remaining>
-			:	s.shiftCasedChar<s, expanded, remaining>
-		:	s.shiftQuantifiable<s, chars, remaining>
+		: s["caseInsensitive"][1]["length"] extends 5 ?
+			s.shiftQuantifiable<s, string, remaining>
+		:	s.shiftCasedChar<s, expanded, remaining>
 	:	never
 
 type expandCharsetCasing<char extends string> =
@@ -174,7 +178,10 @@ type parseNonNegatedCharset<
 	) ?
 		result extends UnescapedDashMarker ?
 			parseDash<unscanned, set, lastChar, mode>
-		: result extends UnicodeSetOpMarker ? string
+		: result extends UnicodeSetOpMarker ?
+			lastChar extends null ? ErrorMessage<invalidClassSetOperationMessage>
+			: unscanned extends "" ? ErrorMessage<invalidClassSetOperationMessage>
+			: parseNonNegatedCharset<unscanned, string, null, mode>
 		: result extends ErrorMessage ? result
 		: result extends ClassShorthand<infer t> ?
 			parseNonNegatedCharset<unscanned, set | t, result, mode>
@@ -190,12 +197,15 @@ type parseDash<
 	mode extends CharsetMode
 > =
 	lastChar extends string | ClassShorthand ?
-		[mode, unscanned] extends ["v", `-${string}`] ?
-			unscanned extends "-" ?
-				parseRangeEnd<unscanned, set, lastChar, mode>
-			:	string
+		mode extends "v" ?
+			unscanned extends `-${infer afterDash}` ?
+				afterDash extends "" ?
+					ErrorMessage<invalidClassSetOperationMessage>
+				:	parseNonNegatedCharset<afterDash, string, null, mode>
+			:	parseRangeEnd<unscanned, set, lastChar, mode>
 		:	parseRangeEnd<unscanned, set, lastChar, mode>
-	:	// leading -, treat as literal
+	: mode extends "v" ? ErrorMessage<invalidClassDashMessage>
+	: // leading -, treat as literal
 		parseNonNegatedCharset<unscanned, set | "-", "-", mode>
 
 type parseRangeEnd<
@@ -208,7 +218,8 @@ type parseRangeEnd<
 		[infer rangeEnd, infer next extends string]
 	) ?
 		rangeEnd extends ErrorMessage ? rangeEnd
-		: rangeEnd extends UnicodeSetOpMarker ? string
+		: rangeEnd extends UnicodeSetOpMarker ?
+			ErrorMessage<invalidClassSetOperationMessage>
 		: mode extends UnicodeFlag ?
 			lastChar extends ClassShorthand ? ErrorMessage<invalidClassRangeMessage>
 			: rangeEnd extends ClassShorthand ? ErrorMessage<invalidClassRangeMessage>
@@ -227,7 +238,8 @@ type parseRangeEnd<
 				set,
 				mode
 			>
-	:	// trailing -, treat as literal
+	: mode extends "v" ? ErrorMessage<invalidClassDashMessage>
+	: // trailing -, treat as literal
 		set | "-"
 
 type inferRangeAndContinue<
@@ -339,6 +351,15 @@ type ClassSetReservedPunctuator =
 	| "`"
 	| "~"
 
+type ClassSetReservedDoublePunctuatorChar =
+	| Exclude<ClassSetReservedPunctuator, "&">
+	| "$"
+	| "*"
+	| "+"
+	| "."
+	| "?"
+	| "^"
+
 type consumeOctal0To3<s extends string> =
 	s extends `${OctalDigit}${OctalDigit}${infer rest}` ? rest
 	: s extends `${OctalDigit}${infer rest}` ? rest
@@ -353,8 +374,18 @@ type parseChar<unscanned extends string, mode extends CharsetMode> =
 			next extends Scanner.shift<infer escaped, infer postEscaped> ?
 				parseEscapedSetSequence<escaped, postEscaped, mode>
 			:	never
-		: [mode, lookahead, next] extends ["v", "&", `&${string}`] ?
-			[UnicodeSetOpMarker, next]
+		: mode extends "v" ?
+			lookahead extends "&" ?
+				next extends `&${infer afterAmp}` ?
+					afterAmp extends `&${string}` ?
+						[ErrorMessage<invalidClassSetOperationMessage>, ""]
+					:	[UnicodeSetOpMarker, afterAmp]
+				:	[lookahead, next]
+			: lookahead extends ClassSetReservedDoublePunctuatorChar ?
+				next extends `${lookahead}${string}` ?
+					[ErrorMessage<invalidClassSetOperationMessage>, ""]
+				:	[lookahead, next]
+			:	[lookahead extends "-" ? UnescapedDashMarker : lookahead, next]
 		:	[lookahead extends "-" ? UnescapedDashMarker : lookahead, next]
 	:	// return null if called on an empty string
 		null
@@ -440,11 +471,11 @@ type parseEscapedSetSequence<
 	: escaped extends keyof EscapedControlChars ?
 		[EscapedControlChars[escaped], postEscaped]
 	: mode extends "v" ?
-		escaped extends Control | "/" | ClassSetReservedPunctuator ?
+		escaped extends Control | "/" | "-" | ClassSetReservedPunctuator ?
 			[escaped, postEscaped]
 		:	[ErrorMessage<writeUnnecessaryEscapeMessage<escaped>>, ""]
 	: mode extends "u" ?
-		escaped extends Control | "/" ?
+		escaped extends Control | "/" | "-" ?
 			[escaped, postEscaped]
 		:	[ErrorMessage<writeUnnecessaryEscapeMessage<escaped>>, ""]
 	:	[escaped, postEscaped]
@@ -487,6 +518,17 @@ export const invalidControlEscapeMessage =
 	"Invalid control escape in character class"
 
 export type invalidControlEscapeMessage = typeof invalidControlEscapeMessage
+
+export const invalidClassDashMessage =
+	"Unescaped '-' cannot appear outside a range in character class with the 'v' flag"
+
+export type invalidClassDashMessage = typeof invalidClassDashMessage
+
+export const invalidClassSetOperationMessage =
+	"Invalid set operation in character class with the 'v' flag"
+
+export type invalidClassSetOperationMessage =
+	typeof invalidClassSetOperationMessage
 
 export const invalidClassStringDisjunctionMessage =
 	"\\\\q must be followed by {...} in character class with the 'v' flag"

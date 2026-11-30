@@ -9,7 +9,7 @@ import type {
 	QuantifyingChar
 } from "./quantify.ts"
 import type { UnicodeFlag } from "./regex.ts"
-import type { Anchor, AnchorMarker, CasedBudget, s, State } from "./state.ts"
+import type { Anchor, AnchorMarker, s, State } from "./state.ts"
 
 export type parseState<s extends State> =
 	s["unscanned"] extends ErrorMessage ? s["unscanned"]
@@ -41,7 +41,7 @@ export type next<s extends State> =
 			contains<s["flags"], UnicodeFlag> extends true ?
 				s.error<loneClosingBracketMessage>
 			:	s.shiftQuantifiable<s, "]", unscanned>
-		: s["caseInsensitive"] extends false ?
+		: s["caseInsensitive"][0] extends false ?
 			s.shiftQuantifiable<s, lookahead, unscanned>
 		:	shiftCaseInsensitiveChar<s, lookahead, unscanned>
 	:	never
@@ -53,8 +53,6 @@ type shiftCaseInsensitiveChar<
 > =
 	Lowercase<char> extends Uppercase<char> ?
 		s.shiftQuantifiable<s, char, unscanned>
-	: s["caseInsensitive"] extends CasedBudget ?
-		s["caseInsensitive"][0]["length"] extends 5 ?
-			s.shiftQuantifiable<s, string, unscanned>
-		:	s.shiftCasedChar<s, Lowercase<char> | Uppercase<char>, unscanned>
-	:	s.shiftQuantifiable<s, char, unscanned>
+	: s["caseInsensitive"][1]["length"] extends 5 ?
+		s.shiftQuantifiable<s, string, unscanned>
+	:	s.shiftCasedChar<s, Lowercase<char> | Uppercase<char>, unscanned>

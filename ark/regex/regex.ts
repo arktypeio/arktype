@@ -123,10 +123,21 @@ export declare namespace regex {
 		parse<src, flags> extends Regex<infer pattern> ? pattern : never
 
 	export type validate<src extends string, flags extends string = ""> =
-		parse<src, flags> extends infer e extends ErrorMessage ? e : src
+		Extract<parse<src, flags>, ErrorMessage> extends (
+			infer e extends ErrorMessage
+		) ?
+			[e] extends [never] ?
+				src
+			:	e
+		:	src
 
 	export type parse<src extends string, flags extends string = ""> =
-		flags extends "" ? parseState<State.initialize<src, "">>
+		string extends src ?
+			flags extends "" ? Regex<string, {}>
+			: parseFlags<flags> extends infer normalized extends Flags ?
+				Regex<string, normalized extends "" ? {} : { flags: normalized }>
+			:	parseFlags<flags>
+		: flags extends "" ? parseState<State.initialize<src, "">>
 		: parseFlags<flags> extends infer normalized extends Flags ?
 			parseState<State.initialize<src, normalized>>
 		:	parseFlags<flags>

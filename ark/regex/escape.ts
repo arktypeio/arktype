@@ -49,7 +49,7 @@ type parseNumericBackreference<
 	) ?
 		s.shiftQuantifiable<
 			s,
-			ReferenceNode<ref, s["caseInsensitive"] extends false ? false : true>,
+			ReferenceNode<ref, s["caseInsensitive"][0]>,
 			remaining
 		>
 	:	never
@@ -58,7 +58,7 @@ type parseNamedBackreference<s extends State, unscanned extends string> =
 	unscanned extends `<${infer ref}>${infer following}` ?
 		s.shiftQuantifiable<
 			s,
-			ReferenceNode<ref, s["caseInsensitive"] extends false ? false : true>,
+			ReferenceNode<ref, s["caseInsensitive"][0]>,
 			following
 		>
 	:	s.error<missingBackreferenceNameMessage>
