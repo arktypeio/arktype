@@ -407,6 +407,18 @@ contextualize(() => {
 	})
 
 	// https://github.com/arktypeio/arktype/issues/1023
+	it("parses what's chained from a keyword's in or out as a definition", () => {
+		const In = type("string.trim").in.or("null | 1")
+		attest<string | 1 | null>(In.t)
+		attest(In.expression).snap("string | 1 | null")
+		// "null" is also a node schema, of a domain no compiled check allows
+		const Out = type("string.numeric.parse").out.or("null")
+		attest<number | null>(Out.t)
+		attest(Out.json).equals(type("number | null").json)
+		// its first call isn't compiled
+		for (let call = 0; call < 2; call++) attest(Out(null)).equals(null)
+	})
+
 	it("any as out", () => {
 		const T = type("string", "=>", s => s as any)
 		attest<string>(T.in.infer)

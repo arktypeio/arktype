@@ -1115,8 +1115,10 @@ export abstract class BaseNode<
 		return this.c._out ?? this.cachedIo("out")
 	}
 
+	// a morph's input or output can be a node of the scope that defined it,
+	// where what's chained from this one's is parsed by its own
 	private finalized(io: BaseNode): BaseNode {
-		return io.isRoot() ? this.$.fin(io) : io
+		return io.isRoot() ? this.$.fin(this.$.bindRef(io)) : io
 	}
 
 	// an open alias's io isn't final, so it isn't cached
