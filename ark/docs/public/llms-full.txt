@@ -1918,7 +1918,7 @@ To move a whole project off Zod, or another library below, work through it in th
    - **Coercions and refinements,** literally, as in [Coercion is a parse](https://arktype.io/docs/migrating#coercion-is-a-parse). `z.coerce.number()` takes any input, `null` included, so its input stays `"unknown"`, in a tool's input schema too. Keywords like `string.numeric.parse` reject inputs Zod accepted, like `" 1"`, so suggest them rather than substituting them. A `.refine()` after a `.transform()` is a `.narrow()` after a `.pipe()`: `.to("number > 0")` would also check the type, and `number` rejects `Infinity` and `NaN`. An object's `.refine()` stays on that object as a `.narrow()`, not in a second schema, with its `path` as `relativePath`. A `.refine()` that only rejects a literal, like `z.boolean().refine(v => v, "Accept the terms")`, becomes that literal with a `message`; [Refinements](https://arktype.io/docs/migrating#refinements) has both.
    - **Custom messages,** each as a `message`, as in [Custom messages](https://arktype.io/docs/migrating#custom-messages): a message beside a check goes beside the same check, so `.min(1, "Name is required")` is `type.string.atLeastLength(1, "Name is required")`, a check without a method, like `.email("...")`'s, names its code, as in `.message("...", "pattern")`, and a `.refine(fn, "...")` message is `ctx.reject({ message: "..." })`. Never pass a Zod message to `ctx.mustBe()`, to `ctx.error()` as a string, to `.describe()` or as `expected`, each of which writes `must be` before it.
    - **Descriptions.** A `.describe(text)` on a schema given to a model or an OpenAPI generator, like a tool's `inputSchema`, stays one, as [Descriptions](https://arktype.io/docs/migrating#descriptions) shows, so the JSON Schema they read keeps it. Anywhere else it's a comment.
-   - **Strings.** Zod 4's `.url()` accepts what `URL.canParse` accepts and returns the string trimmed, and by 4.6 without the tabs and line breaks inside it, which 4.1 kept. `string.url` checks with `URL.canParse` too but returns the string as given, so where the output is kept, write `type("string").pipe(s => s.trim().replace(/[\t\n\r]/g, "")).to("string.url")`. From Zod 4.5, `.min()`, `.max()` and `.length()` count code points, so an emoji counts once, where ArkType's bounds count UTF-16 code units, as `.length` does: where text may hold such characters, check the count in a `.narrow()`, as in [Defaults that differ](https://arktype.io/docs/migrating#defaults-that-differ). `string.email` and Zod 4's `z.email()` disagree on some addresses: Zod rejects `a..b@x.co` and `.a@x.co` and accepts `a'b@x.co`, and ArkType does the opposite. Where that matters, keep Zod's pattern as a regex.
+   - **Strings.** Zod 4's `.url()` accepts what `URL.canParse` accepts and returns the string trimmed, and by 4.6 without the tabs and line breaks inside it, which 4.1 kept. `string.url` checks with `URL.canParse` too but returns the string as given, so where the output is kept, write `type("string").pipe(s => s.trim().replace(/[\t\n\r]/g, "")).to("string.url")`. From Zod 4.5, `.min()`, `.max()` and `.length()` count code points, so an emoji counts once, where ArkType's bounds count UTF-16 code units, as `.length` does: where text may hold such characters, check the count in a `.narrow()`, as in [Defaults that differ](https://arktype.io/docs/migrating#defaults-that-differ).
    - **Arrays as objects.** `z.object()` and `z.record()` reject an array, which ArkType accepts as a `Record`, or as an object whose declared keys are all optional. Where every key is optional, reject arrays with a `.narrow()`, as in [Defaults that differ](https://arktype.io/docs/migrating#defaults-that-differ).
 4. **Update call sites.**
    - `X.parse(data)` becomes `X.assert(data)`, which throws a `TraversalError`. In a `catch`, `e instanceof ZodError` becomes `e instanceof TraversalError`, imported from `arktype`, `e.name === "ZodError"` becomes `e.name === "TraversalError"`, and `e.issues` becomes `e.arkErrors.issues`. A handler that sent the error whole, like `res.json(e)`, sent Zod's issues with it, where a `TraversalError` serializes as its `name` alone: send each issue's `path` and `message`.
@@ -3274,61 +3274,33 @@ Object.keys(User) // its node's keys
 These change what `toJsonSchema()`, `.expression` and `.json` return, which matters if you store or snapshot them.
 
 - `jsonSchema` meta is the Type's JSON Schema, replacing what its constraints imply, where it was written into the schema as an ordinary `jsonSchema` key. See [Your own schema](https://arktype.io/docs/json-schema/to-json-schema#your-own-schema).
-
 - Meta is written only where it's a JSON Schema annotation, like `title` or `description`, or a key starting with `x-`, where every key was written: `type("string").configure({ ref: "Id" }).toJsonSchema()` is `{ type: "string" }`, before: `{ type: "string", ref: "Id" }`. A tool that read its own key from the JSON Schema can read it from the Type's `meta`, or the key can be written through `jsonSchema` or renamed with an `x-` prefix. See [Meta](https://arktype.io/docs/json-schema/to-json-schema#meta).
-
 - Unions of ranges that overlap, meet or leave out one value, and of objects alike but for one key's value, are one range or object: `1 < number < 10 | 10 <= number < 100` is `1 < number < 100`, `number < 0 | number > 0` is `number != 0`, and `{ kind: "a", x: string } | { kind: "b", x: string }` is `{ kind: "a" | "b", x: string }`.
-
 - `string.uuid` is one pattern, so its JSON Schema is `{ type: "string", format: "uuid", pattern: "..." }`, before: an `anyOf` of the pattern and the nil and max UUIDs as `const`s.
-
 - `string.date.iso` writes `format: "date-time"` beside its `pattern`, whose groups no longer capture, and a format keyword constrained further keeps its `format`: `"string.email < 255"` writes `format: "email"`, before: none. The [CHANGELOG](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md#write-string-keywords-formats-in-json-schema) lists each keyword's.
-
 - A union of literals with configured meta becomes `enum`: `type("'a' | 'b'").configure({ title: "Letter" }).toJsonSchema()` is `{ type: "string", enum: ["a", "b"], title: "Letter" }` instead of an `anyOf` of `const`s.
-
 - A literal's JSON Schema has its `type` beside its `const` or `enum`: `'a' | 'b'` is `{ type: "string", enum: ["a", "b"] }`, and `'a' | 'b' | null` is `{ anyOf: [{ type: "string", enum: ["a", "b"] }, { type: "null" }] }`.
-
 - A cyclic Type's `$defs` hold only its cyclic aliases, named by the alias, like `user`, with everything else inline, where every object, array and union was a def named like `user1` or `intersection1`.
-
 - A string index signature beside a declared key whose value it doesn't include, like `{ a: "unknown", "[string]": "string" }`, becomes `patternProperties: { "": ... }` instead of `additionalProperties`, so it checks that key too.
-
 - `toJsonSchema()` throws for a regex flag JSON Schema can't express, instead of leaving it out: `type(/^a/i).toJsonSchema()` throws (code `patternFlags`), before: `{ type: "string", pattern: "^a" }`, which rejects `"A"`.
-
 - `toJsonSchema()` throws for an index signature key it can't express, instead of leaving out the index signature: `type({ "[string <= 3]": "number" }).toJsonSchema()` throws (code `indexKey`), before: `{ type: "object" }`. See [JSON Schema](https://arktype.io/docs/json-schema/to-json-schema#how-types-map) for the keys it can write.
-
 - `toJsonSchema()` throws for a `NaN`, `Infinity` or `-Infinity` literal, like `number.NaN` or `number.Infinity`, since JSON can't hold one, where it wrote `const: Infinity`, which serializes as `null`. [Handle the `unit` code](https://arktype.io/docs/json-schema/to-json-schema#fallback-codes), e.g. `unit: ctx => (typeof ctx.unit === "number" ? { type: "number" } : ctx.base)`.
-
 - `object.json`, and the Types it's part of, like `string.json.parse`'s output, are written `{ anyOf: [{ type: "object" }, { type: "array", items: {} }] }`, leaving out its check that an object is plain, which JSON Schema can't express.
-
 - `never` is `{ not: {} }`, before: `{ enum: [] }`, which OpenAPI 3.0 rejects.
-
 - Only JSON Schema's annotations (`title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `contentEncoding` and `contentMediaType`) and `x-` keys of a Type's meta reach its JSON Schema, where every key did, a configured `expected`, `actual` or `message` string included. Write anything else with [`jsonSchema` meta](https://arktype.io/docs/json-schema/to-json-schema#your-own-schema).
-
 - An object declaring no keys is `{ type: "object", properties: {} }`, before: `{ type: "object" }`.
-
 - `"+": "delete"` no longer writes `additionalProperties: false`, since input may hold the keys it deletes. Call `.out.toJsonSchema()` for the output's schema, which writes it.
-
 - A keyword's `pattern` has no lookahead or backreference, so RE2 reads it: `string.integer` is `^(?:0|-?[1-9]\d*)$`, and `string.numeric` and `string.date.iso` match what they did.
-
 - `toJsonSchema()` throws a `ParseError` for a `target` other than `"draft-2020-12"`, `"draft-07"`, `"openapi-3.0"` or `"openapi-3.1"`, where it wrote draft 2020-12: `type("string").toJsonSchema({ target: "draft-04" })`, before: `{ type: "string" }`.
-
 - Expressions keep length bounds and protos beside a structure: `type("number[] > 1").expression` is `number[] >= 2`, before: `number[]`.
-
 - Expressions parse back: `type("1 <= number <= 5").expression` is `1 <= number <= 5`, before: `number <= 5 & >= 1`, and a Date is an ISO literal, `Date >= d'2000-01-01T00:00:00.000Z'`, before: its `toString()` in the local time zone.
-
 - A predicate is written: `type("string").narrow(isLong).expression` is `string & isLong`, before: `string`, and `string.date` and `string.creditCard` are their own expressions, before: `string` and the credit card pattern.
-
 - A cyclic Type's `json` names an alias it references by its registered resolution, like `"$ark.tree2"`, before: `"$tree"`, and its `expression` prints another alias of its cycle by name: `{ b: $b }`, before: `{ b: { a?: $a } }`. A `this` reference prints as `this`, before: an id like `type64`.
-
 - In an `expression` or `description`, a nested Type whose own string would be longer than 1000 characters prints as `...`, as `list<...>` already did. Before, it was written in full at each reference.
-
 - `object.json`'s `description` is `{ [string]: $jsonData }` and its `expression` `{ [string]: $jsonData } & isPlainObjectOrArray`, before: its alias's branches.
-
 - Functions and symbols print by name: `{ Symbol(tag): string }`, before: `{ $ark.tag: string }`. In `json`, a repeated name is counted as `isLong$1`, before: `isLong1`, and keyword morphs are named by what they do, like `$ark.trimString`, before: `$ark.morphs12`.
-
 - Optional keys are listed by name, whether or not they have a default: `{ bar?: number, foo: string = "foo" }`, before: `{ foo: string = "foo", bar?: number }`.
-
 - The `$ark.x` names that functions get in `.json` and `.expression` are names only and no longer resolve through `$ark`.
-
 - Keys are ordered by code unit, where they were ordered as `JSON.stringify` writes them, which moves only keys that first differ at a character JSON escapes or where one ends: `"a"` now precedes `"a b"`.
 
 ## Inference
@@ -6146,7 +6118,7 @@ A union encodes a value with a branch that accepts it, trying any branch without
 
 ## Keywords
 
-The parse keywords encode back to the string they parse: `string.date.parse`, `string.date.iso.parse` and `string.date.epoch.parse`, `string.numeric.parse`, `string.integer.parse`, `string.json.parse` and `string.url.parse`.
+The parse keywords encode back to the string they parse: `string.date.parse`, `string.date.iso.parse` and `string.date.epoch.parse`, `string.numeric.parse`, `string.integer.parse`, `string.boolean.parse`, `string.json.parse` and `string.url.parse`.
 
 ```ts
 import "arktype/codecs"
@@ -9169,7 +9141,7 @@ A [precompiled](https://arktype.io/docs/precompile) validator validates through 
 | `drizzle-arktype`, which creates Types from tables as it runs | `"precompile": { "dependencies": { "drizzle-arktype": "arktype" } }` |
 | t3-env's `presets-arktype`, which defines static Types | `"precompile": { "dependencies": { "@t3-oss/env-core": "aot" } }` |
 
-Without it, a build importing `drizzle-arktype` or `presets-arktype` fails, naming the setting. A package that imports arktype itself, like `@hono/arktype-validator`, has to be bundled with your validators, so a server build with Vite fails until `ssr.noExternal` names it. [Troubleshooting](https://arktype.io/docs/precompile/troubleshooting) has each message.
+Without it, a build importing `drizzle-arktype` or `presets-arktype` fails, naming the setting. A package that imports arktype itself, like `@hookform/resolvers/arktype`, has to be bundled with your validators, so a server build with Vite fails until `ssr.noExternal` names it. [Troubleshooting](https://arktype.io/docs/precompile/troubleshooting) has each message.
 
 A [production build](https://arktype.io/docs/precompile/options#prune) keeps `~standard` in a validator a library like Hono's `sValidator` validates with, and leaves out what nothing reads.
 
@@ -9215,7 +9187,7 @@ These generate only valid data:
 
 - `string`, `number`, `bigint`, `boolean`, `symbol`, `null`, `undefined`, `unknown`, literals and unions
 - number ranges, `number.integer` and divisors like `number % 3`
-- string length bounds, or a single regex such as `string.email`, `string.uuid` or your own
+- string length bounds, a single regex such as `string.email`, `string.uuid` or your own, and built-in predicate keywords `string.url`, `string.url.http`, `string.json` and `string.date` (including their `.parse` variants)
 - objects with required, optional and index signature keys
 - arrays with a minimum, maximum or exact length, and tuples with optional or variadic elements
 - cyclic types, like a `this` reference, a recursive scope alias or `object.json`
@@ -9230,7 +9202,7 @@ These throw when you call `arkToArbitrary`:
 
 These are ignored, so the arbitrary generates data your Type rejects:
 
-- `narrow` predicates, and keywords implemented as predicates rather than regexes, like `string.url`, `string.json` and `string.date`, including their `.parse` variants
+- custom `narrow` predicates (and other custom predicate keywords without a dedicated generator)
 
 A narrow written as a type predicate, like `(s): s is "a" | "b"`, narrows the arbitrary's type though not its values. When the Type accepts a reasonable share of what the arbitrary generates, filter out the rest:
 
@@ -10340,7 +10312,7 @@ import { type } from "arktype"
 - **`@ark/attest`** exports `attest`, `bench`, `setup` and `teardown`, and installs an `attest` CLI. Install it as a dev dependency.
 - **`@ark/fast-check`** exports `arkToArbitrary`. It needs `fast-check` 3 or 4 installed beside it.
 
-`@ark/fast-check` and `@ark/attest` each depend on an exact version of `arktype`, and `@ark/aot` precompiles with the `arktype` it imports. Install the versions released alongside your `arktype` so your project doesn't load two copies of it.
+`@ark/fast-check` and `@ark/attest` each peer on an exact version of `arktype`, and `@ark/aot` precompiles with the `arktype` it imports. Install the versions released alongside your `arktype` so your project doesn't load two copies of it.
 
 `arkregex` also has an `./internal` entrypoint like `arktype`'s, and every package above has `./internal/*.ts` deep imports. None of them are semver-stable.
 
@@ -10400,7 +10372,7 @@ An optional key may be missing, but a key that's present must hold a value its d
 
 ## Why isn't my configuration applied?
 
-Global config is fixed when the first Type is created, by a definition or by reading a keyword like `type.number`. Calling `configure` after that throws a `ParseError`: `configure() must be called before any Type is created, so import the module calling it before any module that creates one`. Put it in its own file. See [Configuration](https://arktype.io/docs/configuration).
+Global config is fixed when the first Type is created, by a definition or by reading a keyword like `type.number`. Calling `configure` after that throws a `ParseError`: `configure() must be called before any Type is created, so import the module calling it before any module that creates one (first Type created: ...)`, naming that first Type to help find the import order issue. Put it in its own file. See [Configuration](https://arktype.io/docs/configuration).
 
 ## Why does Jest say `Must use import to load ES Module`?
 

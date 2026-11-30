@@ -57,7 +57,7 @@ export default defineConfig({
 
 Vitest runs tests through the same plugin. With a framework, list it right after the framework's plugin, as [Frameworks](#frameworks) shows.
 
-On a server, Vite leaves a dependency external unless `ssr.noExternal` names it, and the plugin names only arktype's own packages and those you precompile. A dependency that imports arktype, like `@hono/arktype-validator`, would load it from Node, beside the runtime your validators use, and `out instanceof type.errors` would be false there, so a build fails naming what bundles it: `ssr.noExternal`, or [`dependencies`](/docs/precompile/options#dependencies) for one that defines Types. One that only reads a Type it's passed, like hono-openapi, needs nothing set.
+On a server, Vite leaves a dependency external unless `ssr.noExternal` names it, and the plugin names only arktype's own packages and those you precompile. A dependency that imports arktype, like `@hookform/resolvers/arktype`, would load it from Node, beside the runtime your validators use, and `out instanceof type.errors` would be false there, so a build fails naming what bundles it: `ssr.noExternal`, or [`dependencies`](/docs/precompile/options#dependencies) for one that defines Types. One that only reads a Type it's passed, like hono-openapi, needs nothing set.
 
 Only a build checks this, and only for a dependency that declares arktype in its `package.json`. `vite dev` and Vitest bundle nothing, so they load such a dependency from Node without failing, and `instanceof type.errors` stays false in it until you add it.
 
