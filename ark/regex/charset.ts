@@ -81,11 +81,9 @@ export type parseCharset<
 > =
 	mode extends "v" ?
 		shiftUnicodeSetBody<unscanned> extends (
-			UnicodeSetScanResult<infer scanned, infer remaining, infer nested>
+			UnicodeSetScanResult<infer scanned, infer remaining, boolean>
 		) ?
-			nested extends true ?
-				s.shiftQuantifiable<s, string, remaining>
-			:	parseScannedCharset<s, scanned, remaining, "v">
+			parseScannedCharset<s, scanned, remaining, "v">
 		:	s.error<writeUnclosedGroupMessage<"]">>
 	: Scanner.shiftUntilEscapable<unscanned, "]", Backslash> extends (
 		Scanner.shiftResult<infer scanned, infer nextUnscanned>
@@ -129,7 +127,7 @@ type parseNegatedCharset<
 			true
 		:	false
 	) extends true ?
-		parseNonNegatedCharset<body, never, null, mode> extends (
+		parseNonNegatedCharset<body, never, null, mode, "", true> extends (
 			infer result extends ErrorMessage
 		) ?
 			s.error<result>
@@ -144,7 +142,7 @@ type shiftCaseInsensitiveCharset<
 	string extends chars ? s.shiftQuantifiable<s, chars, remaining>
 	: expandCharsetCasing<chars> extends infer expanded extends string ?
 		[expanded] extends [chars] ? s.shiftQuantifiable<s, chars, remaining>
-		: s["caseInsensitive"][1]["length"] extends 5 ?
+		: s["caseInsensitive"][1]["length"] extends 6 ?
 			s.shiftQuantifiable<s, string, remaining>
 		:	s.shiftCasedChar<s, expanded, remaining>
 	:	never
@@ -160,7 +158,9 @@ type ClassShorthand<t extends string = string> = {
 	shorthand: t
 }
 
-type UnicodeSetOpMarker = noSuggest<"unicodeSetOp">
+type UnicodeAndOpMarker = noSuggest<"unicodeAndOp">
+
+type VSetOp = "" | "u" | "--" | "&&"
 
 type unwrapRangeEndpoint<endpoint> =
 	endpoint extends ClassShorthand<infer t> ? t
@@ -171,22 +171,51 @@ type parseNonNegatedCharset<
 	chars extends string,
 	set extends string,
 	lastChar extends string | ClassShorthand | null,
-	mode extends CharsetMode
+	mode extends CharsetMode,
+	vOp extends VSetOp = "",
+	negated extends boolean = false
 > =
-	parseChar<chars, mode> extends (
+	parseChar<chars, mode, negated> extends (
 		[infer result, infer unscanned extends string]
 	) ?
 		result extends UnescapedDashMarker ?
-			parseDash<unscanned, set, lastChar, mode>
-		: result extends UnicodeSetOpMarker ?
+			parseDash<unscanned, set, lastChar, mode, vOp, negated>
+		: result extends UnicodeAndOpMarker ?
 			lastChar extends null ? ErrorMessage<invalidClassSetOperationMessage>
 			: unscanned extends "" ? ErrorMessage<invalidClassSetOperationMessage>
-			: parseNonNegatedCharset<unscanned, string, null, mode>
+			: vOp extends "u" | "--" ? ErrorMessage<invalidClassSetOperationMessage>
+			: parseNonNegatedCharset<unscanned, string, null, mode, "&&", negated>
 		: result extends ErrorMessage ? result
+		: mode extends "v" ?
+			lastChar extends null ?
+				parseNonNegatedCharset<
+					unscanned,
+					set | (result extends ClassShorthand<infer t> ? t : result & string),
+					result & (string | ClassShorthand),
+					mode,
+					vOp,
+					negated
+				>
+			: vOp extends "--" | "&&" ? ErrorMessage<invalidClassSetOperationMessage>
+			: parseNonNegatedCharset<
+					unscanned,
+					set | (result extends ClassShorthand<infer t> ? t : result & string),
+					result & (string | ClassShorthand),
+					mode,
+					"u",
+					negated
+				>
 		: result extends ClassShorthand<infer t> ?
-			parseNonNegatedCharset<unscanned, set | t, result, mode>
+			parseNonNegatedCharset<unscanned, set | t, result, mode, vOp, negated>
 		: result extends string ?
-			parseNonNegatedCharset<unscanned, set | result, result, mode>
+			parseNonNegatedCharset<
+				unscanned,
+				set | result,
+				result,
+				mode,
+				vOp,
+				negated
+			>
 		:	never
 	:	set
 
@@ -194,31 +223,37 @@ type parseDash<
 	unscanned extends string,
 	set extends string,
 	lastChar extends string | ClassShorthand | null,
-	mode extends CharsetMode
+	mode extends CharsetMode,
+	vOp extends VSetOp,
+	negated extends boolean
 > =
 	lastChar extends string | ClassShorthand ?
 		mode extends "v" ?
 			unscanned extends `-${infer afterDash}` ?
-				afterDash extends "" ?
+				afterDash extends "" | `-${string}` ?
 					ErrorMessage<invalidClassSetOperationMessage>
-				:	parseNonNegatedCharset<afterDash, string, null, mode>
-			:	parseRangeEnd<unscanned, set, lastChar, mode>
-		:	parseRangeEnd<unscanned, set, lastChar, mode>
+				: vOp extends "u" | "&&" ? ErrorMessage<invalidClassSetOperationMessage>
+				: parseNonNegatedCharset<afterDash, string, null, mode, "--", negated>
+			: vOp extends "--" | "&&" ? ErrorMessage<invalidClassSetOperationMessage>
+			: parseRangeEnd<unscanned, set, lastChar, mode, "u", negated>
+		:	parseRangeEnd<unscanned, set, lastChar, mode, vOp, negated>
 	: mode extends "v" ? ErrorMessage<invalidClassDashMessage>
 	: // leading -, treat as literal
-		parseNonNegatedCharset<unscanned, set | "-", "-", mode>
+		parseNonNegatedCharset<unscanned, set | "-", "-", mode, vOp, negated>
 
 type parseRangeEnd<
 	unscanned extends string,
 	set extends string,
 	lastChar extends string | ClassShorthand,
-	mode extends CharsetMode
+	mode extends CharsetMode,
+	vOp extends VSetOp,
+	negated extends boolean
 > =
-	parseChar<unscanned, mode> extends (
+	parseChar<unscanned, mode, negated> extends (
 		[infer rangeEnd, infer next extends string]
 	) ?
 		rangeEnd extends ErrorMessage ? rangeEnd
-		: rangeEnd extends UnicodeSetOpMarker ?
+		: rangeEnd extends UnicodeAndOpMarker ?
 			ErrorMessage<invalidClassSetOperationMessage>
 		: mode extends UnicodeFlag ?
 			lastChar extends ClassShorthand ? ErrorMessage<invalidClassRangeMessage>
@@ -228,7 +263,9 @@ type parseRangeEnd<
 					rangeEnd extends UnescapedDashMarker ? "-" : rangeEnd & string,
 					next,
 					set,
-					mode
+					mode,
+					vOp,
+					negated
 				>
 		:	inferRangeAndContinue<
 				unwrapRangeEndpoint<lastChar>,
@@ -236,7 +273,9 @@ type parseRangeEnd<
 				:	unwrapRangeEndpoint<rangeEnd>,
 				next,
 				set,
-				mode
+				mode,
+				vOp,
+				negated
 			>
 	: mode extends "v" ? ErrorMessage<invalidClassDashMessage>
 	: // trailing -, treat as literal
@@ -247,12 +286,14 @@ type inferRangeAndContinue<
 	end extends string,
 	next extends string,
 	set extends string,
-	mode extends CharsetMode
+	mode extends CharsetMode,
+	vOp extends VSetOp,
+	negated extends boolean
 > =
 	inferRange<start, end> extends infer ranged extends string ?
 		ranged extends ErrorMessage ?
 			ranged
-		:	parseNonNegatedCharset<next, set | ranged, null, mode>
+		:	parseNonNegatedCharset<next, set | ranged, null, mode, vOp, negated>
 	:	never
 
 type AsciiOrder =
@@ -368,18 +409,86 @@ type consumeOctal0To3<s extends string> =
 type consumeOctal4To7<s extends string> =
 	s extends `${OctalDigit}${infer rest}` ? rest : s
 
-type parseChar<unscanned extends string, mode extends CharsetMode> =
+type ClassSetForbiddenUnescaped = "(" | ")" | "{" | "}" | "/" | "|"
+
+type validateNestedUnicodeSet<body extends string, negated extends boolean> =
+	body extends "" ? string
+	: body extends Scanner.shift<"^", infer inner> ?
+		inner extends "" ? string
+		: parseNonNegatedCharset<inner, never, null, "v", "", true> extends (
+			infer e extends ErrorMessage
+		) ?
+			e
+		:	string
+	: parseNonNegatedCharset<body, never, null, "v", "", negated> extends (
+		infer e extends ErrorMessage
+	) ?
+		e
+	:	string
+
+// in ES2024 `[^...]`, every alternative of `\q{...}` must be a single code point
+type shiftQAtom<s extends string> =
+	s extends `${Backslash}${infer after}` ?
+		after extends `u{${string}}${infer rest}` ? rest
+		: after extends `u${string}` ?
+			shiftFourHexDigits<after extends `u${infer h}` ? h : never> extends (
+				infer rest extends string
+			) ?
+				rest
+			:	never
+		: after extends `x${string}` ?
+			shiftTwoHexDigits<after extends `x${infer h}` ? h : never> extends (
+				infer rest extends string
+			) ?
+				rest
+			:	never
+		: after extends `c${Scanner.shift<string, infer rest>}` ? rest
+		: after extends Scanner.shift<string, infer rest> ? rest
+		: never
+	: s extends Scanner.shift<string, infer rest> ? rest
+	: never
+
+type isSingleCharQAlt<alt extends string> =
+	alt extends "" ? false
+	: shiftQAtom<alt> extends "" ? true
+	: false
+
+type hasInvalidNegatedQBody<body extends string> =
+	body extends `${infer head}|${infer tail}` ?
+		isSingleCharQAlt<head> extends true ?
+			hasInvalidNegatedQBody<tail>
+		:	true
+	: isSingleCharQAlt<body> extends true ? false
+	: true
+
+type parseChar<
+	unscanned extends string,
+	mode extends CharsetMode,
+	negated extends boolean = false
+> =
 	unscanned extends Scanner.shift<infer lookahead, infer next> ?
 		lookahead extends Backslash ?
 			next extends Scanner.shift<infer escaped, infer postEscaped> ?
-				parseEscapedSetSequence<escaped, postEscaped, mode>
+				parseEscapedSetSequence<escaped, postEscaped, mode, negated>
 			:	never
 		: mode extends "v" ?
-			lookahead extends "&" ?
+			lookahead extends "[" ?
+				shiftUnicodeSetBody<next> extends (
+					UnicodeSetScanResult<infer inner, infer afterNested, boolean>
+				) ?
+					validateNestedUnicodeSet<inner, negated> extends (
+						infer e extends ErrorMessage
+					) ?
+						[e, ""]
+					:	[ClassShorthand<string>, afterNested]
+				:	[ErrorMessage<writeUnclosedGroupMessage<"]">>, ""]
+			: lookahead extends ClassSetForbiddenUnescaped ?
+				[ErrorMessage<invalidClassSetOperationMessage>, ""]
+			: lookahead extends "&" ?
 				next extends `&${infer afterAmp}` ?
 					afterAmp extends `&${string}` ?
 						[ErrorMessage<invalidClassSetOperationMessage>, ""]
-					:	[UnicodeSetOpMarker, afterAmp]
+					:	[UnicodeAndOpMarker, afterAmp]
 				:	[lookahead, next]
 			: lookahead extends ClassSetReservedDoublePunctuatorChar ?
 				next extends `${lookahead}${string}` ?
@@ -393,7 +502,8 @@ type parseChar<unscanned extends string, mode extends CharsetMode> =
 type parseEscapedSetSequence<
 	escaped extends string,
 	postEscaped extends string,
-	mode extends CharsetMode
+	mode extends CharsetMode,
+	negated extends boolean = false
 > =
 	escaped extends UnicodePropertyChar ?
 		mode extends UnicodeFlag ?
@@ -407,10 +517,14 @@ type parseEscapedSetSequence<
 		mode extends "v" ?
 			postEscaped extends `{${infer qBody}` ?
 				Scanner.shiftUntilEscapable<qBody, "}", Backslash> extends (
-					Scanner.shiftResult<string, infer nextQ>
+					Scanner.shiftResult<infer qContent, infer nextQ>
 				) ?
 					nextQ extends `}${infer afterQ}` ?
-						[ClassShorthand<string>, afterQ]
+						negated extends true ?
+							hasInvalidNegatedQBody<qContent> extends true ?
+								[ErrorMessage<invalidClassSetOperationMessage>, ""]
+							:	[ClassShorthand<string>, afterQ]
+						:	[ClassShorthand<string>, afterQ]
 					:	[ErrorMessage<invalidClassStringDisjunctionMessage>, ""]
 				:	never
 			:	[ErrorMessage<invalidClassStringDisjunctionMessage>, ""]

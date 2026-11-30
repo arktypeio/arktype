@@ -53,6 +53,6 @@ type shiftCaseInsensitiveChar<
 > =
 	Lowercase<char> extends Uppercase<char> ?
 		s.shiftQuantifiable<s, char, unscanned>
-	: s["caseInsensitive"][1]["length"] extends 5 ?
+	: s["caseInsensitive"][1]["length"] extends 6 ?
 		s.shiftQuantifiable<s, string, unscanned>
 	:	s.shiftCasedChar<s, Lowercase<char> | Uppercase<char>, unscanned>

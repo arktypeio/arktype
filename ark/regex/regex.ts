@@ -123,13 +123,14 @@ export declare namespace regex {
 		parse<src, flags> extends Regex<infer pattern> ? pattern : never
 
 	export type validate<src extends string, flags extends string = ""> =
-		Extract<parse<src, flags>, ErrorMessage> extends (
-			infer e extends ErrorMessage
-		) ?
-			[e] extends [never] ?
-				src
-			:	e
-		:	src
+		parse<src, flags> extends infer parsed ?
+			[parsed] extends [never] ? never
+			: Extract<parsed, ErrorMessage> extends infer e extends ErrorMessage ?
+				[e] extends [never] ?
+					src
+				:	e
+			:	src
+		:	never
 
 	export type parse<src extends string, flags extends string = ""> =
 		string extends src ?

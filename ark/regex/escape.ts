@@ -79,7 +79,11 @@ type parseSingleEscapedCharacter<
 	char extends string,
 	remaining extends string
 > =
-	parseEscapedChar<char> extends infer result extends string ?
+	char extends "-" ?
+		contains<s["flags"], UnicodeFlag> extends true ?
+			s.error<writeUnnecessaryEscapeMessage<"-">>
+		:	s.shiftQuantifiable<s, "-", remaining>
+	: parseEscapedChar<char> extends infer result extends string ?
 		result extends ErrorMessage ?
 			s.error<result>
 		:	s.shiftQuantifiable<s, result, remaining>

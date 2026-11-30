@@ -2459,7 +2459,7 @@ contextualize(() => {
 			.type.errors(writeInvalidFlagMessage("z"))
 	})
 
-	it("rejects escaped dash outside character classes", () => {
+	it("rejects escaped dash outside character classes under u and v flags", () => {
 		// @ts-expect-error
 		attest(() => regex("^\\-$", "u"))
 			.throws("Invalid escape")
@@ -2468,8 +2468,21 @@ contextualize(() => {
 		attest(() => regex("^\\-$", "v"))
 			.throws("Invalid escape")
 			.type.errors(writeUnnecessaryEscapeMessage("-"))
+
+		// valid in non-unicode modes (matches JS engine)
+		const NonUnicode = regex("^a\\-b$")
+		attest<Regex<"a-b", {}>>(NonUnicode)
+		attest(NonUnicode.test("a-b")).equals(true)
+
+		// sources that parse to never must still fail validation
 		// @ts-expect-error
-		attest(() => regex("^\\-$")).type.errors(writeUnnecessaryEscapeMessage("-"))
+		attest(() => regex("a" as `a${string}`)).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
+		attest(() => regex("^a$" as "^a$" | "+a")).type.errors(
+			"is not assignable to parameter of type"
+		)
 	})
 
 	it("validates v-flag character class dashes, double punctuators and set operands", () => {
@@ -2506,6 +2519,34 @@ contextualize(() => {
 			.throws("Invalid character in character class")
 			.type.errors(invalidClassSetOperationMessage)
 		// @ts-expect-error
+		attest(() => regex("^[a--b&&c]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[ab--c]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a--bc]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a--a-z]$", "v"))
+			.throws("Invalid set operation in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[a---[a]]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[(]$", "v"))
+			.throws("Invalid character in character class")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{ab|c}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(invalidClassSetOperationMessage)
+		// @ts-expect-error
 		attest(() => regex("^[a--\\1]$", "v"))
 			.throws("Invalid decimal escape")
 			.type.errors(writeUnnecessaryEscapeMessage("1"))
@@ -2518,11 +2559,85 @@ contextualize(() => {
 		attest<Regex<string, { flags: "v" }>>(regex("^[^^]$", "v"))
 		attest<Regex<string, { flags: "v" }>>(regex("^[a--b--c]$", "v"))
 		attest<Regex<string, { flags: "v" }>>(regex("^[a&&b&&c]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[[a-z]--[aeiou]]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\q{a|c}]$", "v"))
 	})
 
 	it("shares cased-char expansion budget across sibling (?i:...) groups", () => {
-		const Siblings = regex("^(?i:abcde)(?i:abcde)(?i:abcde)(?i:abcde)$")
-		const ok: typeof Siblings.infer = "abcdeABCDEabcdeABCDE"
-		attest(Siblings.test(ok)).equals(true)
+		// two 3-char groups (6 cased chars total) remain exact
+		const Pair = regex("^(?i:abc)(?i:abc)$")
+		attest<
+			| "abcabc"
+			| "abcabC"
+			| "abcaBc"
+			| "abcaBC"
+			| "abcAbc"
+			| "abcAbC"
+			| "abcABc"
+			| "abcABC"
+			| "abCabc"
+			| "abCabC"
+			| "abCaBc"
+			| "abCaBC"
+			| "abCAbc"
+			| "abCAbC"
+			| "abCABc"
+			| "abCABC"
+			| "aBcabc"
+			| "aBcabC"
+			| "aBcaBc"
+			| "aBcaBC"
+			| "aBcAbc"
+			| "aBcAbC"
+			| "aBcABc"
+			| "aBcABC"
+			| "aBCabc"
+			| "aBCabC"
+			| "aBCaBc"
+			| "aBCaBC"
+			| "aBCAbc"
+			| "aBCAbC"
+			| "aBCABc"
+			| "aBCABC"
+			| "Abcabc"
+			| "AbcabC"
+			| "AbcaBc"
+			| "AbcaBC"
+			| "AbcAbc"
+			| "AbcAbC"
+			| "AbcABc"
+			| "AbcABC"
+			| "AbCabc"
+			| "AbCabC"
+			| "AbCaBc"
+			| "AbCaBC"
+			| "AbCAbc"
+			| "AbCAbC"
+			| "AbCABc"
+			| "AbCABC"
+			| "ABcabc"
+			| "ABcabC"
+			| "ABcaBc"
+			| "ABcaBC"
+			| "ABcAbc"
+			| "ABcAbC"
+			| "ABcABc"
+			| "ABcABC"
+			| "ABCabc"
+			| "ABCabC"
+			| "ABCaBc"
+			| "ABCaBC"
+			| "ABCAbc"
+			| "ABCAbC"
+			| "ABCABc"
+			| "ABCABC"
+		>(Pair.infer)
+
+		// six sibling (?i:abc) groups widen cleanly instead of hitting TS2589
+		const SixSiblings = regex(
+			"^(?i:abc)(?i:abc)(?i:abc)(?i:abc)(?i:abc)(?i:abc)$"
+		)
+		const ok: typeof SixSiblings.infer = "abcABCabcABCabcABC"
+		attest(SixSiblings.test(ok)).equals(true)
 	})
 })

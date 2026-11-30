@@ -447,7 +447,7 @@ export declare namespace ReferenceNode {
 				`${number}${expandBackreferenceCase<tail, cased>}`
 			: Lowercase<head> extends Uppercase<head> ?
 				`${head}${expandBackreferenceCase<tail, cased>}`
-			: cased["length"] extends 5 ? string
+			: cased["length"] extends 6 ? string
 			: `${Lowercase<head> | Uppercase<head>}${expandBackreferenceCase<tail, [...cased, 1]>}`
 		:	string
 }
