@@ -1003,6 +1003,23 @@ b must be removed`)
 			attest(Object.getPrototypeOf(out)).is(Object.prototype)
 		})
 
+		it("delete keeps a non-enumerable declared key beside a morphed index signature", () => {
+			for (const jitless of [false, true]) {
+				const T = scope({}, { jitless }).type({
+					"+": "delete",
+					kind: "string",
+					"[/^x/]": "string.numeric.parse"
+				})
+				const data = () =>
+					Object.defineProperty({ kind: "k", x1: "1", z: true }, "kind", {
+						enumerable: false
+					})
+				// its first call isn't compiled
+				for (let i = 0; i < 2; i++)
+					attest(T(data())).equals({ kind: "k", x1: 1 })
+			}
+		})
+
 		it("reject key from union", () => {
 			const O = type([{ a: "string" }, "|", { b: "boolean" }]).onUndeclaredKey(
 				"reject"

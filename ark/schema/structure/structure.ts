@@ -1435,9 +1435,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			deleteFromCopy(js)
 			return
 		}
+		// out is data unless an index signature's value changed, when it's a
+		// spread of data, which skips a declared key data holds as a
+		// non-enumerable own prop. Nothing has written a declared key to it
+		const unchanged = outMayBeCopied ? "data" : "out"
 		const outputOf = (prop: Prop.Node) => {
 			const i = transformedProps.indexOf(prop)
-			return i === -1 ? `out${js.prop(prop.key)}` : `transformed${i}`
+			return i === -1 ? `${unchanged}${js.prop(prop.key)}` : `transformed${i}`
 		}
 		const [literal, added] = this.resultLayout
 		const literalOf = (
