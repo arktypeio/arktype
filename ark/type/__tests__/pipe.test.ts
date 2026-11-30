@@ -1170,9 +1170,39 @@ s must be at least 5 characters`)
 		)
 	})
 
+	it("a morph meets itself", () => {
+		const T = type({ n: "string.numeric.parse", id: "string" }).and({
+			n: "string.numeric.parse",
+			name: "string"
+		})
+		attest<{ n: (In: string) => To<number>; id: string; name: string }>(T.t)
+		attest(T({ n: "1", id: "a", name: "b" })).equals({
+			n: 1,
+			id: "a",
+			name: "b"
+		})
+		attest<(In: string) => To<number>>(
+			type("string.numeric.parse & string.numeric.parse").t
+		)
+	})
+
+	it("one morph from two inputs takes what both do", () => {
+		const toLength = (s: string) => s.length
+		const Short = type("'a' | 'bc'").pipe(toLength)
+		const T = type("string").pipe(toLength).and(Short)
+		attest<(In: "a" | "bc") => Out<number>>(T.t)
+		attest(T.expression).snap('(In: "a" | "bc") => Out<unknown>')
+		attest(T("bc")).equals(2)
+		attest(T("def").toString()).snap('must be "a" or "bc"')
+	})
+
 	it("morphs with disjoint inputs are disjoint", () => {
 		const X = type("'x'").pipe(() => 1)
 		const Y = type("'y'").pipe(() => 2)
+		// with the union's other branch, since a root that's never throws
+		const Either = X.or("boolean").and(Y.or("boolean"))
+		attest<boolean>(Either.t)
+		attest(Either.expression).snap("boolean")
 
 		attest(X.overlaps(Y)).equals(false)
 		attest(X.extends(Y)).equals(false)

@@ -238,8 +238,8 @@ contextualize(() => {
 			}
 		}
 		attest(type(Doubled).equals(type(Doubled))).equals(true)
-		// a key two morphs meet at is inferred as never, though a morph meets itself
-		const Both: type.Any = type({ n: Doubled }).and({ n: Doubled, s: "string" })
+		const Both = type({ n: Doubled }).and({ n: Doubled, s: "string" })
+		attest<{ n: number; s: string }>(Both.infer)
 		attest(Both({ n: 1, s: "" })).equals({ n: 2, s: "" })
 		attest(Both({ n: "1", s: "" }).toString()).snap("n: not a number")
 	})

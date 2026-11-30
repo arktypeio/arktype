@@ -443,10 +443,12 @@ type _inferIntersection<l, r, piped extends boolean> =
 	[l & r] extends [infer t extends anyOrNever] ? t
 	: l extends InferredMorph<infer lIn, infer lOut> ?
 		r extends InferredMorph<never, infer rOut> ?
-			piped extends true ?
-				(In: lIn) => rOut
-			:	// a commutative intersection between two morphs is a ParseError
-				never
+			piped extends true ? (In: lIn) => rOut
+			: // morphs meet only as one morph (a ParseError otherwise), which
+			// takes what both do
+			r extends InferredMorph<infer rIn> ?
+				morphFrom<_inferIntersection<lIn, rIn, false>, rOut>
+			:	never
 		: piped extends true ? (In: lIn) => To<r>
 		: morphFrom<_inferIntersection<lIn, r, false>, lOut>
 	: r extends InferredMorph<infer rIn, infer rOut> ?
