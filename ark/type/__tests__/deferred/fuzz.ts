@@ -89,6 +89,8 @@ const pools = {
 		"string.numeric.parse",
 		"string.json.parse",
 		"string.date.parse",
+		"string.boolean",
+		"string.boolean.parse",
 		"number.epoch",
 		"unknown",
 		"Date",
@@ -171,6 +173,22 @@ const pools = {
 	stringDefaults: ["'x'", "'a'", "''", "'abcd'"],
 	numberDefaults: ["0", "1", "2", "5", "-1"],
 	oddDefaults: ["1.5", "-0", "true", "false", "null", "undefined", '"x"', "5n"],
+	// an array of literals, or what isn't one
+	arrayDefaults: [
+		"[]",
+		"[ ]",
+		"['a']",
+		"['a', 'b']",
+		"[1, 2]",
+		"['a', 1]",
+		"[true, null]",
+		"[']', 'a, b']",
+		"[-1, 0.5]",
+		"[1,]",
+		"[[1]]",
+		"[a]",
+		"["
+	],
 	stringValues: ['"x"', '"a"', '""', '"abcd"'],
 	numberValues: ["0", "1", "2", "5", "-1", "-0", "1.5"],
 	oddValues: [
@@ -377,7 +395,14 @@ const mutated = (s: string): string => {
 
 const defaultFor = (s: string): string =>
 	pick(
-		chance(20) ? pick([use.stringDefaults, use.numberDefaults, use.oddDefaults])
+		chance(20) ?
+			pick([
+				use.stringDefaults,
+				use.numberDefaults,
+				use.oddDefaults,
+				use.arrayDefaults
+			])
+		: /\[]( [<>]=? \d+)?$/.test(s) ? use.arrayDefaults
 		: /^(string|\/|')/.test(s) ? use.stringDefaults
 		: /^(number|-?\d)/.test(s) ? use.numberDefaults
 		: /^(boolean|true|false)/.test(s) ? ["true", "false"]
@@ -841,6 +866,10 @@ const step = (sort: Sort, on: Expr): Step => {
 				pick<Step>([
 					{ fn: "partial", args: [] },
 					{ fn: "required", args: [] },
+					{ fn: "partial", args: [code('"a"')] },
+					{ fn: "required", args: [code('"a"')] },
+					{ fn: "partial", args: [code('"a"'), code('"b"')] },
+					{ fn: "required", args: [code('"b"'), code('"k"')] },
 					{ fn: "keyof", args: [] },
 					{ fn: "pick", args: [code('"a"')] },
 					{ fn: "omit", args: [code('"a"')] },
