@@ -404,13 +404,17 @@ type detachScopeFor<def, $> =
 			>
 	:	never
 
+// each test is ordered by how cheaply it settles the common cases: no args
+// at all (a scope), then a tuple at the root, whose `this` is matched whole
+// rather than inferred out of args to be tested
 type detachArgsFor<def, args> =
-	[args] extends [anyOrNever] ? args
-	: [keyof args] extends [never] ? args
-	: args extends bindThis<infer thisDef> ?
-		thisDef extends readonly unknown[] ? args
-		: "this" extends matchingKeysInDef<def, "this"> ? args
-		: {}
+	[keyof args] extends [never] ? args
+	: args extends bindThis<readonly unknown[]> ? args
+	: [args] extends [anyOrNever] ? args
+	: args extends bindThis<unknown> ?
+		"this" extends matchingKeysInDef<def, "this"> ?
+			args
+		:	{}
 	:	args
 
 export type UnparsedTupleExpressionInput = {
