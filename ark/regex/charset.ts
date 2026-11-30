@@ -426,6 +426,21 @@ type validateNestedUnicodeSet<body extends string, negated extends boolean> =
 		e
 	:	string
 
+// scans a \q{...} body to its closing brace. A \u{...} escape inside it has
+// braces of its own, so the first unescaped } isn't necessarily the end
+type shiftClassStringBody<
+	unscanned extends string,
+	content extends string = ""
+> =
+	unscanned extends `${Backslash}u{${infer hex}}${infer rest}` ?
+		shiftClassStringBody<rest, `${content}${Backslash}u{${hex}}`>
+	: unscanned extends `${Backslash}${infer escaped}${infer rest}` ?
+		shiftClassStringBody<rest, `${content}${Backslash}${escaped}`>
+	: unscanned extends `}${infer rest}` ? [content, rest]
+	: unscanned extends `${infer char}${infer rest}` ?
+		shiftClassStringBody<rest, `${content}${char}`>
+	:	null
+
 // in ES2024 `[^...]`, every alternative of `\q{...}` must be a single code point
 type shiftQAtom<s extends string> =
 	s extends `${Backslash}${infer after}` ?
@@ -516,17 +531,15 @@ type parseEscapedSetSequence<
 	: escaped extends "q" ?
 		mode extends "v" ?
 			postEscaped extends `{${infer qBody}` ?
-				Scanner.shiftUntilEscapable<qBody, "}", Backslash> extends (
-					Scanner.shiftResult<infer qContent, infer nextQ>
+				shiftClassStringBody<qBody> extends (
+					[infer qContent extends string, infer afterQ extends string]
 				) ?
-					nextQ extends `}${infer afterQ}` ?
-						negated extends true ?
-							hasInvalidNegatedQBody<qContent> extends true ?
-								[ErrorMessage<invalidClassSetOperationMessage>, ""]
-							:	[ClassShorthand<string>, afterQ]
+					negated extends true ?
+						hasInvalidNegatedQBody<qContent> extends true ?
+							[ErrorMessage<invalidClassSetOperationMessage>, ""]
 						:	[ClassShorthand<string>, afterQ]
-					:	[ErrorMessage<invalidClassStringDisjunctionMessage>, ""]
-				:	never
+					:	[ClassShorthand<string>, afterQ]
+				:	[ErrorMessage<invalidClassStringDisjunctionMessage>, ""]
 			:	[ErrorMessage<invalidClassStringDisjunctionMessage>, ""]
 		: mode extends "u" ? [ErrorMessage<writeUnnecessaryEscapeMessage<"q">>, ""]
 		: ["q", postEscaped]

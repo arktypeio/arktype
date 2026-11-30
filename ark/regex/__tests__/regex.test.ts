@@ -2640,4 +2640,11 @@ contextualize(() => {
 		const ok: typeof SixSiblings.infer = "abcABCabcABCabcABC"
 		attest(SixSiblings.test(ok)).equals(true)
 	})
+
+	it("scans \\q{...} past a braced \\u{...} escape", () => {
+		const Emoji = regex("^[\\q{\\u{1F600}|ab}]$", "v")
+		attest<Regex<string, { flags: "v" }>>(Emoji)
+		attest(Emoji.test("\u{1F600}")).equals(true)
+		attest(Emoji.test("ab")).equals(true)
+	})
 })
