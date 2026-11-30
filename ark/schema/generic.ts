@@ -107,6 +107,7 @@ export class GenericRoot<
 	// the checks discarded as of when each instantiation's args were queued to
 	// be checked, until they pass
 	private unchecked: Record<string, number> = {}
+	private pendingChecks: Record<string, () => void> = {}
 
 	constructor(
 		paramDefs: array<GenericParamDef>,
@@ -199,6 +200,11 @@ export class GenericRoot<
 			(this.unchecked[key] === undefined ||
 				this.unchecked[key] === uncheckedDiscards())
 		) {
+			// whatever asks for it while its args' check is still queued waits on
+			// that check too, or it would keep the instantiation if the check
+			// failed, or was discarded, for the one that queued it
+			if (this.unchecked[key] !== undefined && this.pendingChecks[key])
+				queueUnchecked(this.pendingChecks[key])
 			$ark.reached?.cached(this.instantiations, key)
 			return instantiation
 		}
@@ -271,13 +277,17 @@ export class GenericRoot<
 		// one failed here is checked, and fails, each time it's asked for
 		if (!deferred.length) {
 			delete this.unchecked[key]
+			delete this.pendingChecks[key]
 			return
 		}
 		this.unchecked[key] = uncheckedDiscards()
-		queueUnchecked(() => {
-			for (const check of deferred) check()
-			delete this.unchecked[key]
-		})
+		queueUnchecked(
+			(this.pendingChecks[key] = () => {
+				for (const check of deferred) check()
+				delete this.unchecked[key]
+				delete this.pendingChecks[key]
+			})
+		)
 	}
 
 	defIsLazy(): this is GenericRoot<params, LazyGenericBody> {

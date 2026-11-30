@@ -702,6 +702,21 @@ contextualize(() => {
 			)
 		})
 
+		it("checks an alias again that read an instantiation another had left unchecked", () => {
+			const $ = boxedBy("number")
+			// the definition's own box<arg0> queues the check, and holder0 reads
+			// what it instantiated before either is discarded
+			attest(() =>
+				$.type({
+					first: { y: "box<arg0> | string" },
+					held: "holder0",
+					fail: ["null", "&", "string"]
+				} as never)
+			).throws("Intersection of null and string")
+			attest(() => $.export()).throws(unboxable(0))
+			attest(() => $.type("holder0")).throws(unboxable(0))
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
