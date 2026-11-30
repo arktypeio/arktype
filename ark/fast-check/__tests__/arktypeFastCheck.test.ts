@@ -886,6 +886,13 @@ contextualize(() => {
 			assertProperty(arkToArbitrary(node), node)
 		})
 
+		it("index prop partly overlapping a postfix element", () => {
+			const T = type(["...", "(string | number)[]", "string | boolean"]).and({
+				"0": "number | string"
+			})
+			assertProperty(arkToArbitrary(T), T)
+		})
+
 		it("generates diverse large divisors beyond safe integer bounds respecting != exclusions", () => {
 			const LargeNonZero = type("number % 10000000000000000 != 0")
 			assertProperty(arkToArbitrary(LargeNonZero), LargeNonZero)

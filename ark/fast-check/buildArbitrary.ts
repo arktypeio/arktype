@@ -1,5 +1,5 @@
 import { keywords } from "arktype"
-import type { NodeKind, nodeOfKind } from "arktype/schema"
+import type { BaseRoot, NodeKind, nodeOfKind } from "arktype/schema"
 import {
 	defineValue,
 	hasKey,
@@ -253,7 +253,12 @@ export const buildStructureArbitrary = (
 						}
 					}
 				}
-				indexProps.push({ index, optional: prop.optional, value })
+				indexProps.push({
+					index,
+					optional: prop.optional,
+					value,
+					declared: prop.value
+				})
 			}
 		} else extraProps.push(prop)
 	}
@@ -326,15 +331,43 @@ export const buildStructureArbitrary = (
 		// reach it: generating it unconditionally recursed forever through a
 		// cyclic value, and omitting it afterwards meant truncating the array,
 		// which broke its length prop, prefix or postfix
-		const indexArbitraries = indexProps.map(({ index, value }) => ({
-			index,
-			arbitrary: buildArbitrary(value, ctx)
-		}))
+		const seq = structure?.sequence
+		const postfix = seq?.variadic ? (seq.postfix ?? []) : []
+		const indexArbitraries = indexProps.map(
+			({ index, value, declared }): IndexArbitraries => ({
+				index,
+				arbitrary: buildArbitrary(value, ctx),
+				// which postfix element an index lands on depends on the array's
+				// length, so its value is also built against each postfix element
+				// it can land on (undefined where they're disjoint: the minLength
+				// bump above keeps the index off those)
+				postfixArbitraries: postfix.map((element, p) => {
+					if (index - p < (seq?.preLen ?? 0)) return
+					const atPostfix = declared.intersect(element).toNeverIfDisjoint()
+					return atPostfix.isNever() ? undefined : (
+							buildArbitrary(atPostfix as never, ctx)
+						)
+				})
+			})
+		)
+		const elementArbitraryAt = (
+			{ index, arbitrary, postfixArbitraries }: IndexArbitraries,
+			length: number
+		): fc.Arbitrary<unknown> => {
+			const p = index - (length - postfix.length)
+			if (p < 0) return arbitrary
+			return (
+				postfixArbitraries[p] ??
+				throwInternalError(
+					`Index ${index} of a length ${length} array lands on a disjoint postfix element.`
+				)
+			)
+		}
 		arrArbitrary = arrArbitrary.chain(arr => {
 			const present = indexArbitraries.filter(({ index }) => index < arr.length)
 			if (!present.length) return fc.constant(arr)
 			return fc
-				.tuple(...present.map(({ arbitrary }) => arbitrary))
+				.tuple(...present.map(prop => elementArbitraryAt(prop, arr.length)))
 				.map(values => {
 					const out = [...arr]
 					for (let i = 0; i < present.length; i++)
@@ -400,10 +433,18 @@ const elementNodeAt = (
 	return undefined
 }
 
+type IndexArbitraries = {
+	index: number
+	arbitrary: fc.Arbitrary<unknown>
+	postfixArbitraries: (fc.Arbitrary<unknown> | undefined)[]
+}
+
 type IndexedArrayProp = {
 	index: number
 	optional: boolean
+	/** the prop's value intersected with the element before any postfix */
 	value: nodeOfKind<NodeKind>
+	declared: BaseRoot
 }
 
 type LengthBounds = {
