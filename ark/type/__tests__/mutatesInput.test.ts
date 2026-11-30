@@ -177,6 +177,31 @@ contextualize(() => {
 		attest(input as object).snap({ kind: "c", v: 3 })
 	})
 
+	it("writes in place from its first call through a case that is itself a union", () => {
+		for (const mutatesInput of ["always", true] as const) {
+			for (const jitless of [false, true]) {
+				const $ = scope({}, { mutatesInput, jitless })
+				const First = $.type({ kind: "'a'", v: "string.json.parse" }).or({
+					kind: "'b'",
+					v: "boolean"
+				})
+				First({ kind: "a", v: "1" })
+				First({ kind: "a", v: "2" })
+				// T's case for c is a union discriminated by sub, whose case for x
+				// is First's for a
+				const T = $.type({ kind: "'c'", sub: "'x'", v: "string.json.parse" })
+					.or({ kind: "'c'", sub: "'y'", v: "number" })
+					.or({ kind: "'d'", v: "boolean" })
+				// its first call isn't compiled
+				for (let call = 0; call < 3; call++) {
+					const input = { kind: "c", sub: "x", v: "3" }
+					attest(T(input) as object).is(input)
+					attest(input as object).equals({ kind: "c", sub: "x", v: 3 })
+				}
+			}
+		}
+	})
+
 	it("pipes through a Type another root compiled in place", () => {
 		const Parsed = always.type({ n: "string.numeric.parse" })
 		const Piped = Parsed.pipe(o => o)

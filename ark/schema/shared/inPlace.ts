@@ -359,14 +359,21 @@ const transformsCalledBy = (root: BaseRoot): BaseNode[] => {
 		for (const reached of [node, structure, structure?.sequence])
 			if (reached?.tfs) called.push(reached)
 	}
-	for (const { node } of placesOf(root).values()) {
-		call(node)
-		if (node.is("union")) {
+	const visited = new Set<BaseNode>()
+	const visit = (held: BaseRoot): void => {
+		for (const { node } of placesOf(held).values()) {
+			if (visited.has(node)) continue
+			visited.add(node)
+			call(node)
+			if (!node.is("union")) continue
 			// a union has no case nodes until it's discriminated
 			void node.discriminant
-			for (const caseNode of node.caseNodes) call(caseNode)
+			// a case is a node of its own, as is each it holds: a union
+			// discriminated again, or a key the discriminant was pruned from
+			for (const caseNode of node.caseNodes) visit(caseNode)
 		}
 	}
+	visit(root)
 	return called
 }
 
