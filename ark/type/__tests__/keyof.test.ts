@@ -230,6 +230,22 @@ contextualize(() => {
 			writeUnresolvableMessage("nope")
 		)
 	})
+
+	it("parses what's chained from it as a definition", () => {
+		const K = type({ a: "number" }).keyof().or("null | 1")
+		attest<"a" | 1 | null>(K.t)
+		attest(K.expression).snap('"a" | 1 | null')
+		// "null" is also a node schema, of a domain no compiled check allows
+		const Nullable = type({ a: "number" }).keyof().or("null")
+		attest<"a" | null>(Nullable.t)
+		attest(Nullable.json).equals(type("'a' | null").json)
+		// its first call isn't compiled
+		for (let call = 0; call < 2; call++) attest(Nullable(null)).equals(null)
+		const $ = scope({ ab: { a: "1", b: "1" } })
+		attest($.type("ab").keyof().or("ab").expression).snap(
+			'{ a: 1, b: 1 } | "a" | "b"'
+		)
+	})
 })
 
 contextualize.each(

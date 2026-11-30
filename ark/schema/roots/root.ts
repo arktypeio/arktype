@@ -272,9 +272,10 @@ export abstract class BaseRoot<
 
 	keyof(): BaseRoot {
 		if (this.c.keyof) return this.c.keyof
+		// met in this scope, which parses what's chained from the result
 		const result = this.applyStruct("keyof", []).reduce(
 			(result, branch) => result.intersect(branch).toNeverIfDisjoint(),
-			$ark.kw.unknown.internal
+			this.$.bindRef($ark.kw.unknown.internal)
 		)
 
 		if (result.branches.length === 0) {
