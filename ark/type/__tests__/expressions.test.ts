@@ -382,8 +382,8 @@ contextualize(() => {
 		it("tuple as second arg", () => {
 			// this case is not fundamentally unique but TS has a hard time
 			// narrowing tuples in contexts like this
-			const T = type("keyof", [{ a: "string" }, "&", { b: "boolean" }])
-			const Expected = type("'a' | 'b'")
+			const T = type("keyof", [{ north: "string" }, "&", { south: "boolean" }])
+			const Expected = type("'north' | 'south'")
 			attest<typeof Expected.infer>(T.infer)
 			attest(T.json).equals(Expected.json)
 		})

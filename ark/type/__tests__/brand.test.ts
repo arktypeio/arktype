@@ -198,8 +198,10 @@ contextualize(() => {
 		attest(Triple.expression).snap(
 			"{ name: string, age?: number, id?: number }"
 		)
-		attest<{ a: string; b: number; c: 1 }>(Twice.merge({ c: "1" }).t)
-		attest<{ c: 1; a: string; b: number }>(type({ c: "1" }).merge(Twice).t)
+		attest<{ left: string; right: number; c: 1 }>(Twice.merge({ c: "1" }).t)
+		attest<{ c: 1; left: string; right: number }>(
+			type({ c: "1" }).merge(Twice).t
+		)
 		attest<{ a: string; c: 1 } | { a: number; b: 1; c: 1 }>(
 			Either.merge({ c: "1" }).t
 		)
