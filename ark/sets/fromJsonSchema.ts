@@ -52,12 +52,14 @@ interface ReadContext {
 	resourcesByUri: Record<string, Resource> | undefined
 	rootsByRef: Record<string, BaseRoot>
 	refsBeingRead: string[]
-	// refs entered since descending into a child value, to reject shallow
-	// cycles through combinators/predicates (anyOf/oneOf/not/if/dependentSchemas)
-	shallowRefs: Set<string>
+	// refs entered since descending into a child value, mapped to ctx.inPredicate
+	// at entry, to reject shallow cycles through combinators/predicates
+	shallowRefPredDepth: Map<string, number>
 	shallowEdgesByRef: Record<string, { plain: Set<string>; pred: Set<string> }>
+	shallowReachesBackEdge: Set<string>
 	currentRef: string | undefined
 	inPredicate: number
+	refInPredicate: number
 	// JS object stack within the current $ref frame, to reject circular objects
 	reading: Set<object>
 	depth: number
@@ -156,10 +158,12 @@ export const readJsonSchema = (
 		resourcesByUri: undefined,
 		rootsByRef: {},
 		refsBeingRead: [],
-		shallowRefs: new Set(),
+		shallowRefPredDepth: new Map(),
 		shallowEdgesByRef: {},
+		shallowReachesBackEdge: new Set(),
 		currentRef: undefined,
 		inPredicate: 0,
+		refInPredicate: 0,
 		reading: new Set(),
 		depth: 0,
 		cyclesByRef: {},
@@ -233,18 +237,25 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 			plain: new Set(),
 			pred: new Set()
 		})
-		if (ctx.inPredicate > 0) edges.pred.add(key)
+		if (ctx.inPredicate > ctx.refInPredicate) edges.pred.add(key)
 		else edges.plain.add(key)
 	}
 	if (hasOwn(ctx.rootsByRef, key)) {
 		if (hasShallowPredicateCycle(key, ctx))
 			return throwParseError(writeShallowCycleMessage(ref, pointer))
+		if (ctx.shallowReachesBackEdge.has(key)) {
+			for (const active of ctx.shallowRefPredDepth.keys())
+				ctx.shallowReachesBackEdge.add(active)
+		}
 		return ctx.rootsByRef[key]
 	}
 	// a ref within its own target is a cycle, resolved once that's read
 	if (ctx.refsBeingRead.includes(key)) {
-		if (ctx.inPredicate > 0 && ctx.shallowRefs.has(key))
+		const entryDepth = ctx.shallowRefPredDepth.get(key)
+		if (entryDepth !== undefined && ctx.inPredicate > entryDepth)
 			return throwParseError(writeShallowCycleMessage(ref, pointer))
+		for (const active of ctx.shallowRefPredDepth.keys())
+			ctx.shallowReachesBackEdge.add(active)
 		ctx.cyclesByRef[key] ??= jsonSchemaScope().openSynthetic(
 			cycleNameOf(target, key, ref, pointer, ctx)
 		)
@@ -256,18 +267,21 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	const enclosing = ctx.resource
 	const prevReading = ctx.reading
 	const prevRef = ctx.currentRef
-	const hadShallow = ctx.shallowRefs.has(key)
+	const prevRefInPredicate = ctx.refInPredicate
+	const hadShallow = ctx.shallowRefPredDepth.has(key)
 	setResource(ctx, target.resource)
 	ctx.reading = new Set()
 	ctx.currentRef = key
+	ctx.refInPredicate = ctx.inPredicate
 	ctx.refsBeingRead.push(key)
-	ctx.shallowRefs.add(key)
+	if (!hadShallow) ctx.shallowRefPredDepth.set(key, ctx.inPredicate)
 	try {
 		const root = read(target.schema, ref, ctx)
 		return (ctx.rootsByRef[key] = root)
 	} finally {
-		if (!hadShallow) ctx.shallowRefs.delete(key)
+		if (!hadShallow) ctx.shallowRefPredDepth.delete(key)
 		ctx.refsBeingRead.pop()
+		ctx.refInPredicate = prevRefInPredicate
 		ctx.currentRef = prevRef
 		ctx.reading = prevReading
 		setResource(ctx, enclosing)
@@ -278,28 +292,33 @@ const hasShallowPredicateCycle = (
 	startKey: string,
 	ctx: ReadContext
 ): boolean => {
-	if (ctx.shallowRefs.size === 0 || !ctx.shallowEdgesByRef[startKey])
+	if (
+		ctx.shallowRefPredDepth.size === 0 ||
+		!ctx.shallowReachesBackEdge.has(startKey) ||
+		!ctx.shallowEdgesByRef[startKey]
+	)
 		return false
-	const startPred = ctx.inPredicate > 0
-	const seenPlain = new Set<string>()
+	const hitsCycle = (target: string, sawPred: boolean): boolean => {
+		const entryDepth = ctx.shallowRefPredDepth.get(target)
+		return entryDepth !== undefined && (sawPred || ctx.inPredicate > entryDepth)
+	}
+	const seenPlain = new Set<string>([startKey])
 	const seenPred = new Set<string>()
-	if (startPred) seenPred.add(startKey)
-	else seenPlain.add(startKey)
-	const queue: [ref: string, sawPred: boolean][] = [[startKey, startPred]]
+	const queue: [ref: string, sawPred: boolean][] = [[startKey, false]]
 	while (queue.length) {
 		const [u, sawPred] = queue.shift()!
 		const edges = ctx.shallowEdgesByRef[u]
 		if (!edges) continue
 		for (const v of edges.pred) {
-			if (ctx.shallowRefs.has(v)) return true
+			if (hitsCycle(v, true)) return true
 			if (!seenPred.has(v)) {
 				seenPred.add(v)
 				queue.push([v, true])
 			}
 		}
 		for (const v of edges.plain) {
+			if (hitsCycle(v, sawPred)) return true
 			if (sawPred) {
-				if (ctx.shallowRefs.has(v)) return true
 				if (!seenPred.has(v)) {
 					seenPred.add(v)
 					queue.push([v, true])
@@ -395,18 +414,21 @@ const withShallowPredicate = <t>(ctx: ReadContext, read: () => t): t => {
 }
 
 const withChildValue = <t>(ctx: ReadContext, read: () => t): t => {
-	const prevShallowRefs = ctx.shallowRefs
+	const prevShallowRefPredDepth = ctx.shallowRefPredDepth
 	const prevRef = ctx.currentRef
 	const prevInPredicate = ctx.inPredicate
-	ctx.shallowRefs = new Set()
+	const prevRefInPredicate = ctx.refInPredicate
+	ctx.shallowRefPredDepth = new Map()
 	ctx.currentRef = undefined
 	ctx.inPredicate = 0
+	ctx.refInPredicate = 0
 	try {
 		return read()
 	} finally {
-		ctx.shallowRefs = prevShallowRefs
+		ctx.shallowRefPredDepth = prevShallowRefPredDepth
 		ctx.currentRef = prevRef
 		ctx.inPredicate = prevInPredicate
+		ctx.refInPredicate = prevRefInPredicate
 	}
 }
 

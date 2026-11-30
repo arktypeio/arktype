@@ -2,6 +2,8 @@ import { attest, contextualize } from "@ark/attest"
 import type { ToJsonSchema } from "@ark/schema"
 import { fromJsonSchema, keywords, Module, scope, Type, type } from "arktype"
 import type { JSONSchema7 } from "json-schema"
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 
 // a keyword's pattern is its source, so only its presence is asserted
 const elidePatterns = (schema: object): object =>
@@ -1306,28 +1308,34 @@ contextualize(() => {
 		})
 	})
 
-	it("routes non-finite number units and defaults through fallbacks", () => {
-		const AnyNum = type.schema({
-			domain: "number",
-			numberAllowsNaN: true,
-			numberAllowsInfinity: true
-		})
-		for (const bad of [
-			Number.NaN,
-			Number.POSITIVE_INFINITY,
-			Number.NEGATIVE_INFINITY
-		]) {
-			attest(() => type.unit(bad).toJsonSchema()).throws(
-				'Can\'t convert "unit" to JSON Schema'
-			)
-			attest(() => type({ n: AnyNum.default(bad) }).toJsonSchema()).throws(
-				"Can't convert"
-			)
-			attest(() =>
-				type("unknown")
-					.configure({ default: [bad] })
-					.toJsonSchema()
-			).throws("Can't convert")
+	it("routes non-finite number units and defaults through fallbacks even when configured", () => {
+		const program = `
+import { configure } from "arktype/config"
+configure({ numberAllowsNaN: true, numberAllowsInfinity: true })
+const { type } = await import("arktype")
+const results = []
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+	for (const fn of [
+		() => type.unit(bad).toJsonSchema(),
+		() => type({ n: type("number").default(bad) }).toJsonSchema(),
+		() => type("unknown").configure({ default: [bad] }).toJsonSchema()
+	]) {
+		try {
+			fn()
+			results.push("allowed")
+		} catch (e) {
+			results.push(e instanceof Error && e.message.startsWith("Can't convert") ? "rejected" : String(e))
 		}
+	}
+}
+console.log(JSON.stringify(results))
+`
+		const result = spawnSync(
+			process.execPath,
+			["--conditions", "ark-ts", "--input-type=module", "-e", program],
+			{ cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" }
+		)
+		attest(result.status).equals(0)
+		attest(JSON.parse(result.stdout)).equals(Array(9).fill("rejected"))
 	})
 })

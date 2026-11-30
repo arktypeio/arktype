@@ -346,10 +346,14 @@ contextualize(() => {
 			fromJsonSchema({
 				$defs: {
 					A: {
+						type: "object",
 						properties: { next: { $ref: "#/$defs/B" } },
 						not: { $ref: "#/$defs/B" }
 					},
-					B: { not: { $ref: "#/$defs/A" } }
+					B: {
+						type: "object",
+						not: { $ref: "#/$defs/A" }
+					}
 				},
 				$ref: "#/$defs/A"
 			})
@@ -361,16 +365,38 @@ contextualize(() => {
 			fromJsonSchema({
 				$defs: {
 					A: {
+						type: "object",
 						properties: { next: { $ref: "#/$defs/B" } },
 						allOf: [{ $ref: "#/$defs/B" }]
 					},
-					B: { not: { $ref: "#/$defs/A" } }
+					B: {
+						type: "object",
+						not: { $ref: "#/$defs/A" }
+					}
 				},
 				$ref: "#/$defs/A"
 			})
 		).throws.snap(
 			"ParseError: #/$defs/A/allOf/0 has a shallow $ref cycle (#/$defs/B)"
 		)
+
+		// caching a ref under an outer property's `not` must not taint a plain cycle
+		const PlainCycle = fromJsonSchema({
+			$defs: {
+				A: {
+					type: "string",
+					properties: { x: { not: { $ref: "#/$defs/B" } } },
+					allOf: [{ $ref: "#/$defs/B" }]
+				},
+				B: {
+					type: "number",
+					$ref: "#/$defs/A"
+				}
+			},
+			$ref: "#/$defs/A"
+		})
+		attest(PlainCycle.allows("a")).equals(false)
+		attest(PlainCycle.allows(1)).equals(false)
 	})
 
 	it("switches dialect flags when entering an embedded resource with its own $schema", () => {
