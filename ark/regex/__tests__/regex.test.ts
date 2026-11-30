@@ -10,6 +10,7 @@ import {
 	invalidClassRangeMessage,
 	invalidClassSetOperationMessage,
 	invalidClassStringDisjunctionMessage,
+	negatedClassStringsMessage,
 	invalidDecimalEscapeMessage,
 	loneClosingBracketMessage,
 	writeOutOfOrderRangeMessage
@@ -2545,7 +2546,7 @@ contextualize(() => {
 		// @ts-expect-error
 		attest(() => regex("^[^\\q{ab|c}]$", "v"))
 			.throws("Negated character class may contain strings")
-			.type.errors(invalidClassSetOperationMessage)
+			.type.errors(negatedClassStringsMessage)
 		// @ts-expect-error
 		attest(() => regex("^[a--\\1]$", "v"))
 			.throws("Invalid decimal escape")
@@ -2646,5 +2647,27 @@ contextualize(() => {
 		attest<Regex<string, { flags: "v" }>>(Emoji)
 		attest(Emoji.test("\u{1F600}")).equals(true)
 		attest(Emoji.test("ab")).equals(true)
+	})
+
+	it("applies MayContainStrings to set operations in a negated v class", () => {
+		// A--B may contain strings only if A may, and A&&B only if every operand may
+		attest<Regex<string, { flags: "v" }>>(regex("^[^a--\\q{ab}]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\q{ab}&&a]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^[a]--[\\q{ab}]]$", "v"))
+		// an escaped | is a single character, not a separator
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\q{\\|}]$", "v"))
+
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{ab}--a]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{ab}&&\\q{cd}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[[^\\q{ab}]]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
 	})
 })
