@@ -1352,13 +1352,7 @@ const requireDisjointProps = (
 	for (const prop of required) {
 		const match = rProps[prop.key]
 		if (!match?.required || prop.value === match.value) continue
-		if (
-			!(domainsOf(prop.value) & domainsOf(match.value)) ||
-			(prop.value.is("unit") &&
-				match.value.is("unit") &&
-				prop.value.unitJson !== match.value.unitJson)
-		)
-			return true
+		if (valuesAreDisjoint(prop.value, match.value)) return true
 		break
 	}
 	for (const prop of required) {
@@ -1368,6 +1362,39 @@ const requireDisjointProps = (
 			intersectNodesRoot(inputAt(prop), inputAt(match), l.$) instanceof Disjoint
 		)
 			return true
+	}
+	return prefixesAreDisjoint(l, r)
+}
+
+// whether values can't meet by their domains, their units, or the first key or
+// element both require with values that differ, which is as far as nothing has
+// to be intersected
+const valuesAreDisjoint = (l: BaseRoot, r: BaseRoot): boolean => {
+	if (!(domainsOf(l) & domainsOf(r))) return true
+	if (l.is("unit")) return r.is("unit") && l.unitJson !== r.unitJson
+	if (!l.is("intersection") || !r.is("intersection")) return false
+	const rProps = r.structure?.byKey
+	if (rProps) {
+		for (const prop of l.structure?.required ?? []) {
+			const match = rProps[prop.key]
+			if (!match?.required || prop.value === match.value) continue
+			return valuesAreDisjoint(prop.value, match.value)
+		}
+	}
+	return prefixesAreDisjoint(l, r)
+}
+
+// tuples whose first elements to differ can't meet are disjoint
+const prefixesAreDisjoint = (
+	l: Intersection.Node,
+	r: Intersection.Node
+): boolean => {
+	const lPrefix = l.structure?.sequence?.prefix
+	const rPrefix = r.structure?.sequence?.prefix
+	if (!lPrefix || !rPrefix) return false
+	for (let i = 0; i < lPrefix.length && i < rPrefix.length; i++) {
+		if (lPrefix[i] !== rPrefix[i])
+			return valuesAreDisjoint(lPrefix[i], rPrefix[i])
 	}
 	return false
 }

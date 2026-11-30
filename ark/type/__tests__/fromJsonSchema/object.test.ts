@@ -235,6 +235,30 @@ contextualize(() => {
 		})
 	})
 
+	it("scales for an enum of objects that differ in a nested value", () => {
+		// each pair is told apart at the nested unit it first differs at rather
+		// than intersected, which took 2000 values 19s
+		const NestedEnum = fromJsonSchema({
+			enum: Array.from({ length: 2000 }, (_, i) => ({
+				kind: "ref",
+				meta: { ref: { id: i } }
+			}))
+		})
+		// and since that's all they differ in, they union to one branch
+		attest(NestedEnum.internal.branches.length).equals(1)
+		for (let pass = 0; pass < 3; pass++) {
+			attest(
+				NestedEnum.allows({ kind: "ref", meta: { ref: { id: 1999 } } })
+			).equals(true)
+			attest(
+				NestedEnum.allows({ kind: "ref", meta: { ref: { id: 2000 } } })
+			).equals(false)
+			attest(
+				NestedEnum.allows({ kind: "ref", meta: { ref: { id: 0, extra: 0 } } })
+			).equals(false)
+		}
+	})
+
 	it("scales linearly for large object enums", () => {
 		const LargeEnum = fromJsonSchema({
 			enum: Array.from({ length: 1000 }, (_, i) => ({

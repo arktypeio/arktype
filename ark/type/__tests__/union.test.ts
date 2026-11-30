@@ -30,6 +30,38 @@ contextualize(() => {
 		attest(T.json).equals(Expected.json)
 	})
 
+	it("nested subtype pruning", () => {
+		// a key both require with units that differ tells branches apart, however deep
+		const Distinct = type({ a: { b: { c: "1" } }, d: "string" })
+			.or({ a: { b: { c: "2" } }, d: "number" })
+			.or({ a: { b: { c: "1" } }, d: "string" })
+		attest(Distinct.expression).snap(
+			"{ a: { b: { c: 1 } }, d: string } | { a: { b: { c: 2 } }, d: number }"
+		)
+		// but a unit isn't apart from a type that includes it
+		const Included = type({ a: { b: "1" }, d: "string" }).or({
+			a: { b: "number" },
+			d: "string"
+		})
+		attest(Included.expression).snap("{ a: { b: number }, d: string }")
+		// a tuple's elements tell it apart as an object's keys do
+		const Tuples = type([{ a: "1" }, "string"])
+			.or([{ a: "2" }, "string"])
+			.or([{ a: "number" }, "string"])
+			.or([{ a: "1" }, "number"])
+		attest(Tuples.expression).snap(
+			"[{ a: number }, string] | [{ a: 1 }, number]"
+		)
+		// nor are ranges that overlap
+		const Overlapping = type({ a: { b: "number > 0" }, d: "string" }).or({
+			a: { b: "number < 10" },
+			d: "number"
+		})
+		attest(Overlapping.expression).snap(
+			"{ a: { b: number < 10 }, d: number } | { a: { b: number > 0 }, d: string }"
+		)
+	})
+
 	it("multiple subtypes pruned", () => {
 		const T = type("'foo'|'bar'|string|'baz'|/.*/")
 		const Expected = type("string")
