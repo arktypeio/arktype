@@ -844,13 +844,7 @@ for (let ti = 0; ti < count; ti++) {
 			report(ii, "mutated", `its data was written to: ${ser(data)}`)
 		if (coldAllows !== undefined) {
 			const allows = resultOf(() => T.allows(clone(inputs[ii])))
-			// allows is of what a morph declares it takes, so it can be true of
-			// data a call rejects, which compiled code discriminating by a
-			// morph's input isn't
-			if (
-				allows !== coldAllows &&
-				!(coldAllows === "OK true" && first[ii].startsWith("ERR"))
-			) {
+			if (allows !== coldAllows) {
 				report(
 					ii,
 					"coldAllows",

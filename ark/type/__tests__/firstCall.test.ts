@@ -159,4 +159,24 @@ describe("a Type's first call", () => {
 		attest(T({ a: "a" })).equals({ a: "a" })
 		attest(typeof T.internal.unitFn).equals("function")
 	})
+
+	it("rejects what the case a transforming union's discriminant picks rejects", () => {
+		// each is built anew, so its first use is uncompiled
+		const make = (other: string) =>
+			type({ kind: "'firstCall'", "+": "reject" })
+				.or({ kind: type.unit(other), "+": "delete" })
+				.or({ "kind?": "string.date.parse" })
+		// the last branch allows any string its morph could parse, which isn't
+		// the case chosen for "firstCall"
+		const data = { kind: "firstCall", extra: 0 }
+		const Called = make("called")
+		for (let call = 0; call < 2; call++)
+			attest(Called(data).toString()).equals("extra must be removed")
+		const Asked = make("asked")
+		for (let call = 0; call < 2; call++)
+			attest(Asked.allows(data)).equals(false)
+		attest(Asked({ kind: "2000-01-01" })).equals({
+			kind: new Date("2000-01-01")
+		})
+	})
 })

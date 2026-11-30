@@ -299,12 +299,17 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 	 * its first data through its branches, sparing that call discriminating
 	 * every union on the data's path. A predicate reading ctx is only called for
 	 * the branch compiled code picks, and a node never compiled checks as
-	 * compiled code would. This reads no cache: whether something else had
+	 * compiled code would. A union that transforms does so by the case its
+	 * discriminant picks, which is then the one that must allow the data: a
+	 * branch allows what its morph declares it takes, so another could allow
+	 * data that case rejects. This reads no cache: whether something else had
 	 * already discriminated the union (a binding sizing its references by id,
 	 * a describe of a miss) would decide which branches' predicates are called
 	 */
 	private get uncompiledDisc(): Discriminant | null {
-		return this.checksCtx || !canJit(this.$.cfg) ? this.discriminant : null
+		return this.checksCtx || this.tfs || !canJit(this.$.cfg) ?
+				this.discriminant
+			:	null
 	}
 
 	tAllows(data: unknown, ctx: InternalTraversal | AliasDepth): boolean {
