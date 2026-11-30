@@ -361,9 +361,12 @@ type spreadPhase<s extends SequenceParseState, next extends PreparsedElement> =
 		Exclude<spreadResult<s, next["inferred"]>, ErrorMessage> extends (
 			infer phase extends SequencePhase
 		) ?
-			[phase] extends [never] ?
-				s["phase"]
-			:	phase
+			[phase] extends [never] ? s["phase"]
+			: // a union's branches can end in different phases, and what follows
+			// is appended to each, so it's checked against the strictest of them
+			SequencePhase.optionals extends phase ? SequencePhase.optionals
+			: SequencePhase.defaultables extends phase ? SequencePhase.defaultables
+			: phase
 		:	never
 	:	s["phase"]
 

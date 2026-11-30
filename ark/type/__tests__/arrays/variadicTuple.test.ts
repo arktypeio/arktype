@@ -2,6 +2,7 @@ import { attest, contextualize } from "@ark/attest"
 import { postfixAfterOptionalOrDefaultableMessage } from "@ark/schema"
 import { scope, type } from "arktype"
 import {
+	defaultablePostOptionalMessage,
 	multipleVariadicMesage,
 	optionalOrDefaultableAfterVariadicMessage,
 	requiredPostOptionalMessage,
@@ -126,6 +127,26 @@ contextualize(() => {
 		const U = type(["string", "...", ["...", "number[]", "string"], "boolean"])
 		attest<[string, ...number[], string, boolean]>(U.infer)
 		attest(U.expression).snap("[string, ...number[], string, boolean]")
+	})
+
+	it("checks what follows a spread union against each of its branches", () => {
+		const RequiredOrOptional = type(["string"]).or(["number?"])
+		attest(() =>
+			// @ts-expect-error
+			type(["...", RequiredOrOptional, "boolean"])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", RequiredOrOptional, "boolean = false"])
+		).throwsAndHasTypeError(defaultablePostOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", type(["string"]).or(["number = 0"]), "boolean"])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+
+		const T = type(["...", RequiredOrOptional, "boolean?"])
+		attest<[string, boolean?] | [number?, boolean?]>(T.infer)
+		attest(T.expression).snap("[number?, boolean?] | [string, boolean?]")
 	})
 
 	it("errors on an optional or defaultable spread", () => {
