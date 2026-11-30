@@ -59,9 +59,14 @@ interface Type<out t extends object = object, in out $ = {}>
 	// a builtin whose keys aren't props, as an overload only one matches: a
 	// conditional return, here or on the one below, would be deferred for a
 	// receiver known only by its constraint, leaving the Type of its keys
-	// unusable, where a `this` that can't be decided falls through instead
-	keyof<self extends { t: array | BuiltinObject }>(
-		this: isKeylessBuiltin<unbrandKeyofOperand<self["t"]>> extends true ? self
+	// unusable, where a `this` that can't be decided falls through instead.
+	// that t is a builtin is tested within `this` too: as self's constraint, it
+	// costs a receiver that isn't one about 4000 instantiations on each call
+	keyof<self extends { t: object }>(
+		this: [self["t"]] extends [array | BuiltinObject] ?
+			isKeylessBuiltin<unbrandKeyofOperand<self["t"]>> extends true ?
+				self
+			:	never
 		:	never
 	): ErrorType<writeUnsatisfiableExpressionError<"keyof">>
 	// t is read from the receiver: Type<object>'s keys are never, so returning
