@@ -51,7 +51,7 @@ interface Type<out t extends object = object, in out $ = {}>
 	extends BaseType<t, $> {
 	readonly(): t extends array ? ArrayType<{ readonly [i in keyof t]: t[i] }, $>
 	:	Type<
-			exactEquals<t, object> extends true ? object
+			isObjectKeyword<t> extends true ? object
 			:	{ readonly [k in keyof t]: t[k] },
 			$
 		>
@@ -193,7 +193,7 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const Titled = Draft.required("title")
 	 */
 	required(): instantiateType<
-		exactEquals<t, object> extends true ? object : mapProps<t, "required">,
+		isObjectKeyword<t> extends true ? object : mapProps<t, "required">,
 		$
 	>
 	required<const key extends selectiveKeyOf<t>>(
@@ -218,7 +218,7 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const OptionalEmail = User.partial("email")
 	 */
 	partial(): instantiateType<
-		exactEquals<t, object> extends true ? object : mapProps<t, "partial">,
+		isObjectKeyword<t> extends true ? object : mapProps<t, "partial">,
 		$
 	>
 	partial<const key extends selectiveKeyOf<t>>(
@@ -259,6 +259,11 @@ interface Type<out t extends object = object, in out $ = {}>
 	// declarations could only name through arktype/internal
 	props: readonly typePropOf<t, $>[]
 }
+
+// only a type with no keys could be object itself, and most have some, so
+// that is tested before the generic signature comparison in exactEquals
+type isObjectKeyword<t> =
+	[keyof t] extends [never] ? exactEquals<t, object> : false
 
 type selectiveKeyOf<t> =
 	[Extract<t, array>] extends [never] ?
@@ -353,7 +358,7 @@ type arrayPartialOf<t extends array> =
 	:	never
 
 type selectiveRequired<t, key> =
-	exactEquals<t, object> extends true ? object
+	isObjectKeyword<t> extends true ? object
 	: [Extract<t, array>] extends [never] ?
 		t extends unknown ?
 			show<
@@ -396,7 +401,7 @@ type selectiveArrayRequired<t extends array, key> =
 	:	never
 
 type selectivePartial<t, key> =
-	exactEquals<t, object> extends true ? object
+	isObjectKeyword<t> extends true ? object
 	: [Extract<t, array>] extends [never] ?
 		t extends unknown ?
 			show<
