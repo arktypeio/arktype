@@ -269,12 +269,11 @@ type addCaseToContext<ctx extends MatchParserContext, caseIn, ret> = {
 type CaseParser<ctx extends MatchParserContext> = <
 	const def,
 	ret,
-	caseIn = inferCaseArg<def, ctx, "in">,
-	next extends MatchParserContext = addCaseToContext<ctx, caseIn, ret>
+	next = addCaseToContext<ctx, inferCaseArg<def, ctx, "in">, ret>
 >(
 	def: type.validate<def, ctx["$"]>,
 	resolve: (In: inferCaseArg<def, ctx, "out">) => ret
-) => ChainableMatchParser<next>
+) => ChainableMatchParser<next extends MatchParserContext ? next : never>
 
 type validateKey<key extends Key, ctx extends MatchParserContext> =
 	ctx["key"] extends Key ? ErrorMessage<doubleAtMessage>
