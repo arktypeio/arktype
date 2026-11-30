@@ -141,9 +141,9 @@ type _distill<t, side extends DistillSide> =
 	: t extends array ? distillArray<t, side>
 	: // a type with no keys, like object, has nothing to distill, where mapping
 	// it would widen it to {}
-	[keyof t] extends [never] ? t
-	: isSafelyMappable<t> extends true ? distillMappable<t, side>
-	: t
+	([keyof t] extends [never] ? false : isSafelyMappable<t>) extends true ?
+		distillMappable<t, side>
+	:	t
 
 type distillMappable<o, side extends DistillSide> =
 	side extends "in" ?
