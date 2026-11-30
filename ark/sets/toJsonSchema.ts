@@ -355,7 +355,7 @@ const writeNodeAnnotations = (
 		if (k === "examples") jsonValue = examplesAnnotationValue(v)
 		else if (k === "default") {
 			jsonValue =
-				typeof v !== "function" && $ark.kw.jsonData.allows(v) ?
+				typeof v !== "function" && isJsonData(v) ?
 					v
 				:	ctx.fallback.defaultValue({
 						code: "defaultValue",
@@ -658,7 +658,7 @@ const innerToJsonSchemaByKind: {
 	unit: (node, ctx) =>
 		// this is the more standard JSON schema representation, especially for Open API
 		node.unit === null ? nullSchemaOf(ctx)
-		: !$ark.kw.jsonPrimitive.allows(node.unit) ?
+		: !isJsonPrimitive(node.unit) ?
 			ctx.fallback.unit({ code: "unit", base: {}, unit: node.unit })
 		: ctx.target === "openapi-3.0" ?
 			{ type: typeof node.unit as JsonSchema.TypeName, enum: [node.unit] }
@@ -1136,6 +1136,33 @@ const isJsonSchemaPattern = (
 	return hasU || !differsUnderUnicodeFlag(node.rule)
 }
 
+const isJsonPrimitive = (value: unknown): boolean =>
+	value === null ||
+	typeof value === "string" ||
+	typeof value === "boolean" ||
+	(typeof value === "number" && Number.isFinite(value))
+
+const isJsonData = (value: unknown, seen: Set<object> = new Set()): boolean => {
+	if (isJsonPrimitive(value)) return true
+	if (typeof value !== "object" || value === null || seen.has(value))
+		return false
+	seen.add(value)
+	try {
+		if (Array.isArray(value)) {
+			for (let i = 0; i < value.length; i++)
+				if (!(i in value) || !isJsonData(value[i], seen)) return false
+			return true
+		}
+		const proto = Object.getPrototypeOf(value)
+		if (proto !== Object.prototype && proto !== null) return false
+		for (const k of Object.keys(value))
+			if (!isJsonData((value as dict)[k], seen)) return false
+		return true
+	} finally {
+		seen.delete(value)
+	}
+}
+
 const writeDefault = (
 	schema: JsonSchema,
 	defaultInput: unknown,
@@ -1144,9 +1171,9 @@ const writeDefault = (
 	const value =
 		typeof defaultInput === "function" ? defaultInput() : defaultInput
 	const jsonDefault =
-		$ark.kw.jsonData.allows(value) ?
-			value
-		:	ctx.fallback.defaultValue({ code: "defaultValue", value })
+		isJsonData(value) ? value : (
+			ctx.fallback.defaultValue({ code: "defaultValue", value: value as never })
+		)
 	if (jsonDefault !== undefined) schema.default = jsonDefault
 }
 

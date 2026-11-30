@@ -55,6 +55,8 @@ interface ReadContext {
 	// refs entered since descending into a child value, to reject shallow
 	// cycles through combinators/predicates (anyOf/oneOf/not/if/dependentSchemas)
 	shallowRefs: Set<string>
+	shallowEdgesByRef: Record<string, { plain: Set<string>; pred: Set<string> }>
+	currentRef: string | undefined
 	inPredicate: number
 	// JS object stack within the current $ref frame, to reject circular objects
 	reading: Set<object>
@@ -127,6 +129,8 @@ export const readJsonSchema = (
 		rootsByRef: {},
 		refsBeingRead: [],
 		shallowRefs: new Set(),
+		shallowEdgesByRef: {},
+		currentRef: undefined,
 		inPredicate: 0,
 		reading: new Set(),
 		depth: 0,
@@ -195,7 +199,19 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 		target.resource.uri === documentUri ?
 			`#${target.fragment}`
 		:	`${target.resource.uri}#${target.fragment}`
-	if (hasOwn(ctx.rootsByRef, key)) return ctx.rootsByRef[key]
+	if (ctx.currentRef !== undefined) {
+		const edges = (ctx.shallowEdgesByRef[ctx.currentRef] ??= {
+			plain: new Set(),
+			pred: new Set()
+		})
+		if (ctx.inPredicate > 0) edges.pred.add(key)
+		else edges.plain.add(key)
+	}
+	if (hasOwn(ctx.rootsByRef, key)) {
+		if (hasShallowPredicateCycle(key, ctx))
+			return throwParseError(writeShallowCycleMessage(ref, pointer))
+		return ctx.rootsByRef[key]
+	}
 	// a ref within its own target is a cycle, resolved once that's read
 	if (ctx.refsBeingRead.includes(key)) {
 		if (ctx.inPredicate > 0 && ctx.shallowRefs.has(key))
@@ -210,9 +226,11 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	}
 	const enclosing = ctx.resource
 	const prevReading = ctx.reading
+	const prevRef = ctx.currentRef
 	const hadShallow = ctx.shallowRefs.has(key)
 	ctx.resource = target.resource
 	ctx.reading = new Set()
+	ctx.currentRef = key
 	ctx.refsBeingRead.push(key)
 	ctx.shallowRefs.add(key)
 	try {
@@ -221,9 +239,49 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	} finally {
 		if (!hadShallow) ctx.shallowRefs.delete(key)
 		ctx.refsBeingRead.pop()
+		ctx.currentRef = prevRef
 		ctx.reading = prevReading
 		ctx.resource = enclosing
 	}
+}
+
+const hasShallowPredicateCycle = (
+	startKey: string,
+	ctx: ReadContext
+): boolean => {
+	if (ctx.shallowRefs.size === 0 || !ctx.shallowEdgesByRef[startKey])
+		return false
+	const startPred = ctx.inPredicate > 0
+	const seenPlain = new Set<string>()
+	const seenPred = new Set<string>()
+	if (startPred) seenPred.add(startKey)
+	else seenPlain.add(startKey)
+	const queue: [ref: string, sawPred: boolean][] = [[startKey, startPred]]
+	while (queue.length) {
+		const [u, sawPred] = queue.shift()!
+		const edges = ctx.shallowEdgesByRef[u]
+		if (!edges) continue
+		for (const v of edges.pred) {
+			if (ctx.shallowRefs.has(v)) return true
+			if (!seenPred.has(v)) {
+				seenPred.add(v)
+				queue.push([v, true])
+			}
+		}
+		for (const v of edges.plain) {
+			if (sawPred) {
+				if (ctx.shallowRefs.has(v)) return true
+				if (!seenPred.has(v)) {
+					seenPred.add(v)
+					queue.push([v, true])
+				}
+			} else if (!seenPlain.has(v)) {
+				seenPlain.add(v)
+				queue.push([v, false])
+			}
+		}
+	}
+	return false
 }
 
 const validCycleIdentifier = /^[$A-Z_a-z][\w$]*$/
@@ -309,13 +367,16 @@ const withShallowPredicate = <t>(ctx: ReadContext, read: () => t): t => {
 
 const withChildValue = <t>(ctx: ReadContext, read: () => t): t => {
 	const prevShallowRefs = ctx.shallowRefs
+	const prevRef = ctx.currentRef
 	const prevInPredicate = ctx.inPredicate
 	ctx.shallowRefs = new Set()
+	ctx.currentRef = undefined
 	ctx.inPredicate = 0
 	try {
 		return read()
 	} finally {
 		ctx.shallowRefs = prevShallowRefs
+		ctx.currentRef = prevRef
 		ctx.inPredicate = prevInPredicate
 	}
 }

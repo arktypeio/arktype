@@ -340,4 +340,36 @@ contextualize(() => {
 			'ParseError: #/properties/a/$id must be a URI reference (was "http://[")'
 		)
 	})
+
+	it("rejects mutually recursive shallow predicate cycles across cached property refs", () => {
+		attest(() =>
+			fromJsonSchema({
+				$defs: {
+					A: {
+						properties: { next: { $ref: "#/$defs/B" } },
+						not: { $ref: "#/$defs/B" }
+					},
+					B: { not: { $ref: "#/$defs/A" } }
+				},
+				$ref: "#/$defs/A"
+			})
+		).throws.snap(
+			"ParseError: #/$defs/A/not has a shallow $ref cycle (#/$defs/B)"
+		)
+
+		attest(() =>
+			fromJsonSchema({
+				$defs: {
+					A: {
+						properties: { next: { $ref: "#/$defs/B" } },
+						allOf: [{ $ref: "#/$defs/B" }]
+					},
+					B: { not: { $ref: "#/$defs/A" } }
+				},
+				$ref: "#/$defs/A"
+			})
+		).throws.snap(
+			"ParseError: #/$defs/A/allOf/0 has a shallow $ref cycle (#/$defs/B)"
+		)
+	})
 })

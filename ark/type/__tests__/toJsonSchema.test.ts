@@ -1305,4 +1305,29 @@ contextualize(() => {
 			exclusiveMinimum: 0
 		})
 	})
+
+	it("routes non-finite number units and defaults through fallbacks", () => {
+		const AnyNum = type.schema({
+			domain: "number",
+			numberAllowsNaN: true,
+			numberAllowsInfinity: true
+		})
+		for (const bad of [
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY
+		]) {
+			attest(() => type.unit(bad).toJsonSchema()).throws(
+				'Can\'t convert "unit" to JSON Schema'
+			)
+			attest(() => type({ n: AnyNum.default(bad) }).toJsonSchema()).throws(
+				"Can't convert"
+			)
+			attest(() =>
+				type("unknown")
+					.configure({ default: [bad] })
+					.toJsonSchema()
+			).throws("Can't convert")
+		}
+	})
 })
