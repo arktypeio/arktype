@@ -461,4 +461,27 @@ contextualize(() => {
 		attest(PartialEmpty.allows([1])).equals(false)
 		attest(PartialEmpty.allows(Object.assign([], { tag: "x" }))).equals(true)
 	})
+
+	it("partial and required type an array's props apart from its elements", () => {
+		const Tagged = type(["string", "number?"]).and({
+			"tag?": "string",
+			id: "number"
+		})
+
+		const Required = Tagged.required()
+		attest<[string, number] & { tag: string; id: number }>(Required.t)
+		attest(Required.expression).snap(
+			"{ id: number, tag: string } & [string, number]"
+		)
+
+		const Partial = Tagged.partial()
+		attest<[string?, number?] & { tag?: string; id?: number }>(Partial.t)
+		attest(Partial.expression).snap(
+			"{ id?: number, tag?: string } & [string?, number?]"
+		)
+
+		const RequiredArr = type("string[]").and({ "tag?": "string" }).required()
+		attest<string[] & { tag: string }>(RequiredArr.t)
+		attest(RequiredArr.expression).snap("{ tag: string } & string[]")
+	})
 })

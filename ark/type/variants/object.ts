@@ -174,7 +174,7 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const Titled = Draft.required("title")
 	 */
 	required(): instantiateType<
-		exactEquals<t, object> extends true ? object : show<required<t>>,
+		exactEquals<t, object> extends true ? object : requiredOf<t>,
 		$
 	>
 	required<const key extends selectiveKeyOf<t>>(
@@ -199,7 +199,7 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const OptionalEmail = User.partial("email")
 	 */
 	partial(): instantiateType<
-		exactEquals<t, object> extends true ? object : { [k in keyof t]?: t[k] },
+		exactEquals<t, object> extends true ? object : partialOf<t>,
 		$
 	>
 	partial<const key extends selectiveKeyOf<t>>(
@@ -256,6 +256,62 @@ type branchSelectiveKeyOf<t> =
 	t extends array ? propKeyOf<t> & Key
 	: t extends TerminallyInferredObject ? never
 	: arkKeyOf<t>
+
+// TS maps an array's elements only when the array is the whole type, so one
+// with props intersected onto it, e.g. type("string[]").and({ "tag?": "string" }),
+// is mapped as its base and its props separately, as it is at runtime
+type requiredOf<t> =
+	t extends array ?
+		isBareArray<t> extends true ?
+			required<t>
+		:	arrayRequiredOf<t>
+	:	show<required<t>>
+
+// whether t has no keys an array or tuple lacks and a length it doesn't narrow,
+// read without propKeyOf, whose rebuilt tuple base made a tuple's .partial() ~14x
+// as costly to check
+type isBareArray<t extends array> =
+	[keyof t] extends [keyof unknown[] | `${number}`] ?
+		number extends t["length"] ? true
+		: "0" extends keyof t ? true
+		: false
+	:	false
+
+type arrayRequiredOf<t extends array> =
+	propKeyOf<t> extends infer pk ?
+		[pk | Extract<keyof t, typeof brand>] extends [never] ?
+			required<t>
+		:	required<arrayBaseOf<t>> &
+				show<
+					{
+						[k in keyof t as k extends typeof brand ? k : never]: t[k]
+					} & {
+						[k in keyof t as k extends pk ? k : never]-?: withoutDefault<t[k]>
+					}
+				>
+	:	never
+
+type partialOf<t> =
+	t extends array ?
+		isBareArray<t> extends true ?
+			{ [k in keyof t]?: t[k] }
+		:	arrayPartialOf<t>
+	:	{ [k in keyof t]?: t[k] }
+
+type arrayPartialOf<t extends array> =
+	propKeyOf<t> extends infer pk ?
+		[pk | Extract<keyof t, typeof brand>] extends [never] ?
+			{ [k in keyof t]?: t[k] }
+		: arrayBaseOf<t> extends infer base ?
+			{ [k in keyof base]?: base[k] } & show<
+				{
+					[k in keyof t as k extends typeof brand ? k : never]: t[k]
+				} & {
+					[k in keyof t as k extends pk ? k : never]?: t[k]
+				}
+			>
+		:	never
+	:	never
 
 type selectiveRequired<t, key> =
 	exactEquals<t, object> extends true ? object
