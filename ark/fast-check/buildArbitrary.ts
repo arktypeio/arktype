@@ -322,26 +322,25 @@ export const buildStructureArbitrary = (
 	} else arrArbitrary = buildArrOf(fcArrayConstraints)
 
 	if (indexProps.length) {
-		const minLen = fcArrayConstraints.minLength ?? 0
-		const idxArbs = indexProps.map(({ index, optional, value }) => {
-			const elemArb =
-				optional && ctx.tieStack.length && value.hasAlias && index >= minLen ?
-					fc.oneof(
-						{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
-						fc.constant(unset),
-						buildArbitrary(value, ctx)
-					)
-				:	buildArbitrary(value, ctx)
-			return elemArb.map(v => [index, v] as const)
-		})
-		arrArbitrary = fc.tuple(arrArbitrary, ...idxArbs).map(([arr, ...pairs]) => {
-			let out = [...arr]
-			for (const [index, val] of pairs) {
-				if (val === unset) {
-					if (index < out.length) out = out.slice(0, index)
-				} else if (index < out.length) out[index] = val
-			}
-			return out
+		// an index prop's value is only generated once the array is known to
+		// reach it: generating it unconditionally recursed forever through a
+		// cyclic value, and omitting it afterwards meant truncating the array,
+		// which broke its length prop, prefix or postfix
+		const indexArbitraries = indexProps.map(({ index, value }) => ({
+			index,
+			arbitrary: buildArbitrary(value, ctx)
+		}))
+		arrArbitrary = arrArbitrary.chain(arr => {
+			const present = indexArbitraries.filter(({ index }) => index < arr.length)
+			if (!present.length) return fc.constant(arr)
+			return fc
+				.tuple(...present.map(({ arbitrary }) => arbitrary))
+				.map(values => {
+					const out = [...arr]
+					for (let i = 0; i < present.length; i++)
+						out[present[i].index] = values[i]
+					return out
+				})
 		})
 	}
 

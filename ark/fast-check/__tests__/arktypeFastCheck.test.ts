@@ -875,6 +875,17 @@ contextualize(() => {
 			assertProperty(arkToArbitrary(a), a)
 		})
 
+		it("cyclic optional index prop doesn't truncate past a length prop", () => {
+			const { node }: { node: type.Any } = scope({
+				node: [
+					["(node | null)[]", "&", { "1?": "node | null", length: "0 | 2" }],
+					"|",
+					"null"
+				]
+			} as never).export() as never
+			assertProperty(arkToArbitrary(node), node)
+		})
+
 		it("generates diverse large divisors beyond safe integer bounds respecting != exclusions", () => {
 			const LargeNonZero = type("number % 10000000000000000 != 0")
 			assertProperty(arkToArbitrary(LargeNonZero), LargeNonZero)
