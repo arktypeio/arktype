@@ -163,13 +163,12 @@ export type validateIndexOneExpression<
 // fixes `def` during contextual signature instantiation while the callback's
 // return type is still `unknown` (#1624). Limiting detachment to aliases
 // reachable from def[0] avoids evaluating unrelated self-referencing thunk
-// aliases in the same scope, and fast-pathing string inputs in empty scopes
-// keeps tuple-morph instantiation budgets unchanged.
+// aliases in the same scope. An input written as a string is resolved in the
+// scope as it is: a scope infers its definition apart from what its functions
+// are typed from, and detaching the scope there would lose the type an
+// un-annotated morph the input refers to was given, leaving this one never.
 type contextualInputOf<inDef, $, args> =
-	inDef extends string ?
-		[keyof $] extends [never] ?
-			type.infer.Out<inDef, $, detachArgsFor<inDef, args>>
-		:	type.infer.Out<inDef, detachScopeFor<inDef, $>, detachArgsFor<inDef, args>>
+	inDef extends string ? type.infer.Out<inDef, $, args>
 	:	type.infer.Out<
 			detachDef<inDef>,
 			detachScopeFor<inDef, $>,
