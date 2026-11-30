@@ -11,7 +11,9 @@ import type {
 	arkIndexableOf,
 	arkKeyOf,
 	array,
+	Brand,
 	brand,
+	conform,
 	exactEquals,
 	ErrorType,
 	inferred,
@@ -188,13 +190,13 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const Titled = Draft.required("title")
 	 */
 	required(): instantiateType<
-		exactEquals<t, object> extends true ? object : requiredOf<t>,
+		exactEquals<t, object> extends true ? object : mapProps<t, "required">,
 		$
 	>
 	required<const key extends selectiveKeyOf<t>>(
 		...keys: [key | type.cast<key>, ...(key | type.cast<key>)[]]
-	): [t] extends [array] ? ArrayType<selectiveArrayRequired<t, key>, $>
-	:	Type<selectiveRequired<t, key>, $>
+	): [t] extends [array] ? ArrayType<mapProps<t, "arrayRequired", key>, $>
+	:	Type<mapProps<t, "selectiveRequired", key>, $>
 
 	/**
 	 * #### copy with every key (or only the given keys) optional
@@ -213,13 +215,13 @@ interface Type<out t extends object = object, in out $ = {}>
 	 * const OptionalEmail = User.partial("email")
 	 */
 	partial(): instantiateType<
-		exactEquals<t, object> extends true ? object : partialOf<t>,
+		exactEquals<t, object> extends true ? object : mapProps<t, "partial">,
 		$
 	>
 	partial<const key extends selectiveKeyOf<t>>(
 		...keys: [key | type.cast<key>, ...(key | type.cast<key>)[]]
-	): [t] extends [array] ? ArrayType<selectiveArrayPartial<t, key>, $>
-	:	Type<selectivePartial<t, key>, $>
+	): [t] extends [array] ? ArrayType<mapProps<t, "arrayPartial", key>, $>
+	:	Type<mapProps<t, "selectivePartial", key>, $>
 
 	/**
 	 * #### copy with each property transformed by a function
@@ -270,6 +272,27 @@ type branchSelectiveKeyOf<t> =
 	t extends array ? propKeyOf<t> & Key
 	: t extends TerminallyInferredObject ? never
 	: arkKeyOf<t>
+
+// A brand records what it brands, which is what its input is read as. Mapped
+// with the rest of its keys it would go on recording the props as they were,
+// so what it brands is mapped and then branded again
+type mapProps<t, op extends keyof propMaps<unknown, unknown>, key = never> =
+	// an index signature has the brand's key among its own without being branded
+	[t] extends [{ readonly [brand]: unknown }] ?
+		Brand<propMaps<brandOf<t>[0], key>[op], brandOf<t>[1]>
+	:	propMaps<t, key>[op]
+
+type brandOf<t> = t[typeof brand & keyof t] & [base: unknown, id: unknown]
+
+// read by name, so that only the one asked for is resolved
+interface propMaps<t, key> {
+	partial: partialOf<t>
+	required: requiredOf<t>
+	selectivePartial: selectivePartial<t, key>
+	selectiveRequired: selectiveRequired<t, key>
+	arrayPartial: selectiveArrayPartial<conform<t, array>, key>
+	arrayRequired: selectiveArrayRequired<conform<t, array>, key>
+}
 
 // TS maps an array's elements only when the array is the whole type, so one
 // with props intersected onto it, e.g. type("string[]").and({ "tag?": "string" }),

@@ -1,5 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { writeInvalidKeysMessage } from "@ark/schema"
+import type { Brand } from "@ark/util"
 import { scope, type } from "arktype"
 import type { ArrayType } from "arktype/internal/variants/array.ts"
 
@@ -269,16 +270,14 @@ contextualize(() => {
 		attest(Mixed(validArr)).equals(validArr)
 		attest(Mixed({ kind: "obj" })).equals({ kind: "obj" })
 
-		// branded array with intersected props preserves Brand
+		// a branded array with intersected props is branded as what it maps to,
+		// so its input isn't read as the props it had
 		const Branded = type("string[]")
 			.brand("tag")
 			.and({ a: "string", b: "number" })
 			.partial("a")
-		attest(Branded.infer).type.toString.snap(`string[] & {
-	readonly " brand": [string[], "tag"]
-	a?: string
-	b: number
-}`)
+		attest<Brand<string[] & { a?: string; b: number }, "tag">>(Branded.t)
+		attest<string[] & { a?: string; b: number }>(Branded.inferIn)
 	})
 
 	it("empty tuple and unknown array", () => {

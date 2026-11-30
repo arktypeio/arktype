@@ -122,6 +122,19 @@ contextualize(() => {
 		attest<typeof Fluent>(String).is(Fluent)
 	})
 
+	it("partial and required brand what their base maps to", () => {
+		const Pair = type({ a: "string", "b?": "number" }).brand("pair")
+		const Loose = Pair.partial()
+		attest<Brand<{ a?: string; b?: number }, "pair">>(Loose.t)
+		// the input is read from the brand, which recorded both keys as they were
+		attest<{ a?: string; b?: number }>(Loose.inferIn)
+		const Strict = Pair.required("b")
+		attest<Brand<{ a: string; b: number }, "pair">>(Strict.t)
+		attest<{ a: string; b: number }>(Strict.inferIn)
+		const Tuple = type(["string", "number?"]).brand("pair").partial()
+		attest<[string?, number?]>(Tuple.inferIn)
+	})
+
 	it("preserves variant methods on branded types", () => {
 		const Id = type("string#Id").atLeastLength(1)
 		attest<Brand<string, "Id">>(Id.infer)
