@@ -11,6 +11,7 @@ import {
 	WeakCache,
 	type array,
 	type describe,
+	type dict,
 	type Key,
 	type listable,
 	type mutable
@@ -531,80 +532,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		return this.$.node("structure", inner)
 	}
 
-	// a prop changing kind would move to its kind's canonical place
 	optionalize(...keys: KeyOrKeyNode[]): StructureNode {
-		if (keys.length) {
-			this.assertHasKeys(keys)
-			if (!this.required?.length) return this
-			const nextRequired: Required.Node[] = []
-			const nextOptional: Optional.Node[] =
-				this.optional ? [...this.optional] : []
-			let changed = false
-			for (const prop of this.required) {
-				if (keys.some(k => typeOrTermExtends(prop.key, k))) {
-					nextOptional.push(this.$.node("optional", prop.inner))
-					changed = true
-				} else nextRequired.push(prop)
-			}
-			if (!changed) return this
-			const { required: _, optional: __, ...inner } = this.inner
-			return this.$.node("structure", {
-				...inner,
-				...(nextRequired.length ? { required: nextRequired } : {}),
-				optional: nextOptional,
-				order: this.keyOrder
-			})
-		}
-		const { required, ...inner } = this.inner
-		return this.$.node("structure", {
-			...inner,
-			...(inner.sequence ? { sequence: inner.sequence.optionalize() } : {}),
-			optional: this.props.map(prop =>
-				prop.is("required") ? this.$.node("optional", prop.inner) : prop
-			),
-			order: this.keyOrder
-		})
+		return withKind(this, "optional", keys)
 	}
 
 	require(...keys: KeyOrKeyNode[]): StructureNode {
-		if (keys.length) {
-			this.assertHasKeys(keys)
-			if (!this.optional?.length) return this
-			const nextRequired: Required.Node[] =
-				this.required ? [...this.required] : []
-			const nextOptional: Optional.Node[] = []
-			let changed = false
-			for (const prop of this.optional) {
-				if (keys.some(k => typeOrTermExtends(prop.key, k))) {
-					nextRequired.push(
-						this.$.node("required", {
-							key: prop.key,
-							value: prop.requiredValue
-						})
-					)
-					changed = true
-				} else nextOptional.push(prop)
-			}
-			if (!changed) return this
-			const { required: _, optional: __, ...inner } = this.inner
-			return this.$.node("structure", {
-				...inner,
-				required: nextRequired,
-				...(nextOptional.length ? { optional: nextOptional } : {}),
-				order: this.keyOrder
-			})
-		}
-		const { optional, ...inner } = this.inner
-		return this.$.node("structure", {
-			...inner,
-			...(inner.sequence ? { sequence: inner.sequence.require() } : {}),
-			required: this.props.map(prop =>
-				prop.is("optional") ?
-					this.$.node("required", { key: prop.key, value: prop.requiredValue })
-				:	prop
-			),
-			order: this.keyOrder
-		})
+		return withKind(this, "required", keys)
 	}
 
 	// as a spread would, keys keep this structure's order and r's new keys follow
@@ -1668,6 +1601,50 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 		return js
 	}
+}
+
+// a structure's props of the other kind as this one, all of them or those at
+// keys. A prop changing kind would move to its kind's canonical place
+const withKind = (
+	structure: StructureNode,
+	to: Prop.Kind,
+	keys: KeyOrKeyNode[]
+): StructureNode => {
+	const from = to === "required" ? "optional" : "required"
+	const convert = (prop: Prop.Node): Prop.Node =>
+		prop.is("optional") ?
+			structure.$.node("required", { key: prop.key, value: prop.requiredValue })
+		:	structure.$.node("optional", prop.inner)
+	const { required: _, optional: __, ...inner } = structure.inner
+	const next: dict = {}
+	if (keys.length) {
+		structure.assertHasKeys(keys)
+		const moved: Prop.Node[] = []
+		const kept: Prop.Node[] = []
+		for (const prop of structure[from] ?? []) {
+			;(keys.some(k => typeOrTermExtends(prop.key, k)) ? moved : kept).push(
+				prop
+			)
+		}
+		if (!moved.length) return structure
+		if (kept.length) next[from] = kept
+		next[to] = [...(structure[to] ?? []), ...moved.map(convert)]
+	} else {
+		if (inner.sequence) {
+			next.sequence =
+				to === "required" ?
+					inner.sequence.require()
+				:	inner.sequence.optionalize()
+		}
+		next[to] = structure.props.map(prop =>
+			prop.is(from) ? convert(prop) : prop
+		)
+	}
+	return structure.$.node("structure", {
+		...inner,
+		...next,
+		order: structure.keyOrder
+	})
 }
 
 // `k` as its path names it, where a loop over data's keys has declared isArray
