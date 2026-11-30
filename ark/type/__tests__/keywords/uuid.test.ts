@@ -1,5 +1,5 @@
 import { attest, contextualize } from "@ark/attest"
-import { keywords, type } from "arktype"
+import { keywords, scope, type } from "arktype"
 
 const validUuidV4 = "f70b8242-dd57-4e6b-b0b7-649d997140a0"
 
@@ -35,6 +35,21 @@ contextualize(() => {
 		attest(Uuidv4(upper)).equals(upper)
 		const v4Pattern = (Uuidv4.toJsonSchema() as { pattern: string }).pattern
 		attest(new RegExp(v4Pattern, "u").test(upper)).equals(true)
+	})
+
+	// https://github.com/arktypeio/arktype/issues/1762
+	it("nil and max UUIDs in either case", () => {
+		const nil = "00000000-0000-0000-0000-000000000000"
+		const max = "ffffffff-ffff-ffff-ffff-ffffffffffff"
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			const Uuid = $.type("string.uuid")
+			for (const s of [nil, max, max.toUpperCase()]) attest(Uuid(s)).equals(s)
+			// neither has a version, so no versioned keyword accepts them
+			attest($.type("string.uuid.v4")(max.toUpperCase()).toString()).snap(
+				"must be a UUIDv4"
+			)
+		}
 	})
 
 	// https://github.com/arktypeio/arktype/issues/1481
