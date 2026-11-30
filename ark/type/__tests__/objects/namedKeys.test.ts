@@ -1,7 +1,8 @@
 import { attest, contextualize } from "@ark/attest"
 import { registeredReference, writeUnresolvableMessage } from "@ark/schema"
 import { scope, type, type Type } from "arktype"
-import type { Out } from "arktype/internal/attributes.ts"
+import type { Default, Out } from "arktype/internal/attributes.ts"
+import { whitespaceAfterOptionalMessage } from "arktype/internal/parser/string.ts"
 
 const loose = scope({}, { exactOptionalPropertyTypes: false })
 
@@ -76,8 +77,21 @@ contextualize(() => {
 		})
 	})
 
-	it("nothing but whitespace follows a string-embedded optional", () => {
-		attest<{ a?: string }>(type({ a: "string ?" }).infer)
+	it("nothing follows a string-embedded optional", () => {
+		attest<{ a?: string }>(type({ a: " string ?" }).infer)
+		// @ts-expect-error
+		attest(() => type({ a: "string? " })).throwsAndHasTypeError(
+			whitespaceAfterOptionalMessage
+		)
+		// @ts-expect-error
+		attest(() => type(["string?\n"])).throwsAndHasTypeError(
+			whitespaceAfterOptionalMessage
+		)
+		// @ts-expect-error
+		attest(() => type("string?  ")).throwsAndHasTypeError(
+			whitespaceAfterOptionalMessage
+		)
+		attest<{ a: Default<number, 5> }>(type({ a: "number = 5 " }).t)
 		// @ts-expect-error
 		attest(() => type({ a: "string?foo" })).throwsAndHasTypeError(
 			"'f' is not allowed here"

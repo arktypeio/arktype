@@ -359,7 +359,13 @@ export const fullStringParse = (s: RuntimeState): InnerParseResult => {
 	}
 
 	if (s.finalizer === "=") result = parseDefault(s as RootedRuntimeState)
-	else if (s.finalizer === "?") result = [result, "?"]
+	else if (s.finalizer === "?") {
+		result = [result, "?"]
+		// a property is optional to TypeScript where its definition ends with
+		// "?", which whitespace after it would hide
+		if (s.sc.skipSpace() && !s.sc.peek)
+			throwParseError(whitespaceAfterOptionalMessage)
+	}
 	// only a generic's args end at ",", so one here is unexpected whatever
 	// follows it, as extractFinalizedResult has it (parseString reports ">")
 	else if (s.finalizer === ",")
@@ -399,10 +405,10 @@ export type extractFinalizedResult<s extends StaticState> =
 	s["finalizer"] extends "" ? s["root"]
 	: s["finalizer"] extends ErrorMessage ? s["finalizer"]
 	: s["finalizer"] extends "?" ?
-		// as at runtime, nothing but whitespace may follow an optional
-		Scanner.skipWhitespace<s["unscanned"]> extends `${infer next}${string}` ?
+		s["unscanned"] extends "" ? [s["root"], "?"]
+		: Scanner.skipWhitespace<s["unscanned"]> extends `${infer next}${string}` ?
 			ErrorMessage<writeUnexpectedCharacterMessage<next>>
-		:	[s["root"], "?"]
+		:	ErrorMessage<whitespaceAfterOptionalMessage>
 	: s["finalizer"] extends "=" ? parseDefault<s["root"], s["unscanned"]>
 	: s["finalizer"] extends ">" ? finalizeTrailingGt<s>
 	: ErrorMessage<writeUnexpectedCharacterMessage<s["finalizer"] & string>>
@@ -428,3 +434,9 @@ type trailingAst<ast> =
 	: ast extends readonly ["keyof", infer r] ? trailingAst<r>
 	: ast extends readonly [infer l, "#", unknown] ? trailingAst<l>
 	: ast
+
+export const whitespaceAfterOptionalMessage =
+	"Optional definitions like 'string?' must end with '?' (was followed by whitespace)"
+
+export type whitespaceAfterOptionalMessage =
+	typeof whitespaceAfterOptionalMessage
