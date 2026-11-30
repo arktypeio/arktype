@@ -588,6 +588,11 @@ const applyEdits = (text: string, edits: Edit[]) =>
 // the code TypeScript 7 reports a declaration it writes as any with
 const cyclicCode = 5088
 
+// TS2742 and TS2883: the inferred type can't be named without a reference to a
+// module that isn't portable, such as an upstream package's ~arktype.d.ts that
+// its exports don't list, reached through node_modules
+const portabilityCodes: ReadonlySet<number> = new Set([2742, 2883])
+
 const referencedFilesOf = (
 	api: tsgo.API,
 	references: readonly { path: string }[] | undefined,
@@ -984,7 +989,12 @@ export const openNative = (
 				...raw.getSemanticDiagnostics(file.fileName)
 			]),
 			...emit.diagnostics.filter(diagnostic => {
-				if (diagnostic.code !== cyclicCode || !diagnostic.fileName) return true
+				const isPortability = portabilityCodes.has(diagnostic.code)
+				if (
+					(!isPortability && diagnostic.code !== cyclicCode) ||
+					!diagnostic.fileName
+				)
+					return true
 				// a destructured const is reported for its pattern, which holds each name
 				const reported = inferredInFile
 					.get(diagnostic.fileName)
@@ -993,6 +1003,10 @@ export const openNative = (
 							inferred.pos < diagnostic.end! && diagnostic.pos! < inferred.end
 					)
 				if (!reported?.length) return true
+				// what's redeclared whole no longer holds the reference TypeScript's
+				// own inferred type would have had, as ark/aot/declare.ts drops for tsjs
+				if (isPortability)
+					return !reported.every(inferred => redeclared.has(inferred))
 				// TypeScript 7.1 writes a cycle it can't name as any and reports it,
 				// where 6 wrote it as any without a word, so either is warned of alike
 				for (const inferred of reported)

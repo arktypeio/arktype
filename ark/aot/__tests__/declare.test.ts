@@ -1573,6 +1573,105 @@ export const Wrapped = box(s.Node)
 		}
 	}).timeout(120_000)
 
+	// the upstream's shapes file isn't one its package exports, so TypeScript's
+	// own inferred type of what reads it can't be named portably (TS2883), but
+	// the declaration is rewritten to name the build's own shapes instead
+	it("drops a portability error for a Type redeclared from an upstream reached through node_modules", () => {
+		const dir = tempPath("declare-upstream-through-node-modules")
+		const link = tempPath("declare-upstream-through-node-modules-link")
+		const options = {
+			target: "esnext",
+			module: "nodenext",
+			moduleResolution: "nodenext",
+			strict: true,
+			skipLibCheck: true,
+			declaration: true,
+			composite: true,
+			customConditions: ["ark-ts"]
+		}
+		const fixture = (appOptions: object) => ({
+			"package.json": JSON.stringify({ type: "module" }),
+			"tsconfig.json": JSON.stringify({
+				files: [],
+				references: [{ path: "./packages/app" }, { path: "./packages/shared" }]
+			}),
+			"packages/shared/package.json": JSON.stringify({
+				name: "@pkg/shared",
+				type: "module",
+				exports: {
+					".": {
+						types: "./out/src/index.d.ts",
+						default: "./out/src/index.js"
+					}
+				}
+			}),
+			"packages/shared/tsconfig.json": JSON.stringify({
+				compilerOptions: { ...options, outDir: "out" },
+				include: ["src"]
+			}),
+			"packages/shared/src/index.ts": `import { scope } from "arktype"
+const s = scope({ Node: { value: "string", "next?": "Node" } }).export()
+export const Node = s.Node
+`,
+			"packages/app/tsconfig.json": JSON.stringify({
+				compilerOptions: {
+					...options,
+					rootDir: "src",
+					outDir: "out",
+					...appOptions
+				},
+				include: ["src"],
+				references: [{ path: "../shared" }]
+			}),
+			"packages/app/src/index.ts": `import { type } from "arktype"
+import { Node } from "@pkg/shared"
+export const AppNode = type({ root: Node })
+`
+		})
+		const cases = [
+			// the upstream is read as the declarations it emits, not its source
+			{ app: { disableSourceOfProjectReferenceRedirect: true }, linked: false },
+			// and its source isn't where the project reference says through a link
+			{ app: {}, linked: true }
+		]
+		try {
+			for (const { app, linked } of cases) {
+				rmSync(dir, { recursive: true, force: true })
+				rmSync(link, { force: true })
+				writeFixture(fixture(app), dir)
+				mkdirSync(join(dir, "node_modules", "@pkg"), { recursive: true })
+				symlinkSync(
+					join(dir, "packages", "shared"),
+					join(dir, "node_modules", "@pkg", "shared")
+				)
+				if (linked) symlinkSync(dir, link)
+				const cwd = linked ? link : dir
+				for (const checker of checkers) {
+					const res = emitDeclarations({ cwd, checker })
+					attest([checker, linked, res.diagnostics, res.errors]).equals([
+						checker,
+						linked,
+						"",
+						0
+					])
+					attest(res.files[tsPath(join(cwd, "packages/app/out/~arktype.d.ts"))])
+						.snap(`// the shapes of this build's Types, Scopes and Modules
+export type AppNode = {
+    root: root;
+};
+export type root = {
+    value: string;
+    next?: root | undefined;
+};
+`)
+				}
+			}
+		} finally {
+			rmSync(link, { force: true })
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}).timeout(120_000)
+
 	it("refuses the CLI's other modes and options with --declare", () => {
 		const cli = runCli(layouts, "--declare", "--check", "--preset", "smallest")
 		attest([cli.status, cli.stderr.split("\n")[0]]).snap([
