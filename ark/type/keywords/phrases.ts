@@ -20,6 +20,7 @@ export const keywordPhrases = {
 			: epoch
 	},
 	"object.json": "a plain object or array",
+	"object.json.stringify": raisedErrorPhrases["object.json.stringify"],
 	"string.alpha": "only letters",
 	"string.alphanumeric": "only letters and digits 0-9",
 	"string.base58": "base58-encoded",

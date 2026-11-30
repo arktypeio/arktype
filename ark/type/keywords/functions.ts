@@ -275,10 +275,12 @@ export const parseJson = (s: string, ctx: Traversal): Json | ArkError => {
 	}
 }
 
-const jsonStringifyError = {
-	code: "predicate",
-	description: "a JSON-serializable value"
-} as const
+const jsonSerializable = "a JSON-serializable value"
+
+const jsonStringifyError = /* @__PURE__ */ keywordError(
+	"object.json.stringify",
+	jsonSerializable
+)
 
 export const stringifyJson = (
 	data: Json,
@@ -356,6 +358,7 @@ export const isRegexPattern = (s: string, ctx: Traversal): boolean => {
 
 /** en's phrases of the keywords that write the errors they raise through ctx */
 export const raisedErrorPhrases = {
+	"object.json.stringify": jsonSerializable,
 	"string.json": jsonString,
 	"string.json.parse": jsonString,
 	"string.regex": regexPattern

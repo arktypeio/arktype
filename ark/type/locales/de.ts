@@ -291,6 +291,7 @@ const keywordPhrases = {
 			: epoch
 	},
 	"object.json": "ein einfaches Objekt oder Array",
+	"object.json.stringify": "ein JSON-serialisierbarer Wert",
 	"string.alpha": "rein alphabetisch",
 	"string.alphanumeric": "rein alphanumerisch",
 	"string.base58": "Base58-kodiert",

@@ -245,6 +245,8 @@ contextualize(() => {
 			'Array.index ← "x"': "muss ein Array-Index sein",
 			'number.epoch ← "x"': "muss ein Unix-Zeitstempel als Zahl sein",
 			"object.json ← Map": "muss ein einfaches Objekt oder Array sein",
+			"object.json.stringify ← [cyclic]":
+				"muss ein JSON-serialisierbarer Wert sein",
 			'string.alpha ← " x"': "muss rein alphabetisch sein",
 			'string.alphanumeric ← " x"': "muss rein alphanumerisch sein",
 			'string.base58 ← " x"': "muss Base58-kodiert sein",

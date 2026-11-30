@@ -35,6 +35,10 @@ const keywordInputs: unknown[] = [
 	new Map()
 ]
 
+// JSON.stringify throws for a cycle, the one object.json value it can't write
+const cyclic: unknown[] = []
+cyclic.push(cyclic)
+
 const keywordAliases = Object.keys(
 	keywordPhrases
 ) as (keyof typeof keywordPhrases)[]
@@ -417,13 +421,15 @@ export const fixturesOf = (jitless: boolean): [string, type.Any, unknown][] => {
 		if (data !== undefined) add(alias, T, data)
 	}
 	add("string.json.parse", $.type("string.json.parse"), "")
+	add("object.json.stringify", $.type("object.json.stringify"), cyclic)
 	add("number.epoch", $.type("number.epoch"), 1.5)
 	add("number.epoch", $.type("number.epoch"), -9e20)
 	return fixtures
 }
 
 const describeData = (data: unknown): string =>
-	typeof data === "string" ? JSON.stringify(data)
+	data === cyclic ? "[cyclic]"
+	: typeof data === "string" ? JSON.stringify(data)
 	: typeof data === "bigint" ? `${data}n`
 	: data instanceof Date ?
 		timeOf(data) === undefined ? "Object.create(Date.prototype)"

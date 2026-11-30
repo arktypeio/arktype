@@ -34,6 +34,7 @@ export type KeywordPhraseAlias =
 	| "FormData.parsed"
 	| "number.epoch"
 	| "object.json"
+	| "object.json.stringify"
 	| "string.alpha"
 	| "string.alphanumeric"
 	| "string.base58"
