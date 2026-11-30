@@ -20,6 +20,7 @@ import {
 	expectedOf,
 	isDecidedByAllows,
 	returnsTransformErrors,
+	type InvokeOptions,
 	type NodeCompiler,
 	type SwitchCase
 } from "../shared/compile.ts"
@@ -538,11 +539,7 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 				`!${compileOwnEnumerablePath(js, discriminant.path)}`
 			:	undefined
 		const fallbackAllows =
-			fallback ?
-				fallback.checksCtx ?
-					`${js.ref(allowsInBranchBy)}(ctx, ${js.traversal(fallback, "Allows")}, data)`
-				:	js.inv(fallback, { kind: "Allows" })
-			:	undefined
+			fallback ? jsAllowsInBranch(js, fallback, { kind: "Allows" }) : undefined
 		const written: SwitchCase[] = []
 		for (const k in cases) {
 			const v = cases[k]
@@ -569,23 +566,17 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 					v !== true &&
 					(v.tfs || fallback.tfs)
 				) {
-					const vAllows =
-						v.checksCtx ?
-							`${js.ref(allowsInBranchBy)}(ctx, ${js.traversal(v, "Allows")}, data)`
-						:	js.inv(v, { kind: "Allows" })
+					const vAllows = jsAllowsInBranch(js, v, { kind: "Allows" })
 					const fallbackTf =
 						fallback.tfs ? invokeTransform(js, fallback) : "data"
 					caseResult = `(${ownEnumGuard} && !(${vAllows}) && ${fallbackAllows}) ? ${fallbackTf} : ${caseTf}`
 				} else caseResult = caseTf
 			} else if (v === true) caseResult = "true"
 			else if (js.trav !== "Apply") {
-				if (fallback && k !== "default") {
-					const vAllows =
-						v.checksCtx ?
-							`${js.ref(allowsInBranchBy)}(ctx, ${js.traversal(v, "Allows")}, data)`
-						:	js.inv(v)
-					caseResult = `(${vAllows}) || (${ownEnumGuard} && ${fallbackAllows})`
-				} else caseResult = js.inv(v)
+				caseResult =
+					fallback && k !== "default" ?
+						`(${jsAllowsInBranch(js, v)}) || (${ownEnumGuard} && ${fallbackAllows})`
+					:	js.inv(v)
 			} else if (k === "default") {
 				caseResult =
 					js.defaultFails?.(this, v) ??
@@ -669,11 +660,9 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 			}
 		} else if (js.trav === "Allows") {
 			for (const branch of branches) {
-				// an error a branch's predicate adds through ctx fails only that branch
 				js.if(
-					branch.checksCtx ?
-						`${js.ref(allowsInBranchBy)}(ctx, ${js.traversal(branch, "Allows")}, data)`
-					:	(branch.jsCond?.(js, "data") ?? js.inv(branch)),
+					(branch.checksCtx ? undefined : branch.jsCond?.(js, "data")) ??
+						jsAllowsInBranch(js, branch),
 					() => js.return(true)
 				)
 			}
@@ -770,6 +759,16 @@ const isOwnEnumerablePath = (
 	}
 	return true
 }
+
+// an error a branch's predicate adds through ctx fails only that branch
+const jsAllowsInBranch = (
+	js: NodeCompiler,
+	branch: BaseRoot,
+	opts?: InvokeOptions
+): string =>
+	branch.checksCtx ?
+		`${js.ref(allowsInBranchBy)}(ctx, ${js.traversal(branch, "Allows")}, data)`
+	:	js.inv(branch, opts)
 
 const compileOwnEnumerablePath = (
 	js: NodeCompiler,
