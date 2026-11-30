@@ -83,6 +83,26 @@ contextualize(() => {
 		attest<() => ErrorType<writeUnsatisfiableExpressionError<"keyof">>>(
 			tupleKeyof
 		)
+		// read through a brand, as at runtime
+		const brandedKeyof = () => type("Date").brand("created").keyof()
+		attest(brandedKeyof).throws(writeUnsatisfiableExpressionError("keyof Date"))
+		attest<() => ErrorType<writeUnsatisfiableExpressionError<"keyof">>>(
+			brandedKeyof
+		)
+	})
+
+	it("a typed array", () => {
+		const chained = () => type("TypedArray.Uint8").keyof()
+		attest(chained).throws(
+			writeUnsatisfiableExpressionError("keyof Uint8Array")
+		)
+		attest<() => ErrorType<writeUnsatisfiableExpressionError<"keyof">>>(chained)
+		// @ts-expect-error
+		attest(() => type("keyof TypedArray.Float64"))
+			.throws(writeUnsatisfiableExpressionError("keyof Float64Array"))
+			.type.errors(
+				writeUnsatisfiableExpressionError("keyof TypedArray.Float64")
+			)
 	})
 
 	it("a builtin intersected with props", () => {
@@ -95,6 +115,19 @@ contextualize(() => {
 	it("a receiver known only as an object Type", () => {
 		const keysOf = <T extends Type<object>>(T: T) => T.keyof().array()
 		attest(keysOf(type({ a: "1" })).expression).snap('"a"[]')
+	})
+
+	it("a receiver known only as an array or builtin Type", () => {
+		const arrayKeysOf = <T extends Type<string[] & { a: string }>>(T: T) =>
+			T.keyof().array()
+		attest(arrayKeysOf(type("string[]").and({ a: "string" })).expression).snap(
+			'"a"[]'
+		)
+		const dateKeysOf = <T extends Type<Date & { a: string }>>(T: T) =>
+			T.keyof().array()
+		attest(dateKeysOf(type({ a: "string" }).and("Date")).expression).snap(
+			'"a"[]'
+		)
 	})
 
 	it("overlapping union", () => {

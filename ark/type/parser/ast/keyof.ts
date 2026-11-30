@@ -13,6 +13,7 @@ import type {
 	InferredMorph,
 	TerminallyInferredObject
 } from "../../attributes.ts"
+import type { TypedArray } from "../../keywords/TypedArray.ts"
 import type { inferAstRoot } from "./infer.ts"
 import type { astToString } from "./utils.ts"
 import type { validateAst } from "./validate.ts"
@@ -53,8 +54,12 @@ type isKeylessBuiltinBranch<branch> =
 		:	never
 	:	never
 
-// TerminallyInferredObject leaves out Function so that a morph is distilled
-export type BuiltinObject = TerminallyInferredObject | Function
+// TerminallyInferredObject leaves out Function so that a morph is distilled,
+// and the typed arrays, which are inferred through their keyword
+export type BuiltinObject =
+	| TerminallyInferredObject
+	| Function
+	| TypedArray.$[keyof TypedArray.$]
 
 type builtinKeyOf<branch> =
 	BuiltinObject extends infer builtin ?
