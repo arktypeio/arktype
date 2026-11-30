@@ -28,6 +28,7 @@ export {
 	supportedJsonSchemaTargets,
 	ToJsonSchemaError,
 	validateStandardJsonSchemaTarget,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema
 } from "./shared/jsonSchema.ts"

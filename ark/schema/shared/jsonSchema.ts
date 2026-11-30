@@ -370,6 +370,22 @@ const writeOneOf = (
 	}
 }
 
+// a default beside a schema, for a target that reads no keyword beside a
+// $ref: an OpenAPI 3.0 Reference Object allows no sibling and draft-07 ignores
+// them, so a reference is wrapped in `allOf` to hold it. A fallback's result
+// can be a reference, known only as it's called
+export const writeDefaultJsonSchema = (
+	schema: JsonSchema,
+	value: unknown
+): JsonSchema => {
+	// a default value's fallback can return none
+	if (value === undefined) return schema
+	if (typeof schema === "object" && schema !== null && "$ref" in schema)
+		return { allOf: [schema], default: value } as JsonSchema
+	;(schema as JsonSchema.Meta).default = value as never
+	return schema
+}
+
 // a union with null, written beside the rest so their values still share a type
 export const writeNullableJsonSchema = (
 	schema: JsonSchema,

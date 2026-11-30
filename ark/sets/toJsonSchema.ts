@@ -7,6 +7,7 @@ import {
 	ToJsonSchema,
 	unionJsonSchemaWritersKey,
 	writeForeignArkMessage,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema,
 	writeUnresolvableMessage,
@@ -71,7 +72,8 @@ interface JsonSchemaContext extends ToJsonSchema.Context {
 // default's undefined. A union, which reads them, is written by these again.
 export const jsonSchemaWriters: UnionJsonSchemaWriters = {
 	union: writeUnionJsonSchema,
-	nullable: writeNullableJsonSchema
+	nullable: writeNullableJsonSchema,
+	default: writeDefaultJsonSchema
 }
 
 export const jsonSchemaContextOf = (
@@ -194,17 +196,12 @@ export const toJsonSchemaRecurse = (
 	return refTo(defName, ctx)
 }
 
-const emittedRefs = new WeakSet<object>()
-
-const refTo = (name: string, ctx: JsonSchemaContext): JsonSchema.Ref => {
-	const ref = {
+const refTo = (name: string, ctx: JsonSchemaContext): JsonSchema.Ref =>
+	({
 		$ref:
 			ctx.refPrefix +
 			encodeURIComponent(name.replace(/~/g, "~0").replace(/\//g, "~1"))
-	} as JsonSchema.Ref
-	emittedRefs.add(ref)
-	return ref
-}
+	}) as JsonSchema.Ref
 
 // the alias a cyclic definition's id starts with, without the count after it,
 // which follows an underscore where the alias ends in a digit. No lookbehind:
@@ -1181,16 +1178,12 @@ const writeDefault = (
 			ctx.fallback.defaultValue({ code: "defaultValue", value: value as never })
 		)
 	if (jsonDefault === undefined) return schema
-	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores them;
-	// skip inspecting fallback proxies during traceFallbacks (when custom writers are installed)
-	if (
-		(ctx.target === "draft-07" || ctx.target === "openapi-3.0") &&
-		typeof schema === "object" &&
-		schema !== null &&
-		(emittedRefs.has(schema) ||
-			(ctx.writers === jsonSchemaWriters && "$ref" in schema))
-	)
-		return { allOf: [schema], default: jsonDefault }
+	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores
+	// them, so a $ref is wrapped to hold its default. Whether a fallback's
+	// result is one is only known as it's called, so a writer reads it, which a
+	// build records and its replay runs again
+	if (ctx.target === "draft-07" || ctx.target === "openapi-3.0")
+		return ctx.writers.default(schema, jsonDefault)
 	schema.default = jsonDefault
 	return schema
 }

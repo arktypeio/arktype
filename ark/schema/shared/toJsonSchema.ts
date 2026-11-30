@@ -14,6 +14,7 @@ import { defaultValueSerializer, type ConstraintKind } from "./implement.ts"
 import {
 	ToJsonSchemaError,
 	type JsonSchema,
+	type writeDefaultJsonSchema,
 	type writeNullableJsonSchema,
 	type writeUnionJsonSchema
 } from "./jsonSchema.ts"
@@ -176,6 +177,7 @@ const standardFallback: ToJsonSchema.HandlerByCode = {
 export interface UnionJsonSchemaWriters {
 	union: typeof writeUnionJsonSchema
 	nullable: typeof writeNullableJsonSchema
+	default: typeof writeDefaultJsonSchema
 }
 
 // a build passes its own as an option keyed by this, to see which of a

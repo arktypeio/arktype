@@ -164,6 +164,7 @@ export {
 	writeNotEqualActual,
 	writeProtoActual,
 	writeRangeActual,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema,
 	writeUnitActual,
