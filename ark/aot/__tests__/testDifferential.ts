@@ -1,4 +1,9 @@
-import { BaseNode, type BaseRoot } from "arktype/schema"
+import {
+	BaseNode,
+	isResolutionFinal,
+	uncheckedPending,
+	type BaseRoot
+} from "arktype/schema"
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 import {
@@ -24,7 +29,9 @@ const { initRootApply } = prototype
 prototype.initRootApply = function (this: BaseRoot) {
 	const apply = initRootApply.call(this)
 	const recordingApply = (data: unknown, onFail: unknown) => {
-		if (isRecording) {
+		// skip internal validation calls made while definitions/deferred checks
+		// (like checkDefault in assertUnchecked) are still open and may fail
+		if (isRecording && isResolutionFinal() && !uncheckedPending()) {
 			let originals = originalsByRoot.get(this)
 			if (!originals) {
 				originalsByRoot.set(this, (originals = []))
