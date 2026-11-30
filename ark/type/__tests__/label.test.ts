@@ -102,6 +102,24 @@ contextualize(() => {
 			attest((Item(null) as type.errors).summary).snap("Item must be an object")
 		})
 
+		it("an empty label is none, and removes the one it replaces", () => {
+			const Empty = type("number > 0").label("")
+			attest(Empty.meta).equals({})
+			attest(Empty.equals("number > 0")).equals(true)
+			const Unlabeled = type({ unitPriceCents: UnitPrice.label("") })
+			attest(reportOf(Unlabeled, { unitPriceCents: 0 })).snap([
+				[[["unitPriceCents"], "unitPriceCents", "must be positive"]],
+				"unitPriceCents must be positive"
+			])
+			const errors = Unlabeled({}) as type.errors
+			attest(errors.summary).snap(
+				"unitPriceCents must be a number (was missing)"
+			)
+			attest(errors.summaryIn(de)).snap(
+				"unitPriceCents fehlt (muss eine Zahl sein)"
+			)
+		})
+
 		it("stays readable as meta for a custom writer", () => {
 			const out = LineItem({}) as type.errors
 			const [error] = out.issues

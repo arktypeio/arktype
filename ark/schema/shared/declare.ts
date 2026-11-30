@@ -16,7 +16,8 @@ interface NodeMeta extends JsonSchema.UniversalMeta, UnknownErrorConfigs {
 	/**
 	 * what an error's default message calls the value, e.g. "Unit price" for
 	 * "Unit price must be positive", in place of the key a summary writes
-	 * before it. JSON Schema's `title` where none is set
+	 * before it. JSON Schema's `title` where none is set. An empty label is
+	 * none
 	 */
 	label?: string
 	/** the flat alias of the builtin keyword whose phrase describes this node */

@@ -146,6 +146,7 @@ export const parseNode = (ctx: NodeParseContext): BaseNode => {
 	const meta: ArkEnv.meta =
 		metaInput === undefined ? {}
 		: typeof metaInput === "string" ? { description: metaInput }
+		: metaInput.label === "" ? withoutLabel(metaInput)
 		: metaInput
 
 	const keys = Object.keys(input)
@@ -246,6 +247,12 @@ export const compareInnerKeys = (l: string, r: string): number =>
 	: isNodeKind(r) ? -1
 	: l < r ? -1
 	: 1
+
+// a label names a value in its messages, which an empty one can't: written
+// before "must be", it would leave the message starting with a space and a
+// summary without the key it stood in for. So it's no label, as is the one
+// `.label("")` replaces
+const withoutLabel = ({ label, ...meta }: ArkEnv.meta): ArkEnv.meta => meta
 
 const hasSymbolMeta = (meta: object): boolean =>
 	Object.getOwnPropertySymbols(meta).length > 0
