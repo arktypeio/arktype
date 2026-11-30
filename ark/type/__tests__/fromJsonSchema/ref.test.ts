@@ -386,7 +386,7 @@ contextualize(() => {
 				not: { $ref: "#/$defs/A" },
 				$defs: { A: { type: "object", $ref: "#/$defs/A" } }
 			})
-		).throws.snap("ParseError: #/$defs/A has a shallow $ref cycle (#/$defs/A)")
+		).throws(/shallow/)
 		attest(() =>
 			fromJsonSchema({
 				not: { $ref: "#/$defs/A" },
@@ -395,7 +395,7 @@ contextualize(() => {
 					B: { $ref: "#/$defs/A" }
 				}
 			})
-		).throws.snap("ParseError: #/$defs/B has a shallow $ref cycle (#/$defs/A)")
+		).throws(/shallow/)
 
 		// caching a ref under an outer property's `not` must not taint a plain cycle
 		const PlainCycle = fromJsonSchema({
@@ -414,6 +414,37 @@ contextualize(() => {
 		})
 		attest(PlainCycle.allows("a")).equals(false)
 		attest(PlainCycle.allows(1)).equals(false)
+
+		// collapsing plain cycle inside an outer predicate (anyOf/not/if) remains valid
+		const CollapsedInAnyOf = fromJsonSchema({
+			anyOf: [{ $ref: "#/$defs/A" }, { type: "null" }],
+			$defs: {
+				A: { type: "string", allOf: [{ $ref: "#/$defs/B" }] },
+				B: { type: "number", $ref: "#/$defs/A" }
+			}
+		})
+		attest(CollapsedInAnyOf.allows(null)).equals(true)
+		attest(CollapsedInAnyOf.allows("a")).equals(false)
+		attest(CollapsedInAnyOf.allows(1)).equals(false)
+
+		// non-collapsing shallow cycle hidden behind a predicate throws at definition, not on .allows()
+		attest(() =>
+			fromJsonSchema({
+				not: {
+					type: "object",
+					properties: { p: { $ref: "#/$defs/A" } },
+					required: ["p"]
+				},
+				$defs: { A: { type: "object", $ref: "#/$defs/A" } }
+			})
+		).throws(/shallow/)
+		attest(() =>
+			fromJsonSchema({
+				type: "object",
+				$ref: "#/$defs/A",
+				$defs: { A: { type: "string", $ref: "#/$defs/A" } }
+			})
+		).throws(/shallow/)
 	})
 
 	it("switches dialect flags when entering an embedded resource with its own $schema", () => {

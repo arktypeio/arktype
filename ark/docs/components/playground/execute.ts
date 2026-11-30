@@ -21,7 +21,7 @@ if (!("type" in globalThis) || !("codec" in globalThis))
 
 /** the editor's code as a function body, arktype's exports being globals */
 export const isolate = (code: string): string =>
-	code.replace(/^\s*import .*\n/g, "").replace(/^\s*export\s+const/gm, "const")
+	code.replace(/^\s*import .*\n/gm, "").replace(/^\s*export\s+const/gm, "const")
 
 /** runs isolated code, returning the values of the names it declares */
 export const evaluate = (

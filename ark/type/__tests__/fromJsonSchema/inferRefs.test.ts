@@ -538,6 +538,24 @@ contextualize(() => {
 			} as const)
 			attest(B.allows(["not", "x"])).equals(true)
 			attest(B.allows(["not", ["not", null]])).equals(true)
+			// verify the cyclic ref inside the subtype branch wasn't dropped by visited tracking
+			attest<
+				(typeof B.infer)[1] extends string | null | unknown[] | undefined ? true
+				:	false
+			>(true)
+			// also verify containsRef does not hide a $ref behind a wider sibling `{}`
+			const WideSibling = fromJsonSchema({
+				type: "object",
+				properties: {
+					any: {},
+					tag: { type: "string" },
+					b: {
+						type: "object",
+						properties: { c: { $ref: "#" } }
+					}
+				}
+			} as const)
+			attest<string | undefined>(WideSibling.infer?.b?.c?.b?.c?.tag)
 
 			const C = fromJsonSchema({
 				type: "object",

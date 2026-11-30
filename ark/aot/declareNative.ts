@@ -36,7 +36,7 @@ type Fs = typeof tsgoFs
 interface Native {
 	sync: Sync
 	ast: Ast
-	fs: Fs
+	fs?: Fs | undefined
 	version: string
 }
 
@@ -106,10 +106,16 @@ const loadNative = (cwd: string, checker: NativeChecker): Native => {
 			const version = nativeVersionOf(require, entry)
 			if (!version || (checker === "tsgo" && !isNativeVersion(version)))
 				continue
+			let fs: Fs | undefined
+			try {
+				fs = require(`${entry}/fs`)
+			} catch {
+				// older tsrs builds without /fs fall back to OS filesystem reads
+			}
 			return {
 				sync: require(`${entry}/sync`),
 				ast: require(`${entry}/ast`),
-				fs: require(`${entry}/fs`),
+				fs,
 				version
 			}
 		}
@@ -519,8 +525,15 @@ const moduleResolverOf = (
 	const options = views.project.program.getCompilerOptions()
 	const { ModuleKind, ModuleResolutionKind } = views.native.sync
 	const isNodeResolution =
-		options.moduleResolution === ModuleResolutionKind.Node16 ||
-		options.moduleResolution === ModuleResolutionKind.NodeNext
+		(
+			options.moduleResolution !== undefined &&
+			options.moduleResolution !== ModuleResolutionKind.Unknown
+		) ?
+			options.moduleResolution === ModuleResolutionKind.Node16 ||
+			options.moduleResolution === ModuleResolutionKind.NodeNext
+		:	options.module !== undefined &&
+			options.module >= ModuleKind.Node16 &&
+			options.module <= ModuleKind.NodeNext
 	const resolver = api.createModuleResolver(options)
 	return (specifier, source) => {
 		const ambient = checker.resolveName(
@@ -643,7 +656,7 @@ export const discoverNativeProjects = (
 	const api = new sync.API({ cwd })
 	const ordered: string[] = []
 	const diagnostics: string[] = entry.diagnostics ? [entry.diagnostics] : []
-	const errors = entry.errors
+	let errors = entry.errors
 	const visiting = new Set<string>()
 	const visited = new Set<string>([canonicalConfigPath(entry.configPath, cwd)])
 	let discovered = 1
@@ -673,6 +686,29 @@ export const discoverNativeProjects = (
 		visited.add(key)
 		if (!parsed || parsed.fileNames.length || !parsed.projectReferences?.length)
 			ordered.push(resolvedPath)
+		else {
+			// skipped intermediate solution configs won't go to openNative, so collect
+			// their config parsing diagnostics here (e.g. unknown compiler options)
+			try {
+				const proj = api
+					.createSnapshot({ openProjects: [resolvedPath] })
+					.getConfiguredProject(resolvedPath)
+				const configDiags = proj?.program.getConfigFileParsingDiagnostics()
+				if (configDiags?.length) {
+					const formatted = sync.formatDiagnostics(configDiags, {
+						getCanonicalFileName: path => path,
+						getCurrentDirectory: () => cwd,
+						getNewLine: () => "\n"
+					})
+					if (formatted) diagnostics.push(formatted)
+					errors += configDiags.filter(
+						diagnostic => diagnostic.category === sync.DiagnosticCategory.Error
+					).length
+				}
+			} catch {
+				// leave unreadable intermediate configs to fail when opened directly
+			}
+		}
 	}
 	try {
 		for (const ref of entry.references) visit(ref)
@@ -698,7 +734,7 @@ export const openNative = (
 				`No tsconfig.json is in ${cwd} or a directory above it. Create ${join(cwd, "tsconfig.json")}, as { "compilerOptions": { "rootDir": "src", "outDir": "dist" }, "include": ["src"] }, or name the one tsc builds with as --tsconfig, or as "tsconfig" in ark.json.`
 			))
 	const fs =
-		overlay?.files.size ?
+		overlay?.files.size && native.fs ?
 			nativeOverlayFs(overlay, native.fs.serverFS, cwd)
 		:	undefined
 	const api = new sync.API(fs ? { cwd, fs } : { cwd })

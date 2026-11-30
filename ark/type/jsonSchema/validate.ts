@@ -95,25 +95,50 @@ export type closedKeywordsOf<schema> = {
 export type validateMember<schema, root, position extends SchemaPosition> =
 	schema extends boolean ? schema
 	: schema extends array ? ErrorMessage<writeInvalidSchemaMessage<"array">>
-	: schema extends IdentifiedSchema ?
-		validateKeywords<
-			schema,
-			position extends "document" ? schema : rootOf<schema, root>,
-			position
-		>
 	: schema extends object ?
 		string extends keyof schema ?
-			validateIndexKeywords<schema, root>
+			validateIndexKeywords<
+				schema,
+				schema extends IdentifiedSchema ?
+					position extends "document" ?
+						schema
+					:	rootOf<schema, root>
+				:	root
+			>
+		: schema extends IdentifiedSchema ?
+			validateKeywords<
+				schema,
+				position extends "document" ? schema : rootOf<schema, root>,
+				position
+			>
 		:	validateKeywords<schema, root, position>
 	:	ErrorMessage<writeInvalidSchemaMessage<domainOf<schema>>>
 
-type validateIndexKeywords<schema, root> = {
-	[k in keyof schema as string extends k ? never : k]?: undefined extends (
-		schema[k]
-	) ?
-		schema[k]
-	:	validateKeywords<Pick<schema, k>, root, "branch">[k]
-} & { readonly [k: string]: unknown }
+type ExplicitKeys<schema> = keyof {
+	[k in keyof schema as string extends k ? never : k]: 1
+}
+
+type RequiredExplicitKeys<schema> = keyof {
+	[k in keyof schema as string extends k ? never
+	: undefined extends schema[k] ? never
+	: k]: 1
+}
+
+type validateIndexKeywords<schema, root> =
+	[RequiredExplicitKeys<schema>] extends [never] ?
+		{ [k in ExplicitKeys<schema>]?: schema[k] } & {
+			readonly [k: string]: unknown
+		}
+	: validateKeywords<
+		Pick<schema, RequiredExplicitKeys<schema>>,
+		root,
+		"branch"
+	> extends infer validated ?
+		{
+			[k in ExplicitKeys<schema>]?: undefined extends schema[k] ? schema[k]
+			:	validated[k & keyof validated]
+		} & { readonly [k: string]: unknown }
+	:	never
 
 export type validateKeywords<schema, root, position extends SchemaPosition> = {
 	[k in keyof schema | KeywordName]?: k extends keyof schema ?

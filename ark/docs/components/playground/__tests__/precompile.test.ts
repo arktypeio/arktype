@@ -175,4 +175,20 @@ contextualize(() => {
 				"Thing holds Function(check$hole_1nchete1wdwtvu), which the playground can't trace to where Thing reads it"
 		})
 	})
+
+	it("executes playground snippets with multiple import lines including arktype/codecs", async () => {
+		const { executeCode } = await import("../execute.ts")
+		const res = executeCode(
+			`import { type } from "arktype"
+import { codec } from "arktype/codecs"
+const Epoch = codec("number", "Date", {
+	decode: n => new Date(n),
+	encode: d => d.getTime()
+})
+const Thing = type({ at: Epoch })
+export const out = Thing({ at: 1000 })
+`
+		)
+		attest((res.traversed as { at: Date }).at.getTime()).equals(1000)
+	})
 })

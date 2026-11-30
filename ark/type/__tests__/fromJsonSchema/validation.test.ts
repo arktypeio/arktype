@@ -1245,8 +1245,34 @@ Type '"strin"' is not assignable to type 'TypeName | undefined'. Did you mean '"
 				[k: string]: any
 				items?: WidenedItems | WidenedItems[] | undefined
 			}
+			interface IndexExcl {
+				[k: string]: unknown
+				type: "number"
+				minimum: 0
+				exclusiveMinimum: true
+			}
+			interface IndexNull {
+				[k: string]: unknown
+				type: "null"
+				nullable: false
+			}
+			interface IndexItemsArr {
+				[k: string]: unknown
+				type: "array"
+				prefixItems: [{ type: "string" }]
+				items: [{ type: "number" }]
+			}
+			interface IndexIdBad {
+				[k: string]: unknown
+				$id: "https://x.test/a"
+				type: "strin"
+			}
 			attest<true, isValid<JSONSchema4>>()
 			attest<true, isValid<WidenedItems>>()
+			attest<true, isValid<IndexExcl>>()
+			attest<false, isValid<IndexNull>>()
+			attest<false, isValid<IndexItemsArr>>()
+			attest<false, isValid<IndexIdBad>>()
 			attest<true, isValid<{ propertyNames: JsonSchema }>>()
 
 			type BadRecordUnion = {

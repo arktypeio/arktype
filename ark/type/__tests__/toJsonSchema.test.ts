@@ -1432,5 +1432,26 @@ console.log(JSON.stringify(results))
 				}
 			}
 		})
+
+		// fallback-returned $ref with a default is also wrapped in allOf for openapi-3.0
+		const At = type({ at: type("Date").default(() => new Date(0)) })
+		attest(
+			At.toJsonSchema({
+				target: "openapi-3.0",
+				fallback: {
+					date: () => ({ $ref: "#/components/schemas/Date" }) as never,
+					defaultValue: () => "1970-01-01T00:00:00.000Z",
+					default: ctx => ctx.base
+				}
+			})
+		).snap({
+			type: "object",
+			properties: {
+				at: {
+					allOf: [{ $ref: "#/components/schemas/Date" }],
+					default: "1970-01-01T00:00:00.000Z"
+				}
+			}
+		})
 	})
 })

@@ -1365,10 +1365,46 @@ export const AppNode = type({ root: Node })
 				attest(appDts.includes("Type<any>")).equals(false)
 				const appShapes =
 					res.files[tsPath(join(compDir, "packages/app/out/~arktype.d.ts"))]
-				attest(appShapes.includes("root:")).equals(true)
+				attest(appShapes.includes("root: root")).equals(true)
+				attest(appShapes.includes("export type root = {")).equals(true)
+				attest(appShapes.includes("value: string")).equals(true)
 			}
 		} finally {
 			rmSync(compDir, { recursive: true, force: true })
+		}
+
+		// 1b. Intermediate solution tsconfig with an invalid compiler option reports diagnostics
+		const badMidDir = tempPath("declare-bad-mid-solution")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"tsconfig.json": JSON.stringify({
+						files: [],
+						references: [{ path: "./packages" }]
+					}),
+					"packages/tsconfig.json": JSON.stringify({
+						compilerOptions: { notAnOption: true },
+						files: [],
+						references: [{ path: "./leaf" }]
+					}),
+					"packages/leaf/tsconfig.json": JSON.stringify({
+						compilerOptions: { ...baseOptions, rootDir: "src", outDir: "out" },
+						include: ["src"]
+					}),
+					"packages/leaf/src/index.ts": `import { type } from "arktype"
+export const Name = type("string")
+`
+				},
+				badMidDir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: badMidDir, checker })
+				attest([checker, res.errors > 0]).equals([checker, true])
+				attest(res.diagnostics.includes("notAnOption")).equals(true)
+			}
+		} finally {
+			rmSync(badMidDir, { recursive: true, force: true })
 		}
 
 		// 2. Identifier `export default`, destructured `export default`, and overloaded functions
@@ -1483,6 +1519,57 @@ export const Wrapped = box(s.Node)
 			}
 		} finally {
 			rmSync(mtsDir, { recursive: true, force: true })
+		}
+
+		// 4. `module: "nodenext"` without explicit `moduleResolution` still uses Node ESM resolution
+		const implicitNodeResDir = tempPath("declare-implicit-nodenext-resolution")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							target: "esnext",
+							module: "nodenext",
+							strict: true,
+							skipLibCheck: true,
+							declaration: true,
+							rootDir: "src",
+							outDir: "out"
+						},
+						include: ["src"]
+					}),
+					"node_modules/dual/package.json": JSON.stringify({
+						name: "dual",
+						exports: {
+							".": {
+								import: { types: "./esm.d.mts", default: "./esm.mjs" },
+								require: { types: "./cjs.d.cts", default: "./cjs.cjs" }
+							}
+						}
+					}),
+					"node_modules/dual/esm.d.mts":
+						"export interface Box<T> { value: T }\nexport declare function box<T>(value: T): Box<T>\n",
+					"node_modules/dual/cjs.d.cts":
+						"export interface CjsBox<T> { cjs: T }\nexport declare function box<T>(value: T): CjsBox<T>\n",
+					"src/a.ts": `import { scope } from "arktype"
+import { box } from "dual"
+const s = scope({ Node: { id: "string", "next?": "Node" } }).export()
+export const Wrapped = box(s.Node)
+`
+				},
+				implicitNodeResDir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: implicitNodeResDir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const aDts = res.files[tsPath(join(implicitNodeResDir, "out/a.d.ts"))]
+				attest(aDts.includes("Box<")).equals(true)
+				attest(aDts.includes("~arktype")).equals(true)
+				attest(aDts.includes("any")).equals(false)
+			}
+		} finally {
+			rmSync(implicitNodeResDir, { recursive: true, force: true })
 		}
 	}).timeout(120_000)
 

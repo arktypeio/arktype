@@ -172,7 +172,15 @@ export const readJsonSchema = (
 	const id = idOf(document, ctx)
 	if (id !== undefined) documentResource.uri = resolveUri(id, documentUri, "#")
 	try {
-		return jsonSchemaScope().fin(defining(() => read(schema, "#", ctx)))
+		const root = defining(() => read(schema, "#", ctx))
+		const finalized = jsonSchemaScope().fin(root)
+		// resolve cyclic refs that may only be reachable inside predicate closures
+		// (not/if/oneOf) so shallow resolution cycles throw at definition time
+		for (const ref in ctx.cyclesByRef) {
+			const resolved = ctx.rootsByRef[ref]
+			if (resolved?.hasAlias) jsonSchemaScope().fin(resolved, false)
+		}
+		return finalized
 	} finally {
 		for (const ref in ctx.cyclesByRef)
 			$ark.nodesById.delete(ctx.cyclesByRef[ref].id)
@@ -255,7 +263,7 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 	// a ref within its own target is a cycle, resolved once that's read
 	if (ctx.refsBeingRead.includes(key)) {
 		const entryDepth = ctx.shallowRefPredDepth.get(key)
-		if (entryDepth !== undefined && ctx.inPredicate > 0)
+		if (entryDepth !== undefined && ctx.inPredicate > entryDepth)
 			return throwParseError(writeShallowCycleMessage(ref, pointer))
 		for (const active of ctx.shallowRefPredDepth.keys())
 			(ctx.shallowBackEdgesByRef[active] ??= new Set()).add(key)
@@ -322,8 +330,10 @@ const hasShallowPredicateCycle = (
 		!ctx.shallowEdgesByRef[startKey]
 	)
 		return false
-	const hitsCycle = (target: string, sawPred: boolean): boolean =>
-		ctx.shallowRefPredDepth.has(target) && (sawPred || ctx.inPredicate > 0)
+	const hitsCycle = (target: string, sawPred: boolean): boolean => {
+		const entryDepth = ctx.shallowRefPredDepth.get(target)
+		return entryDepth !== undefined && (sawPred || ctx.inPredicate > entryDepth)
+	}
 	const seenPlain = new Set<string>([startKey])
 	const seenPred = new Set<string>()
 	const queue: [ref: string, sawPred: boolean][] = [[startKey, false]]

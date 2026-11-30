@@ -156,4 +156,17 @@ export const BareNotEq = type.schema({ notEqualLength: 1 })`,
 			)
 		).equals(true)
 	})
+
+	it("traces openapi-3.0 arrayPrefix fallback without reading items on the fallback result", () => {
+		const T = type(["string", ["string", "=", "x"]])
+		const root = T.internal as BaseRoot
+		const trace = traceFallbacks(root, (fallback, writers) =>
+			root.toJsonSchema({
+				target: "openapi-3.0",
+				fallback,
+				[unionJsonSchemaWritersKey]: writers
+			} as never)
+		)
+		attest(trace !== undefined).equals(true)
+	})
 })

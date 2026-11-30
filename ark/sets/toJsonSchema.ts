@@ -1181,12 +1181,14 @@ const writeDefault = (
 			ctx.fallback.defaultValue({ code: "defaultValue", value: value as never })
 		)
 	if (jsonDefault === undefined) return schema
-	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores them
+	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores them;
+	// skip inspecting fallback proxies during traceFallbacks (when custom writers are installed)
 	if (
 		(ctx.target === "draft-07" || ctx.target === "openapi-3.0") &&
 		typeof schema === "object" &&
 		schema !== null &&
-		emittedRefs.has(schema)
+		(emittedRefs.has(schema) ||
+			(ctx.writers === jsonSchemaWriters && "$ref" in schema))
 	)
 		return { allOf: [schema], default: jsonDefault }
 	schema.default = jsonDefault
@@ -1271,9 +1273,10 @@ const reduceSequenceJsonSchema = (
 			delete schema.maxItems
 	}
 
-	// OpenAPI 3.0's items is one schema for every element, so it has no prefix
+	// OpenAPI 3.0's items is one schema for every element, so it has no prefix;
+	// return directly without reading `schema.items` on the fallback result
 	if (isOpenApi && prefixSchemas) {
-		schema = ctx.fallback.arrayPrefix({
+		return ctx.fallback.arrayPrefix({
 			code: "arrayPrefix",
 			base: { ...schema, items: {} },
 			elements: prefixSchemas,
