@@ -235,7 +235,10 @@ contextualize(() => {
 		})
 	})
 
-	it("scales for an enum of objects that differ in a nested value", () => {
+	it("scales for an enum of objects that differ in a nested value", function () {
+		// 0.6s as it is, and 10.5s on a CI runner where each root is bound to
+		// units precompiled for others (pnpm testCache), past mocha's default
+		this?.timeout?.(30_000)
 		// each pair is told apart at the nested unit it first differs at rather
 		// than intersected, which took 2000 values 19s
 		const NestedEnum = fromJsonSchema({
