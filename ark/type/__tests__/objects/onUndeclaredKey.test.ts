@@ -193,6 +193,39 @@ a.token is undeclared on a side that rejects undeclared keys.`)
 			attest({ ...nullProto }).snap({ tag: "a" })
 		})
 
+		it("defines what a key transforms to over a getter its class declares", () => {
+			class Failure {
+				code = "E"
+				extra = 1
+				get detail() {
+					return { reason: " timeout ", attempt: 2 }
+				}
+			}
+			for (const jitless of [false, true]) {
+				const T = scope({}, { jitless }).type({
+					"+": "delete",
+					code: "string",
+					detail: {
+						"+": "delete",
+						reason: "string.trim",
+						retries: "number = 0"
+					}
+				})
+				// the first is checked before it's compiled
+				for (const failure of [new Failure(), new Failure()]) {
+					const out = T.assert(failure)
+					attest(out instanceof Failure).equals(true)
+					attest(Object.getOwnPropertyDescriptors(out)).equals(
+						Object.getOwnPropertyDescriptors({
+							code: "E",
+							detail: { reason: "timeout", retries: 0 }
+						})
+					)
+					attest(Object.keys(failure)).equals(["code", "extra"])
+				}
+			}
+		})
+
 		it("compiled code fills a copy from a literal of nulls", () => {
 			const T = type({
 				b: "number",
