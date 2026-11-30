@@ -308,7 +308,7 @@ export const withPrecompile =
 		if (phase !== productionBuild || !process.env.TURBOPACK || isProgramRead())
 			return loaded
 		const { refused, warnings, opts } = await readProjectWith(
-			process.cwd(),
+			realPathOf(process.cwd()),
 			loaded
 		)
 		if (refused && opts.prune === true) throw new Error(refused)

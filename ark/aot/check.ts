@@ -90,7 +90,7 @@ const sourcesOf = (patterns: string[], cwd: string): string[] => {
 	const dirs: string[] = []
 	// a directory sorts before what it holds
 	const matches = globSync(patterns, { cwd, exclude: isExcluded })
-		.map(match => resolve(cwd, match))
+		.map(match => realPathOf(resolve(cwd, match)))
 		.sort()
 	for (const path of matches) {
 		const stat = statSync(path, { throwIfNoEntry: false })
@@ -104,7 +104,7 @@ const sourcesOf = (patterns: string[], cwd: string): string[] => {
 			cwd: dir,
 			exclude: isExcluded
 		}))
-			files.add(resolve(dir, file))
+			files.add(realPathOf(resolve(dir, file)))
 	}
 	return [...files].sort()
 }
@@ -165,7 +165,7 @@ export const check = (
 	patterns: string[],
 	opts?: PrecompilePluginOptions
 ): CheckReport => {
-	const cwd = opts?.cwd ?? process.cwd()
+	const cwd = realPathOf(opts?.cwd ?? process.cwd())
 	const files =
 		patterns.length ?
 			requiredSourcesOf(patterns, cwd)

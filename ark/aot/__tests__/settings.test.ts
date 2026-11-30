@@ -1,6 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { check } from "@ark/aot/internal/check.ts"
-import { optedInPackagesOf } from "@ark/aot/internal/host.ts"
+import { optedInPackagesOf, realPathOf } from "@ark/aot/internal/host.ts"
 import { writeVariantImportMessage } from "@ark/aot/internal/messages.ts"
 import { withEnvironment } from "@ark/aot/internal/presets.ts"
 import {
@@ -10,10 +10,10 @@ import {
 	writeArktypeRuntimeOptionMessage
 } from "@ark/aot/internal/settings.ts"
 import { precompile } from "@ark/aot/unplugin"
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
 import { ArkJson, ArkJsonSchema } from "./settingsSchema.ts"
-import { writeFixture } from "./utils.ts"
+import { tempPath, writeFixture } from "./utils.ts"
 import { writeSettingsFiles } from "./writeSettings.ts"
 
 const stripDescriptions = (value: unknown): unknown => {
@@ -399,5 +399,32 @@ contextualize(() => {
 		).equals([
 			`precompile: ${join(root, "node_modules", "bad-dep", "package.json")} isn't JSON: <parse error>; ignoring it for dependency precompilation`
 		])
+	})
+
+	it("canonicalizes symlinked cwd and config paths without R3 false positives", () => {
+		const root = writeFixture(
+			{
+				"package.json": JSON.stringify({ name: "symlink-app", type: "module" }),
+				"ark.json": JSON.stringify({
+					precompile: { config: "./src/config.ts" }
+				}),
+				"src/config.ts": `import { configure } from "arktype/config"\nconfigure({ onUndeclaredKey: "reject" })\n`,
+				"src/main.ts": `import "./config.ts"\nimport { type } from "arktype"\nexport const User = type({ name: "string" })\n`
+			},
+			tempPath("symlinkTarget")
+		)
+		const link = tempPath("symlinkCwd")
+		rmSync(link, { recursive: true, force: true })
+		symlinkSync(root, link, "junction")
+		try {
+			attest(withSettingsFile({ cwd: link }).config).equals(
+				realPathOf(join(root, "src/config.ts"))
+			)
+			const report = check([], { cwd: link })
+			attest(report.errors).equals(0)
+			attest(report.accepted).equals(1)
+		} finally {
+			rmSync(link, { recursive: true, force: true })
+		}
 	})
 })

@@ -485,6 +485,37 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 			attest(node(["main.ts"], {}, root).stdout).equals("true false\n")
 		})
 
+		it("a workspace package configured with dependencies arktype under Node", () => {
+			const root = writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"packages/dep/package.json": JSON.stringify({
+						name: "@acme/dep",
+						type: "module",
+						exports: "./index.js"
+					}),
+					"packages/dep/index.js":
+						'import { type } from "arktype"\n\nexport const makeDyn = k => type({ [k]: "string" })\n',
+					"main.ts": `import { makeDyn } from "@acme/dep"
+
+const Dyn = makeDyn("a")
+console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
+`
+				},
+				tempPath("workspaceDepNode")
+			)
+			mkdirSync(join(root, "node_modules/@acme"), { recursive: true })
+			symlinkSync(
+				join(root, "packages/dep"),
+				join(root, "node_modules/@acme/dep"),
+				"junction"
+			)
+			attest(
+				node(["main.ts"], { dependencies: { "@acme/dep": "arktype" } }, root)
+					.stdout
+			).equals("true false\n")
+		})
+
 		it("a runtime island's Type a validator's narrow pipes data to", () => {
 			const root = writeFixture(
 				{

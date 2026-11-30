@@ -5,6 +5,7 @@ import type { PrecompilePluginOptions } from "./driver.ts"
 import {
 	packageRootOf,
 	projectOf,
+	realPathOf,
 	resolvedVariantOf,
 	type DependencyModes,
 	type RuntimeVariant
@@ -53,13 +54,13 @@ const readJson = (path: string): unknown =>
 
 // where a build reads its settings, whether or not ark.json is there yet
 export const settingsPathsOf = (cwd: string): string[] => {
-	const project = projectOf(resolve(cwd))
+	const project = projectOf(realPathOf(cwd))
 	return [join(project, "package.json"), join(project, settingsFile)]
 }
 
 // ark.json, or the package.json whose "ark" key holds the same settings
 export const settingsFileOf = (cwd: string): string | undefined => {
-	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+	for (let dir = realPathOf(cwd); ; dir = dirname(dir)) {
 		const manifest = join(dir, "package.json")
 		if (existsSync(manifest)) {
 			const path = join(dir, settingsFile)
@@ -92,9 +93,11 @@ const readSettingsFile = (path: string): PrecompilePluginOptions => {
 	return {
 		...settings,
 		...(typeof settings.config === "string" && {
-			config: resolve(dir, settings.config)
+			config: realPathOf(resolve(dir, settings.config))
 		}),
-		...(settings.tsconfig && { tsconfig: resolve(dir, settings.tsconfig) })
+		...(settings.tsconfig && {
+			tsconfig: realPathOf(resolve(dir, settings.tsconfig))
+		})
 	}
 }
 
@@ -137,10 +140,11 @@ export const withSettingsFile = <opts extends PrecompilePluginOptions>(
 		...set.strategies
 	}
 	// a key names its module from cwd, so one a call sets again is one key
+	const realCwd = realPathOf(cwd)
 	const schemas = (file.schemas || set.schemas) && {
 		...(file.schemas &&
-			normalizedSchemas(file.schemas, dirname(path!), resolve(cwd))),
-		...(set.schemas && normalizedSchemas(set.schemas, undefined, resolve(cwd)))
+			normalizedSchemas(file.schemas, dirname(path!), realCwd)),
+		...(set.schemas && normalizedSchemas(set.schemas, undefined, realCwd))
 	}
 	const result = {
 		...file,

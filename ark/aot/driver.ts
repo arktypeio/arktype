@@ -63,7 +63,7 @@ export const createPrecompiler = (
 		cwd,
 		config:
 			typeof opts?.config === "string" ?
-				resolve(cwd, opts.config)
+				realPathOf(resolve(cwd, opts.config))
 			:	opts?.config
 	})
 }

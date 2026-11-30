@@ -24,7 +24,8 @@ import {
 	runtimeSpecifiers,
 	schemaSpecifier,
 	transformedFilterOf,
-	variantSpecifierOf
+	variantSpecifierOf,
+	type PackageNamesByDir
 } from "./host.ts"
 import {
 	writeFilelessImportMessage,
@@ -84,6 +85,7 @@ export const register = (opts?: PrecompilePluginOptions): void => {
 		:	nextResolve(specifier, context)
 	const modules: Record<string, string> = {}
 	const importersByUrl: Record<string, string> = {}
+	const packageNamesByDir: PackageNamesByDir = {}
 	// modules whose text these hooks were given
 	const givenUrls = new Set<string>()
 	// allowUnsafe is offered only where building anyway may be what's wanted
@@ -137,33 +139,39 @@ export const register = (opts?: PrecompilePluginOptions): void => {
 			if (!runtimeSpecifiers.includes(specifier))
 				return resolveRuntime(specifier, context, nextResolve)
 			const importer = context.parentURL
+			const importerPath =
+				importer?.startsWith("file:") ? fileURLToPath(importer) : undefined
 			// a module these hooks never saw wasn't precompiled
 			if (
 				isStandalone &&
-				importer?.startsWith("file:") &&
-				!givenUrls.has(importer) &&
-				isTransformed(fileURLToPath(importer))
+				importerPath &&
+				!givenUrls.has(importer!) &&
+				isTransformed(importerPath)
 			)
-				throwError(writeTextlessMessage(fileURLToPath(importer)))
+				throwError(writeTextlessMessage(importerPath))
 			const isRedirected =
-				resolvesToRuntime(specifier, opts) && !readsNodes(importer)
+				resolvesToRuntime(specifier, opts) &&
+				!readsNodes(importerPath ?? importer)
 			if (isRedirected && importer) {
 				const problem = untransformedProblemOf(specifier, importer)
 				// a Type it defines would throw, so the fix is moving it, not allowUnsafe
 				if (problem) reportUnsafe(problem, false)
 			}
-			if (importer?.includes("/node_modules/")) {
+			if (importerPath && importer?.includes("/node_modules/")) {
 				reportDiagnostics(
-					request(
-						"readDependency",
-						fileURLToPath(importer)
-					) as RenderedDiagnostics,
+					request("readDependency", importerPath) as RenderedDiagnostics,
 					warning => process.emitWarning(warning)
 				)
 			}
 			return resolveRuntime(
 				!isRedirected ? specifier
-				: runsOnArktype(importer, opts?.dependencies) ?
+				: (
+					runsOnArktype(
+						importerPath ?? importer,
+						opts?.dependencies,
+						packageNamesByDir
+					)
+				) ?
 					islandDependencySpecifier
 				:	"arktype/runtime",
 				context,

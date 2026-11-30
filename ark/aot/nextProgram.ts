@@ -96,7 +96,7 @@ export const answerFileOf = (dir: string, id: string): string =>
 const readEnv = "ARK_NEXT_READ"
 
 const programsDirOf = (root: string) =>
-	join(root, "node_modules/.cache/ark-programs")
+	join(realPathOf(root), "node_modules/.cache/ark-programs")
 
 // one for each project and option set, kept from build to build so an answer
 // Turbopack's cache holds a module's output against stays the file it read
