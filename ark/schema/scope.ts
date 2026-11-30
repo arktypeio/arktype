@@ -289,6 +289,9 @@ export interface ResolvedScopeConfig
 
 $ark.ambient ??= {} as never
 
+// the context of an alias cached as a union or morph of one yet to resolve
+const pendingContexts = new WeakMap<BaseRoot, BaseParseContext>()
+
 const registerParseContext = <ctx extends BaseParseContext>(ctx: ctx): ctx =>
 	nodesById.pin(ctx.id, ctx) as ctx
 
@@ -632,8 +635,17 @@ export abstract class BaseScope<$ extends {} = {}> {
 	}
 
 	private resolvePending(name: string, pending: BaseRoot): BaseRoot {
-		if (inProgress.definitions && !isResolvable(pending))
+		if (inProgress.definitions && !isResolvable(pending)) {
+			// read by its id once it can resolve, so held by what's cached until
+			// then rather than by the registry, which a throw that keeps it from
+			// resolving would leave holding it, and its scope, for good
+			const waiting = nodesById.get(pending.id)
+			if (hasArkKind(waiting, "context")) {
+				pendingContexts.set(pending, waiting)
+				nodesById.set(pending.id, waiting)
+			}
 			return this.node("alias", { reference: pending.id }, { reduced: true })
+		}
 		const ctx = nodesById.get(pending.id) as BaseParseContext
 		const mark = $ark.reached?.mark()
 		// resolving it can instantiate a generic whose args are checked later,
@@ -696,9 +708,13 @@ export abstract class BaseScope<$ extends {} = {}> {
 		try {
 			node = this.parseOpenDef(ctx.def, ctx)
 		} catch (e) {
-			// reset so the next reference reparses it and throws the same error
-			ctx.phase = "unresolved"
-			nodesById.delete(ctx.id)
+			// reset so the next reference reparses it and throws the same error,
+			// as is each member of a component it leaves open
+			for (const open of [ctx, ...openMembers.splice(membersStart)]) {
+				open.phase = "unresolved"
+				delete open.resolution
+				nodesById.delete(open.id)
+			}
 			throw e
 		} finally {
 			openDefinitions.pop()
