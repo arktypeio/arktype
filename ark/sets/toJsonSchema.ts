@@ -902,7 +902,7 @@ const writeProps = (
 	schema.properties = {}
 	for (const prop of node.props) {
 		ctx.path = appendStringifiedKey(path, prop.key)
-		const valueSchema = toJsonSchemaRecurse(jsonValueOf(prop, ctx), ctx)
+		let valueSchema = toJsonSchemaRecurse(jsonValueOf(prop, ctx), ctx)
 
 		if (typeof prop.key === "symbol") {
 			schema = ctx.fallback.symbolKey({
@@ -915,7 +915,8 @@ const writeProps = (
 			continue
 		}
 
-		if (prop.hasDef()) writeDefault(valueSchema, prop.default, ctx)
+		if (prop.hasDef())
+			valueSchema = writeDefault(valueSchema, prop.default, ctx)
 
 		// assigning "__proto__" would set the prototype
 		defineValue(schema.properties!, prop.key, valueSchema)
@@ -1167,14 +1168,22 @@ const writeDefault = (
 	schema: JsonSchema,
 	defaultInput: unknown,
 	ctx: JsonSchemaContext
-): void => {
+): JsonSchema => {
 	const value =
 		typeof defaultInput === "function" ? defaultInput() : defaultInput
 	const jsonDefault =
 		isJsonData(value) ? value : (
 			ctx.fallback.defaultValue({ code: "defaultValue", value: value as never })
 		)
-	if (jsonDefault !== undefined) schema.default = jsonDefault
+	if (jsonDefault === undefined) return schema
+	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores them
+	if (
+		"$ref" in schema &&
+		(ctx.target === "draft-07" || ctx.target === "openapi-3.0")
+	)
+		return { allOf: [schema], default: jsonDefault }
+	schema.default = jsonDefault
+	return schema
 }
 
 const reduceSequenceJsonSchema = (
@@ -1194,8 +1203,9 @@ const reduceSequenceJsonSchema = (
 				el.kind === "prefix" ? el.node : withoutUndefined(el.node, ctx),
 				ctx
 			)
-			if (el.kind === "defaultables") writeDefault(valueSchema, el.default, ctx)
-			return valueSchema
+			return el.kind === "defaultables" ?
+					writeDefault(valueSchema, el.default, ctx)
+				:	valueSchema
 		})
 		ctx.path = path
 
@@ -1264,6 +1274,9 @@ const reduceSequenceJsonSchema = (
 				schema.items && { items: schema.items as JsonSchema })
 		})
 	}
+
+	// OpenAPI 3.0 requires `items` on every array schema, including postfix-only tuples
+	if (isOpenApi && schema.items === undefined) schema.items = {}
 
 	return schema
 }

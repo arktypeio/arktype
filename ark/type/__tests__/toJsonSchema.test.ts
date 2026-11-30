@@ -1338,4 +1338,99 @@ console.log(JSON.stringify(results))
 		attest(result.status).equals(0)
 		attest(JSON.parse(result.stdout)).equals(Array(9).fill("rejected"))
 	})
+
+	it("keeps items on openapi-3.0 postfix-only tuples and wraps $ref defaults in allOf for draft-07 and openapi-3.0", () => {
+		const Postfix = type(["...", "number[]", "boolean"])
+		attest(
+			Postfix["~standard"].jsonSchema.input({ target: "openapi-3.0" })
+		).snap({
+			type: "array",
+			items: {},
+			minItems: 1
+		})
+
+		const { Doc, Tup } = scope({
+			Item: { a: "string" },
+			Doc: { item: ["Item", "=", () => ({ a: "x" })] },
+			Tup: [["Item", "=", () => ({ a: "x" })]]
+		}).export()
+
+		attest(Doc.toJsonSchema({ target: "draft-07", aliasDefs: ["Item"] })).snap({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "object",
+			properties: {
+				item: {
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			},
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		attest(
+			Doc["~standard"].jsonSchema.input({
+				target: "openapi-3.0",
+				libraryOptions: { aliasDefs: ["Item"] }
+			})
+		).snap({
+			type: "object",
+			properties: {
+				item: {
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			},
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		attest(Tup.toJsonSchema({ target: "draft-07", aliasDefs: ["Item"] })).snap({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "array",
+			items: [
+				{
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			],
+			additionalItems: false,
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		// draft-2020-12 permits sibling keywords beside $ref
+		attest(Doc.toJsonSchema({ aliasDefs: ["Item"] })).snap({
+			$schema: "https://json-schema.org/draft/2020-12/schema",
+			type: "object",
+			properties: {
+				item: {
+					$ref: "#/$defs/Item",
+					default: { a: "x" }
+				}
+			},
+			$defs: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+	})
 })
