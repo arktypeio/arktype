@@ -149,6 +149,23 @@ contextualize(() => {
 		attest(inner as object).snap({ n: 3 })
 	})
 
+	it("writes in place from its first call, though another union compiled its case", () => {
+		const First = always.type({ kind: "'a'", v: "string.json.parse" }).or({
+			kind: "'b'",
+			v: "boolean"
+		})
+		First({ kind: "a", v: "1" })
+		First({ kind: "a", v: "2" })
+		// a case is its branch without the key that chose it, so First's a is T's c
+		const T = always.type({ kind: "'c'", v: "string.json.parse" }).or({
+			kind: "'d'",
+			v: "number"
+		})
+		const input = { kind: "c", v: "3" }
+		attest(T(input) as object).is(input)
+		attest(input as object).snap({ kind: "c", v: 3 })
+	})
+
 	it("pipes through a Type another root compiled in place", () => {
 		const Parsed = always.type({ n: "string.numeric.parse" })
 		const Piped = Parsed.pipe(o => o)

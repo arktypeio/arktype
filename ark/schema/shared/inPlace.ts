@@ -361,7 +361,11 @@ const transformsCalledBy = (root: BaseRoot): BaseNode[] => {
 	}
 	for (const { node } of placesOf(root).values()) {
 		call(node)
-		if (node.is("union")) for (const caseNode of node.caseNodes) call(caseNode)
+		if (node.is("union")) {
+			// a union has no case nodes until it's discriminated
+			void node.discriminant
+			for (const caseNode of node.caseNodes) call(caseNode)
+		}
 	}
 	return called
 }
