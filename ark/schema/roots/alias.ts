@@ -149,7 +149,14 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 			inProgress.resolutions--
 			if (readsIo) inProgress.ioReads--
 		}
-		assertUnchecked()
+		try {
+			assertUnchecked()
+		} catch (e) {
+			// kept before what resolving it left to check was, so it's resolved,
+			// and checked, again rather than read as if it had passed
+			this.c.resolution = undefined
+			throw e
+		}
 		return resolution
 	}
 

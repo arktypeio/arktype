@@ -532,6 +532,31 @@ contextualize(() => {
 			)
 		})
 
+		it("rejects an alias referencing an instantiation its export rejected", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<arg>", "self?": "outer" },
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"$arg"
+				)
+			)
+			attest(() => $.type("outer")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
