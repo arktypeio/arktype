@@ -1873,4 +1873,27 @@ next.t must be a string (was missing)`)
 			attest($.type("d'2000-01-01'").extends("node")).equals(true)
 		}
 	})
+
+	it("defines a cycle with a default whose own key its index signature excludes", () => {
+		// next is a node and, as a string key, a string, so no data holds it
+		const T = scope({
+			tree: [{ kind: "'branch'", child: "node" }, "|", { kind: "'leaf'" }],
+			node: {
+				name: "string = 'root'",
+				"next?": "node",
+				"[string]": "string.lower"
+			}
+		}).type("tree")
+		attest(T.expression).equals(
+			'{ child: { [string]: (In: string) => Out</^[^A-Z]*$/>, name: string = "root", next?: $node }, kind: "branch" } | { kind: "leaf" }'
+		)
+		attest(T({ kind: "branch", child: { a: "A" } })).equals({
+			kind: "branch",
+			child: { a: "a", name: "root" }
+		})
+		attest(T({ kind: "branch", child: { next: {} } }).toString()).equals(
+			"child.next must be a string"
+		)
+		attest(T({ kind: "leaf" })).equals({ kind: "leaf" })
+	})
 })

@@ -132,6 +132,21 @@ export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext>
 		return result as never
 	}) as never
 
+// a cyclic Type's input isn't cached until its scope resolves, and reading it
+// intersects what it holds, which can be the Type itself
+const readingInputOf = new Set<BaseNode>()
+
+const inputOf = (node: BaseRoot): BaseRoot | undefined => {
+	if (!node.hasAlias) return node._in
+	if (readingInputOf.has(node)) return
+	readingInputOf.add(node)
+	try {
+		return node._in
+	} finally {
+		readingInputOf.delete(node)
+	}
+}
+
 // no data reaches both of two Types whose inputs are disjoint, so they are
 // disjoint whatever morphs or defaults they hold. Morphs must be the same,
 // and a default one that what it meets allows, only for data reaching both,
@@ -145,9 +160,10 @@ const disjointInputsOf = (
 	if (!l.isRoot() || !r.isRoot()) return
 	if (!(l.hasMorph && r.hasMorph) && !reachesDefault(l) && !reachesDefault(r))
 		return
-	const lIn = l._in
-	const rIn = r._in
-	if (lIn === l && rIn === r) return
+	const lIn = inputOf(l)
+	const rIn = lIn && inputOf(r)
+	// the operands are compared as they are while an input of theirs is read
+	if (!lIn || !rIn || (lIn === l && rIn === r)) return
 	const inputs = intersectOrPipeNodes(lIn, rIn, ctx)
 	if (inputs instanceof Disjoint) return inputs
 }
