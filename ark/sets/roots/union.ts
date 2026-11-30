@@ -37,6 +37,7 @@ import {
 	type NodeKind,
 	type Prop,
 	type Sequence,
+	type Structure,
 	type Union,
 	type Unit
 } from "@ark/schema"
@@ -2948,59 +2949,7 @@ const isBuiltinNonEnumerableKey = (key: PropertyKey): boolean =>
 const disjointLeavesKeyOverlap = (
 	branch: BaseRoot,
 	disjoint: Disjoint
-): boolean =>
-	disjoint.length > 0 &&
-	disjoint.every(entry => disjointEntryLeavesKeyOverlap(branch, entry, 0))
-
-const disjointEntryLeavesKeyOverlap = (
-	node: BaseRoot,
-	entry: DisjointEntry,
-	depth: number
-): boolean => {
-	if (depth >= entry.path.length) return false
-	if (node.is("alias")) {
-		return isResolutionFinal() ?
-				disjointEntryLeavesKeyOverlap(node.resolution, entry, depth)
-			:	false
-	}
-	if (node.is("union")) {
-		return node.branches.some(b =>
-			disjointEntryLeavesKeyOverlap(b, entry, depth)
-		)
-	}
-	if (!node.is("intersection") || !node.structure) return false
-	const key = entry.path[depth]
-	if (typeof key === "number") {
-		const sequence = node.structure.sequence
-		if (!sequence) return false
-		if (!sequence.postfix) {
-			const element =
-				key < sequence.leading.length ?
-					sequence.tuple[key].node
-				:	sequence.variadic
-			return element ?
-					disjointEntryLeavesKeyOverlap(element, entry, depth + 1)
-				:	false
-		}
-		return sequence.tuple.some(el =>
-			disjointEntryLeavesKeyOverlap(el.node, entry, depth + 1)
-		)
-	}
-	const prop = node.structure.byKey[key]
-	if (prop) return disjointEntryLeavesKeyOverlap(prop.value, entry, depth + 1)
-	if (entry.undeclared) return isBuiltinNonEnumerableKey(key)
-	// a disjoint at an undeclared key without undeclared handling comes from an index signature
-	if (!node.structure.index) return false
-	if (isBuiltinNonEnumerableKey(key)) return true
-	return (
-		depth < entry.path.length - 1 &&
-		node.structure.index.some(
-			idx =>
-				idx.signature.allowsUnused(key) &&
-				disjointEntryLeavesKeyOverlap(idx.value, entry, depth + 1)
-		)
-	)
-}
+): boolean => everyEntryAtUndeclaredKey(branch, disjoint, leavesKeyOverlapAt)
 
 // whether a disjoint excluded a branch solely via own-enumerable-only checks
 // ("+": "reject" or an index signature), which do not reject inherited or
@@ -3009,25 +2958,63 @@ const disjointUsesOwnEnumerableCheck = (
 	branch: BaseRoot,
 	disjoint: Disjoint
 ): boolean =>
-	disjoint.length > 0 &&
-	disjoint.every(entry => disjointEntryUsesOwnEnumerableCheck(branch, entry, 0))
+	everyEntryAtUndeclaredKey(
+		branch,
+		disjoint,
+		(structure, entry) => !!entry.undeclared || structure.index !== undefined
+	)
 
-const disjointEntryUsesOwnEnumerableCheck = (
+type UndeclaredKeyCheck = (
+	structure: Structure.Node,
+	entry: DisjointEntry,
+	depth: number,
+	key: Key
+) => boolean
+
+const leavesKeyOverlapAt: UndeclaredKeyCheck = (
+	structure,
+	entry,
+	depth,
+	key
+) => {
+	if (entry.undeclared) return isBuiltinNonEnumerableKey(key)
+	// a disjoint at an undeclared key without undeclared handling comes from an index signature
+	if (!structure.index) return false
+	if (isBuiltinNonEnumerableKey(key)) return true
+	return (
+		depth < entry.path.length - 1 &&
+		structure.index.some(
+			idx =>
+				idx.signature.allowsUnused(key) &&
+				entryAtUndeclaredKey(idx.value, entry, depth + 1, leavesKeyOverlapAt)
+		)
+	)
+}
+
+const everyEntryAtUndeclaredKey = (
+	branch: BaseRoot,
+	disjoint: Disjoint,
+	check: UndeclaredKeyCheck
+): boolean =>
+	disjoint.length > 0 &&
+	disjoint.every(entry => entryAtUndeclaredKey(branch, entry, 0, check))
+
+// follows an entry's path through the props a node declares to the first key it
+// doesn't, where check decides
+const entryAtUndeclaredKey = (
 	node: BaseRoot,
 	entry: DisjointEntry,
-	depth: number
+	depth: number,
+	check: UndeclaredKeyCheck
 ): boolean => {
 	if (depth >= entry.path.length) return false
 	if (node.is("alias")) {
 		return isResolutionFinal() ?
-				disjointEntryUsesOwnEnumerableCheck(node.resolution, entry, depth)
+				entryAtUndeclaredKey(node.resolution, entry, depth, check)
 			:	false
 	}
-	if (node.is("union")) {
-		return node.branches.some(b =>
-			disjointEntryUsesOwnEnumerableCheck(b, entry, depth)
-		)
-	}
+	if (node.is("union"))
+		return node.branches.some(b => entryAtUndeclaredKey(b, entry, depth, check))
 	if (!node.is("intersection") || !node.structure) return false
 	const key = entry.path[depth]
 	if (typeof key === "number") {
@@ -3039,17 +3026,17 @@ const disjointEntryUsesOwnEnumerableCheck = (
 					sequence.tuple[key].node
 				:	sequence.variadic
 			return element ?
-					disjointEntryUsesOwnEnumerableCheck(element, entry, depth + 1)
+					entryAtUndeclaredKey(element, entry, depth + 1, check)
 				:	false
 		}
 		return sequence.tuple.some(el =>
-			disjointEntryUsesOwnEnumerableCheck(el.node, entry, depth + 1)
+			entryAtUndeclaredKey(el.node, entry, depth + 1, check)
 		)
 	}
 	const prop = node.structure.byKey[key]
-	if (prop)
-		return disjointEntryUsesOwnEnumerableCheck(prop.value, entry, depth + 1)
-	return !!entry.undeclared || node.structure.index !== undefined
+	return prop ?
+			entryAtUndeclaredKey(prop.value, entry, depth + 1, check)
+		:	check(node.structure, entry, depth, key)
 }
 
 export const writeIndiscriminableMorphMessage = (
