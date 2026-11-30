@@ -1336,6 +1336,30 @@ try {
 		attest(gcResult.message).equals(configureAfterTypeMessage)
 	})
 
+	it("a keyword the first Type's expression resolves is written by name", async function () {
+		this?.timeout?.(30_000)
+		const { stdout } = await execFileAsync(
+			process.execPath,
+			[
+				"--conditions",
+				"ark-ts",
+				"--input-type=module",
+				"-e",
+				`import { configure, type } from "arktype"
+type(["string.url", "|", "string.json"])
+console.log(type("string.url").expression)
+console.log(type("string.json").expression)
+try { configure({ numberAllowsNaN: true }) } catch (e) { console.log(e.message) }`
+			],
+			{ cwd: fromHere(".."), encoding: "utf8" }
+		)
+		attest(stdout.trimEnd().split("\n")).equals([
+			"string.url",
+			"string.json",
+			writeConfigureAfterTypeMessage("string.json | string.url")
+		])
+	})
+
 	it("object.json has no NaN or Infinity whatever number is configured to allow", async function () {
 		this?.timeout?.(30_000)
 		const { stdout } = await execFileAsync(

@@ -225,7 +225,18 @@ export const recordFirstType = (
 			const live = ref?.deref()
 			return live ? formatFirstType(live.expression, alias) : undefined
 		}
-	} else $ark.cfgFrozenBy = formatFirstType(node.expression, alias)
+	} else {
+		// writing its expression can resolve a keyword it names, e.g. string.url,
+		// which isn't the first Type, and whose own expression, written here
+		// before the keyword resolves, couldn't name it. Not through a callback,
+		// whose reference to the node the deferred one above would hold as well
+		bootstrapping++
+		try {
+			$ark.cfgFrozenBy = formatFirstType(node.expression, alias)
+		} finally {
+			bootstrapping--
+		}
+	}
 }
 
 export const configureSchema = (config: ArkSchemaConfig): ArkSchemaConfig => {
