@@ -1269,6 +1269,41 @@ try {
 		attest(gcResult.message).equals(configureAfterTypeMessage)
 	})
 
+	it("object.json has no NaN or Infinity whatever number is configured to allow", async function () {
+		this?.timeout?.(30_000)
+		const { stdout } = await execFileAsync(
+			process.execPath,
+			[
+				"--conditions",
+				"ark-ts",
+				"--input-type=module",
+				"-e",
+				`import { configure } from "arktype/config"
+configure({ numberAllowsNaN: true, numberAllowsInfinity: true })
+const { type } = await import("arktype")
+const summaryOf = (T, data) => {
+	const out = T(data)
+	return out instanceof type.errors ? out.summary : "allowed"
+}
+console.log(JSON.stringify([
+	summaryOf(type("number"), NaN),
+	summaryOf(type("object.json"), { a: NaN }),
+	summaryOf(type("object.json"), [[-Infinity]]),
+	summaryOf(type("object.json"), { a: 1.5 }),
+	summaryOf(type("object.json.stringify"), { a: Infinity })
+]))`
+			],
+			{ cwd: fromHere(".."), encoding: "utf8" }
+		)
+		attest(JSON.parse(stdout)).snap([
+			"allowed",
+			"a must be a number",
+			"[0][0] must be a number",
+			"allowed",
+			"a must be a number"
+		])
+	})
+
 	it("rejects removed 2.x clone option in configure() and scope()", () => {
 		attest(() =>
 			// @ts-expect-error

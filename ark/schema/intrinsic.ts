@@ -70,7 +70,12 @@ const bootstrapIntrinsic = () => {
 			{
 				jsonPrimitive: [
 					"string",
-					"number",
+					// JSON has no NaN or Infinity, whatever a config lets number allow
+					{
+						domain: "number",
+						numberAllowsNaN: false,
+						numberAllowsInfinity: false
+					},
 					{ unit: true },
 					{ unit: false },
 					{ unit: null }
