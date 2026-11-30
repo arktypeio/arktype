@@ -19,9 +19,18 @@ export interface ExecutionResult {
 if (!("type" in globalThis) || !("codec" in globalThis))
 	Object.assign(globalThis, arktypeExports, arktypeCodecs)
 
+// an import declaration from the start of a line to the end of the one its
+// specifier is on: `import` then, unless it's for side effects alone, a clause
+// of names, braces, commas and `*` over any number of lines up to `from`, then
+// a quoted specifier. Requiring the specifier leaves alone a line of a
+// template literal that only starts with the word, and `import(` or
+// `import.meta` at the start of a statement
+const importDeclaration =
+	/^[\t ]*import\b(?:\s*[\s\w$*,{}]+?\s*from)?\s*(["'])[^\n"']*\1.*(?:\n|$)/gm
+
 /** the editor's code as a function body, arktype's exports being globals */
 export const isolate = (code: string): string =>
-	code.replace(/^\s*import .*\n/gm, "").replace(/^\s*export\s+const/gm, "const")
+	code.replace(importDeclaration, "").replace(/^\s*export\s+const/gm, "const")
 
 /** runs isolated code, returning the values of the names it declares */
 export const evaluate = (

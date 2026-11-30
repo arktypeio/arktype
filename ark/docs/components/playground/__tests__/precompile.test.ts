@@ -191,4 +191,35 @@ export const out = Thing({ at: 1000 })
 		)
 		attest((res.traversed as { at: Date }).at.getTime()).equals(1000)
 	})
+
+	it("isolates code from import declarations over several lines, and from no other line", async () => {
+		const { executeCode, isolate } = await import("../execute.ts")
+		attest(
+			isolate(`import {
+	type,
+	scope
+} from "arktype"
+import type { Type } from 'arktype'
+  import "arktype/config"; const early = 1
+const Thing = type("string")`)
+		).snap('const Thing = type("string")')
+		// what only starts with the word isn't a declaration
+		const kept = `const text = \`
+import this line is data
+\`
+const loaded = import("arktype")
+const url = import.meta
+`
+		attest(isolate(kept)).equals(kept)
+		const res = executeCode(`import {
+	type
+} from "arktype"
+const Thing = type("string")
+export const out = \`
+import this line is data
+\`
+`)
+		attest(res.parsed instanceof Error).equals(false)
+		attest(res.traversed).snap("\nimport this line is data\n")
+	})
 })
