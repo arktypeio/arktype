@@ -340,6 +340,7 @@ var isLabeledIssue = (issue, message, defaultMessage) => {
 	)
 		return true
 	return (
+		!("data" in issue) &&
 		(issue.expected !== void 0 || issue.code === "required") &&
 		message.length > defaultMessage.length + 1 &&
 		(message.endsWith(" " + defaultMessage) ||
@@ -684,7 +685,7 @@ var holdsValue = (checker, data, k) =>
 var keepDeclared = (declared, data, out) => {
 	if (out !== data) {
 		for (const k in declared)
-			if (!(k in out) && k in data) setOwnValue(out, k, data[k])
+			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
 	}
 	return out
 }

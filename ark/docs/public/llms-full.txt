@@ -7077,7 +7077,7 @@ An error's `code` tells you its other fields:
 | `unit` | `unit`, the expected value |
 | `proto` | `proto`, the expected constructor |
 | `min`, `max` | `rule`, `exclusive` when the bound is exclusive, and `unit` (`BoundUnit`) when set |
-| `minLength`, `maxLength`, `exactLength` | `rule`, and `unit` (`BoundUnit`, e.g. `"character"` / `"item"` or custom) when set |
+| `minLength`, `maxLength`, `exactLength` | `rule`, and `unit` (`BoundUnit`, e.g. `{ singular: "character", plural: "characters" }` / `{ singular: "item", plural: "items" }` or custom) when set |
 | `divisor` | `rule` |
 | `pattern` | `rule` (the regex source) and `flags` |
 | `before`, `after` | `rule`, a `Date` |
@@ -10288,7 +10288,7 @@ These entrypoints are `arktype`'s whole public surface. Any other subpath it exp
 - `fromJsonSchema`, which reads a JSON Schema or a Standard JSON Schema, like a Zod schema, into a Type ([From JSON Schema](https://arktype.io/docs/json-schema/from-json-schema)).
 - `regex`, the same function `arkregex` exports.
 - `Type`, `Module` and `Generic` to check a value with `instanceof`, and `Hkt` to write a [higher-kinded generic](https://arktype.io/docs/generics#hkt).
-- `ArkErrors`, `TraversalError` and `ParseError`, the [errors](https://arktype.io/docs/errors) ArkType returns and throws, `ArkError`, the type of one issue, and `Traversal`, the type of the `ctx` a [narrow or morph](https://arktype.io/docs/traversal-api) receives.
+- `ArkErrors`, `TraversalError`, `ParseError` and `ToJsonSchemaError`, the [errors](https://arktype.io/docs/errors) ArkType returns and throws, `ArkError`, the type of one issue, and `Traversal`, the type of the `ctx` a [narrow or morph](https://arktype.io/docs/traversal-api) receives.
 - `byPath`, `flatByPath`, `flatMessagesByPath`, `byAncestorPath`, `firstIssue`, `lineOf` and `messageIn`, which [read an `ArkErrors` or `ArkError`](https://arktype.io/docs/errors#arkerrors).
 - `annotatingFallback`, a [JSON Schema fallback](https://arktype.io/docs/json-schema/to-json-schema#annotatingfallback), and `inferred`, the symbol key a Type's inferred type is declared under.
 - types such as `Out`, `Brand`, `Json`, `JsonSchema`, `ArkErrorCode`, `Locale`, `Scope`, `BaseType` and `inferDefinition`/`validateDefinition` for [wrapping `type`](https://arktype.io/docs/generics#external).
