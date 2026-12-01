@@ -877,8 +877,10 @@ type MorphInverses = {
 	stringKeepMorphs: Set<unknown>
 }
 
-const morphStepOf = (kw: { internal?: BaseRoot; root?: BaseRoot }) =>
-	(kw.internal ?? kw.root)!.assertIs("morph").piped[0]
+type MorphKeyword = { internal: BaseRoot } | { root: { internal: BaseRoot } }
+
+const morphStepOf = (kw: MorphKeyword) =>
+	("internal" in kw ? kw.internal : kw.root.internal).assertIs("morph").piped[0]
 
 let cachedMorphInverses: MorphInverses | undefined
 
