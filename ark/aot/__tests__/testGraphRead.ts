@@ -566,7 +566,7 @@ const build = async (
 ): Promise<Outcome> => {
 	const lib = (bundler === "webpack" ? webpack : rspack) as typeof webpack
 	const out = join(dir, "out")
-	rmSync(out, { recursive: true, force: true })
+	rmSync(out, { recursive: true, force: true, maxRetries: 5 })
 	const filename = scenario.filename ?? "main.cjs"
 	const overrides = scenario.config?.({ bundler, dir, lib }) ?? {}
 	// a production build, which prunes, whose runtime is development's: in
@@ -726,8 +726,8 @@ for (const [name, scenario] of Object.entries(scenarios)) {
 			}
 		}
 	}
-	rmSync(dir, { recursive: true, force: true })
+	rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
 }
 console.log(`${unsound} unsound, ${crashed} crashed as whole`)
-rmSync(root, { recursive: true, force: true })
+rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 process.exit(unsound || crashed ? 1 : 0)

@@ -60,6 +60,17 @@ const entryUrls = (pkg: string) =>
 		path => pathToFileURL(path).href
 	)
 
+for (const pkg of packages) {
+	for (const file of readdirSync(fromPackage(pkg, "out"), {
+		recursive: true,
+		encoding: "utf8"
+	})) {
+		if (!file.endsWith(".js")) continue
+		if (readFileSync(fromPackage(pkg, `out/${file}`), "utf8").trim() === "")
+			throw new Error(`⚠️  ${pkg} ships an empty chunk out/${file}.`)
+	}
+}
+
 for (const url of packages.flatMap(entryUrls)) await import(url)
 
 for (const url of loadedUrls) {
@@ -280,16 +291,27 @@ const publicSpecifiers = new Set(
 		.filter(path => !path.startsWith("./internal"))
 		.map(path => `arktype${path.slice(1)}`)
 )
+const consumerDeclarations = readFileSync(
+	`${declaringConsumer}out/consumer.d.ts`,
+	"utf8"
+)
 const unstableSpecifiers = [
-	...readFileSync(`${declaringConsumer}out/consumer.d.ts`, "utf8").matchAll(
-		/import\("([^"]+)"\)/g
-	)
+	...consumerDeclarations.matchAll(/import\("([^"]+)"\)/g)
 ]
 	.map(match => match[1])
 	.filter(specifier => !publicSpecifiers.has(specifier))
 if (unstableSpecifiers.length) {
 	throw new Error(
 		`⚠️  Declarations emitted for a library built on arktype name it by ${[...new Set(unstableSpecifiers)].join(", ")}. Export each type they reach there from arktype's root, or keep it out of arktype's public signatures.`
+	)
+}
+
+// tsc writes a class it can't name out by its members, with `this` resolved
+// to never: an Hkt declared that way, by the key its arguments are held at,
+// infers never from whatever its generic is called with
+if (consumerDeclarations.includes('" args"')) {
+	throw new Error(
+		"⚠️  Declarations emitted for a library built on arktype write an Hkt out by its members. Export its class from arktype's root."
 	)
 }
 

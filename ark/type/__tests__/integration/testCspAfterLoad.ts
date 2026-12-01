@@ -1,7 +1,9 @@
 // loaded before arktype so DynamicFunction extends the proxy
 import { csp, evaluatedBodies } from "./csp.ts"
 
+import { registerPrecompiledUnits, writePrecompiledUnits } from "@ark/schema"
 import { scope, type } from "arktype"
+import "arktype/mutatesInput"
 import {
 	deepStrictEqual,
 	notStrictEqual,
@@ -20,6 +22,32 @@ const User = type(user)
 const linked = { node: { value: "number", "next?": "node" } } as const
 // aliases compile on export, so its root applies compile within the request
 const Linked = scope(linked).export()
+
+// a mutating scope whose copying unit compiled at load falls back to writing
+// in place uncompiled once codegen is refused within a request
+const MutatingLinked = scope(
+	{ node: { n: "string.numeric.parse", "next?": "node" } },
+	{ mutatesInput: "always" }
+).export()
+
+const precompiledDef = {
+	inner: { n: "string.numeric.parse" },
+	m: "number"
+} as const
+const precompiledSample = scope({}, {}).type(precompiledDef).internal
+const precompiledUnits = writePrecompiledUnits([
+	precompiledSample,
+	...precompiledSample.references.filter(n => n.isRoot())
+] as never)
+registerPrecompiledUnits(
+	Object.fromEntries(
+		Object.entries(precompiledUnits).map(([k, v]) => [
+			k,
+			new Function(`return ${v}`)()
+		])
+	)
+)
+const MutatingBound = scope({}, { mutatesInput: true }).type(precompiledDef)
 
 const cycle = { id: "string", "next?": "this" } as const
 // resolved as it loads, but it compiles once it's used, as any other Type does
@@ -86,6 +114,15 @@ cases({
 			{ value: 1, next: { value: "2" } },
 			{ value: 1, next: { value: 2 } }
 		)
+	},
+	mutatesInputCompiledAtLoad: () => {
+		const linkedInput = { n: "1", next: { n: "2" } }
+		strictEqual(MutatingLinked.node(linkedInput), linkedInput)
+		deepStrictEqual(linkedInput, { n: 1, next: { n: 2 } })
+
+		const boundInput = { inner: { n: "1" }, m: 1 }
+		strictEqual(MutatingBound(boundInput), boundInput)
+		deepStrictEqual(boundInput, { inner: { n: 1 }, m: 1 })
 	},
 	exportsWithinRequest: () => {
 		const tree = {

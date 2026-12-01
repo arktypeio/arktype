@@ -1,7 +1,8 @@
-import type { BaseNode } from "arktype/schema"
+import { hasArkKind, type BaseNode } from "arktype/schema"
 import { throwInternalError } from "arktype/util"
 import { letrec, type Arbitrary, type LetrecValue } from "fast-check"
 import type { Ctx } from "../fastCheckContext.ts"
+import { isArrayIndexKey, minValidLengthFor } from "./array.ts"
 
 export const buildCyclicArbitrary = (
 	node: BaseNode,
@@ -27,40 +28,84 @@ export const buildCyclicArbitrary = (
 }
 
 // an alias already being resolved can't contribute to a finite member
-const hasFiniteMember = (node: BaseNode, resolving: Set<string>): boolean => {
+export const hasFiniteMember = (
+	node: BaseNode,
+	resolving: Set<string>,
+	memo: Map<string, boolean> = new Map()
+): boolean => {
 	if (node.is("alias")) {
 		const id = node.resolution.id
+		const cached = memo.get(id)
+		if (cached !== undefined) return cached
 		if (resolving.has(id)) return false
+		const hadResolving = resolving.size > 0
 		resolving.add(id)
-		const result = hasFiniteMember(node.resolution, resolving)
+		const result = hasFiniteMember(node.resolution, resolving, memo)
 		resolving.delete(id)
+		// `true` holds under any superset of resolving; `false` is exact when
+		// nothing outside `id` was blocked
+		if (result || !hadResolving) memo.set(id, result)
 		return result
 	}
 	if (node.is("union"))
-		return node.children.some(child => hasFiniteMember(child, resolving))
-	if (node.is("morph"))
-		return !node.head || hasFiniteMember(node.head, resolving)
+		return node.children.some(child => hasFiniteMember(child, resolving, memo))
+	if (node.is("morph")) {
+		const input = node.declaredIn ?? node.head
+		if (input && !hasFiniteMember(input, resolving, memo)) return false
+		return node.piped.every(
+			step =>
+				!hasArkKind(step, "root") || hasFiniteMember(step, resolving, memo)
+		)
+	}
 	if (!node.is("intersection") || !node.structure) return true
 	const structure = node.structure
-	const minLength =
-		node.inner.minLength?.rule ?? node.inner.exactLength?.rule ?? 0
-	const sequence = structure.sequence
-	const finiteNonVariadicCount =
-		sequence ?
-			sequence.preLen +
-			sequence.postLen +
-			sequence.maybes.filter(maybe => hasFiniteMember(maybe, resolving)).length
-		:	0
-	return (
-		structure.required?.every(prop =>
-			hasFiniteMember(prop.value, resolving)
-		) !== false &&
-		(sequence?.tuple ?? []).every(element => {
-			if (element.kind === "prefix" || element.kind === "postfix")
-				return hasFiniteMember(element.node, resolving)
-			if (element.kind === "variadic" && minLength > finiteNonVariadicCount)
-				return hasFiniteMember(element.node, resolving)
-			return true
-		})
+	let minLength = Math.max(
+		node.inner.minLength?.rule ?? 0,
+		node.inner.exactLength?.rule ?? 0
 	)
+	const sequence = structure.sequence
+	if (
+		structure.required?.every(prop =>
+			hasFiniteMember(prop.value, resolving, memo)
+		) === false
+	)
+		return false
+	if (!sequence) return true
+	for (const prop of structure.props) {
+		if (prop.key === "length") {
+			const minValid = minValidLengthFor(prop.value, minLength)
+			if (minValid === undefined) return false
+			minLength = Math.max(minLength, minValid)
+		} else if (!prop.optional && isArrayIndexKey(prop.key))
+			minLength = Math.max(minLength, Number(prop.key) + 1)
+	}
+	if (node.inner.notEqualLength?.length) {
+		while (node.inner.notEqualLength.some(ex => ex.rule === minLength))
+			minLength++
+	}
+	const maxLength = node.inner.exactLength?.rule ?? node.inner.maxLength?.rule
+	if (
+		(maxLength !== undefined && minLength > maxLength) ||
+		(sequence.maxLength !== null && minLength > sequence.maxLength)
+	)
+		return false
+	if (
+		sequence.prefix?.some(el => !hasFiniteMember(el, resolving, memo)) ||
+		sequence.postfix?.some(el => !hasFiniteMember(el, resolving, memo))
+	)
+		return false
+	// omitting an optional tuple element omits every element after it, so
+	// reaching minLength requires the first `needed` maybes (and variadic if more)
+	const needed = Math.max(0, minLength - sequence.preLen - sequence.postLen)
+	const requiredMaybeCount = Math.min(needed, sequence.maybes.length)
+	for (let i = 0; i < requiredMaybeCount; i++)
+		if (!hasFiniteMember(sequence.maybes[i], resolving, memo)) return false
+
+	if (needed > sequence.maybes.length) {
+		return (
+			sequence.variadic !== undefined &&
+			hasFiniteMember(sequence.variadic, resolving, memo)
+		)
+	}
+	return true
 }

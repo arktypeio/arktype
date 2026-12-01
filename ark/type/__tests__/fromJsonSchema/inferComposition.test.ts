@@ -235,6 +235,14 @@ contextualize(() => {
 				.snap(`	| { country: "CA" | "US"; zip?: string; postal: string }
 	| { country: "CA" | "US"; zip: string; postal?: string }`)
 		})
+
+		it("not object excludes non-array objects with a length property", () => {
+			const T = inferred({
+				enum: ["a", { length: 1 }, [1]],
+				not: { type: "object" }
+			})
+			attest<"a" | readonly [1]>(T)
+		})
 	})
 
 	describe("refs", () => {

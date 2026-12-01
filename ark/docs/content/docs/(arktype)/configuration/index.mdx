@@ -126,7 +126,7 @@ User({ name: "", age: 3, email: "x", seats: 12 })
 
 ### description
 
-What follows "must be" in a message. Because it fits into ArkType's template, it composes cleanly across unions and is reused by the Type's `.description` and JSON Schema output — reach for it when you want `must be ___` errors that compose:
+What follows "must be" in a message. Because it fits into ArkType's template, it composes cleanly across unions and is reused by the Type's `.description`, missing required property messages (e.g. `email must be a valid email (was missing)`) and JSON Schema output — reach for it when you want `must be ___` errors that compose:
 
 ```ts
 const Email = type("string.email").describe("a valid email")
@@ -158,6 +158,7 @@ LineItem({ unitPriceCents: 0 })
 - A narrow saying what its value must be is labeled too: `type("string").narrow((s, ctx) => isPercent(s) || ctx.mustBe("between 0 and 100")).label("Percent")` reads `Percent must be between 0 and 100`, as does `ctx.reject({ expected })`. `ctx.reject({ message })` is said as written.
 - Like `.describe()`, `.label()` applies to the Type it's called on, not to the Types inside it: a label on an object names what isn't an object, and each key keeps its own. A union of branches labeled alike names them together.
 - `toJsonSchema` writes a label as the schema's `title` unless it has one.
+- An empty label is no label, so `.label("")` removes the one a Type has.
 
 ### expected
 

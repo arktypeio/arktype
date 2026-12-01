@@ -1,6 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import type { DomainNode } from "@ark/schema"
-import { type } from "arktype"
+import { scope, type } from "arktype"
 
 contextualize(() => {
 	contextualize.each(
@@ -85,6 +85,52 @@ contextualize(() => {
 			})
 		}
 	)
+
+	it("selects from every node a pipe passes through", () => {
+		const Inner = type({ a: "string" })
+		const Middle = type("string.json.parse").pipe(Inner, o => o)
+		const Last = type("string.json.parse").pipe(o => o, Inner)
+		attest(Middle.select("required")).snap([{ key: "a", value: "string" }])
+		attest(Last.select("required")).snap([{ key: "a", value: "string" }])
+	})
+
+	it("selects from a cyclic node piped through", () => {
+		const Cyclic = scope({ N: { a: "string", "b?": "N" } }).export().N
+		const Middle = type("string.json.parse").pipe(Cyclic, o => o)
+		attest(Middle.select("required")).snap([{ key: "a", value: "string" }])
+	})
+
+	it("a predicate decides for a node held as two objects", () => {
+		const Target = type("string > 3")
+		const Inner = type({ x: Target })
+		const $ = scope({})
+		// Target as another scope binds it, which isn't the object Inner holds
+		const Bound = $.type(Target)
+		const Holder = $.type({ a: Bound, inner: Inner })
+		const descriptions = (t: typeof Holder) => [
+			t.get("a").meta.description,
+			t.get("inner", "x").meta.description
+		]
+		attest(
+			descriptions(
+				Holder.configure(
+					{ description: "picked" },
+					{ where: node => node === Target.internal }
+				)
+			)
+		).equals([undefined, "picked"])
+		attest(
+			descriptions(
+				Holder.configure(
+					{ description: "picked" },
+					{ where: node => node.expression === "string >= 4" }
+				)
+			)
+		).equals(["picked", "picked"])
+		attest(
+			descriptions(Holder.configure({ description: "picked" }, "intersection"))
+		).equals(["picked", "picked"])
+	})
 
 	it("docs select config example", () => {
 		const SelectivelyConfigured = type({

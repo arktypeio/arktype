@@ -532,6 +532,15 @@ const exclusions: [
 	[
 		"reads what an arktype module it doesn't import adds, which the build installs",
 		original => original.includes(" requires import ")
+	],
+	[
+		// e.g. `Inner.internal.tApply(data, ctx)` in a narrow, the one way a
+		// callback runs another Type's node on its own ctx. A build reads
+		// `.internal` as the validator, which has no traversal to call
+		"applies a node's own traversal in a callback, which a validator lacks",
+		(original, precompiled) =>
+			!original.includes("TypeError") &&
+			/TypeError: [^"]*\b(?:tApply|tTransform)\b/.test(precompiled)
 	]
 ]
 

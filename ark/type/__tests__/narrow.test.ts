@@ -5,7 +5,7 @@ import {
 	type Traversal
 } from "@ark/schema"
 import type { equals } from "@ark/util"
-import { scope, type } from "arktype"
+import { scope, type, type Brand } from "arktype"
 import type { Out } from "arktype/internal/attributes.ts"
 
 contextualize(() => {
@@ -579,5 +579,40 @@ b must be equal to a`)
 		attest(() => type("'b'").narrow(_isNarrowedC)).throws(
 			writeUnsatisfiableExpressionError('Intersection of "b" and _isNarrowedC')
 		)
+	})
+
+	it("preserves nested morph inputs and drops non-matching union branches on type guards", () => {
+		const Nested = type({ a: "string.numeric.parse" }).narrow(
+			(x): x is { a: 1 } => x.a === 1
+		)
+		attest<{ a: 1 }>(Nested.infer)
+		attest<{ a: string }>(Nested.inferIn)
+		attest(Nested.assert({ a: "1" })).equals({ a: 1 })
+
+		const Union = type("string.numeric.parse")
+			.or("boolean")
+			.narrow((x): x is number => typeof x === "number")
+		attest<number>(Union.infer)
+		attest<string>(Union.inferIn)
+		attest(Union.assert("42")).equals(42)
+
+		const Def = type({ a: "string = 'hi'" }).narrow(
+			(o): o is { a: "hi" } => o.a === "hi"
+		)
+		attest<{ a: "hi" }>(Def.infer)
+		attest<{ a?: "hi" }>(Def.inferIn)
+		attest(Def.assert({})).equals({ a: "hi" })
+
+		const Branded = type("string")
+			.brand("b")
+			.narrow((s): s is Brand<"a", "b"> => s === "a")
+		attest<Brand<"a", "b">>(Branded.infer)
+
+		const NestedUnion = type({
+			a: type("string.numeric.parse").or("boolean")
+		}).narrow((o): o is { a: true } => o.a === true)
+		attest<{ a: true }>(NestedUnion.infer)
+		attest<{ a: true }>(NestedUnion.inferIn)
+		attest(NestedUnion.assert({ a: true })).equals({ a: true })
 	})
 })

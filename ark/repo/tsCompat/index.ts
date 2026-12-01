@@ -105,6 +105,26 @@ export const DeclaredUndefinable = type
 		"\\@": "number | undefined?"
 	})
 
+// so can one whose definition allows undefined only on the side declared: a
+// morph's output, a morph's input or the input of a default
+export const DeclaredUndefinableOut = type
+	.declare<{ f?: string | undefined }, { side: "out" }>()
+	.type({
+		"f?": ["string", "=>", (s: string): string | undefined => s]
+	})
+
+export const DeclaredUndefinableIn = type
+	.declare<{ f?: string | undefined }, { side: "in" }>()
+	.type({
+		"f?": ["string | undefined", "=>", (s: string | undefined) => s ?? ""]
+	})
+
+export const DeclaredUndefinableDefault = type
+	.declare<{ f?: string | undefined }, { side: "in" }>()
+	.type({
+		f: ["string | undefined", "=", "x"]
+	})
+
 const boxOf = type("<t>", { box: "t" })
 export const StringBox = boxOf("string")
 
@@ -124,6 +144,16 @@ assertEquals<typeof types.List.infer.head.value, number>()
 
 // @ts-expect-error invalid keywords in a scope are type errors
 scope({ name: "strng" })
+
+// a morph's parameter is typed from the alias before it, which TS has to
+// infer the scope without the morph to do
+export const Morphs = scope({
+	Named: { name: "string" },
+	toName: ["Named", "=>", named => named.name]
+}).export()
+
+assertEquals<typeof Morphs.toName.inferIn, { name: string }>()
+assertEquals<typeof Morphs.toName.infer, string>()
 
 // infers each callback's parameter from the Types it pairs
 export const EpochMs = codec("number.integer", "Date", {

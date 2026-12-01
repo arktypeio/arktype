@@ -370,7 +370,19 @@ export const inexactExportsOf = (
 	}
 	for (const name in checks) check(name, checks[name])
 	try {
-		runCli(fixture, "--declare", ...(checker ? ["--checker", checker] : []))
+		const cli = runCli(
+			fixture,
+			"--declare",
+			...(checker ? ["--checker", checker] : [])
+		)
+		if (cli.error) throw cli.error
+		if (cli.status !== 0) {
+			throw new Error(
+				cli.stderr ||
+					cli.stdout ||
+					`arktype-precompile exited with ${cli.status ?? cli.signal}`
+			)
+		}
 		writeFileSync(join(fixture, "consumer.ts"), lines.join("\n"))
 		const { compilerOptions } = JSON.parse(
 			readFileSync(join(fixture, "tsconfig.json"), "utf8")
@@ -398,6 +410,12 @@ export const inexactExportsOf = (
 			],
 			{ cwd: fixture, encoding: "utf8" }
 		)
+		if (tsc.error) throw tsc.error
+		if (tsc.signal || (tsc.status !== 0 && !tsc.stdout)) {
+			throw new Error(
+				tsc.stderr || `tsc exited with ${tsc.status ?? tsc.signal}`
+			)
+		}
 		return [
 			...tsc.stdout.matchAll(/^(consumer\.ts|out\/[^(]+)\((\d+),.*$/gm)
 		].map(([text, file, line]) =>
@@ -426,7 +444,7 @@ export const inFreshProcess = <args extends unknown[], result>(
 	const passed = args.map(arg =>
 		typeof arg === "function" ? String(arg) : JSON.stringify(arg)
 	)
-	const { status, stdout, stderr } = spawnSync(
+	const { error, status, signal, stdout, stderr } = spawnSync(
 		process.execPath,
 		["--conditions", "ark-ts", "--input-type=module"],
 		{
@@ -435,6 +453,8 @@ export const inFreshProcess = <args extends unknown[], result>(
 			input: `console.log(JSON.stringify(await (${fn})(${passed.join(", ")})))`
 		}
 	)
-	if (status) throw new Error(stderr)
+	if (error) throw error
+	if (status !== 0)
+		throw new Error(stderr || `inFreshProcess exited with ${status ?? signal}`)
 	return JSON.parse(stdout)
 }

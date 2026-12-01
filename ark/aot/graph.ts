@@ -116,6 +116,7 @@ export const runtimeExports: Record<string, 1> = Object.setPrototypeOf(
 		firstIssue: 1,
 		flatByPath: 1,
 		flatMessagesByPath: 1,
+		lineOf: 1,
 		ParseError: 1,
 		regex: 1,
 		Traversal: 1,
@@ -515,7 +516,13 @@ const readingMembersByGlobal: Record<string, string[]> = Object.setPrototypeOf(
 		JSON: ["stringify"],
 		Number: ["parseInt", "parseFloat", "isInteger", "isSafeInteger"],
 		// not is, which compares identity, as equal Types share one in arktype
-		Object: ["keys", "isFrozen", "isSealed", "getOwnPropertyNames"],
+		Object: [
+			"keys",
+			"isFrozen",
+			"isSealed",
+			"isExtensible",
+			"getOwnPropertyNames"
+		],
 		Array: ["isArray"]
 	},
 	null
@@ -843,12 +850,48 @@ const heldByMethod: Record<string, [result: Relation, callback?: Relation[]]> =
 const heldByGlobal: Record<string, Relation> = Object.setPrototypeOf(
 	{
 		"Object.freeze": "self",
+		"Object.seal": "self",
+		"Object.preventExtensions": "self",
 		"Object.values": "copy",
 		"Object.entries": "pairs",
 		"Object.getOwnPropertyDescriptor": "copy",
 		"Object.getOwnPropertyDescriptors": "pairs",
 		"Array.from": "copy",
 		"Reflect.get": "element"
+	},
+	null
+)
+
+// Object methods that return their first argument unchanged without reflecting on its properties
+const identityObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		"Object.freeze": 1,
+		"Object.seal": 1,
+		"Object.preventExtensions": 1
+	},
+	null
+)
+
+// Object methods that test identity or extensibility without reflecting on properties
+const predicateObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		"Object.is": 1,
+		"Object.isFrozen": 1,
+		"Object.isSealed": 1,
+		"Object.isExtensible": 1
+	},
+	null
+)
+
+const nonReflectingObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		is: 1,
+		freeze: 1,
+		seal: 1,
+		preventExtensions: 1,
+		isFrozen: 1,
+		isSealed: 1,
+		isExtensible: 1
 	},
 	null
 )
@@ -941,7 +984,7 @@ const inferenceMembers: Record<string, 1> = Object.setPrototypeOf(
 const exportKindOf = (name: ArkExportName): KindBits =>
 	isRuntimeExport(name) || name in errorReaders ? kinds.data
 	: name === "type" ? kinds.otherArk | kinds.returnsType | kinds.returnsArk
-	: name === "codec" ? typeMethod
+	: name === "codec" || name === "fromJsonSchema" ? typeMethod
 	: kinds.otherArk | kinds.returnsArk
 
 // e.g. a Type for `T.in`, a method for `T.and`, data for `T.expression`
@@ -1264,7 +1307,7 @@ export class ModuleGraph {
 					!name || !this.importsArktype(id) || this.readsOnlyRuntime(id) ?
 						`\`${specifier}\` is a package the build does not read`
 					: this.leavesDependencies ?
-						`\`${specifier}\` is a package --emit leaves to Node, though ${specifier === name ? "it" : name} imports arktype`
+						`\`${specifier}\` is a package ark emit leaves to Node, though ${specifier === name ? "it" : name} imports arktype`
 					:	`\`${specifier}\` is a package the build does not read, though ${specifier === name ? "it" : name} imports arktype`
 			}
 		}
@@ -3869,6 +3912,17 @@ export class ModuleGraph {
 		if (!fn) {
 			const unrefed = node.type === "CallExpression" && unrefedOf(node, module)
 			if (unrefed) return this.transfer(unrefed, module, kindOfKey)
+			if (node.type === "CallExpression") {
+				const global = this.globalMemberOf(callee, module)
+				if (
+					global &&
+					global in identityObjectMethods &&
+					node.arguments[0] &&
+					node.arguments[0].type !== "SpreadElement"
+				)
+					return this.transfer(node.arguments[0], module, kindOfKey)
+				if (global && global in predicateObjectMethods) return kinds.data
+			}
 			return (
 				callKindOf(this.transfer(callee, module, kindOfKey)) |
 				(node.type === "CallExpression" ?
@@ -4896,13 +4950,7 @@ export class ModuleGraph {
 			return ["toString", [node.right]]
 		if (node.type === "BinaryExpression" && node.operator === "in") {
 			const key = node.left.type === "Literal" ? node.left.value : undefined
-			// e.g. `"and" in T`, which a validator answers with a throwing member
-			return (
-					typeof key === "string" &&
-						(key in typeMemberKinds || includes(introspectionMembers, key))
-				) ?
-					undefined
-				:	[key, [node.right]]
+			return [key, [node.right]]
 		}
 		if (node.type !== "CallExpression") return
 		const callee = unwrapChain(node.callee)
@@ -4930,7 +4978,9 @@ export class ModuleGraph {
 			) ?
 				[key.value, [object]]
 			: (
-				(global.name === "Object" && name !== "is") || global.name === "Reflect"
+				(global.name === "Object" &&
+					!(typeof name === "string" && name in nonReflectingObjectMethods)) ||
+				global.name === "Reflect"
 			) ?
 				[undefined, args]
 			:	undefined
@@ -4955,18 +5005,21 @@ export class ModuleGraph {
 	): [read: string, kind: StandInKind] | undefined {
 		if (node.type !== "MemberExpression") return
 		const name = memberNameOf(node)
-		if (typeof name !== "string" || name in typeMemberKinds) return
-		const kind =
-			name in scopeMembers ? "Scope"
-			: name in genericMembers ? "Generic"
-			: undefined
-		return (
-				kind &&
-					mayBeOtherArk(this.kindOf(node.object, module)) &&
-					!this.isArktypeImport(node.object, module)
-			) ?
-				[name, kind]
-			:	undefined
+		if (typeof name !== "string") return
+		const inScope = name in scopeMembers
+		const inGeneric = name in genericMembers
+		if (!inScope && !inGeneric) return
+		const objectKind = this.kindOf(node.object, module)
+		if (
+			!mayBeOtherArk(objectKind) ||
+			(name in typeMemberKinds && (objectKind & kinds.type) !== 0) ||
+			this.isArktypeImport(node.object, module)
+		)
+			return
+		const isGeneric =
+			(objectKind & kinds.returnsType) !== 0 &&
+			(objectKind & kinds.returnsArk) === 0
+		return [name, inScope && (!inGeneric || !isGeneric) ? "Scope" : "Generic"]
 	}
 
 	// e.g. `getG()("string")` or `(flag ? G : G2)("string")`, instantiating what
@@ -6308,6 +6361,14 @@ const tupleElementTypeOf = (element: TSTupleElement): TSType =>
 		tupleElementTypeOf(element.elementType)
 	:	element
 
+const isUnavailableTypeMember = (
+	read: string,
+	lacked: ReadonlySet<string>
+): boolean =>
+	read in typeMemberKinds ||
+	(read in runtimeMembers && !isValidatorMember(read)) ||
+	lacked.has(read)
+
 // e.g. `t.or` where `t` may be a Type, but not `list.map`. Off a value the
 // build has no source for, like `res.json`, only what composes a Type or a
 // build drops is read
@@ -6317,7 +6378,7 @@ const isUnsureRead = (
 	lacked: ReadonlySet<string>
 ): boolean =>
 	typeof read === "string" &&
-	(read in typeMemberKinds || lacked.has(read)) &&
+	isUnavailableTypeMember(read, lacked) &&
 	(kind & kinds.type ? !isOnlyType(kind)
 	: kind & kinds.unknown ? !isContainerMethod(read)
 	: !!(kind & kinds.opaque) &&
@@ -6332,8 +6393,7 @@ export const isTypeOnlyMember = (name: PropertyKey): boolean =>
 export const isTypeMemberRead = (
 	read: string,
 	lacked: ReadonlySet<string>
-): boolean =>
-	(read in typeMemberKinds || lacked.has(read)) && !isContainerMethod(read)
+): boolean => isUnavailableTypeMember(read, lacked) && !isContainerMethod(read)
 
 // e.g. `or`, which returns a Type built from the one it's read off
 export const isComposingMember = (name: string): boolean =>

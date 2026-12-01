@@ -12,7 +12,7 @@
 import { regex } from "arkregex"
 
 const ok = regex("^ok$", "i")
-// const ok: Regex<"ok" | "oK" | "Ok" | "OK", {
+// const ok: Regex<"ok" | "Ok" | "oK" | "OK", {
 //     flags: "i";
 // }>
 
@@ -235,11 +235,11 @@ const unit = regex("^(?:(?<px>\\d+)px|(?<em>\\d+)em)$")
 
 type Names = typeof unit.inferNamedCaptures
 // type Names = {
-//     px: undefined;
-//     em: string;
-// } | {
 //     px: string;
 //     em: undefined;
+// } | {
+//     px: undefined;
+//     em: string;
 // }
 ```
 
@@ -279,12 +279,12 @@ Flags are inferred, and `i` expands every letter to both cases:
 
 ```ts
 const ok = regex("^ok$", "i")
-// const ok: Regex<"ok" | "oK" | "Ok" | "OK", {
+// const ok: Regex<"ok" | "Ok" | "oK" | "OK", {
 //     flags: "i";
 // }>
 ```
 
-Flags must be written in alphabetical order (`"gi"`, not `"ig"`), the same order `RegExp#flags` returns them in. See [why](https://arktype.io/docs/regex/faq#why-is-my-flags-string-an-error).
+Flags can be written in any order (`"ig"` is normalized to `"gi"`, matching `RegExp#flags`). Invalid, duplicate, or mutually exclusive (`u` and `v`) flags are type errors.
 
 Modifiers apply `i` to part of an expression, or remove it:
 
@@ -298,7 +298,7 @@ const strict = regex("^(?-i:a)b$", "i")
 // }>
 ```
 
-The `s` flag doesn't change inference, since `.` already infers `string`. With the `m` flag, `^` and `$` can match at a line break, so they don't anchor the type: `regex("^a$", "m")` infers `` `${string}a${string}` ``. An `m` modifier like `(?m:$)` is a [known gap](https://arktype.io/docs/regex/faq#known-gaps).
+The `s` flag doesn't change inference, since `.` already infers `string`. With the `m` flag or an `m` modifier group, `^` and `$` can match at a line break, so they don't anchor the type: `regex("^a$", "m")` infers `` `${string}a${string}` `` and `regex("^a(?m:$)")` infers `` `a${string}` ``.
 
 ## `.test()`
 
@@ -362,6 +362,12 @@ Most of these would also throw from `new RegExp()`. The rest are valid at runtim
 | `Quantifier + requires a preceding token` | `"+a"` | throws |
 | `A regex cannot end with \` | `"a\\"` | throws |
 | `Capture group <> requires a name` | `"(?<>a)"` | throws |
+| `Capture group name '1a' is invalid` | `"(?<1a>x)"` | throws |
+| `Duplicate capture group name 'a'` | `"(?<a>x)(?<a>y)"` | throws |
+| `Range 'z-a' is out of order in character class` | `"[z-a]"` | throws |
+| `Flag 'z' must be one of 'd', 'g', 'i', 'm', 's', 'u', 'v' or 'y'` | `"a"`, `"z"` | throws |
+| `Flag 'i' cannot be specified multiple times` | `"a"`, `"ii"` | throws |
+| `Flags 'u' and 'v' cannot be used together` | `"a"`, `"uv"` | throws |
 | `literal ? must be escaped at the start of a group` | `"(?i)"` | throws |
 | `Modifier flag x must be 'i', 'm' or 's'` | `"(?x:a)"` | throws |
 | `Modifier i cannot appear multiple times in a single group` | `"(?ii:a)"` | throws |
@@ -370,10 +376,16 @@ Most of these would also throw from `new RegExp()`. The rest are valid at runtim
 | `Group b does not exist` | `"(?<a>x)\\k<b>"` | throws |
 | `Group 2 does not exist` | `"(a)\\2"` | throws with `u` or `v`; otherwise `\2` is an octal escape |
 | `\k must be followed by a named reference like <name>` | `"\\ka"` | throws with `u`, `v` or a named group; otherwise matches `ka` |
-| `\p must be followed by a property like \p{Emoji_Presentation}` | `"\\p"` | throws with `u` or `v`; otherwise matches `p` |
+| `\p must be followed by a property like \p{Emoji_Presentation}` | `"\\p"`, `"u"` | throws with `u` or `v`; otherwise matches `p` |
+| `\p{...} requires the 'u' or 'v' flag` | `"\\p{L}"` | valid without `u` or `v` (matches `p{L}`) |
 | `Quantifier {1.5} must use natural numbers` | `"a{1.5}"` | throws with `u` or `v`; otherwise matches the text `a{1.5}` |
 | `Quantifier {2,1} min cannot exceed max` | `"a{2,1}"` | throws |
-| `Escape preceding q is unnecessary and should be removed.` | `"\\q"` | throws with `u` or `v`; otherwise matches `q` |
+| `Incomplete quantifier: escape '{' with '\{' to match literally with the 'u' or 'v' flag` | `"a{1,b}"`, `"u"` | throws with `u` or `v` |
+| `Lone quantifier bracket: escape '}' with '\}' to match literally with the 'u' or 'v' flag` | `"a}"`, `"u"` | throws with `u` or `v` |
+| `Unescaped '-' cannot appear outside a range in character class with the 'v' flag` | `"[a-]"`, `"v"` | throws |
+| `Invalid set operation in character class with the 'v' flag` | `"[a--b&&c]"`, `"v"` | throws |
+| `A negated character class can't contain strings with the 'v' flag` | `"[^\\q{ab}]"`, `"v"` | throws |
+| `Escape preceding q is unnecessary and should be removed.` | `"\\q"`, `"[^\\a]"` (`"u"`) | throws with `u` or `v`; otherwise matches `q` |
 | `Reference to incomplete group '1' has no effect` | `"(a\\1)"` | valid; the reference matches `""` |
 | `Anchor ^ may not appear mid-pattern` | `"a^b"` | valid |
 | `Empty character set [] is unsatisfiable` | `"[]"` | valid; never matches |
@@ -398,15 +410,12 @@ Some valid patterns are rejected:
 
 - `\cX` control escapes, and `\/`, which a string doesn't need (write `/`).
 - A reference to a group defined later, like `"\\k<a>(?<a>x)"`.
-- Flags out of alphabetical order, like `"ig"`. Write `"gi"`.
 
 Some patterns that `new RegExp()` throws on aren't caught:
 
-- Ranges out of order, like `"[z-a]"`.
-- Duplicate group names in the same branch, like `"(?<a>x)(?<a>y)"`.
-- Syntax that only throws with the `u` or `v` flag, like `"\\-"`, `"\\p{Foo}"` or `"a{1,b}"`.
+- Unknown Unicode property names under `u` or `v`, like `"\\p{Foo}"`.
 
-The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, aren't parsed. They aren't errors, but see [known gaps](https://arktype.io/docs/regex/faq#known-gaps).
+The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, are validated for ES2024 class-set syntax (unescaped dashes/syntax characters, reserved double punctuators, mixed or malformed `--`/`&&` operations, and strings a negated class could match, like `[^\q{ab}]`) and widen to `string`; see [known gaps](https://arktype.io/docs/regex/faq#known-gaps).
 
 ## Escape hatch
 
@@ -476,7 +485,7 @@ type Version = regex.infer<"^(\\d{1,3})\\.(\\d{1,3})$">
 // type Version = `${number}.${number}`
 
 type Ok = regex.infer<"^ok$", "i">
-// type Ok = "OK" | "Ok" | "oK" | "ok"
+// type Ok = "ok" | "Ok" | "oK" | "OK"
 ```
 
 ## `regex.parse` and `regex.validate`
@@ -556,7 +565,7 @@ A `Regex` can be used directly as a definition, with or without flags:
 
 ```ts
 const Ok = type(regex("^ok$", "i"))
-// const Ok: Type<"ok" | "oK" | "Ok" | "OK", {}>
+// const Ok: Type<"ok" | "Ok" | "oK" | "OK", {}>
 
 const Address = type({
 	street: "string",
@@ -614,10 +623,7 @@ const abc = regex("^[abc]$")
 
 An inferred type is meant to include every string the expression matches. These currently don't:
 
-- `\d` next to an unanchored start or end of a pattern, or followed by `.` or `\w` at the end of a group, infers only `` `${number}` ``. `regex("\\d")` and ArkType's `type("/\\d/")` both infer `` `${number}` ``, but match `"abc1"`.
 - A bounded run of more than 308 digits, like `\d{309}`, infers `` `${number}` ``, which can't hold a number that large. An unbounded run like `\d+` infers `string`.
-- The `i` flag isn't applied to character sets, and a backreference repeats its group's exact case: `regex("^[ab]$", "i")` infers `"a" | "b"` but matches `"A"`, and `regex("^(a)\\1$", "i")` infers `"aa" | "AA"` but matches `"aA"`.
-- An `m` modifier group still anchors: `regex("^a(?m:$)")` infers `"a"` but matches `"a\nb"`.
 - The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, aren't parsed.
 
 `.test()` narrows its input in both branches, so the `false` branch removes strings that didn't match whenever the inferred type was widened:
@@ -639,7 +645,7 @@ if (!digit.test(input)) {
 
 ## Why is my flags string an error?
 
-Flags must be in alphabetical order, the order `RegExp#flags` returns them in. Write `"gi"`, not `"ig"`.
+Flags can be written in any order—`"ig"` is accepted and normalized to `"gi"`, the alphabetical order `RegExp#flags` returns. A flags string is a type error only if it contains an invalid flag (outside `d`, `g`, `i`, `m`, `s`, `u`, `v`, `y`), repeats a flag, or combines `u` and `v`.
 
 ## Why can't it infer my long RegExp?
 

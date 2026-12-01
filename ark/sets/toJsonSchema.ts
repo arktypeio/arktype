@@ -7,6 +7,7 @@ import {
 	ToJsonSchema,
 	unionJsonSchemaWritersKey,
 	writeForeignArkMessage,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema,
 	writeUnresolvableMessage,
@@ -34,13 +35,18 @@ import {
 	flatMorph,
 	hasOwn,
 	isEmptyObject,
+	isNonArray,
 	throwParseError,
 	type dict
 } from "@ark/util"
 
-// JSON Schema's object type, which excludes arrays and functions
-export const isNonArray = (data: object): boolean =>
-	typeof data !== "function" && !Array.isArray(data)
+export { isNonArray }
+
+// own-key presence predicates created by fromJsonSchema for Object.prototype keys
+export const ownKeyPredicates = /* @__PURE__ */ new WeakMap<Function, string>()
+
+// own-key presence predicates created by fromJsonSchema for const objects
+export const ownKeysPredicates = /* @__PURE__ */ new WeakSet<Function>()
 
 interface JsonSchemaContext extends ToJsonSchema.Context {
 	/** where in the Type the node being converted is, for its errors */
@@ -66,7 +72,8 @@ interface JsonSchemaContext extends ToJsonSchema.Context {
 // default's undefined. A union, which reads them, is written by these again.
 export const jsonSchemaWriters: UnionJsonSchemaWriters = {
 	union: writeUnionJsonSchema,
-	nullable: writeNullableJsonSchema
+	nullable: writeNullableJsonSchema,
+	default: writeDefaultJsonSchema
 }
 
 export const jsonSchemaContextOf = (
@@ -221,13 +228,23 @@ const addAliasNames = ($: BaseScope, ctx: JsonSchemaContext): void => {
 	if (!listed && $.isBuiltin) return
 	// a submodule's aliases are named by their own names, like cyclic ones
 	const add = (path: string, name: string): boolean => {
-		const def = path
-			.split(".")
-			.reduce<unknown>((m, k) => (m as dict | undefined)?.[k], $.aliases)
+		const segments = path.split(".")
+		let def: unknown = $.aliases
+		for (let i = 0; i < segments.length; i++) {
+			const k = segments[i]
+			if (
+				!def ||
+				typeof def !== "object" ||
+				(i > 0 && !hasArkKind(def, "module")) ||
+				!hasOwn(def, k)
+			)
+				return false
+			def = (def as dict)[k]
+		}
 		// the scope binds each of a module's aliases anew, so they're reached
 		// through it by their paths, and its root by its own
 		if (hasArkKind(def, "module")) {
-			for (const k in def) {
+			for (const k of Object.keys(def)) {
 				if (k === "root") addResolution(path, name)
 				else add(`${path}.${k}`, k)
 			}
@@ -350,7 +367,7 @@ const writeNodeAnnotations = (
 		if (k === "examples") jsonValue = examplesAnnotationValue(v)
 		else if (k === "default") {
 			jsonValue =
-				typeof v !== "function" && $ark.kw.jsonData.allows(v) ?
+				typeof v !== "function" && isJsonData(v) ?
 					v
 				:	ctx.fallback.defaultValue({
 						code: "defaultValue",
@@ -653,7 +670,7 @@ const innerToJsonSchemaByKind: {
 	unit: (node, ctx) =>
 		// this is the more standard JSON schema representation, especially for Open API
 		node.unit === null ? nullSchemaOf(ctx)
-		: !$ark.kw.jsonPrimitive.allows(node.unit) ?
+		: !isJsonPrimitive(node.unit) ?
 			ctx.fallback.unit({ code: "unit", base: {}, unit: node.unit })
 		: ctx.target === "openapi-3.0" ?
 			{ type: typeof node.unit as JsonSchema.TypeName, enum: [node.unit] }
@@ -667,7 +684,7 @@ const innerToJsonSchemaByKind: {
 			(schema, child) => {
 				if (child.isBasis()) {
 					if (!dateBounds || !child.is("proto") || child.proto !== Date)
-						return toJsonSchemaRecurse(child, ctx)
+						return toResolvedJsonSchema(child, ctx)
 					return toResolvedJsonSchema(child, ctx, () => {
 						datesWritten = true
 						return dateToJsonSchema(dateBounds, ctx)
@@ -811,14 +828,24 @@ const reduceObjectJsonSchema = (
 		indexKeys.length === 1 &&
 		rejectsUndeclared &&
 		!schema.patternProperties &&
+		!indexes.anyString &&
 		ctx.target !== "openapi-3.0" &&
 		node.props.every(
 			prop => typeof prop.key === "symbol" || indexKeys[0].node.allows(prop.key)
-		)
+		) &&
+		(!indexes.protoProps ||
+			indexes.protoProps.every(([key]) => indexKeys[0].node.allows(key)))
 	) {
 		// every key must match the index, so its value applies to each one
 		schema.propertyNames = indexKeys[0].key
-		if (declaredValuesExtend(node, indexKeys[0].valueNode, ctx))
+		if (
+			declaredValuesExtend(
+				node,
+				indexKeys[0].valueNode,
+				ctx,
+				indexes.protoProps
+			)
+		)
 			schema.additionalProperties = indexKeys[0].value
 		// a declared key's value must be the index's too, which only a pattern
 		// every key matches checks
@@ -826,17 +853,27 @@ const reduceObjectJsonSchema = (
 		return schema
 	}
 
-	if (
-		schema.patternProperties?.[""] &&
-		Object.keys(schema.patternProperties).length === 1 &&
-		indexes.anyString &&
-		declaredValuesExtend(node, indexes.anyString, ctx)
-	) {
-		// with no other patterns, the index adds nothing declared keys don't
-		// already check, so it's written as additionalProperties, which OpenAPI
-		// 3.0 and structured outputs without patternProperties read
-		schema.additionalProperties = schema.patternProperties[""]
-		delete schema.patternProperties
+	if (indexes.anyString) {
+		if (
+			!schema.patternProperties &&
+			declaredValuesExtend(
+				node,
+				indexes.anyString.valueNode,
+				ctx,
+				indexes.protoProps
+			)
+		) {
+			// with no other patterns, the index adds nothing declared keys don't
+			// already check, so it's written as additionalProperties, which OpenAPI
+			// 3.0 and structured outputs without patternProperties read
+			schema.additionalProperties = indexes.anyString.value
+		} else if (ctx.target !== "openapi-3.0") {
+			defineValue(
+				(schema.patternProperties ??= {}),
+				"",
+				indexes.anyString.value
+			)
+		} else indexKeys.push(indexes.anyString)
 	}
 
 	if (rejectsUndeclared && !schema.additionalProperties)
@@ -859,12 +896,14 @@ const reduceObjectJsonSchema = (
 const declaredValuesExtend = (
 	node: Structure.Node,
 	value: BaseRoot,
-	ctx: JsonSchemaContext
+	ctx: JsonSchemaContext,
+	protoProps?: readonly [key: string, value: BaseRoot][]
 ): boolean =>
 	node.props.every(
 		prop =>
 			typeof prop.key === "symbol" || jsonValueOf(prop, ctx).extends(value)
-	)
+	) &&
+	(!protoProps || protoProps.every(([, v]) => v.extends(value)))
 
 const writeProps = (
 	node: Structure.Node,
@@ -875,7 +914,7 @@ const writeProps = (
 	schema.properties = {}
 	for (const prop of node.props) {
 		ctx.path = appendStringifiedKey(path, prop.key)
-		const valueSchema = toJsonSchemaRecurse(jsonValueOf(prop, ctx), ctx)
+		let valueSchema = toJsonSchemaRecurse(jsonValueOf(prop, ctx), ctx)
 
 		if (typeof prop.key === "symbol") {
 			schema = ctx.fallback.symbolKey({
@@ -888,7 +927,8 @@ const writeProps = (
 			continue
 		}
 
-		if (prop.hasDef()) writeDefault(valueSchema, prop.default, ctx)
+		if (prop.hasDef())
+			valueSchema = writeDefault(valueSchema, prop.default, ctx)
 
 		// assigning "__proto__" would set the prototype
 		defineValue(schema.properties!, prop.key, valueSchema)
@@ -956,14 +996,26 @@ const writeIndex = (
 		}
 
 		const pattern = keyPatternOf(keyIn, ctx)
+		const protoKey = pattern ? protoKeyOf(pattern) : undefined
 		if (
-			pattern !== undefined &&
-			// OpenAPI 3.0 has no patternProperties, only additionalProperties
-			(ctx.target !== "openapi-3.0" ||
-				(pattern === "" && declaredValuesExtend(node, indexValue, ctx)))
+			protoKey !== undefined &&
+			(!schema.properties || !hasOwn(schema.properties, protoKey))
 		) {
+			defineValue((schema.properties ??= {}), protoKey, valueJsonSchema)
+			;(indexes.protoProps ??= []).push([protoKey, indexValue])
+			continue
+		}
+		if (pattern === "" && !indexes.anyString) {
+			indexes.anyString = {
+				node: keyIn,
+				key: keySchema ?? (toResolvedJsonSchema(keyIn, ctx) as never),
+				value: valueJsonSchema,
+				valueNode: indexValue
+			}
+			continue
+		}
+		if (pattern !== undefined && ctx.target !== "openapi-3.0") {
 			defineValue((schema.patternProperties ??= {}), pattern, valueJsonSchema)
-			if (pattern === "") indexes.anyString = indexValue
 			continue
 		}
 
@@ -1029,8 +1081,18 @@ interface IndexKey {
 interface IndexWrites {
 	// keys no pattern matches exactly, for propertyNames or the fallbacks
 	keys: IndexKey[]
-	// the value of an index any string key matches, written as the pattern ""
-	anyString?: BaseRoot
+	// an index matching any string key (pattern ""), deferred until all indexes
+	// are visited so promoted Object.prototype keys are included in its check
+	anyString?: IndexKey
+	// Object.prototype keys promoted from ^key$ indexes to properties
+	protoProps?: [key: string, value: BaseRoot][]
+}
+
+const protoKeyPattern = /^\^([$A-Z_a-z][\w$]*)\$$/
+
+const protoKeyOf = (pattern: string): string | undefined => {
+	const match = protoKeyPattern.exec(pattern)
+	return match && match[1] in Object.prototype ? match[1] : undefined
 }
 
 // the pattern matching exactly the keys an index signature's key allows
@@ -1087,18 +1149,53 @@ const isJsonSchemaPattern = (
 	return hasU || !differsUnderUnicodeFlag(node.rule)
 }
 
+const isJsonPrimitive = (value: unknown): boolean =>
+	value === null ||
+	typeof value === "string" ||
+	typeof value === "boolean" ||
+	(typeof value === "number" && Number.isFinite(value))
+
+const isJsonData = (value: unknown, seen: Set<object> = new Set()): boolean => {
+	if (isJsonPrimitive(value)) return true
+	if (typeof value !== "object" || value === null || seen.has(value))
+		return false
+	seen.add(value)
+	try {
+		if (Array.isArray(value)) {
+			for (let i = 0; i < value.length; i++)
+				if (!(i in value) || !isJsonData(value[i], seen)) return false
+			return true
+		}
+		const proto = Object.getPrototypeOf(value)
+		if (proto !== Object.prototype && proto !== null) return false
+		for (const k of Object.keys(value))
+			if (!isJsonData((value as dict)[k], seen)) return false
+		return true
+	} finally {
+		seen.delete(value)
+	}
+}
+
 const writeDefault = (
 	schema: JsonSchema,
 	defaultInput: unknown,
 	ctx: JsonSchemaContext
-): void => {
+): JsonSchema => {
 	const value =
 		typeof defaultInput === "function" ? defaultInput() : defaultInput
 	const jsonDefault =
-		$ark.kw.jsonData.allows(value) ?
-			value
-		:	ctx.fallback.defaultValue({ code: "defaultValue", value })
-	if (jsonDefault !== undefined) schema.default = jsonDefault
+		isJsonData(value) ? value : (
+			ctx.fallback.defaultValue({ code: "defaultValue", value: value as never })
+		)
+	if (jsonDefault === undefined) return schema
+	// OpenAPI 3.0 Reference Objects forbid sibling keywords and draft-07 ignores
+	// them, so a $ref is wrapped to hold its default. Whether a fallback's
+	// result is one is only known as it's called, so a writer reads it, which a
+	// build records and its replay runs again
+	if (ctx.target === "draft-07" || ctx.target === "openapi-3.0")
+		return ctx.writers.default(schema, jsonDefault)
+	schema.default = jsonDefault
+	return schema
 }
 
 const reduceSequenceJsonSchema = (
@@ -1114,9 +1211,13 @@ const reduceSequenceJsonSchema = (
 	if (node.leading.length) {
 		prefixSchemas = node.leading.map((el, i) => {
 			ctx.path = appendStringifiedKey(path, i)
-			const valueSchema = toJsonSchemaRecurse(el.node, ctx)
-			if (el.kind === "defaultables") writeDefault(valueSchema, el.default, ctx)
-			return valueSchema
+			const valueSchema = toJsonSchemaRecurse(
+				el.kind === "prefix" ? el.node : withoutUndefined(el.node, ctx),
+				ctx
+			)
+			return el.kind === "defaultables" ?
+					writeDefault(valueSchema, el.default, ctx)
+				:	valueSchema
 		})
 		ctx.path = path
 
@@ -1175,9 +1276,10 @@ const reduceSequenceJsonSchema = (
 			delete schema.maxItems
 	}
 
-	// OpenAPI 3.0's items is one schema for every element, so it has no prefix
+	// OpenAPI 3.0's items is one schema for every element, so it has no prefix;
+	// return directly without reading `schema.items` on the fallback result
 	if (isOpenApi && prefixSchemas) {
-		schema = ctx.fallback.arrayPrefix({
+		return ctx.fallback.arrayPrefix({
 			code: "arrayPrefix",
 			base: { ...schema, items: {} },
 			elements: prefixSchemas,
@@ -1185,6 +1287,9 @@ const reduceSequenceJsonSchema = (
 				schema.items && { items: schema.items as JsonSchema })
 		})
 	}
+
+	// OpenAPI 3.0 requires `items` on every array schema, including postfix-only tuples
+	if (isOpenApi && schema.items === undefined) schema.items = {}
 
 	return schema
 }
@@ -1204,7 +1309,17 @@ const writeBound = (
 	ctx: JsonSchemaContext,
 	key: "minimum" | "maximum",
 	exclusiveKey: "exclusiveMinimum" | "exclusiveMaximum"
-): JsonSchema.Numeric => {
+): JsonSchema => {
+	if (!Number.isFinite(node.rule)) {
+		// every JSON number is finite, so >= / > -Infinity and <= / < Infinity are
+		// always satisfied, while >= / > Infinity and <= / < -Infinity never are
+		return (
+				(node.kind === "min" && node.rule === Number.NEGATIVE_INFINITY) ||
+					(node.kind === "max" && node.rule === Number.POSITIVE_INFINITY)
+			) ?
+				schema
+			:	{ not: {} }
+	}
 	if (!node.exclusive) schema[key] = node.rule
 	// openapi-3.0 marks the bound itself exclusive, with a boolean the type
 	// leaves out to fit JSONSchema7
@@ -1292,6 +1407,9 @@ const reduceJsonSchemaByKind: {
 	notEqual: (node, schema, ctx) => {
 		// a Date's is written with it
 		const rule = node.rule as number
+		// every JSON number is finite, so != ±Infinity is always satisfied
+		if (!Number.isFinite(rule)) return schema
+		if ("not" in schema && isEmptyObject(schema.not as object)) return schema
 		schema.not =
 			schema.not ?
 				{
@@ -1310,7 +1428,9 @@ const reduceJsonSchemaByKind: {
 		const excluded: JsonSchema =
 			schema.type === "string" ?
 				{ type: "string", minLength: node.rule, maxLength: node.rule }
-			:	{ ...arraySchemaOf(ctx), minItems: node.rule, maxItems: node.rule }
+			: schema.type === "array" ?
+				{ ...arraySchemaOf(ctx), minItems: node.rule, maxItems: node.rule }
+			:	ToJsonSchema.throwOperandError("notEqualLength", schema)
 		schema.not =
 			schema.not ?
 				{
@@ -1371,13 +1491,22 @@ const reduceJsonSchemaByKind: {
 				return ToJsonSchema.throwOperandError("structure", schema)
 		}
 	},
-	predicate: (node, base, ctx) =>
-		// JSON Schema's object type already excludes arrays and functions
-		node.predicate === isNonArray ?
-			base
-		:	ctx.fallback.predicate({
-				code: "predicate",
-				base,
-				predicate: node.predicate
-			})
+	predicate: (node, base, ctx) => {
+		// JSON Schema's object type already excludes arrays and functions, and
+		// JSON object keys are always own properties
+		if (node.predicate === isNonArray || ownKeysPredicates.has(node.predicate))
+			return base
+		const ownKey = ownKeyPredicates.get(node.predicate)
+		if (ownKey !== undefined && base.type === "object") {
+			const obj = base as JsonSchema.Object
+			const required = (obj.required ??= [])
+			if (!required.includes(ownKey)) required.push(ownKey)
+			return obj
+		}
+		return ctx.fallback.predicate({
+			code: "predicate",
+			base,
+			predicate: node.predicate
+		})
+	}
 }

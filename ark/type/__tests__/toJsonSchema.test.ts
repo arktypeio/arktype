@@ -2,6 +2,8 @@ import { attest, contextualize } from "@ark/attest"
 import type { ToJsonSchema } from "@ark/schema"
 import { fromJsonSchema, keywords, Module, scope, Type, type } from "arktype"
 import type { JSONSchema7 } from "json-schema"
+import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 
 // a keyword's pattern is its source, so only its presence is asserted
 const elidePatterns = (schema: object): object =>
@@ -157,6 +159,74 @@ contextualize(() => {
 			required: ["a"],
 			patternProperties: { "": { type: "number" } }
 		})
+	})
+
+	it("promoted Object.prototype key alongside string and constrained indexes", () => {
+		// OpenAPI 3.0 must not leak patternProperties when [string] narrows a promoted proto key
+		const T = type({ "[string]": "'a'", "[/^toString$/]": "string" })
+		attest(() => T.toJsonSchema({ target: "openapi-3.0" })).throws
+			.snap(`ToJsonSchemaError: Can't convert "indexKey" to JSON Schema. Configure fallback.indexKey to write it:
+{
+    code: "indexKey",
+    base: {
+        type: "object",
+        properties: {
+            toString: {
+                type: "string"
+            }
+        }
+    },
+    key: {
+        type: "string"
+    },
+    value: {
+        type: "string",
+        enum: [
+            "a"
+        ]
+    }
+}`)
+		attest(T.toJsonSchema({ dialect: null })).snap({
+			type: "object",
+			properties: { toString: { type: "string" } },
+			patternProperties: { "": { type: "string", const: "a" } }
+		})
+		// compatible string index promotes cleanly to additionalProperties even in OpenAPI 3.0
+		const Compatible = type({ "[string]": "string", "[/^toString$/]": "'a'" })
+		attest(Compatible.toJsonSchema({ target: "openapi-3.0" })).snap({
+			type: "object",
+			properties: { toString: { type: "string", enum: ["a"] } },
+			additionalProperties: { type: "string" }
+		})
+
+		// proto key "toString" does not match string >= 20
+		const DisjointKey = type({
+			"[/^toString$/]": "number",
+			"[string >= 20]": "string",
+			"+": "reject"
+		})
+		attest(DisjointKey.allows({ toString: 1 })).equals(true)
+		attest(() => DisjointKey.toJsonSchema()).throws(
+			'ToJsonSchemaError: Can\'t convert "indexKey" to JSON Schema'
+		)
+
+		// proto key matches string >= 1, so index value must also apply to it
+		const NarrowedProto = type({
+			"[/^toString$/]": "number",
+			"[string >= 1]": "string",
+			"+": "reject"
+		})
+		attest(NarrowedProto.allows({ toString: 1 })).equals(false)
+		attest(NarrowedProto.toJsonSchema({ dialect: null })).snap({
+			type: "object",
+			properties: { toString: { type: "number" } },
+			propertyNames: { type: "string", minLength: 1 },
+			patternProperties: { "": { type: "string" } }
+		})
+		const RoundTripped = fromJsonSchema(NarrowedProto.toJsonSchema())
+		attest(RoundTripped.allows({ toString: 1 })).equals(false)
+		attest(RoundTripped.allows({ a: "x" })).equals(true)
+		attest(RoundTripped.allows({ "": "x" })).equals(false)
 	})
 
 	// https://github.com/arktypeio/arktype/issues/1612
@@ -1153,5 +1223,235 @@ contextualize(() => {
 		attest(() => Derived.toJsonSchema()).throws(
 			'Can\'t convert "predicate" to JSON Schema'
 		)
+	})
+
+	it("omits trivial ±Infinity bounds and writes unsatisfiable ones as never", () => {
+		attest(
+			type("number")
+				.atLeast(Number.NEGATIVE_INFINITY)
+				.atMost(Number.POSITIVE_INFINITY)
+				.toJsonSchema({ dialect: null })
+		).snap({ type: "number" })
+		attest(
+			type("number")
+				.moreThan(Number.NEGATIVE_INFINITY)
+				.lessThan(10)
+				.toJsonSchema({ dialect: null })
+		).snap({ type: "number", exclusiveMaximum: 10 })
+		attest(
+			type("number")
+				.atLeast(Number.POSITIVE_INFINITY)
+				.toJsonSchema({ dialect: null })
+		).snap({ not: {} })
+		attest(
+			type("number")
+				.atMost(Number.NEGATIVE_INFINITY)
+				.toJsonSchema({ dialect: null })
+		).snap({ not: {} })
+		attest(
+			type
+				.schema({ domain: "number", notEqual: Number.POSITIVE_INFINITY })
+				.toJsonSchema({ dialect: null })
+		).snap({ type: "number" })
+	})
+
+	it("converts optional and defaultable tuple elements without crashing on undefined", () => {
+		attest(type(["string", "number?"]).toJsonSchema({ dialect: null })).snap({
+			type: "array",
+			prefixItems: [{ type: "string" }, { type: "number" }],
+			minItems: 1,
+			items: false
+		})
+		attest(
+			type(["string", ["number", "=", 0]]).toJsonSchema({ dialect: null })
+		).snap({
+			type: "array",
+			prefixItems: [{ type: "string" }, { type: "number", default: 0 }],
+			minItems: 1,
+			items: false
+		})
+	})
+
+	it("resolves intersection basis directly when aliasDefs names a basis alias", () => {
+		const $1 = scope({ AnyObj: "object", Box: { name: "string" } })
+		attest(
+			$1.export().Box.toJsonSchema({ aliasDefs: ["AnyObj"], dialect: null })
+		).snap({
+			type: "object",
+			properties: { name: { type: "string" } },
+			required: ["name"]
+		})
+
+		const $2 = scope({
+			Name: "string",
+			User: { name: "Name", id: "string >= 1" }
+		})
+		attest(
+			$2.export().User.toJsonSchema({ aliasDefs: ["Name"], dialect: null })
+		).snap({
+			type: "object",
+			properties: {
+				name: { $ref: "#/$defs/Name" },
+				id: { type: "string", minLength: 1 }
+			},
+			required: ["id", "name"],
+			$defs: { Name: { type: "string" } }
+		})
+
+		const $3 = scope({ Num: "number", Pos: "number > 0" })
+		attest(
+			$3.export().Pos.toJsonSchema({ aliasDefs: ["Num"], target: "draft-07" })
+		).snap({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "number",
+			exclusiveMinimum: 0
+		})
+	})
+
+	it("routes non-finite number units and defaults through fallbacks even when configured", () => {
+		const program = `
+import { configure } from "arktype/config"
+configure({ numberAllowsNaN: true, numberAllowsInfinity: true })
+const { type } = await import("arktype")
+const results = []
+for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+	for (const fn of [
+		() => type.unit(bad).toJsonSchema(),
+		() => type({ n: type("number").default(bad) }).toJsonSchema(),
+		() => type("unknown").configure({ default: [bad] }).toJsonSchema()
+	]) {
+		try {
+			fn()
+			results.push("allowed")
+		} catch (e) {
+			results.push(e instanceof Error && e.message.startsWith("Can't convert") ? "rejected" : String(e))
+		}
+	}
+}
+console.log(JSON.stringify(results))
+`
+		const result = spawnSync(
+			process.execPath,
+			["--conditions", "ark-ts", "--input-type=module", "-e", program],
+			{ cwd: fileURLToPath(new URL(".", import.meta.url)), encoding: "utf8" }
+		)
+		attest(result.status).equals(0)
+		attest(JSON.parse(result.stdout)).equals(Array(9).fill("rejected"))
+	})
+
+	it("keeps items on openapi-3.0 postfix-only tuples and wraps $ref defaults in allOf for draft-07 and openapi-3.0", () => {
+		const Postfix = type(["...", "number[]", "boolean"])
+		attest(
+			Postfix["~standard"].jsonSchema.input({ target: "openapi-3.0" })
+		).snap({
+			type: "array",
+			items: {},
+			minItems: 1
+		})
+
+		const { Doc, Tup } = scope({
+			Item: { a: "string" },
+			Doc: { item: ["Item", "=", () => ({ a: "x" })] },
+			Tup: [["Item", "=", () => ({ a: "x" })]]
+		}).export()
+
+		attest(Doc.toJsonSchema({ target: "draft-07", aliasDefs: ["Item"] })).snap({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "object",
+			properties: {
+				item: {
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			},
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		attest(
+			Doc["~standard"].jsonSchema.input({
+				target: "openapi-3.0",
+				libraryOptions: { aliasDefs: ["Item"] }
+			})
+		).snap({
+			type: "object",
+			properties: {
+				item: {
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			},
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		attest(Tup.toJsonSchema({ target: "draft-07", aliasDefs: ["Item"] })).snap({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "array",
+			items: [
+				{
+					allOf: [{ $ref: "#/definitions/Item" }],
+					default: { a: "x" }
+				}
+			],
+			additionalItems: false,
+			definitions: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		// draft-2020-12 permits sibling keywords beside $ref
+		attest(Doc.toJsonSchema({ aliasDefs: ["Item"] })).snap({
+			$schema: "https://json-schema.org/draft/2020-12/schema",
+			type: "object",
+			properties: {
+				item: {
+					$ref: "#/$defs/Item",
+					default: { a: "x" }
+				}
+			},
+			$defs: {
+				Item: {
+					type: "object",
+					properties: { a: { type: "string" } },
+					required: ["a"]
+				}
+			}
+		})
+
+		// fallback-returned $ref with a default is also wrapped in allOf for openapi-3.0
+		const At = type({ at: type("Date").default(() => new Date(0)) })
+		attest(
+			At.toJsonSchema({
+				target: "openapi-3.0",
+				fallback: {
+					date: () => ({ $ref: "#/components/schemas/Date" }) as never,
+					defaultValue: () => "1970-01-01T00:00:00.000Z",
+					default: ctx => ctx.base
+				}
+			})
+		).snap({
+			type: "object",
+			properties: {
+				at: {
+					allOf: [{ $ref: "#/components/schemas/Date" }],
+					default: "1970-01-01T00:00:00.000Z"
+				}
+			}
+		})
 	})
 })

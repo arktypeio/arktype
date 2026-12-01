@@ -25,7 +25,7 @@ contextualize(() => {
 		const T = fromJsonSchema({ not: { type: "string", maxLength: 3 } })
 		attest(T.allows("1234")).equals(true)
 		attest(() => T.assert("123")).throws.snap(
-			"TraversalError: must be other than a string and at most length 3"
+			"TraversalError: must be other than a string and at most 3 characters"
 		)
 	})
 
@@ -35,7 +35,7 @@ contextualize(() => {
 		})
 		attest(T.expression).snap('string >= 10 | "foo"')
 		attest(() => T.assert("bar")).throws.snap(
-			'TraversalError: must be at least length 10 or "foo"'
+			'TraversalError: must be at least 10 characters or "foo"'
 		)
 	})
 
@@ -43,5 +43,32 @@ contextualize(() => {
 		const T = fromJsonSchema({ type: "string", then: false, else: false })
 		attest<string>(T.infer)
 		attest(T.expression).snap("string")
+	})
+
+	it("validates subschemas in incomplete if/then/else", () => {
+		attest(() =>
+			fromJsonSchema({ if: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/if/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(() =>
+			fromJsonSchema({ then: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/then/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(() =>
+			fromJsonSchema({ else: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/else/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(
+			fromJsonSchema({ type: "string", if: { minLength: 1 } }).expression
+		).snap("string")
+		attest(
+			fromJsonSchema({
+				$defs: { a: { type: "string", then: { $ref: "#/$defs/a" } } },
+				$ref: "#/$defs/a"
+			}).expression
+		).snap("string")
 	})
 })

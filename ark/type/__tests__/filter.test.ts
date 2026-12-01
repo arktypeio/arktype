@@ -53,4 +53,20 @@ contextualize(() => {
 		)
 		attest(ParseIntegerLike(123456).toString()).snap("must be a string")
 	})
+
+	it("preserves nested morphs and drops non-matching union branches on type guards", () => {
+		const Nested = type({ a: "string.numeric.parse" }).filter(
+			(x): x is { a: "1" } => x.a === "1"
+		)
+		attest<{ a: number }>(Nested.infer)
+		attest<{ a: "1" }>(Nested.inferIn)
+		attest(Nested.assert({ a: "1" })).equals({ a: 1 })
+
+		const Union = type("string.numeric.parse")
+			.or("boolean")
+			.filter((x): x is string => typeof x === "string")
+		attest<number>(Union.infer)
+		attest<string>(Union.inferIn)
+		attest(Union.assert("42")).equals(42)
+	})
 })

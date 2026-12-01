@@ -20,6 +20,7 @@ import {
 } from "@ark/util"
 import { keywords, scope, type } from "arktype"
 import * as keywordFunctions from "arktype/internal/keywords/functions.ts"
+import "arktype/mutatesInput"
 import {
 	precompileStandalone,
 	runtimeKeyOf
@@ -113,6 +114,31 @@ contextualize(() => {
 		for (let i = 0; i < 100; i++) data = { value: i, children: [data] }
 		tree(data)
 		attest(precompileStandalone({ tree }).code).equals(artifact)
+	})
+
+	it("writes a cyclic node an alias resolves to as one equal to it that none does", () => {
+		const nodesOf = (t: type.Any): Record<string, string> =>
+			Object.fromEntries(
+				[
+					...precompileStandalone({ T: t }).code.matchAll(
+						/^const (\w+)Node = .*\n(?:\t.*\n)*}\)\)\(\)$/gm
+					)
+				].map(([declaration, name]) => [name, declaration])
+			)
+		// the case a union reads the keyword's root as is equal to it without
+		// being the node its aliases resolve to, and both are named, so
+		// written, as one unit
+		const resolved = nodesOf(type("object.json"))
+		const equal = nodesOf(type("object.json").or("ArrayBuffer").or("string"))
+		attest(Object.keys(resolved).length).equals(1)
+		attest(flatMorph(resolved, name => [name, equal[name]])).equals(resolved)
+		// what tells them apart is read only by a transform, which still holds it
+		const { Tree } = scope({
+			Tree: { name: "string.trim", "next?": "Tree" }
+		}).export()
+		attest(
+			precompileStandalone({ Tree }).code.includes("tfsById: true")
+		).equals(true)
 	})
 
 	it("writes a global pattern the same after it matches", () => {
@@ -424,6 +450,56 @@ contextualize(() => {
 		attest(
 			T({ precompiledValue: "a", next: { precompiledValue: 1 } }).toString()
 		).snap("next.precompiledValue must be a string")
+	})
+
+	it("misses a type piping through a cyclic type", async () => {
+		const piped = () =>
+			scope({})
+				.type("string.json.parse")
+				.pipe(
+					scope({ pipedCycle: { a: "string", "b?": "pipedCycle" } }).export()
+						.pipedCycle,
+					o => o
+				)
+		const units = await precompileUnits([piped()])
+		attest(units).equals({})
+		attest(piped()('{ "a": "x", "b": { "a": 1 } }').toString()).snap(
+			"b.a must be a string"
+		)
+	})
+
+	it("leaves a jitless Type writing in place unbound, as it does one holding it", async () => {
+		const define = (config: { jitless?: true; mutatesInput?: true }) => {
+			const $ = scope({}, config)
+			const Inner = $.type({ n: "string.numeric.parse" })
+			// held at two keys, so it copies what Inner alone writes in place
+			const Outer = $.type({ a: Inner, b: Inner })
+			// deletes undeclared keys, so it copies and holds nothing that writes
+			const Copied = $.type({ "+": "delete", s: "string.trim" })
+			return { Inner, Outer, Copied }
+		}
+		const jit = define({})
+		const units = await precompileUnits([jit.Outer, jit.Copied])
+		const { Inner, Outer, Copied } = define({
+			jitless: true,
+			mutatesInput: true
+		})
+		// Outer's unit calls Inner's, so binding it would bind Inner to a copy
+		attest([
+			isPrecompiled(units, Inner.internal),
+			isPrecompiled(units, Outer.internal),
+			isPrecompiled(units, Copied.internal)
+		]).equals([false, false, true])
+		const input = { n: "1" }
+		attest(Inner(input) as object).is(input)
+		attest(input as object).equals({ n: 1 })
+		const shared = { n: "2" }
+		const held = { a: shared, b: shared }
+		attest(Outer(held)).equals({ a: { n: 2 }, b: { n: 2 } })
+		attest(held as object).equals({ a: { n: "2" }, b: { n: "2" } })
+		const copied = { s: " a ", extra: 1 }
+		attest(Copied(copied)).equals({ s: "a" })
+		attest(copied as object).equals({ s: " a ", extra: 1 })
 	})
 
 	it("a definition resolving aliases leaves a union's cases until it's used", () => {

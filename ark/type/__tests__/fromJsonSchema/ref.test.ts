@@ -42,6 +42,122 @@ contextualize(() => {
 		)
 	})
 
+	it("preserves readable $defs, definitions, and components/schemas names in cyclic expressions", () => {
+		attest(
+			fromJsonSchema({
+				$defs: {
+					Node: {
+						type: "object",
+						properties: { next: { $ref: "#/$defs/Node" } }
+					}
+				},
+				$ref: "#/$defs/Node"
+			}).expression
+		).snap("{ next?: Node } & isNonArray")
+
+		attest(
+			fromJsonSchema({
+				definitions: {
+					Item: {
+						type: "object",
+						properties: { parent: { $ref: "#/definitions/Item" } }
+					}
+				},
+				$ref: "#/definitions/Item"
+			}).expression
+		).snap("{ parent?: Item } & isNonArray")
+
+		attest(
+			fromJsonSchema({
+				components: {
+					schemas: {
+						Category: {
+							type: "object",
+							properties: {
+								sub: { $ref: "#/components/schemas/Category" }
+							}
+						}
+					}
+				},
+				$ref: "#/components/schemas/Category"
+			} as never).expression
+		).snap("{ sub?: Category } & isNonArray")
+
+		// disambiguates distinct cyclic refs sharing the same segment name
+		const collided = fromJsonSchema({
+			type: "object",
+			properties: {
+				a: { $ref: "#/$defs/Node" },
+				b: { $ref: "#/definitions/Node" }
+			},
+			$defs: {
+				Node: {
+					type: "object",
+					properties: { next: { $ref: "#/$defs/Node" } }
+				}
+			},
+			definitions: {
+				Node: {
+					type: "object",
+					properties: { prev: { $ref: "#/definitions/Node" } }
+				}
+			}
+		})
+		attest(collided.expression).snap(
+			"{ a?: { next?: Node } & isNonArray, b?: { prev?: Node2 } & isNonArray } & isNonArray"
+		)
+		attest(collided.allows({ a: { next: {} }, b: { prev: {} } })).equals(true)
+
+		// falls back to synthetic for non-identifiers, reserved/ambient keywords, and root #
+		const syntheticNext = /^{ next\?: synthetic[\da-z]+ } & isNonArray$/
+		attest(
+			syntheticNext.test(
+				fromJsonSchema({
+					$defs: {
+						"my-node": {
+							type: "object",
+							properties: { next: { $ref: "#/$defs/my-node" } }
+						}
+					},
+					$ref: "#/$defs/my-node"
+				}).expression
+			)
+		).equals(true)
+
+		for (const reserved of [
+			"this",
+			"string",
+			"Date",
+			"Array",
+			"unknown",
+			"constructor",
+			"toString"
+		]) {
+			attest(
+				syntheticNext.test(
+					fromJsonSchema({
+						$defs: {
+							[reserved]: {
+								type: "object",
+								properties: { next: { $ref: `#/$defs/${reserved}` } }
+							}
+						},
+						$ref: `#/$defs/${reserved}`
+					} as never).expression
+				)
+			).equals(true)
+		}
+
+		const rootSelfExpr = fromJsonSchema({
+			type: "object",
+			properties: { self: { $ref: "#" } }
+		}).expression
+		attest(
+			rootSelfExpr.startsWith("{ self?: { self?: synthetic") &&
+				rootSelfExpr.endsWith(" } & isNonArray } & isNonArray")
+		).equals(true)
+	})
+
 	it("root and current resource", () => {
 		const T = fromJsonSchema({
 			type: "object",
@@ -134,6 +250,54 @@ contextualize(() => {
 				definitions: { name: { id: "#name", type: "number" } }
 			}).expression
 		).snap("number")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				definitions: {
+					A: { $id: "http://example.com/nested.json#foo", type: "string" }
+				},
+				$ref: "http://example.com/nested.json#foo"
+			}).expression
+		).snap("string")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json",
+				definitions: {
+					A: {
+						$id: "root.json#foo",
+						type: "object",
+						properties: { b: { $ref: "#/definitions/B" as never } }
+					},
+					B: { type: "number" }
+				},
+				type: "object",
+				properties: {
+					a: { $ref: "http://example.com/root.json#foo" },
+					b: { $ref: "http://example.com/root.json#/definitions/B" }
+				}
+			}).expression
+		).snap("{ a?: { b?: number } & isNonArray, b?: number } & isNonArray")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-04/schema#",
+				definitions: {
+					A: { id: "http://example.com/nested.json#foo", type: "number" }
+				},
+				allOf: [{ $ref: "http://example.com/nested.json#foo" }]
+			}).expression
+		).snap("number")
+		attest(() =>
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				definitions: {
+					A: { $id: "http://example.com/nested.json#foo", type: "string" }
+				},
+				$ref: "http://example.com/nested.json"
+			})
+		).throws.snap(
+			"ParseError: #/$ref must reference a schema in its own document (was http://example.com/nested.json)"
+		)
 	})
 
 	it("anchor in an embedded resource", () => {
@@ -175,13 +339,23 @@ contextualize(() => {
 			// @ts-expect-error
 			fromJsonSchema({ $ref: "#/$defs/missing", $defs: {} })
 		).throws.snap(
-			"ParseError: $ref #/$defs/missing doesn't resolve to a schema in its document"
+			"ParseError: #/$ref (#/$defs/missing) doesn't resolve to a schema in its document"
+		)
+		attest(() =>
+			fromJsonSchema({
+				type: "object",
+				// @ts-expect-error
+				properties: { user: { $ref: "#/$defs/missing" } },
+				$defs: {}
+			})
+		).throws.snap(
+			"ParseError: #/properties/user/$ref (#/$defs/missing) doesn't resolve to a schema in its document"
 		)
 		attest(() => fromJsonSchema({ $ref: "#missing" })).throws.snap(
-			"ParseError: $ref #missing doesn't resolve to a schema in its document"
+			"ParseError: #/$ref (#missing) doesn't resolve to a schema in its document"
 		)
 		attest(() => fromJsonSchema({ $ref: "http://[" })).throws.snap(
-			"ParseError: $ref http://[ doesn't resolve to a schema in its document"
+			"ParseError: #/$ref (http://[) doesn't resolve to a schema in its document"
 		)
 	})
 
@@ -197,7 +371,7 @@ contextualize(() => {
 			} as never).expression
 		).snap("string")
 		attest(() => fromJsonSchema({ $ref: "#/%ZZ" } as never)).throws.snap(
-			"ParseError: $ref #/%ZZ doesn't resolve to a schema in its document"
+			"ParseError: #/$ref (#/%ZZ) doesn't resolve to a schema in its document"
 		)
 	})
 
@@ -213,5 +387,156 @@ contextualize(() => {
 		).throws.snap(
 			'ParseError: #/properties/a/$id must be a URI reference (was "http://[")'
 		)
+	})
+
+	it("rejects mutually recursive shallow predicate cycles across cached property refs", () => {
+		attest(() =>
+			fromJsonSchema({
+				$defs: {
+					A: {
+						type: "object",
+						properties: { next: { $ref: "#/$defs/B" } },
+						not: { $ref: "#/$defs/B" }
+					},
+					B: {
+						type: "object",
+						not: { $ref: "#/$defs/A" }
+					}
+				},
+				$ref: "#/$defs/A"
+			})
+		).throws.snap(
+			"ParseError: #/$defs/A/not has a shallow $ref cycle (#/$defs/B)"
+		)
+
+		attest(() =>
+			fromJsonSchema({
+				$defs: {
+					A: {
+						type: "object",
+						properties: { next: { $ref: "#/$defs/B" } },
+						allOf: [{ $ref: "#/$defs/B" }]
+					},
+					B: {
+						type: "object",
+						not: { $ref: "#/$defs/A" }
+					}
+				},
+				$ref: "#/$defs/A"
+			})
+		).throws.snap(
+			"ParseError: #/$defs/A/allOf/0 has a shallow $ref cycle (#/$defs/B)"
+		)
+
+		// a plain cycle entered inside an outer predicate must reject at parse time
+		attest(() =>
+			fromJsonSchema({
+				not: { $ref: "#/$defs/A" },
+				$defs: { A: { type: "object", $ref: "#/$defs/A" } }
+			})
+		).throws(/shallow/)
+		attest(() =>
+			fromJsonSchema({
+				not: { $ref: "#/$defs/A" },
+				$defs: {
+					A: { type: "object", allOf: [{ $ref: "#/$defs/B" }] },
+					B: { $ref: "#/$defs/A" }
+				}
+			})
+		).throws(/shallow/)
+
+		// caching a ref under an outer property's `not` must not taint a plain cycle
+		const PlainCycle = fromJsonSchema({
+			$defs: {
+				A: {
+					type: "string",
+					properties: { x: { not: { $ref: "#/$defs/B" } } },
+					allOf: [{ $ref: "#/$defs/B" }]
+				},
+				B: {
+					type: "number",
+					$ref: "#/$defs/A"
+				}
+			},
+			$ref: "#/$defs/A"
+		})
+		attest(PlainCycle.allows("a")).equals(false)
+		attest(PlainCycle.allows(1)).equals(false)
+
+		// collapsing plain cycle inside an outer predicate (anyOf/not/if) remains valid
+		const CollapsedInAnyOf = fromJsonSchema({
+			anyOf: [{ $ref: "#/$defs/A" }, { type: "null" }],
+			$defs: {
+				A: { type: "string", allOf: [{ $ref: "#/$defs/B" }] },
+				B: { type: "number", $ref: "#/$defs/A" }
+			}
+		})
+		attest(CollapsedInAnyOf.allows(null)).equals(true)
+		attest(CollapsedInAnyOf.allows("a")).equals(false)
+		attest(CollapsedInAnyOf.allows(1)).equals(false)
+
+		// non-collapsing shallow cycle hidden behind a predicate throws at definition, not on .allows()
+		attest(() =>
+			fromJsonSchema({
+				not: {
+					type: "object",
+					properties: { p: { $ref: "#/$defs/A" } },
+					required: ["p"]
+				},
+				$defs: { A: { type: "object", $ref: "#/$defs/A" } }
+			})
+		).throws(/shallow/)
+		attest(() =>
+			fromJsonSchema({
+				type: "object",
+				$ref: "#/$defs/A",
+				$defs: { A: { type: "string", $ref: "#/$defs/A" } }
+			})
+		).throws(/shallow/)
+	})
+
+	it("switches dialect flags when entering an embedded resource with its own $schema", () => {
+		const S = {
+			$defs: {
+				inner: {
+					$schema: "http://json-schema.org/draft-07/schema#",
+					$id: "inner.json",
+					definitions: { n: { type: ["number", "string"] } },
+					type: "object",
+					unevaluatedProperties: false,
+					properties: { p: { $ref: "#/definitions/n", type: "number" } }
+				}
+			},
+			$ref: "#/$defs/inner"
+		} as const
+		const T = fromJsonSchema(S)
+		attest<{ p?: string | number }>(T.infer)
+		attest(T.allows({ p: "hi" })).equals(true)
+		attest(T.allows({ p: 42 })).equals(true)
+		attest(T.allows({ p: true })).equals(false)
+	})
+
+	it("resolves ancestor-base anchor $id pointers in draft-07", () => {
+		const T = fromJsonSchema({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			$id: "http://example.com/root.json",
+			definitions: {
+				bar: { type: "number" },
+				other: {
+					$id: "http://example.com/other.json",
+					type: "object",
+					properties: {
+						a: {
+							$id: "http://example.com/root.json#anchor",
+							type: "object",
+							properties: { x: { $ref: "#/definitions/bar" as never } }
+						}
+					}
+				}
+			},
+			allOf: [{ $ref: "#/definitions/other" }]
+		})
+		attest(T.allows({ a: { x: 42 } })).equals(true)
+		attest(T.allows({ a: { x: "nope" } })).equals(false)
 	})
 })

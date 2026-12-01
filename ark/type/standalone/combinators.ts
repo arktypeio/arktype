@@ -153,6 +153,9 @@ const calleesOf = (node: BaseNode): BaseRoot[] | undefined => {
 		return node.structure ? structureCalleesOf(node.structure) : []
 	}
 	if (node.is("union")) {
+		// a checker transforms by one branch, so one transformed by each
+		// allowing data is compiled
+		if (node.keepsAny) return
 		if (unitListOf(node)) return []
 		const domains = domainCasesOf(node)
 		if (domains) {
@@ -211,7 +214,8 @@ const checkOf = (node: BaseNode): IssueContext | undefined => {
 // a described predicate's site, keeping the description written for it unless
 // it names the function, which a callback's only has once it's called
 const predicateSiteOf = (node: BaseNode): IssueContext | undefined => {
-	if (!node.is("predicate")) return
+	// only compiled code passes a keyword what its error says in place of its text
+	if (!node.is("predicate") || node.says) return
 	const site = issueSiteOf(node.failSite) as IssueContext
 	return (
 		!isDescribed(site) ? undefined
@@ -303,6 +307,7 @@ const discriminatedOf = (node: UnionNode): Cases | undefined => {
 		discriminant.kind !== "unit" ||
 		discriminant.path.length !== 1 ||
 		typeof discriminant.path[0] !== "string" ||
+		discriminant.ownEnumerableDefault ||
 		node.missLists
 	)
 		return
@@ -985,10 +990,19 @@ const ruleCheckOf = (kind: RuleKind, rule: number): runtime.Check =>
 		runtime.integerCheck
 	:	(runtime[kind] as (rule: number) => runtime.Check)(rule)
 
+const arrayLengthDescriptionOf = (kind: RuleKind, rule: number): string =>
+	kind === "maxLength" ? `at most ${rule} item${rule === 1 ? "" : "s"}`
+	: rule === 1 ? "non-empty"
+	: `at least ${rule} items`
+
 // each refinement's rule in kinds order, if each is an inclusive bound or divisor
 const rulesOf = (
 	refinements: readonly BaseNode[],
-	kinds: readonly RuleKind[]
+	kinds: readonly RuleKind[],
+	describe: (kind: RuleKind, rule: number) => string | undefined = (
+		kind,
+		rule
+	) => ruleCheckOf(kind, rule).description
 ): (number | undefined)[] | undefined => {
 	const rules: (number | undefined)[] = kinds.map(() => undefined)
 	let i = 0
@@ -1006,7 +1020,7 @@ const rulesOf = (
 			!site ||
 			site.message !== undefined ||
 			site.code !== kinds[i] ||
-			site.description !== ruleCheckOf(kinds[i], rule).description
+			site.description !== describe(kinds[i], rule)
 		)
 			return
 		rules[i++] = rule
@@ -1039,7 +1053,7 @@ const writeShape = (
 		const failing = element.hasAlias || element.hasMorph
 		const rules =
 			(!element.tfs || failing) &&
-			rulesOf(preStruct, ["maxLength", "minLength"])
+			rulesOf(preStruct, ["maxLength", "minLength"], arrayLengthDescriptionOf)
 		if (rules) {
 			return element.tfs ?
 					writeCall(
@@ -1065,7 +1079,7 @@ const readValue = (js: CombinatorCompiler, node: BaseRoot): string =>
 			"aliasedValue",
 			readChecker(js, node),
 			js.ref(node),
-			`${(node.entersAlias ? 1 : 0) | (node.tfsById ? 2 : 0)}`
+			`${(node.entersAlias ? 1 : 0) | (node.tfs && node.tfsById ? 2 : 0)}`
 		)
 	:	readChecker(js, node)
 
@@ -1232,13 +1246,13 @@ const writeIntersectionCombinator = (
 		structure && narrowed ?
 			writeCall(
 				narrowedAfterOf(node.structure!),
-				(
-					node.structure!.hasAlias &&
-						node.structure!.tfs &&
-						!node.structure!.checksCtx
-				) ?
-					writeCall("holdingAlias", structure)
-				:	structure,
+				!node.structure!.tfs ? structure
+					// one that transforms is asked whether it allows data before
+					// its narrow reads it: with a ctx where a callback of its reads
+					// one, which asked with none would be passed none
+				: node.structure!.checksCtx ? writeCall("readingCtx", structure)
+				: node.structure!.hasAlias ? writeCall("holdingAlias", structure)
+				: structure,
 				narrowed
 			)
 		:	(structure ?? narrowed)

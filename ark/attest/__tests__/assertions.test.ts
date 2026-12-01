@@ -69,6 +69,13 @@ describe("type assertions", () => {
 
 	it("equals", () => {
 		attest(o).equals({ ark: "type" })
+		attest(-0).equals(-0)
+		attest(+0).equals(+0)
+		attest(NaN).equals(NaN)
+		assert.throws(() => attest(-0).equals(+0), assert.AssertionError)
+		assert.throws(() => attest(+0).equals(-0), assert.AssertionError)
+		assert.throws(() => attest([-0]).equals([+0]), assert.AssertionError)
+		assert.throws(() => attest(-0).is(+0), assert.AssertionError)
 	})
 
 	it("object", () => {
@@ -227,15 +234,20 @@ Actual: ArkErrors`)
 		type O = {
 			/** FOO */
 			foo: string
+			/** A prose JSDoc description */
+			prose: string
 			bar: number
 		}
 
 		const o: O = {
 			foo: "foo",
+			prose: "prose",
 			bar: 5
 		}
 
 		attest(o.foo).jsdoc.equals("FOO")
+		attest(o.prose).jsdoc.equals("A prose JSDoc description")
+		attest(o.bar).jsdoc.equals("")
 
 		assert.throws(
 			() => attest(o.bar).jsdoc.equals("BAR"),

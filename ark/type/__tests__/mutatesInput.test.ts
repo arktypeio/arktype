@@ -31,6 +31,54 @@ contextualize(() => {
 		attest(input as object).snap({ inner: { n: 1 }, m: "2" })
 	})
 
+	it("writes into a valid object beside an index signature's invalid key, compiled or not", () => {
+		for (const jitless of [false, true]) {
+			const T = scope({}, { mutatesInput: true, jitless }).type({
+				inner: { n: "string.numeric.parse" },
+				"[string]": "object"
+			})
+			// its first data is checked before it compiles
+			for (let call = 0; call < 3; call++) {
+				const input = { inner: { n: "1" }, m: "2" }
+				attest(T(input).toString()).equals("m must be an object")
+				attest(input as object).equals({ inner: { n: 1 }, m: "2" })
+			}
+		}
+	})
+
+	it("writes into a frozen Type's valid object beside an invalid key, compiled or not", () => {
+		const $ = scope({}, { mutatesInput: true })
+		const Inner = Object.freeze($.type({ n: "string.numeric.parse" }))
+		const T = $.type({ inner: Inner, "[string]": "object" })
+		for (let call = 0; call < 3; call++) {
+			const input = { inner: { n: "1" }, m: "2" }
+			attest(T(input).toString()).equals("m must be an object")
+			attest(input as object).equals({ inner: { n: 1 }, m: "2" })
+		}
+	})
+
+	it("writes into a valid object an invalid one beside an index signature holds, compiled or not", () => {
+		for (const mutatesInput of ["always", true] as const) {
+			for (const jitless of [false, true]) {
+				const T = scope({}, { mutatesInput, jitless }).type({
+					inner: { deep: { n: "string.numeric.parse" }, bad: "object" },
+					"[string]": "object"
+				})
+				// its first call isn't compiled
+				for (let call = 0; call < 3; call++) {
+					const input = { inner: { deep: { n: "1" }, bad: "x" }, m: "2" }
+					attest(T(input).toString()).equals(
+						"inner.bad must be an object\nm must be an object"
+					)
+					attest(input as object).equals({
+						inner: { deep: { n: 1 }, bad: "x" },
+						m: "2"
+					})
+				}
+			}
+		}
+	})
+
 	it("copies where a place could read what another wrote", () => {
 		const T = guarded.type({
 			a: { n: "string.numeric.parse" },
@@ -132,6 +180,48 @@ contextualize(() => {
 		const inner = { n: "3" }
 		attest(T.assert({ inner }).inner as object).is(inner)
 		attest(inner as object).snap({ n: 3 })
+	})
+
+	it("writes in place from its first call, though another union compiled its case", () => {
+		const First = always.type({ kind: "'a'", v: "string.json.parse" }).or({
+			kind: "'b'",
+			v: "boolean"
+		})
+		First({ kind: "a", v: "1" })
+		First({ kind: "a", v: "2" })
+		// a case is its branch without the key that chose it, so First's a is T's c
+		const T = always.type({ kind: "'c'", v: "string.json.parse" }).or({
+			kind: "'d'",
+			v: "number"
+		})
+		const input = { kind: "c", v: "3" }
+		attest(T(input) as object).is(input)
+		attest(input as object).snap({ kind: "c", v: 3 })
+	})
+
+	it("writes in place from its first call through a case that is itself a union", () => {
+		for (const mutatesInput of ["always", true] as const) {
+			for (const jitless of [false, true]) {
+				const $ = scope({}, { mutatesInput, jitless })
+				const First = $.type({ kind: "'a'", v: "string.json.parse" }).or({
+					kind: "'b'",
+					v: "boolean"
+				})
+				First({ kind: "a", v: "1" })
+				First({ kind: "a", v: "2" })
+				// T's case for c is a union discriminated by sub, whose case for x
+				// is First's for a
+				const T = $.type({ kind: "'c'", sub: "'x'", v: "string.json.parse" })
+					.or({ kind: "'c'", sub: "'y'", v: "number" })
+					.or({ kind: "'d'", v: "boolean" })
+				// its first call isn't compiled
+				for (let call = 0; call < 3; call++) {
+					const input = { kind: "c", sub: "x", v: "3" }
+					attest(T(input) as object).is(input)
+					attest(input as object).equals({ kind: "c", sub: "x", v: 3 })
+				}
+			}
+		}
 	})
 
 	it("pipes through a Type another root compiled in place", () => {
@@ -239,6 +329,102 @@ contextualize(() => {
 		const input = { a: { c: " c " } }
 		attest(T(input) as object).snap({ a: { c: "c", b: "x" } })
 		attest(input).snap({ a: { c: " c " } })
+	})
+
+	it("copies data each branch of a union allowing it transforms", () => {
+		const T = always
+			.type({ "+": "ignore", v: { "+": "delete", "x?": "1" } })
+			.or({ "+": "ignore", v: { "+": "delete", "y?": "2" }, "k?": "1" })
+		const input = { v: { x: 1, y: 2, z: 3 }, w: 1 }
+		attest(T(input) as object).snap({ v: { x: 1, y: 2 }, w: 1 })
+		attest(input).snap({ v: { x: 1, y: 2, z: 3 }, w: 1 })
+	})
+
+	it("unwraps frozen deferred recursive Types in mutatesInput scopes", () => {
+		const FrozenNode = Object.freeze(type({ label: "string", "next?": "this" }))
+		const Wrapped = guarded.type({ node: FrozenNode })
+		const input = { node: { label: "a", next: { label: "b" } } }
+		attest(Wrapped(input)).equals(input)
+		attest(Wrapped({ node: { label: 1 } }).toString()).snap(
+			"node.label must be a string"
+		)
+	})
+
+	it("writes through a Type that's frozen", () => {
+		// compiled through allows, so its first call compiles what it writes with
+		const Frozen = guarded.type({
+			name: "string.trim",
+			role: "string = 'user'"
+		})
+		for (let i = 0; i < 3; i++) Frozen.allows({ name: "a" })
+		Object.freeze(Frozen)
+		const input = { name: " a " }
+		attest(Frozen(input) as object).is(input)
+		attest(input as object).snap({ name: "a", role: "user" })
+		// and piped to, where a morph reads its traversals from it
+		const Piped = always.type("unknown").pipe(data => data, Frozen)
+		for (let i = 0; i < 3; i++) {
+			const piped = { name: " b " }
+			attest(Piped(piped) as object).is(piped)
+			attest(piped as object).equals({ name: "b", role: "user" })
+			attest(Piped({ name: 1 }).toString()).equals("name must be a string")
+		}
+	})
+
+	it("leaves a jitless writer unbound when a compiling scope holds it", () => {
+		const Inner = scope({}, { jitless: true, mutatesInput: true }).type({
+			n: "string.numeric.parse"
+		})
+		const Outer = type({ inner: Inner })
+		for (let i = 0; i < 3; i++) Outer({ inner: { n: "1" } })
+		const input = { n: "2" }
+		attest(Inner(input) as object).is(input)
+		attest(input as object).snap({ n: 2 })
+		attest(Inner.internal.unitFn).is(undefined)
+
+		const InnerCyclic = scope({}, { jitless: true, mutatesInput: true }).type({
+			n: "string.numeric.parse"
+		})
+		scope({ node: { inner: InnerCyclic, "next?": "node" } }).export()
+		const cyclicInput = { n: "3" }
+		attest(InnerCyclic(cyclicInput) as object).is(cyclicInput)
+		attest(cyclicInput as object).snap({ n: 3 })
+		attest(InnerCyclic.internal.unitFn).is(undefined)
+	})
+
+	it("copies where a notEqualLength bound, contextual narrow, or repeated thunk default could observe writes", () => {
+		const WithNeq = guarded.type({
+			a: ["string", ["number", "=", 1]],
+			b: guarded.type("unknown[]").internal.constrain("notEqualLength", 2)
+		})
+		const sharedArr = ["x"]
+		attest(WithNeq({ a: sharedArr, b: sharedArr })).snap({
+			a: ["x", 1],
+			b: ["x"]
+		})
+		attest(sharedArr).snap(["x"])
+
+		const WithCtxNarrow = guarded.type({
+			a: "string.numeric.parse",
+			b: guarded
+				.type("string.numeric.parse")
+				.to(
+					guarded
+						.type("number")
+						.narrow(
+							(_v, ctx) => typeof (ctx.root as { a: unknown }).a === "string"
+						)
+				)
+		})
+		attest(WithCtxNarrow({ a: "42", b: "10" })).snap({ a: 42, b: 10 })
+
+		const Items = guarded.type({ id: "number", tags: "string[] = []" }).array()
+		const sharedObj = { id: 1 }
+		const out = Items([sharedObj, sharedObj]) as {
+			id: number
+			tags: string[]
+		}[]
+		attest(out[0].tags !== out[1].tags).is(true)
 	})
 
 	it("throws without arktype/mutatesInput", () => {

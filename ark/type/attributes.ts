@@ -40,6 +40,10 @@ export type distill<t, side extends distill.Side> =
 	// returning t as is when nothing changes preserves names like interfaces
 	[distilledSidesOf<t>] extends [undistilledOn<side>] ? t : _distill<t, side>
 
+// whether distilling t on a side changes anything in it
+export type isDistillableOn<t, side extends distill.Side> =
+	[distilledSidesOf<t>] extends [undistilledOn<side>] ? false : true
+
 // what a Type's encode writes: its input, with each defaulted key present,
 // since encoding an output reads every key the default filled in
 export type distillEncoded<t> =
@@ -76,13 +80,31 @@ type distilledSidesOf<t> =
 	: t extends array ?
 		// an index signature rather than an array defers recursive arrays like JSON
 		keyof t extends ArrayKey ?
-			{ [i: number]: distilledSidesOf<t[number]> }
+			{
+				[i: number]: unknown extends t[number] ?
+					// an unknown or any element absorbs the rest in t[number],
+					// so a tuple with one is read element by element
+					elementSidesOf<t>
+				:	distilledSidesOf<t[number]>
+			}
 		:	{ [k in number | Exclude<keyof t, ArrayKey>]: distilledSidesOf<t[k]> }
+	: // like object, which a homomorphic mapped type would return as is
+	[keyof t] extends [never] ? never
 	: isSafelyMappable<t> extends true ?
 		string extends keyof t ? indexedSidesOf<t>
 		: symbol extends keyof t ? indexedSidesOf<t>
 		: { [k in keyof t]-?: distilledSidesOf<t[k]> }
 	:	never
+
+type elementSidesOf<t extends array> =
+	t extends readonly [infer head, ...infer tail] ?
+		distilledSidesOf<head> | elementSidesOf<tail>
+	: t extends readonly [...infer init, infer last] ?
+		distilledSidesOf<last> | elementSidesOf<init>
+	: t[number][] extends t ? distilledSidesOf<t[number]>
+	: t extends readonly [(infer head)?, ...infer tail] ?
+		distilledSidesOf<head> | elementSidesOf<tail>
+	:	distilledSidesOf<t[number]>
 
 // map index signatures to "" so their value types are related
 type indexedSidesOf<t> = {
@@ -104,7 +126,8 @@ type _distill<t, side extends DistillSide> =
 	: unknown extends t ? unknown
 	: t extends { readonly [brand]: [infer base, unknown] } ?
 		side extends "in" | "encoded" ?
-			base
+			// a base branded again is unbranded again
+			_distill<base, side>
 		:	t
 	: // Function is excluded from TerminallyInferredObjectKind so that
 	// those types could be inferred before checking for morphs
@@ -116,8 +139,11 @@ type _distill<t, side extends DistillSide> =
 		: t
 	: t extends Default<infer constraint> ? _distill<constraint, side>
 	: t extends array ? distillArray<t, side>
-	: isSafelyMappable<t> extends true ? distillMappable<t, side>
-	: t
+	: // a type with no keys, like object, has nothing to distill, where mapping
+	// it would widen it to {}
+	([keyof t] extends [never] ? false : isSafelyMappable<t>) extends true ?
+		distillMappable<t, side>
+	:	t
 
 type distillMappable<o, side extends DistillSide> =
 	side extends "in" ?
@@ -146,7 +172,7 @@ type unwrapInput<t> =
 		:	i
 	:	t
 
-type inferredDefaultKeyOf<o> =
+export type inferredDefaultKeyOf<o> =
 	string extends keyof o ? keyof indexedDefaults<o>
 	: symbol extends keyof o ? keyof indexedDefaults<o>
 	: keyof o extends infer k ?
@@ -162,17 +188,19 @@ type indexedDefaults<o> = {
 	[k in keyof o as isInferredDefault<o[k]> extends true ? k : never]: 0
 }
 
-type isInferredDefault<v> =
-	unwrapInput<v> extends Default<infer t> ?
-		[t] extends [anyOrNever] ?
-			false
-		:	true
-	:	false
+export type isInferredDefault<v> =
+	[unwrapInput<v>] extends [anyOrNever] ? false
+	: unwrapInput<v> extends Default ? true
+	: false
 
 type distillArray<t extends array, side extends DistillSide> =
 	// fast path for non-tuple arrays with no extra props
-	// this also allows TS to infer certain recursive arrays like JSON
-	t[number][] extends t ? alignReadonly<_distill<t[number], side>[], t>
+	// this also allows TS to infer certain recursive arrays like JSON,
+	// including readonly recursive arrays without forcing Readonly<...>
+	t[number][] extends t ?
+		t extends unknown[] ?
+			_distill<t[number], side>[]
+		:	readonly _distill<t[number], side>[]
 	:	distillNonArraykeys<
 			t,
 			alignReadonly<distillArrayFromPrefix<[...t], side, []>, t>,
@@ -207,7 +235,8 @@ type distillArrayFromPrefix<
 		distillArrayFromPrefix<
 			tail,
 			side,
-			[side, head] extends ["in", Default] ? [...prefix, _distill<head, side>?]
+			[side, isInferredDefault<head>] extends ["in", true] ?
+				[...prefix, _distill<head, side>?]
 			:	[...prefix, _distill<head, side>]
 		>
 	:	[...prefix, ...distillArrayFromPostfix<t, side, []>]
@@ -345,7 +374,7 @@ export type withDefault<t, v, undistributed = t> =
 
 export type required<t> = { [k in keyof t]-?: withoutDefault<t[k]> }
 
-type withoutDefault<t> =
+export type withoutDefault<t> =
 	t extends Default<infer constraint> ? constraint
 	: t extends InferredMorph<infer i, infer o> ?
 		[i] extends [anyOrNever] ? t
@@ -410,18 +439,49 @@ export type inferPipe<l, r> = normalizeMorphDistribution<
 	_inferIntersection<l, r, true>
 >
 
-type _inferIntersection<l, r, piped extends boolean> =
+export type inferNarrow<l, r> = normalizeMorphDistribution<
+	_inferIntersection<l, r, "narrow">
+>
+
+type _inferIntersection<l, r, piped extends boolean | "narrow"> =
 	[l & r] extends [infer t extends anyOrNever] ? t
 	: l extends InferredMorph<infer lIn, infer lOut> ?
 		r extends InferredMorph<never, infer rOut> ?
-			piped extends true ?
-				(In: lIn) => rOut
-			:	// a commutative intersection between two morphs is a ParseError
-				never
+			piped extends true ? (In: lIn) => rOut
+			: // morphs meet only as one morph (a ParseError otherwise), which
+			// takes what both do
+			r extends InferredMorph<infer rIn> ?
+				morphFrom<_inferIntersection<lIn, rIn, false>, rOut>
+			:	never
+		: piped extends "narrow" ?
+			_inferIntersection<lOut["t"], r, false> extends infer out ?
+				[out] extends [never] ? never
+				: lOut extends To ? (In: lIn) => To<out>
+				: (In: lIn) => Out<out>
+			:	never
 		: piped extends true ? (In: lIn) => To<r>
-		: (In: _inferIntersection<lIn, r, false>) => lOut
+		: morphFrom<_inferIntersection<lIn, r, false>, lOut>
 	: r extends InferredMorph<infer rIn, infer rOut> ?
-		(In: _inferIntersection<rIn, l, false>) => rOut
+		morphFrom<_inferIntersection<rIn, l, false>, rOut>
+	: l extends Default<infer lBase, infer v> ?
+		_inferIntersection<lBase, r, piped> extends infer next ?
+			[next] extends [never] ?
+				never
+			:	Default<next, v>
+		:	never
+	: r extends Default<infer rBase, infer v> ?
+		_inferIntersection<l, rBase, piped> extends infer next ?
+			[next] extends [never] ?
+				never
+			:	Default<next, v>
+		:	never
+	: // brand what the base intersects to, as distill.In reads the base back
+	l extends { readonly [brand]: [infer base, infer id] } ?
+		r extends { readonly [brand]: [infer rBase, id] } ?
+			Brand<_inferIntersection<base, rBase, piped>, id>
+		:	Brand<_inferIntersection<base, r, piped>, id>
+	: r extends { readonly [brand]: [infer base, infer id] } ?
+		Brand<_inferIntersection<l, base, piped>, id>
 	: [l, r] extends [object, object] ?
 		// adding this intermediate infer result avoids extra instantiations
 		intersectObjects<l, r, piped> extends infer result ?
@@ -429,12 +489,16 @@ type _inferIntersection<l, r, piped extends boolean> =
 		:	never
 	:	l & r
 
-interface MorphableIntersection<piped extends boolean>
+// a morph whose input intersects to never can't be reached, so it's dropped
+// from a union as runtime drops it
+type morphFrom<i, o> = [i] extends [never] ? never : (In: i) => o
+
+interface MorphableIntersection<piped extends boolean | "narrow">
 	extends Hkt<[unknown, unknown]> {
 	body: _inferIntersection<this[0], this[1], piped>
 }
 
-type intersectObjects<l, r, piped extends boolean> =
+type intersectObjects<l, r, piped extends boolean | "narrow"> =
 	l extends array ?
 		r extends array ?
 			intersectArrays<l, r, MorphableIntersection<piped>>
@@ -443,7 +507,13 @@ type intersectObjects<l, r, piped extends boolean> =
 			l & r
 	: r extends array ? l & r
 	: keyof l & keyof r extends never ? show<l & r>
-	: show<
+	: // a function or builtin like Date has no morph or default to
+	// intersect, and mapping its props would strip its call signatures
+	[l, r] extends (
+		[TerminallyInferredObject | Function, TerminallyInferredObject | Function]
+	) ?
+		l & r
+	:	show<
 			// this looks redundant, but should hit the cache anyways and
 			// preserves index signature + optional keys correctly
 			{

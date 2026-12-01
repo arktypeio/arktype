@@ -28,6 +28,36 @@ contextualize(() => {
 		).snap("[string?, number?, ...boolean[]]")
 	})
 
+	it("rejects array items beside prefixItems in 2020-12", () => {
+		attest(() =>
+			fromJsonSchema({
+				type: "array",
+				prefixItems: [{ type: "string" }],
+				// @ts-expect-error
+				items: [{ type: "number" }]
+			})
+		).throws.snap(
+			'ParseError: #/items must be a schema beside prefixItems (was [{"type":"number"}])'
+		)
+		// draft-07 and 2019-09 ignore unknown prefixItems and read items array
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "array",
+				prefixItems: [{ type: "string" }],
+				items: [{ type: "number" }]
+			}).expression
+		).snap("[number?, ...unknown[]]")
+		attest(
+			fromJsonSchema({
+				$schema: "https://json-schema.org/draft/2019-09/schema",
+				type: "array",
+				prefixItems: [{ type: "string" }],
+				items: [{ type: "number" }]
+			}).expression
+		).snap("[number?, ...unknown[]]")
+	})
+
 	it("additionalItems applies only beside an items array", () => {
 		attest(
 			fromJsonSchema({
@@ -55,6 +85,31 @@ contextualize(() => {
 		attest(() => T.assert([1, 2])).throws.snap(
 			"TraversalError: must be an array with exactly 1 item that is a number"
 		)
+	})
+
+	it("validates contains subschema even when minContains is 0", () => {
+		attest(() =>
+			fromJsonSchema({
+				type: "array",
+				contains: { type: "bogus" },
+				minContains: 0
+			} as never)
+		).throws.snap(
+			'ParseError: #/contains/type must be a type name or an array of type names (was "bogus")'
+		)
+		const Noop = fromJsonSchema({
+			type: "array",
+			contains: { type: "number" },
+			minContains: 0
+		})
+		attest(Noop.expression).snap("Array")
+		const CyclicNoop = fromJsonSchema({
+			type: "array",
+			contains: { $ref: "#" },
+			minContains: 0
+		})
+		attest(CyclicNoop.allows([])).equals(true)
+		attest(CyclicNoop.allows(["a"])).equals(true)
 	})
 
 	it("uniqueItems", () => {

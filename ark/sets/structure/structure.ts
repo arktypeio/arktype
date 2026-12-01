@@ -1,11 +1,15 @@
 import {
 	$ark,
+	assertDefaultValueAssignability,
 	Disjoint,
 	inProgress,
+	markUnchecked,
 	normalizeIndex,
 	normalizeOrder,
 	queueUnchecked,
+	uncheckedQueued,
 	writeDuplicateKeyMessage,
+	type BaseNode,
 	type BaseRoot,
 	type BaseScope,
 	type OptionalNode,
@@ -15,6 +19,7 @@ import {
 import { throwParseError, type Key } from "@ark/util"
 import {
 	flattenConstraints,
+	flattenInner,
 	intersectConstraints,
 	sortSiblings
 } from "../constraint.ts"
@@ -39,6 +44,15 @@ const intersectPropsAndIndex = <
 			intersectNodesRoot(lValue._in, rValue._in, $)
 		:	intersectNodesRoot(lValue, rValue, $)
 	const value = intersectValues(l.value, r.value)
+	// a default is a value of its key, which the signature checks as it would
+	// one the data held
+	if (l.is("optional") && l.hasDef()) {
+		assertDefaultValueAssignability(
+			value instanceof Disjoint ? $ark.kw.never.internal : r.value,
+			l.default,
+			l.key
+		)
+	}
 	// a cyclic value a definition's key meets is decided once definitions close
 	if (
 		kind === "required" &&
@@ -77,14 +91,19 @@ const resolvedRoot = (node: BaseRoot): BaseRoot =>
 const propertyOf = (key: Key): Key =>
 	typeof key === "symbol" ? key : String(key)
 
+const allowedKeys = new WeakMap<Structure.Node, BaseRoot>()
+
 // a sequence declares its indices, and "reject" checks only string keys
-const allowedKeysOf = (node: Structure.Node): BaseRoot => {
-	let keys = node.keyof()
-	if (node.sequence)
-		keys = keys.rawOr($ark.kw.nonNegativeIntegerString.internal)
-	return node.undeclared === "reject" ?
-			keys.rawOr($ark.kw.symbol.internal)
-		:	keys
+export const allowedKeysOf = (node: Structure.Node): BaseRoot => {
+	let keys = allowedKeys.get(node)
+	if (!keys) {
+		keys = node.keyof()
+		if (node.sequence)
+			keys = keys.rawOr($ark.kw.nonNegativeIntegerString.internal)
+		if (node.undeclared === "reject") keys = keys.rawOr($ark.kw.symbol.internal)
+		allowedKeys.set(node, keys)
+	}
+	return keys
 }
 
 // how many leading indices are checked one by one for a bound
@@ -247,9 +266,19 @@ export const structure: setImplementationOf<Structure.Declaration> = {
 			const childIntersectionResult = intersectConstraints({
 				kind: "structure",
 				baseInner,
-				l: flattenConstraints(lInner),
+				// an inner the other side didn't narrow is its node's
+				l:
+					r.handlesUndeclared ?
+						flattenConstraints(lInner)
+					:	flattenInner(l.inner),
 				// l's derived props precede r's constraints to meet them as l operands
-				r: [...lDerived, ...flattenConstraints(rInner), ...rDerived],
+				r: [
+					...lDerived,
+					...(l.handlesUndeclared ?
+						flattenConstraints(rInner)
+					:	flattenInner(r.inner)),
+					...rDerived
+				],
 				roots,
 				ctx
 			})
@@ -261,12 +290,18 @@ export const structure: setImplementationOf<Structure.Declaration> = {
 
 			// a prop meets the other side's index signatures as in one literal
 			if ((l.index && r.props.length) || (r.index && l.props.length)) {
-				return (
+				const uncheckedBefore = uncheckedQueued()
+				const result =
 					structure.reduce!(
 						(childIntersectionResult as Structure.Node).inner,
 						ctx.$
 					) ?? childIntersectionResult
+				if (
+					uncheckedQueued() > uncheckedBefore &&
+					!(result instanceof Disjoint)
 				)
+					markUnchecked(result as BaseNode)
+				return result
 			}
 
 			return childIntersectionResult
@@ -275,6 +310,7 @@ export const structure: setImplementationOf<Structure.Declaration> = {
 	reduce: (inner, $) => {
 		if (!inner.required && !inner.optional) return
 
+		const uncheckedBefore = uncheckedQueued()
 		const seen = new Set<Key>()
 		let updated = false
 		const newOptionalProps: OptionalNode[] =
@@ -302,11 +338,13 @@ export const structure: setImplementationOf<Structure.Declaration> = {
 		}
 
 		if (updated) {
-			return $.node(
+			const reduced = $.node(
 				"structure",
 				{ ...inner, optional: newOptionalProps },
 				{ reduced: true }
 			)
+			if (uncheckedQueued() > uncheckedBefore) markUnchecked(reduced)
+			return reduced
 		}
 	}
 }

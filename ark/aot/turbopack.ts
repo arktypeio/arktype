@@ -116,7 +116,7 @@ export default function (
 	source: string
 ): string | undefined {
 	const given = this.getOptions()
-	const cwd = given.cwd ?? process.cwd()
+	const cwd = given.cwd ?? this.rootContext ?? process.cwd()
 	// ark.json or package.json's "ark", which decide each module's output as
 	// next.config's options do, but which Turbopack's build cache sees change
 	// only as dependencies: one written since the last build too
@@ -125,13 +125,18 @@ export default function (
 	let opts: PrecompilePluginOptions
 	try {
 		const production = this.mode === "production" || isProductionEnv()
-		const key = `${production}${JSON.stringify(given)}`
-		const set = withSettingsFile(given)
+		const key = `${production}${cwd}${JSON.stringify(given)}`
+		const set = withSettingsFile(
+			given.cwd !== undefined || !this.rootContext ? given : { ...given, cwd }
+		)
 		const settings = JSON.stringify(set)
 		if ((settingsByOptions[key] ??= settings) !== settings) {
 			throwBuildError(
 				writeChangedSettingsMessage(
-					printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, "ark.json"))
+					printablePathOf(
+						realPathOf(cwd),
+						settingsFileOf(cwd) ?? join(realPathOf(cwd), "ark.json")
+					)
 				)
 			)
 		}
@@ -197,7 +202,7 @@ const runtimeShimOf = (
 	)
 		.split(sep)
 		.join("/")
-	return `export * from ${JSON.stringify(path.startsWith(".") ? path : `./${path}`)}\n`
+	return `export * from ${JSON.stringify(/^\.\.?(?:\/|$)/.test(path) ? path : `./${path}`)}\n`
 }
 
 // `next build` answers its modules from next.config's read of the project,
@@ -306,7 +311,7 @@ export const withPrecompile =
 		if (phase !== productionBuild || !process.env.TURBOPACK || isProgramRead())
 			return loaded
 		const { refused, warnings, opts } = await readProjectWith(
-			process.cwd(),
+			realPathOf(process.cwd()),
 			loaded
 		)
 		if (refused && opts.prune === true) throw new Error(refused)

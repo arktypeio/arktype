@@ -1,6 +1,7 @@
 import {
 	foreignTypesByMorph,
 	ToJsonSchema,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema,
 	type BaseNode,
@@ -70,7 +71,14 @@ const isUnreplayable = (node: BaseNode): boolean =>
 
 const writersByName: UnionJsonSchemaWriters = {
 	union: writeUnionJsonSchema,
-	nullable: writeNullableJsonSchema
+	nullable: writeNullableJsonSchema,
+	default: writeDefaultJsonSchema
+}
+
+const runtimeWriterNames: Record<keyof UnionJsonSchemaWriters, string> = {
+	union: "writeUnionJsonSchema",
+	nullable: "writeNullableJsonSchema",
+	default: "writeDefaultJsonSchema"
 }
 
 const defaultCallsOf = (steps: Step[]): Set<number> =>
@@ -328,7 +336,11 @@ const isOpaque = (trace: FallbackTrace, copies: number[]): boolean => {
 			"code" in step ?
 				step.code !== "defs" || !holdsResult({ object: step.ctx }, "defs")
 			: "set" in step ? !isDefault(step.ref) || step.key === "default"
-			: !("args" in step) || !step.args.some(isDefault)
+			: !("args" in step) ||
+				// a default's writer omits the value where it's undefined
+				!step.args.some(
+					(arg, i) => isDefault(arg) && !(step.write === "default" && i === 1)
+				)
 		) &&
 		copies.every((count, hole) => count <= landed[hole].size)
 	)
@@ -479,7 +491,7 @@ export const writeReplay = (
 			} else if ("args" in step) {
 				const args = step.args.map(expressionOf)
 				statements.push(
-					`const h${step.hole} = runtime.${step.write === "union" ? "writeUnionJsonSchema" : "writeNullableJsonSchema"}(${args.join(", ")})`
+					`const h${step.hole} = runtime.${runtimeWriterNames[step.write]}(${args.join(", ")})`
 				)
 			} else if ("ref" in step) assignKey(`h${step.set}`, step.key, step.ref)
 			else

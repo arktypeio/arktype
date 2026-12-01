@@ -3,7 +3,7 @@ import type { Primitive } from "./domain.ts"
 import { noSuggest } from "./errors.ts"
 import { flatMorph } from "./flatMorph.ts"
 import type { Fn } from "./functions.ts"
-import type { defined, show } from "./generics.ts"
+import type { brand, defined, show } from "./generics.ts"
 import type { Key } from "./keys.ts"
 import type { intersectUnion } from "./unionToTuple.ts"
 
@@ -166,12 +166,23 @@ export type requiredKeyOf<o> =
 
 export type optionalKeyOf<o> = Exclude<keyof o, requiredKeyOf<o>>
 
+// a brand is an intersection with an object that records what it brands under
+// a key of its own (see Brand). Copied like a prop, that key would leave the
+// merged object branded as what one operand was before the merge, so it is
+// left out of both. It is tested for along with a shared key, in the one check
+// a merge of unbranded objects with no key in common makes
 export type merge<base, props> =
 	base extends unknown ?
 		props extends unknown ?
-			keyof base & keyof props extends never ?
+			| (keyof base & keyof props)
+			| (typeof brand & (keyof base | keyof props)) extends never ?
 				show<base & props>
-			:	show<omit<base, keyof props & keyof base> & props>
+			: typeof brand extends keyof props ?
+				show<
+					omit<base, (keyof props | typeof brand) & keyof base> &
+						omit<props, typeof brand & keyof props>
+				>
+			:	show<omit<base, (keyof props | typeof brand) & keyof base> & props>
 		:	never
 	:	never
 

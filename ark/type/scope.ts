@@ -54,7 +54,7 @@ import {
 	type noSuggest
 } from "@ark/util"
 import { setEngine } from "arksets/internal"
-import type { InferredMorph } from "./attributes.ts"
+import type { distill, InferredMorph, Out } from "./attributes.ts"
 import type { AmbientKey } from "./config.ts"
 import type { DeclarationParser } from "./declare.ts"
 import { InternalFnParser, type FnParser } from "./fn.ts"
@@ -68,14 +68,15 @@ import {
 	type parseGenericParams,
 	type parseValidGenericParams
 } from "./generic.ts"
-import type { Ark } from "./keywords/keywords.ts"
+import type { Ark, type } from "./keywords/keywords.ts"
 import { InternalMatchParser, type MatchParser } from "./match.ts"
 import type {
 	BoundModule,
 	Module,
 	Submodule,
 	exportScope,
-	instantiateExport
+	instantiateExport,
+	isGenericExport
 } from "./module.ts"
 import type {
 	NaryIntersectionParser,
@@ -98,7 +99,7 @@ import type { ParsedOptionalProperty } from "./parser/property.ts"
 import type { BranchOperator } from "./parser/reduce/shared.ts"
 import type { ParsedDefaultableProperty } from "./parser/shift/operator/default.ts"
 import type { parseString } from "./parser/string.ts"
-import type { TupleExpression } from "./parser/tupleExpressions.ts"
+import type { parseMorph, TupleExpression } from "./parser/tupleExpressions.ts"
 import {
 	InternalTypeParser,
 	type DefinitionParser,
@@ -183,15 +184,22 @@ type normalizeAmbientEntry<v> =
 	: v extends { [inferred]: infer t } ? t
 	: never
 
+// a `#private` key is never what a reference resolves, so it's not one
+// a definition can be checked or completed against either
 type normalizeAmbientRecord<ambient> = {
-	[k in Exclude<keyof ambient, arkKind>]: normalizeAmbientEntry<ambient[k]>
+	[k in Exclude<
+		keyof ambient,
+		arkKind | PrivateDeclaration
+	>]: normalizeAmbientEntry<ambient[k]>
 } & unknown
 
 type normalizeAmbient<ambient> =
 	[ambient] extends [anyOrNever] ? ambient
 	: ambient extends Module<infer exports> | BoundModule<infer exports, any> ?
 		Exclude<keyof ambient, arkKind> extends keyof exports ?
-			exports
+			[keyof exports & PrivateDeclaration] extends [never] ?
+				exports
+			:	{ [k in Exclude<keyof exports, PrivateDeclaration>]: exports[k] }
 		:	normalizeAmbientRecord<ambient>
 	: ambient extends Primitive | Fn | readonly unknown[] ? {}
 	: normalizeAmbientRecord<ambient>
@@ -203,13 +211,29 @@ type withAmbient<$, ambient> =
 
 type exportedModuleOf<$> =
 	[$] extends [{ readonly [k in AmbientKey]: unknown }] ?
-		BoundModule<{ [k in exportedNameOf<$>]: $[k] }, $>
-	:	Module<{ [k in exportedNameOf<$>]: $[k] }>
+		BoundModule<exportsOf<$>, $>
+	:	Module<exportsOf<$>>
+
+// mapped from keyof the scope rather than from its exported names, so that a
+// Module lists them as the scope lists its aliases (see bootstrapAliases). Most
+// scopes have none to leave out, and one that does can filter them in place:
+// keyof a Module's exports is only taken to bind them
+type exportsOf<$> =
+	[keyof $ & unexportedKey] extends [never] ? { [k in keyof $]: $[k] }
+	:	{ [k in keyof $ as k extends unexportedKey ? never : k]: $[k] }
+
+/** every key {@link exportedNameOf} leaves out */
+type unexportedKey = PrivateDeclaration | noSuggest | number | symbol
 
 type importedModuleOf<$> =
 	[$] extends [{ readonly [k in AmbientKey]: unknown }] ?
-		BoundModule<{ [k in exportedNameOf<$> as PrivateDeclaration<k>]: $[k] }, $>
-	:	Module<{ [k in exportedNameOf<$> as PrivateDeclaration<k>]: $[k] }>
+		BoundModule<importsOf<$>, $>
+	:	Module<importsOf<$>>
+
+type importsOf<$> = {
+	[k in keyof $ as k extends unexportedKey ? never
+	:	PrivateDeclaration<k & string>]: $[k]
+} & unknown
 
 interface AmbientArgument<in out ambient> {
 	validated: validateAmbient<ambient>
@@ -226,18 +250,178 @@ export interface ArkScopeConfig<ambient = AmbientInput>
 }
 
 export interface ScopeParser {
-	<const def, const ambient>(
-		def: scope.validate<def, ambient>,
+	<const partial, const ambient, const def = partial>(
+		def: validateScopeArgument<def, ambient, partial>,
 		config?: ArkScopeConfig<ambient>
-	): Scope<scope.infer<def, ambient>>
+	): Scope<inferScopeArgument<def, ambient, partial>>
 
 	define: <const def>(def: scope.validate<def>) => def
 }
 
-export type ModuleParser = <const def, const ambient>(
-	def: scope.validate<def, ambient>,
+export type ModuleParser = <const partial, const ambient, const def = partial>(
+	def: validateScopeArgument<def, ambient, partial>,
 	config?: ArkScopeConfig<ambient>
-) => scope.infer<def, ambient> extends infer $ ? exportedModuleOf<$> : never
+) => inferScopeArgument<def, ambient, partial> extends infer $ ?
+	exportedModuleOf<$>
+:	never
+
+/**
+ * {@link scope.validate} as the type of a parameter, with the definition
+ * inferred as two type parameters.
+ *
+ * TypeScript can't infer a literal while it holds a function whose parameters
+ * it has yet to contextually type, like the morph of
+ * `["user", "=>", u => u.name]`. Until it has, what it knows of the definition
+ * is `partial`: each part it can infer through a mapped type, as written, and
+ * `unknown` for each such function. The definition is validated as `partial`,
+ * so `u` is typed from it, and wherever an alias resolves to an object, the type
+ * of `u` refers to it. Once a parameter has its type, TypeScript infers nothing
+ * more for a type parameter that type refers to. Were the scope inferred from
+ * that one, each function left to type would stay `unknown` in it and its morph
+ * `never`. `def` is the literal itself, inferred once every function has its
+ * type, and no parameter's type refers to it. Until then it is its default,
+ * `partial`.
+ *
+ * Each part of this is there for inference:
+ *
+ * - Both are inferred from the false branches, which are never the result.
+ * - `def` is a type parameter by itself there, without a constraint, which
+ *   leaves this type without one while `def` is generic. TypeScript would
+ *   otherwise contextually type a scope written inline from the constraint as
+ *   it infers from it, and for each literal in each alias that reads every
+ *   branch of the validator.
+ * - The validator is a property of an interface, indexed by a key that's
+ *   deferred while `def` is generic, so TypeScript can't infer `partial`
+ *   through it as well, which reads each of those branches again.
+ */
+type validateScopeArgument<def, ambient, partial> =
+	[def] extends [unknown] ?
+		ScopeArgument<partial, ambient>[def extends unknown ? "validated" : never]
+	: [def] extends [never] ? inferableDefinition<partial>
+	: def
+
+interface ScopeArgument<in out def, in out ambient> {
+	validated: scope.validate<def, ambient>
+}
+
+// TypeScript infers the argument of a mapped type around a function it has yet
+// to type, where a type parameter by itself gets nothing from the literal
+type inferableDefinition<def> =
+	[def] extends [anyOrNever] ? def
+	:	{ [k in keyof def]: inferableDefinition<def[k]> }
+
+// partial is def unless TypeScript had to contextually type a function in it.
+// A definition cast to any or never, as one built at runtime is, infers as
+// unknown does
+type inferScopeArgument<def, ambient, partial> =
+	[def] extends [anyOrNever] ? scope.infer<unknown, ambient>
+	: [partial] extends [def] ? scope.infer<def, ambient>
+	: inferBootstrapped<
+			contextualizeAliases<
+				bootstrapAliases<def, ambient>,
+				bootstrapAliases<partial, ambient>
+			>
+		>
+
+/**
+ * The aliases of a scope in which TypeScript contextually typed a function, as
+ * {@link inferBootstrapped} infers them. `$` holds each definition as written
+ * and `$partial` what TypeScript knew of it when it typed those functions,
+ * where a morph whose function had no type yet is never.
+ *
+ * A morph's parameter was typed from its input as `$partial` resolves it, so
+ * that's the input it's inferred with. Resolved in `$`, an input that reaches
+ * its own morph through a cycle would have to be inferred to learn whether
+ * it's a morph, which TypeScript reports as a type that refers to itself. In
+ * `$partial` the cycle ends at that morph, which had no type its own parameter
+ * could be given. Nor had any other such morph: where an input holds one, its
+ * output is never there, as it was in the parameter the function was checked
+ * with.
+ *
+ * Everything else is inferred in `$`. An alias without such a morph is left as
+ * it is, so that whatever refers to it, itself included, refers to one type. A
+ * generic's body is inferred once it has arguments, so one with such a morph
+ * is resolved in `$partial` as a whole.
+ */
+type contextualizeAliases<$, $partial> = {
+	[k in keyof $]: k extends keyof $partial ?
+		[$partial[k]] extends [$[k]] ? $[k]
+		: [$[k], $partial[k]] extends [Def<infer def>, Def<infer partial>] ?
+			// such a morph is most often the whole alias, inferred here rather
+			// than held in a definition to be inferred from again
+			partial extends readonly [infer partialIn, "=>", infer untyped] ?
+				unknown extends untyped ?
+					contextualizeMorph<def, partialIn, $partial>
+				:	contextualizeAlias<
+						$[k],
+						def,
+						contextualizeEach<def, partial, $partial>
+					>
+			:	contextualizeAlias<$[k], def, contextualizeEach<def, partial, $partial>>
+		: [$[k], $partial[k]] extends (
+			[
+				GenericAst<infer params, infer bodyDef, UnparsedScope>,
+				{ bodyDef: infer partialBodyDef }
+			]
+		) ?
+			[contextualizeDefinition<bodyDef, partialBodyDef, $partial>] extends (
+				[bodyDef]
+			) ?
+				$[k]
+			:	GenericAst<params, contextualizeBody<bodyDef, partialBodyDef>, $partial>
+		:	$[k]
+	:	$[k]
+} & unknown
+
+// a definition mapped with no morph to replace is a copy of the one written.
+// The alias is kept as it was instead, so it's inferred as it would be in a
+// scope without such a function, down to the order its unions print in
+type contextualizeAlias<alias, def, contextualized> =
+	[contextualized] extends [def] ? alias : Def<contextualized>
+
+// partial is unknown where def is a function TypeScript contextually typed
+type contextualizeDefinition<def, partial, $> =
+	[partial] extends [def] ? def
+	: unknown extends partial ? def
+	: partial extends readonly [infer partialIn, "=>", infer untyped] ?
+		unknown extends untyped ?
+			{ [inferred]: contextualizeMorph<def, partialIn, $> }
+		:	contextualizeEach<def, partial, $>
+	:	contextualizeEach<def, partial, $>
+
+type contextualizeEach<def, partial, $> = {
+	[k in keyof def]: contextualizeDefinition<
+		def[k],
+		partial[k & keyof partial],
+		$
+	>
+}
+
+// The parameter's type is read as validateIndexOneExpression instantiated it.
+// It's never where the input is a morph TypeScript had yet to type. Next to
+// nothing a function does with a never is checked, and ReturnType of one with
+// such a parameter is any, so no more is said of the morph than that it is one
+type contextualizeMorph<def, partialIn, $> =
+	[type.infer.Out<partialIn, $, {}>] extends [never] ?
+		(In: unknown) => Out<unknown>
+	:	parseMorph<def[0 & keyof def], def[2 & keyof def], $, {}>
+
+// a generic's morph is inferred once it has arguments, so it's left a
+// definition unless its function has such a parameter
+type contextualizeBody<def, partial> =
+	[partial] extends [def] ? def
+	: unknown extends partial ? def
+	: def extends (
+		readonly [unknown, "=>", (In: infer i, ...args: never) => unknown]
+	) ?
+		[i] extends [never] ?
+			{ [inferred]: (In: unknown) => Out<unknown> }
+		:	contextualizeBodyEach<def, partial>
+	:	contextualizeBodyEach<def, partial>
+
+type contextualizeBodyEach<def, partial> = {
+	[k in keyof def]: contextualizeBody<def[k], partial[k & keyof partial]>
+}
 
 export type bindThis<def> = { this: Def<def> }
 
@@ -250,22 +434,26 @@ export type UnparsedScope = "$"
 /** These are legal as values of a scope but not as definitions in other contexts */
 type PreparsedResolution = PreparsedNodeResolution
 
+/**
+ * The aliases of a definition, each as it's written, in the order it has them.
+ *
+ * TypeScript lists a mapped type's properties in the order of the type keyof
+ * was taken of, and those mapped from any other union of keys in the union's:
+ * up to TypeScript 6 the order it first saw each key anywhere in the program,
+ * so that an alias an earlier definition names, or a method of string does,
+ * comes before the rest, and from TypeScript 7 by name. So each mapped type
+ * from the definition to a Module takes keyof of the one before it, which
+ * lists a scope's aliases as they're defined wherever they're hovered or
+ * declared.
+ *
+ * An `as` clause would filter the keys in place, but keyof a mapped type that
+ * has one evaluates the clause for every key each time it's taken, as it is of
+ * a scope for each reference parsed in it. So the keys are filtered in a type
+ * of their own, and only where there are any to filter, which a definition
+ * without a generic rarely has.
+ */
 type bootstrapAliases<def, ambient = unknown> = withAmbient<
-	{
-		[k in Exclude<keyof def, GenericDeclaration | noSuggest>]: def[k] extends (
-			PreparsedResolution
-		) ?
-			def[k] extends { t: infer g extends GenericAst } ? g
-			: def[k] extends Module<infer $> | BoundModule<infer $, any> ?
-				Submodule<$>
-			:	def[k]
-		: def[k] extends (() => infer thunkReturn extends PreparsedResolution) ?
-			thunkReturn extends { t: infer g extends GenericAst } ? g
-			: thunkReturn extends Module<infer $> | BoundModule<infer $, any> ?
-				Submodule<$>
-			:	thunkReturn
-		:	Def<def[k]>
-	} & {
+	bootstrapNonGenerics<def> & {
 		[k in keyof def & GenericDeclaration as extractGenericName<k>]: GenericAst<
 			parseValidGenericParams<
 				extractGenericParameters<k>,
@@ -277,6 +465,30 @@ type bootstrapAliases<def, ambient = unknown> = withAmbient<
 	},
 	ambient
 >
+
+type bootstrapNonGenerics<def> =
+	[keyof def & nonAliasKey] extends [never] ?
+		{ -readonly [k in keyof def]-?: bootstrapAlias<def, k> }
+	:	{ -readonly [k in keyof aliasKeysOf<def>]-?: bootstrapAlias<def, k> }
+
+/** a generic's declaration, or a meta key spread in with a module */
+type nonAliasKey = GenericDeclaration | noSuggest
+
+type aliasKeysOf<def> = {
+	[k in keyof def as k extends nonAliasKey ? never : k]: unknown
+}
+
+type bootstrapAlias<def, k extends keyof def> =
+	def[k] extends PreparsedResolution ?
+		def[k] extends { t: infer g extends GenericAst } ? g
+		: def[k] extends Module<infer $> | BoundModule<infer $, any> ? Submodule<$>
+		: def[k]
+	: def[k] extends (() => infer thunkReturn extends PreparsedResolution) ?
+		thunkReturn extends { t: infer g extends GenericAst } ? g
+		: thunkReturn extends Module<infer $> | BoundModule<infer $, any> ?
+			Submodule<$>
+		:	thunkReturn
+	:	Def<def[k]>
 
 type inferBootstrapped<$> = {
 	[name in keyof $]: name extends AmbientKey ? $[name]
@@ -740,6 +952,52 @@ export interface Scope<$ = {}> {
 	resolve<name extends exportedNameOf<$>>(
 		name: name
 	): instantiateExport<$[name], $>
+}
+
+export declare namespace Scope {
+	/**
+	 * #### map each exported alias in a `Scope` to its inferred output type, recursing into nested submodules
+	 *
+	 * @example
+	 * const $ = scope({ id: "string", user: { id: "id", age: "number = 0" } })
+	 * // { id: string; user: { id: string; age: number } }
+	 * type Types = Scope.infer<typeof $>
+	 */
+	export type infer<s extends { [arkKind]: "scope"; t: unknown }> =
+		inferScopeExports<s["t"], "out">
+
+	export namespace infer {
+		/**
+		 * #### map each exported alias in a `Scope` to its inferred input type, recursing into nested submodules
+		 *
+		 * @example
+		 * const $ = scope({ id: "string", user: { id: "id", age: "number = 0" } })
+		 * // { id: string; user: { id: string; age?: number } }
+		 * type Inputs = Scope.infer.In<typeof $>
+		 */
+		export type In<s extends { [arkKind]: "scope"; t: unknown }> =
+			inferScopeExports<s["t"], "in">
+
+		/**
+		 * #### map each exported alias in a `Scope` to its inferred output type, recursing into nested submodules
+		 *
+		 * @example
+		 * const $ = scope({ id: "string", user: { id: "id", age: "number = 0" } })
+		 * // { id: string; user: { id: string; age: number } }
+		 * type Outputs = Scope.infer.Out<typeof $>
+		 */
+		export type Out<s extends { [arkKind]: "scope"; t: unknown }> =
+			inferScopeExports<s["t"], "out">
+	}
+}
+
+type inferScopeExports<$, side extends "in" | "out"> = {
+	[k in exportedNameOf<$> as isGenericExport<$[k]> extends true ? never : k]: [
+		$[k]
+	] extends [anyOrNever] ?
+		$[k]
+	: [$[k]] extends [{ [arkKind]: "module" }] ? inferScopeExports<$[k], side>
+	: distill<$[k], side>
 }
 
 export interface ScopeConstructor {

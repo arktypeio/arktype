@@ -25,12 +25,12 @@ import {
 import { fingerprintOfCode } from "./cache.ts"
 import {
 	emitDeclarations,
-	type Checker,
 	refuseDeclare,
 	writeDeclaredOutsideMessage,
 	type Declarations
 } from "./declare.ts"
 import type {
+	Checker,
 	PrecompilePluginOptions,
 	PrecompileRequest,
 	RenderedDiagnostics,
@@ -222,7 +222,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		}
 	}
 	const replace = (send: ReturnType<typeof create>) => {
-		void send(["close"])
+		void send(["close"]).catch(() => undefined)
 		return create()
 	}
 	const restart = () => {
@@ -384,7 +384,10 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				:	fixed === JSON.stringify([inlined, opts?.allowUnsafe])))
 		if (!redoes) {
 			changedSettings = writeWatchedSettingsMessage(
-				printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, settingsFile)),
+				printablePathOf(
+					realCwd(),
+					settingsFileOf(cwd) ?? join(realCwd(), settingsFile)
+				),
 				meta.framework
 			)
 			return
@@ -1712,71 +1715,77 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		// a build that won't rerun releases its worker
 		async buildEnd(error?: Error) {
 			rewritesCached = false
-			if (!error && !isServing && "getModuleIds" in this) {
-				await checkBundledExternals(
-					rollupBundleOf(this as never),
-					undefined,
-					noExternalOptionOf((this as ViteBuildContext).environment)
-				)
-			}
-			if (
-				!error &&
-				!isServing &&
-				foldedHelpersById.size &&
-				"getModuleIds" in this
-			) {
-				const problem = unfoldedCallProblemOf(
-					foldedHelpersById,
-					rollupImportsOf(this as never, id => id),
-					isTransformedId,
-					realCwd()
-				)
-				if (problem) throwBuildError(problem)
-			}
-			for (const warning of pendingScans.get(buildOf(this))?.warnings ?? [])
-				if (!error) warnOnce(this as never, warning)
-			const scan = scansByBuild.get(buildOf(this))
-			// a read it didn't see may need what it left out, or a copy of a
-			// unit it declares in one function
-			if ((scan?.verifies || scan?.replaced.size) && !error) {
-				const problem = await rollupUnseenOf(
-					this as never,
-					scan,
-					othersByBuild.get(buildOf(this)),
-					isTransformedId,
-					(program, isBuilt) =>
-						requestResolving(
-							bundlerResolveOf(this, isTransformedId),
-							"unseen",
-							program,
-							isBuilt ? "the plugins after it" : undefined
-						) as Promise<string | UnseenBuilt | undefined>,
-					realCwd()
-				)
-				// fails before the bundle is written
-				if (problem) {
-					throwBuildError(
-						typeof problem === "string" ? problem : (
-							writeLaterTransformMessage(problem)
-						)
-					)
-				}
-			}
-			// what it scanned is stored once the build ends, before it returns, so
-			// one killed before then leaves nothing the next build reads
-			await request("ended").catch(() => undefined)
 			const native = this.getNativeBuildContext?.()
 			const isWatching =
 				native && "compiler" in native ?
 					native.compiler.watchMode
 				:	(this as { meta?: { watchMode?: boolean } }).meta?.watchMode
-			if (isWatching === false) restart()
-			if (!opts?.declare || isWatching || isServing) return
+			try {
+				if (!error && !isServing && "getModuleIds" in this) {
+					await checkBundledExternals(
+						rollupBundleOf(this as never),
+						undefined,
+						noExternalOptionOf((this as ViteBuildContext).environment)
+					)
+				}
+				if (
+					!error &&
+					!isServing &&
+					foldedHelpersById.size &&
+					"getModuleIds" in this
+				) {
+					const problem = unfoldedCallProblemOf(
+						foldedHelpersById,
+						rollupImportsOf(this as never, id => id),
+						isTransformedId,
+						realCwd()
+					)
+					if (problem) throwBuildError(problem)
+				}
+				for (const warning of pendingScans.get(buildOf(this))?.warnings ?? [])
+					if (!error) warnOnce(this as never, warning)
+				const scan = scansByBuild.get(buildOf(this))
+				// a read it didn't see may need what it left out, or a copy of a
+				// unit it declares in one function
+				if ((scan?.verifies || scan?.replaced.size) && !error) {
+					const problem = await rollupUnseenOf(
+						this as never,
+						scan,
+						othersByBuild.get(buildOf(this)),
+						isTransformedId,
+						(program, isBuilt) =>
+							requestResolving(
+								bundlerResolveOf(this, isTransformedId),
+								"unseen",
+								program,
+								isBuilt ? "the plugins after it" : undefined
+							) as Promise<string | UnseenBuilt | undefined>,
+						realCwd()
+					)
+					// fails before the bundle is written
+					if (problem) {
+						throwBuildError(
+							typeof problem === "string" ? problem : (
+								writeLaterTransformMessage(problem)
+							)
+						)
+					}
+				}
+			} finally {
+				// what it scanned is stored once the build ends, before it returns, so
+				// one killed before then leaves nothing the next build reads
+				await request("ended").catch(() => undefined)
+				if (isWatching === false) restart()
+			}
+			if (error || !opts?.declare || isWatching || isServing) return
 			const declarations = declare(
 				(this as { environment?: { name: string } }).environment
 			)
 			for (const path in declarations.files) {
-				const fileName = relative(declarations.root, path)
+				const fileName = relative(
+					declarations.root.split("\\").join("/"),
+					path.split("\\").join("/")
+				)
 				if (fileName.startsWith("../"))
 					throwError(writeDeclaredOutsideMessage(path, declarations.root))
 				this.emitFile({
@@ -2929,7 +2938,7 @@ const esbuildScanOf = async (
 				: undefined
 			)
 		},
-		readFile: path => readFileSync(path, "utf8"),
+		readFile,
 		isTransformed,
 		idOf: fileOf,
 		cwd

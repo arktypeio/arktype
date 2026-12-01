@@ -452,5 +452,39 @@ contextualize(() => {
 			attest([ok, bad])
 			attest(T).type.toString.snap("{ [x: string]: cyclic; a?: cyclic }")
 		})
+
+		it("recursive TypeScript interfaces with not or allOf $ref avoid TS2589", () => {
+			interface TreeWithNot {
+				type: "object"
+				properties: {
+					value: { type: "number" }
+					children: { type: "array"; items: TreeWithNot }
+				}
+				required: ["value"]
+				not: { type: "array" }
+			}
+			const Tree = inferred({} as TreeWithNot)
+			const okTree: typeof Tree = { value: 1, children: [{ value: 2 }] }
+			// @ts-expect-error
+			const badTree: typeof Tree = { value: "x" }
+			attest([okTree, badTree])
+
+			interface RecArray {
+				type: "array"
+				items: RecArray
+			}
+			const Nested = inferred({
+				$defs: {
+					a: { allOf: [{ $ref: "#/$defs/b" }, { $ref: "#/$defs/c" }] },
+					b: {} as RecArray,
+					c: { type: "array" }
+				},
+				$ref: "#/$defs/a"
+			})
+			const okArr: typeof Nested = [[[]]]
+			// @ts-expect-error
+			const badArr: typeof Nested = [1]
+			attest([okArr, badArr])
+		})
 	})
 })

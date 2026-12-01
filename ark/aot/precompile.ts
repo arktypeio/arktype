@@ -5,6 +5,7 @@ import {
 	holeNameMarker,
 	writeMissingImportMessage,
 	writePrecompiledUnits,
+	type BaseNode,
 	type BaseRoot,
 	type BaseScope,
 	type ErrorDetail,
@@ -105,6 +106,7 @@ import {
 	type Rule
 } from "./diagnostics.ts"
 import { chainOf, DynamicValue } from "./dynamic.ts"
+import { resolveDroppedNarrowDiagnostics } from "./droppedNarrow.ts"
 import { declaredNameOf } from "./holeNames.ts"
 import {
 	bakeAt,
@@ -142,12 +144,14 @@ import {
 	isRuntimeExport,
 	isTypeMemberRead,
 	isTypeOnly,
+	isValidatorMember,
 	mayBeOtherArk,
 	mayHoldArk,
 	memberNameOf,
 	ModuleGraph,
 	progressOf,
 	runtimeExports,
+	runtimeMembers,
 	staticBodyOf,
 	stepsOf,
 	type FunctionNode,
@@ -343,8 +347,10 @@ import {
 import {
 	commaAfter,
 	firstStatementOf,
+	formatImportName,
 	importsEndOf,
 	inlineModules,
+	isErased,
 	keepImportedModules,
 	noValidators,
 	pruneArktypeImports,
@@ -386,6 +392,9 @@ export * from "./messages.ts"
 export * from "./presets.ts"
 export * from "./settings.ts"
 export * from "./strategies.ts"
+
+const holdsDefaultsOrAlias = (node: BaseNode): boolean =>
+	holdsDefaults(node) || node.is("alias")
 
 export type PrecompileMode = "standalone" | "cache"
 
@@ -429,6 +438,8 @@ export interface PrecompileOptions extends InterpreterOptions {
 	prune?: boolean | undefined
 	/** warn rather than fail where the output may throw at runtime */
 	allowUnsafe?: boolean | undefined
+	/** false silences dropped-narrow warnings when a structural operation drops a root .narrow() */
+	droppedNarrow?: boolean | undefined
 	/** packages that don't opt in, precompiled ("aot") or run on arktype */
 	dependencies?: DependencyModes | undefined
 	/**
@@ -764,6 +775,7 @@ export class Precompiler {
 	private configures: boolean
 	private shadow: boolean
 	private allowUnsafe: boolean
+	private droppedNarrow: boolean
 	// e.g. `{"members":{"meta":false}}`, so shadow mode skips the meta
 	private shadowContract: string | undefined
 	private members: ValidatorMembers
@@ -864,6 +876,7 @@ export class Precompiler {
 		this.checkHelpers = this.mode === "standalone" && checks === "helpers"
 		this.shadow = this.mode === "standalone" && !!opts.shadow
 		this.allowUnsafe = !!opts.allowUnsafe
+		this.droppedNarrow = opts.droppedNarrow !== false
 		this.members = opts.members ?? {}
 		this.errors = opts.errors
 		this.variant = runtimeVariantOf(opts)
@@ -1444,9 +1457,7 @@ export class Precompiler {
 			const collectIn = (root: BaseRoot) => {
 				if (seen.has(root)) return
 				seen.add(root)
-				for (const node of root.selectReferences(
-					node => holdsDefaults(node) || node.is("alias")
-				)) {
+				for (const node of root.selectReferences(holdsDefaultsOrAlias)) {
 					if (node.is("alias")) collectIn(node.resolution)
 					else collectDefaults(node as never, collected)
 				}
@@ -1527,7 +1538,9 @@ export class Precompiler {
 				this.declaresOnly(target.module)
 			) {
 				alias = `${name}_${aliases.size}`
-				;(imports[target.module.id] ??= []).push(`${target.name} as ${alias}`)
+				;(imports[target.module.id] ??= []).push(
+					`${formatImportName(target.name)} as ${alias}`
+				)
 			}
 			aliases.set(binding, alias)
 			return alias
@@ -2311,7 +2324,11 @@ export class Precompiler {
 					target.kind === "binding" || target.kind === "expression" ?
 						this.interpreter.exportValue(target).value
 					:	undefined
-				if (target.kind !== "namespace" && !isBakeable(value)) continue
+				if (
+					target.kind !== "namespace" &&
+					(!isBakeable(value) || this.isExportNonExtensible(target))
+				)
+					continue
 				for (const reference of binding.references) {
 					// an export is read by the modules importing it
 					const [, parent] = operatorOf(reference.id)
@@ -2355,7 +2372,7 @@ export class Precompiler {
 							exported.kind === "binding" || exported.kind === "expression" ?
 								this.interpreter.exportValue(exported).value
 							:	undefined
-						if (isBakeable(value))
+						if (isBakeable(value) && !this.isExportNonExtensible(exported))
 							seeds.push({ runtime, node: parent!, held: validatorHeld, value })
 						break
 					}
@@ -2415,6 +2432,96 @@ export class Precompiler {
 			:	undefined
 	}
 
+	private isNonExtensibleCall(node: Node, module: SourceModule): boolean {
+		const unwrapped = unwrapChain(node)
+		if (unwrapped.type !== "CallExpression") return false
+		const callee = unwrapChain(unwrapped.callee)
+		if (callee.type !== "MemberExpression") return false
+		const obj = unwrapChain(callee.object)
+		if (obj.type !== "Identifier" || module.scopes.byId.get(obj)?.binding)
+			return false
+		const name = memberNameOf(callee)
+		return (
+			obj.name === "Object" &&
+			(name === "freeze" || name === "seal" || name === "preventExtensions")
+		)
+	}
+
+	private isBindingNonExtensible(
+		binding: Binding,
+		module: SourceModule,
+		seen = new Set<Binding>()
+	): boolean {
+		if (seen.has(binding)) return false
+		seen.add(binding)
+		for (const reference of binding.references) {
+			const [operand, parent] = operatorOf(reference.id)
+			if (
+				parent?.type === "CallExpression" &&
+				parent.arguments[0] === operand &&
+				this.isNonExtensibleCall(parent, module)
+			)
+				return true
+			if (
+				parent?.type === "VariableDeclarator" &&
+				parent.init === operand &&
+				parent.id.type === "Identifier"
+			) {
+				const alias = module.scopes.bindingsById.get(parent.id)
+				if (alias && this.isBindingNonExtensible(alias, module, seen))
+					return true
+			}
+		}
+		const init =
+			binding.declaration.type === "VariableDeclarator" ?
+				binding.declaration.init
+			:	undefined
+		return !!init && this.isNodeNonExtensible(init, module, seen)
+	}
+
+	private isNodeNonExtensible(
+		node: Node,
+		module: SourceModule,
+		seen = new Set<Binding>()
+	): boolean {
+		const unwrapped = unwrapChain(node)
+		if (this.isNonExtensibleCall(unwrapped, module)) return true
+		if (unwrapped.type === "Identifier") {
+			const binding = module.scopes.byId.get(unwrapped)?.binding
+			if (binding) return this.isBindingNonExtensible(binding, module, seen)
+		}
+		return false
+	}
+
+	private isExportNonExtensible(target: ImportTarget): boolean {
+		if (target.kind === "binding")
+			return this.isBindingNonExtensible(target.binding, target.module)
+		if (target.kind === "expression")
+			return this.isNodeNonExtensible(target.node, target.module)
+		return false
+	}
+
+	private isSiteNonExtensible(site: Span, module: SourceModule): boolean {
+		const node = nodeAt(module, site)
+		if (!node) return false
+		const [operand, parent] = operatorOf(node)
+		if (
+			parent?.type === "CallExpression" &&
+			parent.arguments[0] === operand &&
+			this.isNonExtensibleCall(parent, module)
+		)
+			return true
+		if (
+			parent?.type === "VariableDeclarator" &&
+			parent.init === operand &&
+			parent.id.type === "Identifier"
+		) {
+			const binding = module.scopes.bindingsById.get(parent.id)
+			return !!binding && this.isBindingNonExtensible(binding, module)
+		}
+		return false
+	}
+
 	// the Types a module exports, by name, as an import of it whole reads them
 	private validatorExportsOf(
 		module: SourceModule,
@@ -2440,7 +2547,8 @@ export class Precompiler {
 				continue
 			}
 			const value = this.exportedValueOf(module, name)
-			if (isBakeable(value)) result[name] = value
+			if (isBakeable(value) && !this.isExportNonExtensible(exported))
+				result[name] = value
 		}
 		return result
 	}
@@ -3330,7 +3438,7 @@ export class Precompiler {
 		diagnostics: Diagnostic[],
 		reads: ProgramReads
 	): [issues: IssueFeatures, inputImports: string, chosen: string[]] {
-		const [inputImports, written, chosen] = this.foldSites(
+		const [inputImports, written, chosen, folded, kept] = this.foldSites(
 			module,
 			sites,
 			s,
@@ -3341,12 +3449,12 @@ export class Precompiler {
 			reads
 		)
 		this.linkIslands(module, sites, s, prefix)
-		this.inlineRegexCalls(module, sites, s)
+		this.inlineRegexCalls(module, folded, kept, s)
 		this.markProgress(module, sites, s, prefix)
 		if (this.checkHelpers) this.registerHelpers(module, s)
 		// esbuild loads stdin as written, which holding no site leaves it
 		if (this.mode === "standalone" && !module.id.includes("<stdin>."))
-			this.nameErrorsClass(module, sites, s, prefix)
+			this.nameErrorsClass(module, folded, kept, s, prefix)
 		if (module.id === this.config) this.stampConfiguration(module, s)
 		return [
 			// an island's errors are arktype's, which may hold anything
@@ -3355,7 +3463,7 @@ export class Precompiler {
 				.map(
 					([specifier, locals]) =>
 						`\nimport { ${Object.keys(locals)
-							.map(name => `${name} as ${locals[name]}`)
+							.map(name => `${formatImportName(name)} as ${locals[name]}`)
 							.join(", ")} } from ${JSON.stringify(specifier)}`
 				)
 				.join(""),
@@ -3369,16 +3477,13 @@ export class Precompiler {
 	// still reads it from arktype/runtime
 	private inlineRegexCalls(
 		module: SourceModule,
-		sites: Site[],
+		folded: readonly Span[],
+		kept: readonly Span[],
 		s: MagicString
 	): void {
 		for (const reference of module.scopes.references) {
 			const id = reference.id
-			if (
-				isInIsland(id, module) ||
-				sites.some(site => site.status === "accepted" && contains(site, id))
-			)
-				continue
+			if (isInIsland(id, module) || isErased(id, folded, kept)) continue
 			const [name, read] = this.graph.arkExportOf(reference, module) ?? []
 			if (name !== "regex" || !read) continue
 			const parent = read.parent
@@ -3406,7 +3511,8 @@ export class Precompiler {
 	// only it, for no read outside a site
 	private nameErrorsClass(
 		module: SourceModule,
-		sites: Site[],
+		folded: readonly Span[],
+		kept: readonly Span[],
 		s: MagicString,
 		prefix: string
 	): void {
@@ -3435,7 +3541,7 @@ export class Precompiler {
 						member.optional ||
 						memberNameOf(member) !== "errors" ||
 						isWriteTarget(member) ||
-						sites.some(site => contains(site, member))
+						isErased(member, folded, kept)
 					)
 						continue
 					s.overwrite(member.start, member.end, name)
@@ -3517,7 +3623,7 @@ export class Precompiler {
 					inserted +=
 						name === "default" ?
 							`\nimport ${locals[name]} from ${from}`
-						:	`\nimport { ${name} as ${locals[name]} } from ${from}`
+						:	`\nimport { ${formatImportName(name)} as ${locals[name]} } from ${from}`
 				}
 			}
 		}
@@ -4020,7 +4126,9 @@ export class Precompiler {
 		issues: IssueFeatures,
 		// each local a site reads a validator by that a key or marker chose
 		// the strategy of
-		chosen: string[]
+		chosen: string[],
+		folded: Span[],
+		kept: Span[]
 	] {
 		if (reads.scanned && reads.cells)
 			this.adoptCells(module, sites, reads.scanned, reads.cells, diagnostics)
@@ -4117,7 +4225,7 @@ export class Precompiler {
 			imports[fixerSpecifier] = { default: `${prefix}fixConfig` }
 			s.appendLeft(fixedAt, `${prefix}fixConfig()\n`)
 		}
-		const pruned = this.replaceArktypeImports(module, s, prefix, folded)
+		const pruned = this.replaceArktypeImports(module, s, prefix, folded, kept)
 		keepImportedModules(module, folded, kept, passed, pruned, s)
 		this.runtimesById[module.id] = runtimeModuleOf(
 			module,
@@ -4132,7 +4240,7 @@ export class Precompiler {
 			),
 			factoriesBySite
 		)
-		this.checkRuntimeImports(module, sites, diagnostics)
+		this.checkRuntimeImports(module, sites, kept, diagnostics)
 		diagnostics.sort((l, r) => l.start - r.start)
 		const issues: IssueFeatures = { ...noIssueFeatures }
 		for (const { validators } of written) {
@@ -4145,7 +4253,9 @@ export class Precompiler {
 			inputImports,
 			issues,
 			// what both read is weighed, as the rest is
-			[...chosen].filter(local => !unchosen.has(local))
+			[...chosen].filter(local => !unchosen.has(local)),
+			folded,
+			kept
 		]
 	}
 
@@ -4207,7 +4317,9 @@ export class Precompiler {
 				// a frozen validator takes no member its importer bakes
 				...(!this.standalone.freeze && {
 					importersBake: (exporter, name, value) =>
-						isBakeable(value) && this.exportedValueOf(exporter, name) === value,
+						isBakeable(value) &&
+						this.exportedValueOf(exporter, name) === value &&
+						!this.isExportNonExtensible(this.graph.exportOf(exporter, name)),
 					equalsBake: isBakeable
 				})
 			}
@@ -4231,8 +4343,12 @@ export class Precompiler {
 			const members = baked.get(siteKeyOf(module.id, site))
 			if (!members) continue
 			// its equal in another module may be created first, so it's baked as
-			// what reads that is
-			if (readsAlone && isBakeable(site.value)) {
+			// what reads that is — unless this module makes it non-extensible
+			if (
+				readsAlone &&
+				isBakeable(site.value) &&
+				!this.isSiteNonExtensible(site, module)
+			) {
 				const bake: ImportedBake = {
 					name: `bake${bakes.length}`,
 					baked: { bakes: site.value, ...members },
@@ -4739,7 +4855,8 @@ export class Precompiler {
 		module: SourceModule,
 		s: MagicString,
 		prefix: string,
-		folded: Site[]
+		folded: Site[],
+		kept: Span[]
 	): ReadonlySet<Node> {
 		if (this.shadow) {
 			if (folded.length) {
@@ -4761,6 +4878,7 @@ export class Precompiler {
 		return pruneArktypeImports(
 			module,
 			[...folded, ...linked],
+			kept,
 			s,
 			({ local }, isRead) => {
 				const binding = module.scopes.bindingsById.get(local)!
@@ -4825,6 +4943,7 @@ export class Precompiler {
 	private checkRuntimeImports(
 		module: SourceModule,
 		sites: Site[],
+		kept: readonly Span[],
 		diagnostics: Diagnostic[]
 	): void {
 		const spans = [...sites, ...module.islands]
@@ -4846,7 +4965,7 @@ export class Precompiler {
 					continue
 				const read = module.scopes.bindingsById
 					.get(specifier.local)
-					?.references.find(({ id }) => !spans.some(span => contains(span, id)))
+					?.references.find(({ id }) => !isErased(id, spans, kept))
 				if (!read) continue
 				// reported by the analysis as used outside a site, reported once here
 				const outside = `\`${specifier.local.name}\` is used outside a precompiled site`
@@ -5846,7 +5965,12 @@ export class Precompiler {
 		if (this.mode === "standalone") {
 			this.scopeReadsByModule.set(
 				module,
-				scopeReadsOf(module, candidates, this.graph)
+				scopeReadsOf(
+					module,
+					candidates,
+					this.holeSpansOf(candidates, module),
+					this.graph
+				)
 			)
 			this.refuseStandInsRead(module, sites, diagnostics)
 		}
@@ -5869,6 +5993,7 @@ export class Precompiler {
 			const candidate = candidatesBySite.get(site)
 			return !!candidate && !!this.heldParamOf(candidate.state)
 		}
+		const seenDropped = new Set<string>()
 		return {
 			sites: sites
 				.filter(
@@ -5877,9 +6002,15 @@ export class Precompiler {
 				)
 				.sort((l, r) => l.start - r.start),
 			diagnostics: diagnostics
-				.filter(
-					diagnostic => diagnostic.file !== module.id || !isQuiet(diagnostic)
-				)
+				.filter(diagnostic => {
+					if (diagnostic.file === module.id && isQuiet(diagnostic)) return false
+					if (diagnostic.rule === "dropped-narrow") {
+						const key = `${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`
+						if (seenDropped.has(key)) return false
+						seenDropped.add(key)
+					}
+					return true
+				})
 				.sort((l, r) => l.start - r.start),
 			dependencies: this.graph.dependenciesOf(module.id)
 		}
@@ -7204,6 +7335,19 @@ export class Precompiler {
 				)
 			)
 		}
+		if (
+			this.droppedNarrow &&
+			!site.parseError &&
+			candidate.state.droppedNarrows.length
+		) {
+			result.push(
+				...resolveDroppedNarrowDiagnostics(
+					candidate.state,
+					module,
+					this.diagnostic.bind(this)
+				)
+			)
+		}
 		if (this.mode !== "standalone") return result
 		for (const value of candidate.state.holes) {
 			const standIn = this.standInOf(value)
@@ -7736,7 +7880,7 @@ export class Precompiler {
 				candidate.state.value
 			])
 		)
-		const unavailable = this.unavailableReadsIn(module, settledValues, writes)
+		const unavailable = this.unavailableReadsIn(module, settled, writes)
 		// arktype's own packages are the runtime a standalone build ships
 		const isArkPackage = arkPackageName.test(
 			this.graph.packageNameOf(module.id) ?? ""
@@ -7793,6 +7937,26 @@ export class Precompiler {
 		return result
 	}
 
+	private holeSpansOf(
+		candidates: readonly SiteCandidate[],
+		module: SourceModule
+	): Span[] {
+		const holes: Span[] = []
+		for (const { state } of candidates) {
+			for (const value of state.holes) {
+				const standIn = this.standInOf(value)
+				if (
+					standIn &&
+					standIn.module === module &&
+					contains(state.node, standIn.node) &&
+					standIn.node !== state.node
+				)
+					holes.push(standIn.node)
+			}
+		}
+		return holes
+	}
+
 	// an arktype import used outside a precompiled site
 	private strayImportDiagnosticsOf(
 		module: SourceModule,
@@ -7800,9 +7964,8 @@ export class Precompiler {
 		written: Set<Node>
 	): Diagnostic[] {
 		const result: Diagnostic[] = []
-		const candidateRanges = new Set(
-			candidates.map(candidate => rangeOf(candidate.state.node))
-		)
+		const candidateNodes = candidates.map(candidate => candidate.state.node)
+		const candidateHoles = this.holeSpansOf(candidates, module)
 		for (const reference of module.scopes.references) {
 			const binding = reference.binding
 			if (
@@ -7830,7 +7993,7 @@ export class Precompiler {
 				isInIsland(id, module)
 			)
 				continue
-			if (isWithin(id, candidateRanges)) continue
+			if (isErased(id, candidateNodes, candidateHoles)) continue
 			result.push(
 				name && name in errorReaders ?
 					this.errorReaderDiagnostic(module, name, read!)
@@ -7847,21 +8010,44 @@ export class Precompiler {
 
 	private unavailableReadsIn(
 		module: SourceModule,
-		settledValues: Map<string, unknown>,
+		settled: SiteCandidate[],
 		writes: Set<Node>
 	): UnavailableRead[] {
 		const unavailable: UnavailableRead[] = []
-		walk(module.program, node => {
-			if (settledValues.has(rangeOf(node)) || isSkipped(node, module))
-				return false
-			const read =
-				!(node.type === "MemberExpression" && isWriteTarget(node)) &&
-				!writes.has(node) &&
-				this.graph.unavailableReadOf(node, module, this.unsureLackedMembers)
-			if (read && !this.isDeclaredInIsland(read[1], module))
-				unavailable.push([node, ...read])
-			return true
-		})
+		const settledByRange = new Map(
+			settled.map(candidate => [rangeOf(candidate.state.node), candidate])
+		)
+		const scannedHoles = new Set<Node>()
+		const scan = (root: Node): void => {
+			walk(root, node => {
+				if (isSkipped(node, module)) return false
+				const candidate = settledByRange.get(rangeOf(node))
+				if (candidate) {
+					for (const value of candidate.state.holes) {
+						const standIn = this.standInOf(value)
+						if (
+							standIn &&
+							standIn.module === module &&
+							contains(node, standIn.node) &&
+							standIn.node !== node &&
+							!scannedHoles.has(standIn.node)
+						) {
+							scannedHoles.add(standIn.node)
+							scan(standIn.node)
+						}
+					}
+					return false
+				}
+				const read =
+					!(node.type === "MemberExpression" && isWriteTarget(node)) &&
+					!writes.has(node) &&
+					this.graph.unavailableReadOf(node, module, this.unsureLackedMembers)
+				if (read && !this.isDeclaredInIsland(read[1], module))
+					unavailable.push([node, ...read])
+				return true
+			})
+		}
+		scan(module.program)
 		return unavailable
 	}
 
@@ -7871,7 +8057,12 @@ export class Precompiler {
 	): Diagnostic[] {
 		const result: Diagnostic[] = []
 		for (const [node, read, kind] of this.scopeReadsByModule.get(module) ??
-			scopeReadsOf(module, candidates, this.graph)) {
+			scopeReadsOf(
+				module,
+				candidates,
+				this.holeSpansOf(candidates, module),
+				this.graph
+			)) {
 			const span = spanOfScopeRead(node)
 			result.push(
 				this.diagnostic(
@@ -7967,13 +8158,15 @@ export class Precompiler {
 				isSettled = true
 			}
 		}
-		// a computed site is sure, so a reflection or a member the options drop
-		// is read off a Type
+		// a computed site is sure, so a reflection, a node traversal, or a
+		// member the options drop is read off a Type
 		const isUnsure =
 			isUnsureRead &&
 			!(
 				hasArkKind(settledValue, "root") &&
-				(read === undefined || this.lackedMembers.has(read))
+				(read === undefined ||
+					this.lackedMembers.has(read) ||
+					(read in runtimeMembers && !isValidatorMember(read)))
 			)
 		// a chain is reported where it first reads one
 		if (
@@ -8597,7 +8790,12 @@ export class Precompiler {
 			reasons,
 			hint:
 				rule === "syntax" ? undefined
-				: this.mode === "cache" && rule !== "copies" && rule !== "parse" ?
+				: (
+					this.mode === "cache" &&
+					rule !== "copies" &&
+					rule !== "parse" &&
+					rule !== "dropped-narrow"
+				) ?
 					cacheHint
 				:	(hint ?? hintsByRule[rule]) || undefined
 		}
@@ -8795,15 +8993,14 @@ type ScopeRead = [
 const scopeReadsOf = (
 	module: SourceModule,
 	candidates: SiteCandidate[],
+	holes: readonly Span[],
 	graph: ModuleGraph
 ): ScopeRead[] => {
-	const candidateRanges = new Set(
-		candidates.map(candidate => rangeOf(candidate.state.node))
-	)
+	const candidateNodes = candidates.map(candidate => candidate.state.node)
 	const reads: ScopeRead[] = []
 	walk(module.program, node => {
 		if (isSkipped(node, module)) return false
-		if (isWithin(node, candidateRanges)) return true
+		if (isErased(node, candidateNodes, holes)) return true
 		const read = graph.scopeReadOf(node, module)
 		if (read) reads.push([node as MemberExpression, ...read])
 		else if (graph.genericCallOf(node, module))

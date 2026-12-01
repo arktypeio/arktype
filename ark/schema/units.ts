@@ -3,12 +3,12 @@ import {
 	arkUtilVersion,
 	hashOf,
 	hasDomain,
-	hasOwn,
 	includes,
 	isArray,
 	isIpv4,
 	isIpv6,
 	isIso8601,
+	isIso8601Date,
 	isNumericString,
 	isUuid,
 	isValidDate,
@@ -28,6 +28,7 @@ import type { NodeId } from "./parse.ts"
 import type { BaseRoot } from "./roots/root.ts"
 import type { BaseScope } from "./scope.ts"
 import {
+	canJit,
 	CompiledFunction,
 	isRefinedBasis,
 	NodeCompiler,
@@ -44,7 +45,9 @@ import {
 	holdsOnlyIndices,
 	keepOwn,
 	mergeTransformed,
-	TransformErrors
+	setOwnValue,
+	TransformErrors,
+	transformKept
 } from "./shared/transform.ts"
 import {
 	addErrors,
@@ -68,7 +71,7 @@ import {
 	type TraverseTransform
 } from "./shared/traversal.ts"
 import { hasArkKind, isNode } from "./shared/utils.ts"
-import { arrayIndexMatcher } from "./structure/shared.ts"
+import { arrayIndexMatcher, arrayPathKeyOf } from "./structure/shared.ts"
 
 // leaves read no object property
 const isLeafIn = (node: BaseNode, byId: Record<string, BaseNode>): boolean => {
@@ -116,7 +119,7 @@ export const precompile = (
 		Object.values(link.dependencies).map(([node, kind]) => {
 			const traverse: Fn = node[`t${kind}`]!
 			// an uncompiled node's traversal is its method, which reads the node
-			return hasOwn(node, `t${kind}`) ? traverse : traverse.bind(node)
+			return node.unitFn ? traverse : traverse.bind(node)
 		}),
 		[...link.refs.keys()]
 	)
@@ -126,6 +129,23 @@ export const precompile = (
 		if (!pruned.has(link.reached[i])) continue
 		bound.push(link.reached[i])
 		boundTraversals.push(traversals[declared.length + i])
+	}
+	const inPlace = $ark.inPlace
+	if (inPlace) {
+		for (const reference of references) {
+			if (
+				reference === root ||
+				!reference.tfs ||
+				!reference.isRoot() ||
+				canJit(reference.$.cfg) ||
+				!inPlace.writesInPlace(reference)
+			)
+				continue
+			unbound ??= new Map()
+			for (const id in reference.byId)
+				unbound.set(reference.byId[id], undefined)
+		}
+		if (root) unbound?.delete(root)
 	}
 	bindUnit(bound, unitFn, boundTraversals, link.byId, owningScope, unbound)
 	return unitFn
@@ -156,13 +176,7 @@ export const precompileInPlace = (
 	const declared: [node: BaseNode, kinds: TraversalKind[]][] = []
 	const kindsByNode = new Map<BaseNode, TraversalKind[]>()
 	// a node a morph pipes to, whose traversals pipe reads from it
-	const shapes = new Map<
-		BaseNode,
-		{
-			tApply?: TraverseApply | undefined
-			tTransform?: TraverseTransform | undefined
-		}
-	>()
+	const shapes = new Map<BaseNode, object>()
 	const include = (node: BaseNode): void => {
 		if (link.byId[node.id]) return
 		for (const reference of referencesThroughAliases([
@@ -208,7 +222,7 @@ export const precompileInPlace = (
 				return super.ref(value)
 			include(value)
 			let shape = shapes.get(value)
-			if (!shape) shapes.set(value, (shape = Object.create(value) as {}))
+			if (!shape) shapes.set(value, (shape = Object.create(value) as object))
 			return super.ref(shape)
 		}
 	}
@@ -245,9 +259,12 @@ export const precompileInPlace = (
 		if (transform !== -1)
 			node.c.transformInPlace = traversals[i][transform] as never
 	}
+	// defined, since a frozen node's own can't be assigned over
 	for (const [node, shape] of shapes) {
-		shape.tApply = node.c.applyInPlace
-		shape.tTransform = node.c.transformInPlace
+		Object.defineProperties(shape, {
+			tApply: { value: node.c.applyInPlace },
+			tTransform: { value: node.c.transformInPlace }
+		})
 	}
 }
 
@@ -267,6 +284,10 @@ const bindUnit = (
 		}
 		// if node has already been bound to another scope or anonymous type, don't rebind it
 		if (node.unitFn && (!owningScope || node.$ !== owningScope)) continue
+		if (!Object.isExtensible(node)) {
+			node.c.preJit = undefined
+			continue
+		}
 		const [tAllows, tApply, tTransform] = compiledTraversals[i]
 		if (node.c.preJit) {
 			node.allows = node.c.preJit
@@ -307,6 +328,7 @@ const unitConstants = {
 	allowsInBranchBy,
 	ArkErrors,
 	arrayIndexMatcher,
+	arrayPathKeyOf,
 	callMorph,
 	copyDeclared,
 	copyOf,
@@ -316,6 +338,7 @@ const unitConstants = {
 	isIpv4,
 	isIpv6,
 	isIso8601,
+	isIso8601Date,
 	isNumericString,
 	isUuid,
 	isValidDate,
@@ -330,9 +353,11 @@ const unitConstants = {
 	printable,
 	rejected,
 	rejects,
+	setOwnValue,
 	timeOf,
 	transformed,
 	transformedInApply,
+	transformKept,
 	transformsValid,
 	TransformErrors
 }
@@ -373,12 +398,37 @@ export const registerPrecompiledUnits = (
 	bindPrecompiledUnits = bindRegisteredUnits
 }
 
+// a root that writes in place where it can't compile runs uncompiled to, as
+// only compiling writes in-place traversals. A unit copies, and binds each
+// root it calls along with its own, so one binding to root or to a root it
+// references would keep that root's transforms from writing in place
+export const holdsUncompiledWriter = (root: BaseRoot): boolean => {
+	const inPlace = $ark.inPlace
+	if (!inPlace || !root.tfs) return false
+	for (const id in root.byId) {
+		const reference = root.byId[id]
+		if (
+			reference.tfs &&
+			reference.isRoot() &&
+			!canJit(reference.$.cfg) &&
+			inPlace.writesInPlace(reference)
+		)
+			return true
+	}
+	return false
+}
+
 // largest roots first, so their units bind the most nodes
 const bindRegisteredUnits = (values: readonly unknown[]): void => {
 	const sized: [root: BaseRoot, size: number][] = []
 	for (const value of values) {
 		// a cyclic unit keys its resolutions by node id
-		if (hasArkKind(value, "root") && !value.unitFn && !value.hasAlias)
+		if (
+			hasArkKind(value, "root") &&
+			!value.unitFn &&
+			!value.hasAlias &&
+			!holdsUncompiledWriter(value)
+		)
 			sized.push([value, sizeOf(value)])
 	}
 	sized.sort((l, r) => r[1] - l[1])
@@ -1016,6 +1066,16 @@ const compileContent = (
 		id === node.id ? "$" : `$${(positionsById[id] ??= calleeIds.push(id) - 1)}`
 	const link = createLinkage(positionOf, s.opts)
 	declareTraversals(link, node)
+	// vb and mb on a failSite cache compiled error builders on first failure, not content
+	const failSites = new Set<object>()
+	for (const id in node.byId) {
+		const site = node.byId[id].c.failSite
+		if (site) failSites.add(site)
+	}
+	for (const id in link.byId) {
+		const site = link.byId[id].c.failSite
+		if (site) failSites.add(site)
+	}
 	const serializing = new Set<object>()
 	let holdsIdentity = false
 	const serialize = (value: unknown): string => {
@@ -1046,10 +1106,13 @@ const compileContent = (
 			return `v${i}`
 		}
 		serializing.add(value as object)
+		const isFailSite = failSites.has(value as object)
 		const content =
 			isArray(value) ?
 				`[${value.map(serialize)}]`
-			:	`{${Object.entries(value).map(([k, v]) => `${JSON.stringify(k)}: ${serialize(v)}`)}}`
+			:	`{${Object.entries(value)
+					.filter(([k]) => !isFailSite || (k !== "vb" && k !== "mb"))
+					.map(([k, v]) => `${JSON.stringify(k)}: ${serialize(v)}`)}}`
 		serializing.delete(value as object)
 		return content
 	}
@@ -1209,23 +1272,30 @@ const writePrecompiledUnit = (
 	if (dependencies.some(([key]) => !unitsByKey[key])) return
 	const nodes: BaseNode[] = [root]
 	const variablesByNode = new Map<BaseNode, string>([[root, "n0"]])
+	const morphPipedVars = new Map<BaseNode, string>()
 	const variablesById: Record<string, string> = { [root.id]: "n0" }
 	// each node after the root, by the index of the node it's read from
 	const statements: [from: number, statement: string][] = []
 	for (let i = 0; i < nodes.length; i++) {
 		if (
 			i !== 0 &&
-			nodes[i].isRoot() &&
-			!nodes[i].jsCond &&
-			!isRefinedBasis(nodes[i])
+			(variablesByNode.get(nodes[i]) !== `n${i}` ||
+				(nodes[i].isRoot() && !nodes[i].jsCond && !isRefinedBasis(nodes[i])))
 		)
 			continue
 		for (const key of ["children", "otherRefs"] as const) {
 			const referenced = nodes[i][key]
 			for (let j = 0; j < referenced.length; j++) {
-				if (variablesByNode.has(referenced[j])) continue
+				// a morph's piped root can happen to be identical to its head in one
+				// scope while another scope holds distinct nodes with the same key,
+				// so keep otherRefs bound through otherRefs[j] for refs without
+				// disturbing first-wins variables or re-expanding seen nodes
+				const isMorphOtherRef = key === "otherRefs" && nodes[i].is("morph")
+				const seen = variablesByNode.has(referenced[j])
+				if (seen && !isMorphOtherRef) continue
 				const variable = `n${nodes.push(referenced[j]) - 1}`
-				variablesByNode.set(referenced[j], variable)
+				if (!seen) variablesByNode.set(referenced[j], variable)
+				if (isMorphOtherRef) morphPipedVars.set(referenced[j], variable)
 				variablesById[referenced[j].id] ??= variable
 				statements.push([
 					i,
@@ -1241,6 +1311,8 @@ const writePrecompiledUnit = (
 	)
 		return
 	const accessorsByValue = accessorsOf(nodes, variablesByNode)
+	for (const [node, variable] of morphPipedVars)
+		accessorsByValue.set(node, variable)
 	const refs = unit.refs.map(value => accessorsByValue.get(value))
 	if (refs.includes(undefined)) return
 	const source = writeUnit(
