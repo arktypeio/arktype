@@ -939,23 +939,21 @@ contextualize(() => {
 		})
 
 		it("arrays intersected with string index signatures", () => {
-			for (const T of [
-				type("number[]").and({ "[string]": "string" }),
-				type("number[]").and({ "[/^0$/]": "string" }),
-				type("number[]").and({ "[/^1$/]": "string" }),
-				type("number[]").and({ "[string]": "number > 5" }),
-				type("number[]").and({ "[/^0$/]": "number > 5" }),
-				type("number[]").and({ "[/^\\d+$/]": "number > 5" }),
-				type("unknown[]").and({ "[string]": "number" }),
-				type("Array").and({ "[string]": "number" }),
-				type("number[]").and({ "[/^foo/]": "string" }),
-				type("number[]").and({ "[symbol]": "string" }),
-				type(["...", "number[]", "string"]).and({ "[string]": "string" }),
-				type(["...", "string[]", "number"]).and({ "[/^0$/]": "number" }),
-				type(["...", "string[]", "number"]).and({ "[/^0$/]": "string" }),
-				type(["string", "number?"]).and({ "[string]": "string" })
-			])
-				assertProperty(arkToArbitrary(T), T)
+			const check = (T: type.Any) => assertProperty(arkToArbitrary(T), T)
+			check(type("number[]").and({ "[string]": "string" }))
+			check(type("number[]").and({ "[/^0$/]": "string" }))
+			check(type("number[]").and({ "[/^1$/]": "string" }))
+			check(type("number[]").and({ "[string]": "number > 5" }))
+			check(type("number[]").and({ "[/^0$/]": "number > 5" }))
+			check(type("number[]").and({ "[/^\\d+$/]": "number > 5" }))
+			check(type("unknown[]").and({ "[string]": "number" }))
+			check(type("Array").and({ "[string]": "number" }))
+			check(type("number[]").and({ "[/^foo/]": "string" }))
+			check(type("number[]").and({ "[symbol]": "string" }))
+			check(type(["...", "number[]", "string"]).and({ "[string]": "string" }))
+			check(type(["...", "string[]", "number"]).and({ "[/^0$/]": "number" }))
+			check(type(["...", "string[]", "number"]).and({ "[/^0$/]": "string" }))
+			check(type(["string", "number?"]).and({ "[string]": "string" }))
 
 			attest(
 				sample(

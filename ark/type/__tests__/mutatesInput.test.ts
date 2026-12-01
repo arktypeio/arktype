@@ -395,7 +395,7 @@ contextualize(() => {
 	it("copies where a notEqualLength bound, contextual narrow, or repeated thunk default could observe writes", () => {
 		const WithNeq = guarded.type({
 			a: ["string", ["number", "=", 1]],
-			b: guarded.type("unknown[]").constrain("notEqualLength", 2)
+			b: guarded.type("unknown[]").internal.constrain("notEqualLength", 2)
 		})
 		const sharedArr = ["x"]
 		attest(WithNeq({ a: sharedArr, b: sharedArr })).snap({

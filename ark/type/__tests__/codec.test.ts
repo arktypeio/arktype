@@ -739,11 +739,13 @@ pair[1] must be a Date`)
 			a: "hi",
 			b: 1
 		})
-		attest(U.encode({ a: "hi", c: true, extra: 99 } as never)).equals({
-			a: "hi",
-			c: true,
-			extra: 99
-		})
+		attest(U.encode({ a: "hi", c: true, extra: 99 } as never) as object).equals(
+			{
+				a: "hi",
+				c: true,
+				extra: 99
+			}
+		)
 	})
 
 	it("round-trips negative four-digit ISO years through string.date.iso.parse", () => {

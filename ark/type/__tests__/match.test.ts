@@ -1574,7 +1574,7 @@ contextualize(() => {
 		attest<number>(mixed(1)).equals(0)
 
 		const optKey = match
-			.in<{ kind?: "a" | "b" }>()
+			.in<{ kind?: "a" | "b" | undefined }>()
 			.at("kind")
 			.strings({
 				a: () => 1,

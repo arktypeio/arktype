@@ -1,7 +1,4 @@
-import type {
-	writeInvalidLengthBoundMessage,
-	writeUnboundableMessage
-} from "@ark/schema"
+import type { writeUnboundableMessage } from "@ark/schema"
 import type { ErrorMessage, array, typeToString } from "@ark/util"
 import type { InferredMorph, LimitLiteral } from "../../attributes.ts"
 import type { Comparator } from "../reduce/shared.ts"
@@ -30,19 +27,7 @@ export type validateBound<
 	inferAstRoot<boundedAst, $, args> extends infer bounded ?
 		isNumericallyBoundable<bounded> extends true ?
 			limit extends number ?
-				[bounded] extends [number] ? validateAst<boundedAst, $, args>
-				: `${limit}` extends `-${string}` | `${string}.${string}` ?
-					ErrorMessage<
-						writeInvalidLengthBoundMessage<
-							lengthBoundKindOf<comparator, boundKind>,
-							limit
-						>
-					>
-				: limit extends 0 ?
-					[boundKind, comparator] extends ["right", "<"] | ["left", ">"] ?
-						ErrorMessage<writeInvalidLengthBoundMessage<"maxLength", -1>>
-					:	validateAst<boundedAst, $, args>
-				:	validateAst<boundedAst, $, args>
+				validateAst<boundedAst, $, args>
 			:	ErrorMessage<writeInvalidLimitMessage<comparator, limit, boundKind>>
 		: [bounded] extends [Date] ?
 			// allow numeric or date literal as a Date limit
@@ -51,19 +36,6 @@ export type validateBound<
 			ErrorMessage<writeConstrainedMorphMessage<boundedAst>>
 		:	ErrorMessage<writeUnboundableMessage<typeToString<bounded>>>
 	:	never
-
-type lengthBoundKindOf<
-	comparator extends Comparator,
-	boundKind extends BoundExpressionKind
-> =
-	comparator extends "==" ? "exactLength"
-	: comparator extends "!=" ? "notEqualLength"
-	: boundKind extends "right" ?
-		comparator extends ">" | ">=" ?
-			"minLength"
-		:	"maxLength"
-	: comparator extends "<" | "<=" ? "minLength"
-	: "maxLength"
 
 // Check each numerically boundable type individually so an expression comprised
 // of mixed bound kinds like (string|number)<5 isn't allowed

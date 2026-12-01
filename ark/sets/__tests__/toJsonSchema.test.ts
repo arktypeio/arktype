@@ -584,7 +584,7 @@ contextualize(() => {
 				defs.root.toJsonSchema({
 					aliasDefs: ["subWithOwnProto.toString"],
 					dialect: null
-				})
+				}) as object
 			).snap({
 				type: "object",
 				properties: {

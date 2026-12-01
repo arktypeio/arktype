@@ -1199,9 +1199,10 @@ hasOwnProperty must be removed`)
 				a: { x: "string.numeric.parse" },
 				"[string]": { x: "string", [sym]: "string.trim" }
 			})
-			const out = T({ a: { x: "42", [sym]: "  hi  " } }) as {
-				a: { x: number; [sym]: string }
-			}
+			const out = T({ a: { x: "42", [sym]: "  hi  " } }) as Record<
+				string,
+				Record<PropertyKey, unknown>
+			>
 			attest(out.a.x).equals(42)
 			attest(out.a[sym]).equals("hi")
 		})

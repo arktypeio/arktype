@@ -267,7 +267,7 @@ contextualize(() => {
 					A: {
 						$id: "root.json#foo",
 						type: "object",
-						properties: { b: { $ref: "#/definitions/B" } }
+						properties: { b: { $ref: "#/definitions/B" as never } }
 					},
 					B: { type: "number" }
 				},
