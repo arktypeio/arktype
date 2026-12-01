@@ -321,6 +321,33 @@ export const writeImportsAhead = (
 // entries whose exports only sites read, so a standalone build drops them
 const prunedSpecifiers: unknown[] = ["arktype", "arktype/codecs"]
 
+// whether a span is replaced by a folded site rather than surviving in one of
+// its kept runtime holes (accounting for nested folded sites inside holes)
+export const isErased = (
+	span: Span,
+	folded: readonly Span[],
+	kept: readonly Span[]
+): boolean => {
+	let innerFolded: Span | undefined
+	for (const candidate of folded) {
+		if (
+			contains(candidate, span) &&
+			(!innerFolded || contains(innerFolded, candidate))
+		)
+			innerFolded = candidate
+	}
+	if (!innerFolded) return false
+	for (const hole of kept) {
+		if (
+			contains(hole, span) &&
+			contains(innerFolded, hole) &&
+			(hole.start !== innerFolded.start || hole.end !== innerFolded.end)
+		)
+			return false
+	}
+	return true
+}
+
 // an import only folded sites read becomes e.g. `import "arktype"`, as does
 // arktype's export imported through a module re-exporting it, which no type
 // stripping drops and may be one arktype/runtime lacks. Returns each written bare
@@ -328,6 +355,7 @@ const prunedSpecifiers: unknown[] = ["arktype", "arktype/codecs"]
 export const pruneArktypeImports = (
 	module: SourceModule,
 	folded: Span[],
+	kept: Span[],
 	s: MagicString,
 	importsArktype: (specifier: ImportSpecifier, isRead: boolean) => boolean
 ): Set<Node> => {
@@ -341,25 +369,25 @@ export const pruneArktypeImports = (
 		)
 			continue
 		const isArktype = prunedSpecifiers.includes(statement.source.value)
-		const kept = statement.specifiers.filter(specifier => {
+		const keptSpecifiers = statement.specifiers.filter(specifier => {
 			const references =
 				module.scopes.bindingsById.get(specifier.local)?.references ?? []
 			return (
-				references.some(({ id }) => !folded.some(site => contains(site, id))) ||
+				references.some(({ id }) => !isErased(id, folded, kept)) ||
 				(!isArktype &&
 					(specifier.type !== "ImportSpecifier" ||
 						specifier.importKind === "type" ||
 						!importsArktype(specifier, references.length > 0)))
 			)
 		})
-		if (kept.length === statement.specifiers.length) continue
-		if (!kept.length) pruned.add(statement)
-		if (kept.length || !bare.has(statement.source.value)) {
-			if (!kept.length) bare.add(statement.source.value)
+		if (keptSpecifiers.length === statement.specifiers.length) continue
+		if (!keptSpecifiers.length) pruned.add(statement)
+		if (keptSpecifiers.length || !bare.has(statement.source.value)) {
+			if (!keptSpecifiers.length) bare.add(statement.source.value)
 			s.overwrite(
 				statement.start,
 				statement.source.end,
-				writeImport(kept, statement.source.value, module)
+				writeImport(keptSpecifiers, statement.source.value, module)
 			)
 			continue
 		}
@@ -430,11 +458,7 @@ export const keepImportedModules = (
 		const references = bindings.flatMap(binding => binding.references)
 		if (
 			references.length &&
-			references.every(
-				({ id }) =>
-					folded.some(span => contains(span, id)) &&
-					!kept.some(span => contains(span, id))
-			) &&
+			references.every(({ id }) => isErased(id, folded, kept)) &&
 			!bindings.some(binding => passed.includes(binding))
 		) {
 			s.prependRight(

@@ -3859,4 +3859,59 @@ export const g = Object.defineProperty(T, "x", { value: 1 })`
 			])
 		})
 	})
+
+	describe("runtime holes in settled sites", () => {
+		it("preserves runtime imports and rewrites type.errors and regex inside callbacks", () => {
+			const withArkErrors =
+				precompile(`import { type, ArkErrors } from "arktype"
+const Inner = type("number > 0")
+export const A = type("unknown").pipe((v, ctx) => {
+	const out = Inner(v)
+	return out instanceof ArkErrors ? ctx.error("bad") : out
+})`)
+			attest(withArkErrors.diagnostics).equals([])
+			attest(
+				withArkErrors.code.includes('import { ArkErrors } from "arktype"')
+			).is(true)
+
+			const withTypeErrors = precompile(`import { type } from "arktype"
+const Inner = type("number > 0")
+export const B = type("unknown").pipe((v, ctx) => {
+	const out = Inner(v)
+	return out instanceof type.errors ? ctx.error("bad") : out
+})`)
+			attest(withTypeErrors.diagnostics).equals([])
+			attest(withTypeErrors.code.includes("instanceof $arkArkErrors")).is(true)
+			attest(withTypeErrors.code.includes("instanceof type.errors")).is(false)
+
+			const withRegex = precompile(`import { type } from "arktype"
+import { regex } from "arkregex"
+export const Check = type("string").narrow(s => regex("^[a-z]+$").test(s))`)
+			attest(withRegex.diagnostics).equals([])
+			attest(withRegex.code.includes('new RegExp("^[a-z]+$")')).is(true)
+			attest(withRegex.code.includes('regex("^[a-z]+$")')).is(false)
+		})
+
+		it("diagnoses stray imports, unavailable reads, and reflections inside callbacks while folding nested sites", () => {
+			const strayScope = precompile(`import { type, scope } from "arktype"
+export const Check = type("string").narrow(() => Boolean(scope))`)
+			attest(strayScope.diagnostics.map(d => d.message)).snap([
+				"`scope` is arktype's, which arktype/runtime doesn't export, so a standalone build can't load this module"
+			])
+
+			const badReads = diagnosticsOf(`import { type } from "arktype"
+const Other = type("string")
+export const A = type("unknown").narrow(x => Other.tAllows(x))
+export const B = type("unknown").narrow(x => Boolean((Other as any)[x as string]))`)
+			attest(badReads.length).equals(2)
+			attest(badReads[0].includes("Other.tAllows reads tAllows")).is(true)
+			attest(badReads[1].includes("reflects on a Type")).is(true)
+
+			const nested = precompile(`import { type } from "arktype"
+const Other = type("string")
+export const Check = type("unknown").narrow(x => Other.or("number").allows(x))`)
+			attest(nested.diagnostics).equals([])
+			attest(nested.code.includes("Other.or")).is(false)
+		})
+	})
 })
