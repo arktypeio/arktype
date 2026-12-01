@@ -536,6 +536,12 @@ export type excludeRejected<t, rejected> =
 				:	t
 			:	never
 		:	never
+	: JsonObject extends rejected ?
+		t extends object ?
+			t extends array ?
+				t
+			:	never
+		:	t
 	:	t
 
 export type mayBeAny<t> =
