@@ -402,7 +402,7 @@ export const registerPrecompiledUnits = (
 // only compiling writes in-place traversals. A unit copies, and binds each
 // root it calls along with its own, so one binding to root or to a root it
 // references would keep that root's transforms from writing in place
-const holdsUncompiledWriter = (root: BaseRoot): boolean => {
+export const holdsUncompiledWriter = (root: BaseRoot): boolean => {
 	const inPlace = $ark.inPlace
 	if (!inPlace || !root.tfs) return false
 	for (const id in root.byId) {

@@ -9,6 +9,7 @@ import {
 	type BaseRoot,
 	type PrecompiledUnit
 } from "arktype/schema"
+import { holdsUncompiledWriter } from "arktype/schema/internal"
 
 // each acyclic root arktype's suites finalize binds the unit first written
 // under its key, so the suites run on units written for other roots, and a
@@ -106,7 +107,8 @@ BaseScope.prototype.fin = function <node extends BaseRoot>(
 		node.unitFn ||
 		node.hasAlias ||
 		node.reportsPred ||
-		this.cfg.jitless
+		this.cfg.jitless ||
+		holdsUncompiledWriter(node)
 	)
 		return fin.call(this, node, jit) as node
 	finalizedUnits.set(node, register([node]))
@@ -143,7 +145,8 @@ BaseScope.prototype.export = function (this: BaseScope, ...names: string[]) {
 						hasArkKind(resolution, "root") &&
 						!resolution.unitFn &&
 						!resolution.hasAlias &&
-						!resolution.reportsPred
+						!resolution.reportsPred &&
+						!holdsUncompiledWriter(resolution)
 					)
 						roots.push(resolution)
 				}
@@ -153,6 +156,7 @@ BaseScope.prototype.export = function (this: BaseScope, ...names: string[]) {
 						!node.unitFn &&
 						!node.hasAlias &&
 						!node.reportsPred &&
+						!holdsUncompiledWriter(node) &&
 						!roots.includes(node)
 					)
 						referenced.push(node)
