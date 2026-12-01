@@ -28,6 +28,7 @@ import type {
 } from "@ark/util"
 import type {
 	Default,
+	inferredDefaultKeyOf,
 	InferredMorph,
 	isInferredDefault,
 	required,

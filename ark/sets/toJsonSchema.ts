@@ -232,7 +232,13 @@ const addAliasNames = ($: BaseScope, ctx: JsonSchemaContext): void => {
 		let def: unknown = $.aliases
 		for (let i = 0; i < segments.length; i++) {
 			const k = segments[i]
-			if ((i > 0 && !hasArkKind(def, "module")) || !hasOwn(def, k)) return false
+			if (
+				!def ||
+				typeof def !== "object" ||
+				(i > 0 && !hasArkKind(def, "module")) ||
+				!hasOwn(def, k)
+			)
+				return false
 			def = (def as dict)[k]
 		}
 		// the scope binds each of a module's aliases anew, so they're reached

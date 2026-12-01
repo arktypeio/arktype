@@ -172,7 +172,7 @@ type unwrapInput<t> =
 		:	i
 	:	t
 
-type inferredDefaultKeyOf<o> =
+export type inferredDefaultKeyOf<o> =
 	string extends keyof o ? keyof indexedDefaults<o>
 	: symbol extends keyof o ? keyof indexedDefaults<o>
 	: keyof o extends infer k ?
