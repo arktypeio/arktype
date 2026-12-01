@@ -296,11 +296,13 @@ export const bakeInto = <t>(
 		// another module's bake may answer a target this one doesn't, and
 		// writes what this one does as it would
 		if (prior && baked) {
-			attributes.toJsonSchema = freeze((opts?: { target?: unknown }) => {
+			attributes.toJsonSchema = freeze((opts?: JsonSchemaOptions) => {
 				try {
 					return baked(opts)
-				} catch {
-					return prior(opts)
+				} catch (e) {
+					if (e instanceof Error && e.message === bakedJsonSchemaOptionsMessage)
+						return prior(opts)
+					throw e
 				}
 			})
 		}
@@ -599,32 +601,55 @@ export type UnavailableMember = Exclude<
 	keyof Validator | keyof Function | TypeOnlyMember | IntrospectionMember
 >
 
+// calls the handler a call's fallback has for a code, else the configured one
+type FallBack = (code: string, ctx: object, configured?: Fn) => unknown
+
+interface JsonSchemaOptions {
+	target?: unknown
+	dialect?: unknown
+	fallback?: unknown
+}
+
+// returns the target index (-1 if unsupported) or undefined for the default
+// target; throws on any option a baked schema can't answer
+const bakedTargetOf = (
+	opts: JsonSchemaOptions | undefined,
+	allowsFallback: boolean
+): number | undefined => {
+	let target: number | undefined
+	let hasUndefinedDialect = false
+	for (const k in opts) {
+		const value = opts[k as keyof JsonSchemaOptions]
+		if (k === "target") {
+			if (value !== undefined)
+				target = supportedJsonSchemaTargets.indexOf(value as never)
+		} else if (k === "dialect") {
+			if (value === undefined) hasUndefinedDialect = true
+			else throwError(bakedJsonSchemaOptionsMessage)
+		} else if (k === "fallback") {
+			if (!allowsFallback && value !== undefined && value !== null)
+				throwError(bakedJsonSchemaOptionsMessage)
+		} else throwError(bakedJsonSchemaOptionsMessage)
+	}
+	// arktype resolves target to dialect only when target is defined;
+	// `{ dialect: undefined }` alone clears the configured dialect
+	if (hasUndefinedDialect && target === undefined)
+		throwError(bakedJsonSchemaOptionsMessage)
+	return target
+}
+
 // a target's is 0 where the validator doesn't bake its schema
 export const bakedJsonSchema = (
 	write: () => JsonSchema,
 	byTarget: readonly ((() => JsonSchema) | 0)[],
 	// no fallback wrote it, so a call's changes nothing
 	ignoresFallback?: 1
-): ((opts?: { target?: unknown }) => JsonSchema) =>
-	freeze((opts?: { target?: unknown }) => {
-		// arktype merges the keys a for...in loop reads
-		const keys: string[] = []
-		for (const k in opts) if (!ignoresFallback || k !== "fallback") keys.push(k)
-		if (!keys.length) return write()
-		const written =
-			keys.length === 1 &&
-			keys[0] === "target" &&
-			byTarget[supportedJsonSchemaTargets.indexOf(opts!.target as never)]
+): ((opts?: JsonSchemaOptions) => JsonSchema) =>
+	freeze((opts?: JsonSchemaOptions) => {
+		const target = bakedTargetOf(opts, !!ignoresFallback)
+		const written = target === undefined ? write : byTarget[target]
 		return written ? written() : throwError(bakedJsonSchemaOptionsMessage)
 	})
-
-// calls the handler a call's fallback has for a code, else the configured one
-type FallBack = (code: string, ctx: object, configured?: Fn) => unknown
-
-interface JsonSchemaOptions {
-	target?: unknown
-	fallback?: unknown
-}
 
 // a baked schema written again with the fallback a call passes, as the build
 // recorded arktype writing it; a target's replay is 0 where it has none
@@ -635,12 +660,7 @@ export const replayedJsonSchema = (
 	replays: readonly (((fallBack: FallBack) => JsonSchema) | 0)[]
 ): ((opts?: JsonSchemaOptions) => JsonSchema) =>
 	freeze((opts?: JsonSchemaOptions) => {
-		let target: number | undefined
-		for (const k in opts) {
-			if (k === "target")
-				target = supportedJsonSchemaTargets.indexOf(opts!.target as never)
-			else if (k !== "fallback") throwError(bakedJsonSchemaOptionsMessage)
-		}
+		const target = bakedTargetOf(opts, true)
 		const fallback = opts?.fallback
 		// a nullish fallback names no handler
 		if (fallback === undefined || fallback === null) {

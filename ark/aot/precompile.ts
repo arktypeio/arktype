@@ -144,12 +144,14 @@ import {
 	isRuntimeExport,
 	isTypeMemberRead,
 	isTypeOnly,
+	isValidatorMember,
 	mayBeOtherArk,
 	mayHoldArk,
 	memberNameOf,
 	ModuleGraph,
 	progressOf,
 	runtimeExports,
+	runtimeMembers,
 	staticBodyOf,
 	stepsOf,
 	type FunctionNode,
@@ -8156,13 +8158,15 @@ export class Precompiler {
 				isSettled = true
 			}
 		}
-		// a computed site is sure, so a reflection or a member the options drop
-		// is read off a Type
+		// a computed site is sure, so a reflection, a node traversal, or a
+		// member the options drop is read off a Type
 		const isUnsure =
 			isUnsureRead &&
 			!(
 				hasArkKind(settledValue, "root") &&
-				(read === undefined || this.lackedMembers.has(read))
+				(read === undefined ||
+					this.lackedMembers.has(read) ||
+					(read in runtimeMembers && !isValidatorMember(read)))
 			)
 		// a chain is reported where it first reads one
 		if (

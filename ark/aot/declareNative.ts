@@ -743,302 +743,338 @@ export const openNative = (
 			nativeOverlayFs(overlay, native.fs.serverFS, cwd)
 		:	undefined
 	const api = new sync.API(fs ? { cwd, fs } : { cwd })
-	const project =
-		api
-			.createSnapshot({ openProjects: [configPath] })
-			.getConfiguredProject(configPath) ??
-		throwError(`${configPath} couldn't be read as a tsconfig`)
-	const views = new Views(native, project)
-	const tsView = typeScriptOf(native)
-	const checkerView = checkerOf(views)
-	const program = programOf(project, checkerView)
-	const raw = project.program
-	const canonical = (path: string) => {
-		const normalized = path.split("\\").join("/")
-		return isCaseSensitive ? normalized : normalized.toLowerCase()
-	}
-	const parsed = api.parseConfigFile(configPath)
-	if (!parsed.fileNames.length && parsed.projectReferences?.length) {
-		const configDiagnostics = raw.getConfigFileParsingDiagnostics()
-		const referencePaths = parsed.projectReferences.map(({ path }) =>
-			/\.json$/i.test(path) ? path : join(path, "tsconfig.json")
+	try {
+		const project =
+			api
+				.createSnapshot({ openProjects: [configPath] })
+				.getConfiguredProject(configPath) ??
+			throwError(`${configPath} couldn't be read as a tsconfig`)
+		const views = new Views(native, project)
+		const tsView = typeScriptOf(native)
+		const checkerView = checkerOf(views)
+		const program = programOf(project, checkerView)
+		const raw = project.program
+		const canonical = (path: string) => {
+			const normalized = path.split("\\").join("/")
+			return isCaseSensitive ? normalized : normalized.toLowerCase()
+		}
+		const parsed = api.parseConfigFile(configPath)
+		if (!parsed.fileNames.length && parsed.projectReferences?.length) {
+			const configDiagnostics = raw.getConfigFileParsingDiagnostics()
+			const referencePaths = parsed.projectReferences.map(({ path }) =>
+				/\.json$/i.test(path) ? path : join(path, "tsconfig.json")
+			)
+			const result: SolutionReferences = {
+				configPath,
+				references: referencePaths,
+				diagnostics: sync.formatDiagnostics(configDiagnostics, {
+					getCanonicalFileName: path => path,
+					getCurrentDirectory: () => cwd,
+					getNewLine: () => "\n"
+				}),
+				errors: configDiagnostics.filter(
+					diagnostic => diagnostic.category === sync.DiagnosticCategory.Error
+				).length
+			}
+			api.close()
+			return result
+		}
+		// when a project has projectReferences, tsgo loads referenced projects' source
+		// files alongside its own; exclude referenced projects' files (while keeping
+		// transitively imported local files) so upstream projects are not re-emitted
+		// into their src/ directories or collided across diamond dependents
+		const referencedFiles = referencedFilesOf(
+			api,
+			parsed.projectReferences,
+			canonical
 		)
-		const result: SolutionReferences = {
-			configPath,
-			references: referencePaths,
-			diagnostics: sync.formatDiagnostics(configDiagnostics, {
-				getCanonicalFileName: path => path,
-				getCurrentDirectory: () => cwd,
-				getNewLine: () => "\n"
-			}),
-			errors: configDiagnostics.filter(
-				diagnostic => diagnostic.category === sync.DiagnosticCategory.Error
-			).length
-		}
-		api.close()
-		return result
-	}
-	// when a project has projectReferences, tsgo loads referenced projects' source
-	// files alongside its own; exclude referenced projects' files (while keeping
-	// transitively imported local files) so upstream projects are not re-emitted
-	// into their src/ directories or collided across diamond dependents
-	const referencedFiles = referencedFilesOf(
-		api,
-		parsed.projectReferences,
-		canonical
-	)
-	const emitted = raw
-		.getSourceFileNames()
-		.flatMap(fileName => {
-			const file = raw.getSourceFile(fileName)
-			return (
-					file &&
-						!file.isDeclarationFile &&
-						!raw.isSourceFileFromExternalLibrary(file) &&
-						/\.[cm]?[jt]sx?$/.test(file.fileName) &&
-						(!referencedFiles || !referencedFiles.has(canonical(file.fileName)))
-				) ?
-					[file]
-				:	[]
-		})
-		.sort((l, r) => (l.fileName < r.fileName ? -1 : 1))
-	const emit = raw.getDeclarationEmit(emitted.map(file => file.fileName))
-	const outputsBySource = new Map<string, [path: string, text: string]>()
-	const declarationPathByFile: Record<string, string | undefined> = {}
-	const options: LayoutOptions = raw.getCompilerOptions()
-	const root = (
-		options.declarationDir ??
-		options.outDir ??
-		options.rootDir ??
-		dirname(configPath)
-	)
-		.split("\\")
-		.join("/")
-	const sharedPath = `${root}/${sharedDeclarationFile}`
-	for (const [path, output] of emit.outputFiles as unknown as [
-		string,
-		{ text: string; sourceFileName: string }
-	][]) {
-		if (!/\.d\.[cm]?ts$/.test(path)) continue
-		if (canonical(path) === canonical(sharedPath))
-			throwError(writeSharedCollisionMessage(output.sourceFileName))
-		outputsBySource.set(output.sourceFileName, [path, output.text])
-		declarationPathByFile[output.sourceFileName] = path
-	}
-	// what the last emit redeclared, so TypeScript's cycle that it named isn't reported
-	let redeclared = new Set<Inferred>()
-	let inferredInFile = new Map<string, Inferred[]>()
-	const emitModules: Frontend["emitModules"] = ({
-		inferredByNode,
-		retype,
-		onElided
-	}) => {
-		redeclared = new Set()
-		inferredInFile = new Map()
-		const indexByFile = new Map<
+		const emitted = raw
+			.getSourceFileNames()
+			.flatMap(fileName => {
+				const file = raw.getSourceFile(fileName)
+				return (
+						file &&
+							!file.isDeclarationFile &&
+							!raw.isSourceFileFromExternalLibrary(file) &&
+							/\.[cm]?[jt]sx?$/.test(file.fileName) &&
+							(!referencedFiles ||
+								!referencedFiles.has(canonical(file.fileName)))
+					) ?
+						[file]
+					:	[]
+			})
+			.sort((l, r) => (l.fileName < r.fileName ? -1 : 1))
+		const emit = raw.getDeclarationEmit(emitted.map(file => file.fileName))
+		const outputsBySource = new Map<string, [path: string, text: string]>()
+		const declarationPathByFile: Record<string, string | undefined> = {}
+		const options: LayoutOptions = raw.getCompilerOptions()
+		const root = (
+			options.declarationDir ??
+			options.outDir ??
+			options.rootDir ??
+			dirname(configPath)
+		)
+			.split("\\")
+			.join("/")
+		const sharedPath = `${root}/${sharedDeclarationFile}`
+		for (const [path, output] of emit.outputFiles as unknown as [
 			string,
-			{ byName: Record<string, Inferred>; default?: Inferred }
-		>()
-		const nodeByInferred = new Map<Inferred, Node>()
-		for (const [node, inferred] of inferredByNode) {
-			nodeByInferred.set(inferred, node as unknown as Node)
-			const { fileName } = inferred
-			if (!indexByFile.has(fileName)) indexByFile.set(fileName, { byName: {} })
-			const index = indexByFile.get(fileName)!
-			if (ast.isExportAssignment(node as never)) index.default = inferred
-			else index.byName[inferred.key] = inferred
-			if (!inferredInFile.has(fileName)) inferredInFile.set(fileName, [])
-			inferredInFile.get(fileName)!.push(inferred)
+			{ text: string; sourceFileName: string }
+		][]) {
+			if (!/\.d\.[cm]?ts$/.test(path)) continue
+			if (canonical(path) === canonical(sharedPath))
+				throwError(writeSharedCollisionMessage(output.sourceFileName))
+			outputsBySource.set(output.sourceFileName, [path, output.text])
+			declarationPathByFile[output.sourceFileName] = path
 		}
-		const files: Record<string, string> = {}
-		const parsed: tsgo.RetainedSourceFile[] = []
-		for (const source of emitted) {
-			const output = outputsBySource.get(source.fileName)
-			if (!output) continue
-			const [path, text] = output
-			const index = indexByFile.get(source.fileName)
-			if (!index) {
-				files[path] = text
-				reportElided(api, path, text, source.fileName, onElided, ast)
-				continue
+		// what the last emit redeclared, so TypeScript's cycle that it named isn't reported
+		let redeclared = new Set<Inferred>()
+		let inferredInFile = new Map<string, Inferred[]>()
+		const emitModules: Frontend["emitModules"] = ({
+			inferredByNode,
+			retype,
+			onElided
+		}) => {
+			redeclared = new Set()
+			inferredInFile = new Map()
+			const indexByFile = new Map<
+				string,
+				{ byName: Record<string, Inferred>; default?: Inferred }
+			>()
+			const nodeByInferred = new Map<Inferred, Node>()
+			for (const [node, inferred] of inferredByNode) {
+				nodeByInferred.set(inferred, node as unknown as Node)
+				const { fileName } = inferred
+				if (!indexByFile.has(fileName))
+					indexByFile.set(fileName, { byName: {} })
+				const index = indexByFile.get(fileName)!
+				if (ast.isExportAssignment(node as never)) index.default = inferred
+				else index.byName[inferred.key] = inferred
+				if (!inferredInFile.has(fileName)) inferredInFile.set(fileName, [])
+				inferredInFile.get(fileName)!.push(inferred)
 			}
-			const retained = api.createSourceFile(path, text)
-			parsed.push(retained)
-			const declaration = retained.sourceFile
-			const exported = declaration.statements.find(ast.isExportAssignment)
-			const defaultName =
-				exported &&
-				ast.isIdentifier(exported.expression) &&
-				exported.expression.text
-			const inferredNamed = (name: string) =>
-				name === defaultName ?
-					(index.default ?? index.byName[name])
-				:	index.byName[name]
-			const edits: Edit[] = []
-			// a type as TypeScript's checker writes it, parsed where it can be read
-			const writtenOf = (inferred: Inferred) => {
-				const node = nodeByInferred.get(inferred)
-				if (!node) return
-				const text = project.checker.typeToString(
-					rawOf<RawType>(inferred.type),
-					node,
-					sync.TypeFormatFlags.NoTruncation |
-						sync.TypeFormatFlags.MultilineObjectLiterals
-				)
-				const retained = api.createSourceFile(
-					`${path}.written.d.ts`,
-					`type Written = ${text};\n`
-				)
-				parsed.push(retained)
-				return retained
-			}
-			// a type to declare where TypeScript declared none, as a destructured
-			// name, is written as its checker writes it
-			const retyped = (
-				inferred: Inferred,
-				type: tsgoAst.TypeNode | undefined
-			): string | undefined => {
-				// TypeScript 7.1 declares a type a cycle recurs in as any, which its
-				// checker still writes out whole, with any where the cycle recurs
-				const isCycleAny =
-					!type ||
-					(type.kind === ast.SyntaxKind.AnyKeyword &&
-						!(inferred.type.flags & sync.TypeFlags.Any))
-				const written = isCycleAny ? writtenOf(inferred) : undefined
-				const file = written?.sourceFile ?? declaration
-				const node = written ? writtenTypeOf(written.sourceFile) : type
-				if (!node) return
-				// tsrs, like 6, marks where it elides a cycle, but not everywhere
-				const result = retype(inferred, node as never, source as never, true)
-				if (!result) return
-				if (!result.byNode) {
-					redeclared.add(inferred)
-					return result.printed
-				}
-				const start = node.getStart(file)
-				const replacements: [Node, string][] = [
-					...([...result.byNode] as unknown as [Node, string][]),
-					// marked as TypeScript 6 marks a cycle it elides
-					...(result.unnamedCycles as unknown as Node[])
-						.filter(cycle => !isMarked(cycle, file))
-						.map((cycle): [Node, string] => [cycle, "/*elided*/ any"])
-				]
-				const named = applyEdits(
-					node.getText(file),
-					replacements.map(([replaced, text]) => ({
-						start: replaced.getStart(file) - start,
-						end: replaced.end - start,
-						text
-					}))
-				)
-				const isElided =
-					/\/\*elided\*\//.test(named) ||
-					(isCycleAny && (!written || result.unnamedCycles.length > 0))
-				// a cycle no shape names is declared as printed, where it could be
-				if (isElided && result.printed !== undefined) {
-					redeclared.add(inferred)
-					return result.printed
-				}
-				if (!written) return replacements.length ? named : undefined
-				if (!isElided) redeclared.add(inferred)
-				return named
-			}
-			const retypeNode = (
-				inferred: Inferred | undefined,
-				type: Node | undefined
-			) => {
-				if (!inferred || !type) return
-				const text = retyped(inferred, type as tsgoAst.TypeNode)
-				if (text !== undefined)
-					edits.push({ start: type.getStart(declaration), end: type.end, text })
-			}
-			for (const statement of declaration.statements) {
-				if (ast.isVariableStatement(statement)) {
-					for (const declared of statement.declarationList.declarations) {
-						if (ast.isIdentifier(declared.name))
-							retypeNode(inferredNamed(declared.name.text), declared.type)
-						else if (ast.isObjectBindingPattern(declared.name)) {
-							edits.push(
-								...destructured(
-									declared,
-									index.byName,
-									retyped,
-									declaration,
-									ast
-								)
-							)
+			const files: Record<string, string> = {}
+			const parsed: tsgo.RetainedSourceFile[] = []
+			try {
+				for (const source of emitted) {
+					const output = outputsBySource.get(source.fileName)
+					if (!output) continue
+					const [path, text] = output
+					const index = indexByFile.get(source.fileName)
+					if (!index) {
+						files[path] = text
+						reportElided(api, path, text, source.fileName, onElided, ast)
+						continue
+					}
+					const retained = api.createSourceFile(path, text)
+					parsed.push(retained)
+					const declaration = retained.sourceFile
+					const exported = declaration.statements.find(ast.isExportAssignment)
+					const defaultName =
+						exported &&
+						ast.isIdentifier(exported.expression) &&
+						exported.expression.text
+					const inferredNamed = (name: string) =>
+						name === defaultName ?
+							(index.default ?? index.byName[name])
+						:	index.byName[name]
+					const edits: Edit[] = []
+					const writtenTextOf = (inferred: Inferred): string | undefined => {
+						const node = nodeByInferred.get(inferred)
+						if (!node) return
+						return project.checker.typeToString(
+							rawOf<RawType>(inferred.type),
+							node,
+							sync.TypeFormatFlags.NoTruncation |
+								sync.TypeFormatFlags.MultilineObjectLiterals
+						)
+					}
+					// a type as TypeScript's checker writes it, parsed where it can be read
+					const writtenOf = (inferred: Inferred) => {
+						const text = writtenTextOf(inferred)
+						if (text === undefined) return
+						const retained = api.createSourceFile(
+							`${path}.written.d.ts`,
+							`type Written = ${text};\n`
+						)
+						parsed.push(retained)
+						return retained
+					}
+					// a type to declare where TypeScript declared none, as a destructured
+					// name, is written as its checker writes it
+					const retyped = (
+						inferred: Inferred,
+						type: tsgoAst.TypeNode | undefined
+					): string | undefined => {
+						// TypeScript 7.1 declares a type a cycle recurs in as any, which its
+						// checker still writes out whole, with any where the cycle recurs
+						const isCycleAny =
+							!type ||
+							(type.kind === ast.SyntaxKind.AnyKeyword &&
+								!(inferred.type.flags & sync.TypeFlags.Any))
+						const written = isCycleAny ? writtenOf(inferred) : undefined
+						const file = written?.sourceFile ?? declaration
+						const node = written ? writtenTypeOf(written.sourceFile) : type
+						if (!node) return
+						// tsrs, like 6, marks where it elides a cycle, but not everywhere
+						const result = retype(
+							inferred,
+							node as never,
+							source as never,
+							true
+						)
+						if (!result) return
+						if (!result.byNode) {
+							redeclared.add(inferred)
+							return result.printed
+						}
+						const start = node.getStart(file)
+						const replacements: [Node, string][] = [
+							...([...result.byNode] as unknown as [Node, string][]),
+							// marked as TypeScript 6 marks a cycle it elides
+							...(result.unnamedCycles as unknown as Node[])
+								.filter(cycle => !isMarked(cycle, file))
+								.map((cycle): [Node, string] => [cycle, "/*elided*/ any"])
+						]
+						const named = applyEdits(
+							node.getText(file),
+							replacements.map(([replaced, text]) => ({
+								start: replaced.getStart(file) - start,
+								end: replaced.end - start,
+								text
+							}))
+						)
+						const isElided =
+							/\/\*elided\*\//.test(named) ||
+							(isCycleAny && (!written || result.unnamedCycles.length > 0))
+						// a cycle no shape names is declared as printed, where it could be
+						if (isElided && result.printed !== undefined) {
+							redeclared.add(inferred)
+							return result.printed
+						}
+						if (!written) return replacements.length ? named : undefined
+						if (!isElided) redeclared.add(inferred)
+						return named
+					}
+					const retypeNode = (
+						inferred: Inferred | undefined,
+						type: Node | undefined
+					) => {
+						if (!inferred || !type) return
+						const text = retyped(inferred, type as tsgoAst.TypeNode)
+						if (text !== undefined) {
+							edits.push({
+								start: type.getStart(declaration),
+								end: type.end,
+								text
+							})
 						}
 					}
-				} else if (ast.isFunctionDeclaration(statement) && statement.name)
-					retypeNode(index.byName[statement.name.text], statement.type)
-			}
-			const redeclaredText = applyEdits(text, edits)
-			files[path] = redeclaredText
-			reportElided(api, path, redeclaredText, source.fileName, onElided, ast)
-		}
-		for (const retained of parsed) retained.dispose()
-		return files
-	}
-	const finish: Frontend["finish"] = () => {
-		const elided: Inferred[] = []
-		const diagnostics = [
-			...raw.getConfigFileParsingDiagnostics(),
-			...raw.getGlobalDiagnostics(),
-			...emitted.flatMap(file => [
-				...raw.getSyntacticDiagnostics(file.fileName),
-				...raw.getSemanticDiagnostics(file.fileName)
-			]),
-			...emit.diagnostics.filter(diagnostic => {
-				const isPortability = portabilityCodes.has(diagnostic.code)
-				if (
-					(!isPortability && diagnostic.code !== cyclicCode) ||
-					!diagnostic.fileName
-				)
-					return true
-				// a destructured const is reported for its pattern, which holds each name
-				const reported = inferredInFile
-					.get(diagnostic.fileName)
-					?.filter(
-						inferred =>
-							inferred.pos < diagnostic.end! && diagnostic.pos! < inferred.end
+					for (const statement of declaration.statements) {
+						if (ast.isVariableStatement(statement)) {
+							for (const declared of statement.declarationList.declarations) {
+								if (ast.isIdentifier(declared.name))
+									retypeNode(inferredNamed(declared.name.text), declared.type)
+								else if (ast.isObjectBindingPattern(declared.name)) {
+									edits.push(
+										...destructured(
+											declared,
+											index.byName,
+											retyped,
+											writtenTextOf,
+											declaration,
+											ast
+										)
+									)
+								}
+							}
+						} else if (ast.isFunctionDeclaration(statement) && statement.name)
+							retypeNode(index.byName[statement.name.text], statement.type)
+					}
+					const redeclaredText = applyEdits(text, edits)
+					files[path] = redeclaredText
+					reportElided(
+						api,
+						path,
+						redeclaredText,
+						source.fileName,
+						onElided,
+						ast
 					)
-				if (!reported?.length) return true
-				// what's redeclared whole no longer holds the reference TypeScript's
-				// own inferred type would have had, as ark/aot/declare.ts drops for tsjs
-				if (isPortability)
-					return !reported.every(inferred => redeclared.has(inferred))
-				// TypeScript 7.1 writes a cycle it can't name as any and reports it,
-				// where 6 wrote it as any without a word, so either is warned of alike
-				for (const inferred of reported)
-					if (!redeclared.has(inferred)) elided.push(inferred)
-				return false
-			})
-		]
-		return {
-			diagnostics: sync.formatDiagnostics(diagnostics, {
-				getCanonicalFileName: path => path,
-				getCurrentDirectory: () => cwd,
-				getNewLine: () => "\n"
-			}),
-			errors: diagnostics.filter(
-				diagnostic => diagnostic.category === sync.DiagnosticCategory.Error
-			).length,
-			elided: elided.map(({ fileName, key }) => ({ fileName, name: key }))
+				}
+				return files
+			} finally {
+				for (const retained of parsed) retained.dispose()
+			}
 		}
-	}
-	return {
-		configPath,
-		ts: tsView,
-		program,
-		emitted: emitted as never,
-		root,
-		sharedPath,
-		sourceRoot: sourceRootOf(configPath, emitted, options),
-		declarationPathByFile,
-		resolveModule: moduleResolverOf(api, views, program),
-		emitModules,
-		finish,
-		dispose: () => api.close()
+		const finish: Frontend["finish"] = () => {
+			const elided: Inferred[] = []
+			const diagnostics = [
+				...raw.getConfigFileParsingDiagnostics(),
+				...raw.getGlobalDiagnostics(),
+				...emitted.flatMap(file => [
+					...raw.getSyntacticDiagnostics(file.fileName),
+					...raw.getSemanticDiagnostics(file.fileName)
+				]),
+				...emit.diagnostics.filter(diagnostic => {
+					const isPortability = portabilityCodes.has(diagnostic.code)
+					if (
+						(!isPortability && diagnostic.code !== cyclicCode) ||
+						!diagnostic.fileName
+					)
+						return true
+					// a destructured const is reported for its pattern, which holds each name
+					const reported = inferredInFile
+						.get(diagnostic.fileName)
+						?.filter(
+							inferred =>
+								inferred.pos < diagnostic.end! && diagnostic.pos! < inferred.end
+						)
+					if (!reported?.length) return true
+					// what's redeclared whole no longer holds the reference TypeScript's
+					// own inferred type would have had, as ark/aot/declare.ts drops for tsjs
+					if (isPortability)
+						return !reported.every(inferred => redeclared.has(inferred))
+					// TypeScript 7.1 writes a cycle it can't name as any and reports it,
+					// where 6 wrote it as any without a word, so either is warned of alike
+					for (const inferred of reported)
+						if (!redeclared.has(inferred)) elided.push(inferred)
+					return false
+				})
+			]
+			return {
+				diagnostics: sync.formatDiagnostics(diagnostics, {
+					getCanonicalFileName: path => path,
+					getCurrentDirectory: () => cwd,
+					getNewLine: () => "\n"
+				}),
+				errors: diagnostics.filter(
+					diagnostic => diagnostic.category === sync.DiagnosticCategory.Error
+				).length,
+				elided: elided.map(({ fileName, key }) => ({ fileName, name: key }))
+			}
+		}
+		return {
+			configPath,
+			ts: tsView,
+			program,
+			emitted: emitted as never,
+			root,
+			sharedPath,
+			sourceRoot: sourceRootOf(configPath, emitted, options),
+			declarationPathByFile,
+			resolveModule: moduleResolverOf(api, views, program),
+			emitModules,
+			finish,
+			dispose: () => api.close()
+		}
+	} catch (e) {
+		try {
+			api.close()
+		} catch {
+			// preserve the original error
+		}
+		throw e
 	}
 }
 
@@ -1048,30 +1084,59 @@ const destructured = (
 	declared: tsgoAst.VariableDeclaration,
 	byName: Record<string, Inferred>,
 	retyped: (inferred: Inferred, type: undefined) => string | undefined,
+	writtenTextOf: (inferred: Inferred) => string | undefined,
 	declaration: SourceFile,
 	ast: Ast
 ): Edit[] => {
 	const pattern = declared.name as tsgoAst.ObjectBindingPattern
 	const consts: string[] = []
-	for (const element of pattern.elements) {
-		if (
-			element.propertyName ||
-			!element.name ||
-			!ast.isIdentifier(element.name)
-		)
-			return []
-		const inferred = byName[element.name.text]
-		const type = inferred && retyped(inferred, undefined)
-		if (type === undefined) return []
-		consts.push(`${element.name.text}: ${type}`)
-	}
-	return [
-		{
-			start: declared.getStart(declaration),
-			end: declared.end,
-			text: consts.join(", ")
+	let hasRetyped = false
+	const literalMembers =
+		declared.type && ast.isTypeLiteralNode(declared.type) ?
+			declared.type.members
+		:	undefined
+	const declaredPropertyType = (element: tsgoAst.BindingElement) => {
+		if (!literalMembers || element.dotDotDotToken || element.initializer) return
+		const keyNode = element.propertyName ?? element.name
+		const propName =
+			keyNode && (ast.isIdentifier(keyNode) || ast.isStringLiteral(keyNode)) ?
+				keyNode.text
+			:	undefined
+		if (propName === undefined) return
+		for (const member of literalMembers) {
+			if (
+				ast.isPropertySignatureDeclaration(member) &&
+				!member.postfixToken &&
+				member.type &&
+				(ast.isIdentifier(member.name) || ast.isStringLiteral(member.name)) &&
+				member.name.text === propName
+			)
+				return member.type.getText(declaration)
 		}
-	]
+	}
+	for (const element of pattern.elements) {
+		if (!element.name || !ast.isIdentifier(element.name)) return []
+		const inferred = byName[element.name.text]
+		if (!inferred) return []
+		const next = retyped(inferred, undefined)
+		if (next !== undefined) {
+			hasRetyped = true
+			consts.push(`${element.name.text}: ${next}`)
+		} else {
+			const fallback = declaredPropertyType(element) ?? writtenTextOf(inferred)
+			if (fallback === undefined) return []
+			consts.push(`${element.name.text}: ${fallback}`)
+		}
+	}
+	return hasRetyped ?
+			[
+				{
+					start: declared.getStart(declaration),
+					end: declared.end,
+					text: consts.join(", ")
+				}
+			]
+		:	[]
 }
 
 const reportElided = (
@@ -1084,20 +1149,23 @@ const reportElided = (
 ) => {
 	if (!text.includes("/*elided*/")) return
 	const retained = api.createSourceFile(path, text)
-	const file = retained.sourceFile
-	for (const statement of file.statements) {
-		const declarations: Node[] =
-			ast.isVariableStatement(statement) ?
-				[...statement.declarationList.declarations]
-			:	[statement]
-		for (const declaration of declarations) {
-			if (!declaration.getText(file).includes("/*elided*/")) continue
-			const name = (declaration as { name?: Node }).name
-			onElided(
-				fileName,
-				name && ast.isIdentifier(name) ? name.text : "a declaration"
-			)
+	try {
+		const file = retained.sourceFile
+		for (const statement of file.statements) {
+			const declarations: Node[] =
+				ast.isVariableStatement(statement) ?
+					[...statement.declarationList.declarations]
+				:	[statement]
+			for (const declaration of declarations) {
+				if (!declaration.getText(file).includes("/*elided*/")) continue
+				const name = (declaration as { name?: Node }).name
+				onElided(
+					fileName,
+					name && ast.isIdentifier(name) ? name.text : "a declaration"
+				)
+			}
 		}
+	} finally {
+		retained.dispose()
 	}
-	retained.dispose()
 }

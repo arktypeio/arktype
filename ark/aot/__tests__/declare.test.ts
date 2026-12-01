@@ -1672,6 +1672,71 @@ export type root = {
 		}
 	}).timeout(120_000)
 
+	it("declares renamed and mixed ArkType / non-ArkType destructured exports under tsjs and tsgo", () => {
+		const dir = tempPath("declare-destructured-renamed-mixed")
+		try {
+			writeFixture(
+				{
+					"package.json": `{ "type": "module" }`,
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							strict: true,
+							skipLibCheck: true,
+							target: "ES2022",
+							module: "ESNext",
+							moduleResolution: "bundler",
+							allowImportingTsExtensions: true,
+							rewriteRelativeImportExtensions: true,
+							customConditions: ["ark-ts"],
+							lib: ["ESNext", "DOM"],
+							types: ["node"],
+							rootDir: "src",
+							outDir: "out"
+						},
+						include: ["src"]
+					}),
+					"src/index.ts": `import { scope } from "arktype"
+const posts = scope({
+	post: { title: "string", author: "author" },
+	author: { name: "string", "posts?": "post[]" }
+}).export()
+export const { post: Post, author: Author } = posts
+const bundle = { post: posts.post, version: 1 as const, label: "v1" }
+export const { post: MixedPost, version, label } = bundle
+`
+				},
+				dir
+			)
+			for (const checker of ["tsjs", "tsgo"] as const) {
+				const res = emitDeclarations({ cwd: dir, checker })
+				attest([checker, res.diagnostics, res.errors]).equals([checker, "", 0])
+				const dts = res.files[tsPath(join(dir, "out/index.d.ts"))]
+				attest(dts.includes(": any")).equals(false)
+				attest(dts.includes("/*elided*/")).equals(false)
+				attest(
+					inexactExportsOf(
+						dir,
+						{
+							"index.Post":
+								"eq<inferOf<typeof indexDeclared.Post>, inferOf<typeof indexSource.Post>>",
+							"index.Author":
+								"eq<inferOf<typeof indexDeclared.Author>, inferOf<typeof indexSource.Author>>",
+							"index.MixedPost":
+								"eq<inferOf<typeof indexDeclared.MixedPost>, inferOf<typeof indexSource.MixedPost>>",
+							"index.version":
+								"eq<typeof indexDeclared.version, typeof indexSource.version>",
+							"index.label":
+								"eq<typeof indexDeclared.label, typeof indexSource.label>"
+						},
+						checker
+					)
+				).equals([])
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}).timeout(120000)
+
 	it("refuses the CLI's other modes and options with --declare", () => {
 		const cli = runCli(layouts, "--declare", "--check", "--preset", "smallest")
 		attest([cli.status, cli.stderr.split("\n")[0]]).snap([

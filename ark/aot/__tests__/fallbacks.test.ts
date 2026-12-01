@@ -12,6 +12,14 @@ import {
 	traceFallbacks,
 	writeReplay
 } from "arktype/internal/standalone/fallbacks.ts"
+import {
+	bakeInto,
+	bakedJsonSchema,
+	bakedJsonSchemaOptionsMessage,
+	createValidatorWith,
+	replayedJsonSchema,
+	throwJsonSchemaError
+} from "arktype/runtime"
 import { precompile } from "./utils.ts"
 
 // each level reuses the last twice, doubling the fallback's calls and the
@@ -286,5 +294,154 @@ export const BareNotEq = type.schema({ notEqualLength: 1 })`,
 			type: "object",
 			properties: { at: { $ref: "#/components/schemas/Date" } }
 		})
+	})
+
+	it("handles undefined target and dialect options in bakedJsonSchema and replayedJsonSchema like arktype", () => {
+		const def = () => ({
+			$schema: "https://json-schema.org/draft/2020-12/schema",
+			type: "string" as const
+		})
+		const draft07 = () => ({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "string" as const
+		})
+		const baked = bakedJsonSchema(def, [def, draft07, 0])
+		const bakedIgnoringFallback = bakedJsonSchema(def, [def, draft07, 0], 1)
+		const replayed = replayedJsonSchema(
+			def,
+			[def, draft07, 0],
+			[
+				0,
+				fallBack => ({
+					$schema: "http://json-schema.org/draft-07/schema#",
+					...(fallBack("date", { code: "date", base: {} }) as object)
+				}),
+				0,
+				fallBack => ({
+					$schema: "https://json-schema.org/draft/2020-12/schema",
+					...(fallBack("date", { code: "date", base: {} }) as object)
+				})
+			]
+		)
+
+		attest(baked({ target: undefined })).equals(def())
+		attest(baked({ target: "draft-07", dialect: undefined })).equals(draft07())
+		attest(baked({ fallback: undefined })).equals(def())
+		attest(() => baked({ dialect: undefined })).throws(
+			bakedJsonSchemaOptionsMessage
+		)
+		attest(() => baked({ target: undefined, dialect: undefined })).throws(
+			bakedJsonSchemaOptionsMessage
+		)
+		attest(
+			bakedIgnoringFallback({
+				target: undefined,
+				fallback: () => ({})
+			})
+		).equals(def())
+
+		attest(replayed({ target: undefined })).equals(def())
+		attest(replayed({ target: "draft-07", dialect: undefined })).equals(
+			draft07()
+		)
+		attest(
+			replayed({
+				target: undefined,
+				fallback: () => ({ type: "string", format: "date-time" })
+			})
+		).equals({
+			$schema: "https://json-schema.org/draft/2020-12/schema",
+			type: "string",
+			format: "date-time"
+		})
+		attest(
+			replayed({
+				target: "draft-07",
+				dialect: undefined,
+				fallback: () => ({ type: "string", format: "date-time" })
+			})
+		).equals({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "string",
+			format: "date-time"
+		})
+		attest(() => replayed({ dialect: undefined })).throws(
+			bakedJsonSchemaOptionsMessage
+		)
+	})
+
+	it("bakeInto only falls back to prior toJsonSchema on bakedJsonSchemaOptionsMessage", () => {
+		const def = () => ({ type: "string" as const })
+		const draft07 = () => ({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "string" as const
+		})
+		const validatorProto = Object.getPrototypeOf(
+			createValidatorWith(
+				(() => (d: unknown) => d) as never,
+				[() => true, () => true] as never,
+				""
+			)
+		)
+		const makeValidator = (): {
+			toJsonSchema: (opts?: Record<string, unknown>) => unknown
+		} => Object.setPrototypeOf(() => {}, validatorProto)
+
+		// falls back to prior when newer bake lacks a target
+		const v1 = makeValidator()
+		bakeInto(v1, { toJsonSchema: bakedJsonSchema(def, [0, draft07, 0]) })
+		bakeInto(v1, { toJsonSchema: bakedJsonSchema(def, [def, 0, 0]) })
+		attest(v1.toJsonSchema({ target: "draft-07" })).equals(draft07())
+
+		// does not re-run user fallback or call prior when user fallback throws
+		const v2 = makeValidator()
+		let priorCalls = 0
+		let fallbackCalls = 0
+		bakeInto(v2, {
+			toJsonSchema: (() => {
+				priorCalls++
+				return def()
+			}) as never
+		})
+		bakeInto(v2, {
+			toJsonSchema: replayedJsonSchema(
+				def,
+				[def, 0, 0],
+				[
+					0,
+					0,
+					0,
+					fallBack => fallBack("date", { code: "date", base: {} }) as never
+				]
+			)
+		})
+		attest(() =>
+			v2.toJsonSchema({
+				fallback: () => {
+					fallbackCalls++
+					throw new Error("user fallback boom")
+				}
+			})
+		).throws("user fallback boom")
+		attest([fallbackCalls, priorCalls]).equals([1, 0])
+
+		// does not swallow ToJsonSchemaError or fall back to prior
+		const v3 = makeValidator()
+		let v3PriorCalls = 0
+		bakeInto(v3, {
+			toJsonSchema: (() => {
+				v3PriorCalls++
+				return def()
+			}) as never
+		})
+		bakeInto(v3, {
+			toJsonSchema: bakedJsonSchema(
+				() =>
+					throwJsonSchemaError("date", "date unsupported", { code: "date" }),
+				[0, 0, 0]
+			)
+		})
+		attest(() => v3.toJsonSchema()).throws("date unsupported")
+		attest(v3PriorCalls).equals(0)
 	})
 })

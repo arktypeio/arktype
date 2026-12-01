@@ -4950,13 +4950,7 @@ export class ModuleGraph {
 			return ["toString", [node.right]]
 		if (node.type === "BinaryExpression" && node.operator === "in") {
 			const key = node.left.type === "Literal" ? node.left.value : undefined
-			// e.g. `"and" in T`, which a validator answers with a throwing member
-			return (
-					typeof key === "string" &&
-						(key in typeMemberKinds || includes(introspectionMembers, key))
-				) ?
-					undefined
-				:	[key, [node.right]]
+			return [key, [node.right]]
 		}
 		if (node.type !== "CallExpression") return
 		const callee = unwrapChain(node.callee)
@@ -5011,18 +5005,21 @@ export class ModuleGraph {
 	): [read: string, kind: StandInKind] | undefined {
 		if (node.type !== "MemberExpression") return
 		const name = memberNameOf(node)
-		if (typeof name !== "string" || name in typeMemberKinds) return
-		const kind =
-			name in scopeMembers ? "Scope"
-			: name in genericMembers ? "Generic"
-			: undefined
-		return (
-				kind &&
-					mayBeOtherArk(this.kindOf(node.object, module)) &&
-					!this.isArktypeImport(node.object, module)
-			) ?
-				[name, kind]
-			:	undefined
+		if (typeof name !== "string") return
+		const inScope = name in scopeMembers
+		const inGeneric = name in genericMembers
+		if (!inScope && !inGeneric) return
+		const objectKind = this.kindOf(node.object, module)
+		if (
+			!mayBeOtherArk(objectKind) ||
+			(name in typeMemberKinds && (objectKind & kinds.type) !== 0) ||
+			this.isArktypeImport(node.object, module)
+		)
+			return
+		const isGeneric =
+			(objectKind & kinds.returnsType) !== 0 &&
+			(objectKind & kinds.returnsArk) === 0
+		return [name, inScope && (!inGeneric || !isGeneric) ? "Scope" : "Generic"]
 	}
 
 	// e.g. `getG()("string")` or `(flag ? G : G2)("string")`, instantiating what
@@ -6364,6 +6361,14 @@ const tupleElementTypeOf = (element: TSTupleElement): TSType =>
 		tupleElementTypeOf(element.elementType)
 	:	element
 
+const isUnavailableTypeMember = (
+	read: string,
+	lacked: ReadonlySet<string>
+): boolean =>
+	read in typeMemberKinds ||
+	(read in runtimeMembers && !isValidatorMember(read)) ||
+	lacked.has(read)
+
 // e.g. `t.or` where `t` may be a Type, but not `list.map`. Off a value the
 // build has no source for, like `res.json`, only what composes a Type or a
 // build drops is read
@@ -6373,7 +6378,7 @@ const isUnsureRead = (
 	lacked: ReadonlySet<string>
 ): boolean =>
 	typeof read === "string" &&
-	(read in typeMemberKinds || lacked.has(read)) &&
+	isUnavailableTypeMember(read, lacked) &&
 	(kind & kinds.type ? !isOnlyType(kind)
 	: kind & kinds.unknown ? !isContainerMethod(read)
 	: !!(kind & kinds.opaque) &&
@@ -6388,8 +6393,7 @@ export const isTypeOnlyMember = (name: PropertyKey): boolean =>
 export const isTypeMemberRead = (
 	read: string,
 	lacked: ReadonlySet<string>
-): boolean =>
-	(read in typeMemberKinds || lacked.has(read)) && !isContainerMethod(read)
+): boolean => isUnavailableTypeMember(read, lacked) && !isContainerMethod(read)
 
 // e.g. `or`, which returns a Type built from the one it's read off
 export const isComposingMember = (name: string): boolean =>

@@ -3162,6 +3162,7 @@ console.log(jsonOf(T), "json" in T, JSON.stringify(T), T.toJSON, \`\${T}\`)`
 				).map(diagnostic => diagnostic.split("\n")[0])
 			).snap([
 				"/main.ts:3:33  t.json reads json, which a standalone validator lacks",
+				'/main.ts:4:24  "json" in T reads json, which a standalone validator lacks',
 				"/main.ts:4:66  `${T}` reads expression, which a standalone validator lacks"
 			])
 		})
@@ -3912,6 +3913,76 @@ const Other = type("string")
 export const Check = type("unknown").narrow(x => Other.or("number").allows(x))`)
 			attest(nested.diagnostics).equals([])
 			attest(nested.code.includes("Other.or")).is(false)
+		})
+
+		it("diagnoses .internal.tApply / .internal.tAllows, `in` checks on unavailable members, and Generic/Scope union .internal / .$", () => {
+			const internalTraversals = diagnosticsOf(`import { type } from "arktype"
+const Other = type("string")
+const node = Other.internal
+export const A = type("unknown").narrow((s, ctx) => {
+	Other.internal.tApply(s, ctx)
+	return true
+})
+export const B = type("unknown").narrow((s, ctx) => Other.internal.tAllows(s, ctx))
+export const applyDirect = (s: unknown, ctx: any) => Other.internal.tApply(s, ctx)
+export const allowsDirect = (s: unknown, ctx: any) => Other.internal.tAllows(s, ctx)
+export const viaLocal = (s: unknown, ctx: any) => node.tApply(s, ctx)
+export const okAllows = (s: unknown) => Other.internal.allows(s)`)
+			attest(internalTraversals.map(d => d.split("\n")[0])).snap([
+				"/main.ts:5:2  Other.internal.tApply reads tApply, which a standalone validator lacks",
+				"/main.ts:8:53  Other.internal.tAllows reads tAllows, which a standalone validator lacks",
+				"/main.ts:9:54  Other.internal.tApply reads tApply, which a standalone validator lacks",
+				"/main.ts:10:55  Other.internal.tAllows reads tAllows, which a standalone validator lacks",
+				"/main.ts:11:51  node.tApply reads tApply, which a standalone validator lacks"
+			])
+
+			const inChecks = diagnosticsOf(`import { type } from "arktype"
+const T = type("string")
+export const a = "or" in T
+export const b = "internal" in T
+export const c = "allows" in T
+export const d = "json" in T
+export const e = "toJsonSchema" in T`)
+			attest(inChecks.map(d => d.split("\n")[0])).snap([
+				'/main.ts:3:18  "or" in T reads or, which a standalone validator lacks',
+				'/main.ts:4:18  "internal" in T reads internal, which a standalone validator lacks'
+			])
+
+			const inDropped = diagnosticsOf(
+				`import { type } from "arktype"
+const T = type("string")
+export const a = "toJsonSchema" in T
+export const b = "assert" in T
+export const c = "traverse" in T`,
+				{},
+				{ members: { toJsonSchema: false, assert: false, methods: false } }
+			)
+			attest(inDropped.map(d => d.split("\n")[0])).snap([
+				'/main.ts:3:18  "toJsonSchema" in T reads toJsonSchema, which a standalone validator lacks',
+				'/main.ts:4:18  "assert" in T reads assert, which a standalone validator lacks',
+				'/main.ts:5:18  "traverse" in T reads traverse, which a standalone validator lacks'
+			])
+
+			const unionReads = diagnosticsOf(`import { scope, type } from "arktype"
+const G1 = type("<t>", "t")
+const G2 = type("<t>", "t[]")
+const S1 = scope({ a: "string" })
+const S2 = scope({ a: "number" })
+const T = type("string")
+export const gi = (flag: boolean) => (flag ? G1 : G2).internal
+export const g$ = (flag: boolean) => (flag ? G1 : G2).$
+export const si = (flag: boolean) => (flag ? S1 : S2).internal
+export const mixed = (flag: boolean) => (flag ? T : S1).internal`)
+			attest(
+				unionReads
+					.filter(d => !d.includes("is left to arktype"))
+					.map(d => d.split("\n").slice(0, 2).join("\n"))
+			).snap([
+				"/main.ts:7:38  (flag ? G1 : G2).internal can't be precompiled yet\n  `flag ? G1 : G2` may be a Generic, which a standalone build replaces with an object that lacks `internal`",
+				"/main.ts:8:38  (flag ? G1 : G2).$ can't be precompiled yet\n  `flag ? G1 : G2` may be a Generic, which a standalone build replaces with an object that lacks `$`",
+				"/main.ts:9:38  (flag ? S1 : S2).internal reads internal, which a standalone validator lacks\n  `flag ? S1 : S2` is read off what may be an arktype value, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:10:41  (flag ? T : S1).internal reads internal, which a standalone validator lacks\n  `flag ? T : S1` is read off what may be an arktype value, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
 		})
 	})
 })
