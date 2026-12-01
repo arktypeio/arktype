@@ -1,5 +1,11 @@
 import { keywords } from "arktype"
-import type { BaseRoot, NodeKind, nodeOfKind } from "arktype/schema"
+import {
+	ArkErrors,
+	hasArkKind,
+	type BaseRoot,
+	type NodeKind,
+	type nodeOfKind
+} from "arktype/schema"
 import {
 	defineValue,
 	hasKey,
@@ -9,7 +15,9 @@ import {
 } from "arktype/util"
 import * as fc from "fast-check"
 import {
+	extractLengthBounds,
 	getPossiblyWeightedArray,
+	isArrayIndexKey,
 	spreadVariadicElements
 } from "./arbitraries/array.ts"
 import { buildDomainArbitrary } from "./arbitraries/domain.ts"
@@ -113,19 +121,8 @@ export const buildArbitrary = (
 		case "required":
 		case "optional":
 			return buildArbitrary(node.value as never, ctx)
-		case "morph": {
-			if (
-				node.meta.keyword === "string.json.parse" ||
-				(!node.declaredIn &&
-					node.head?.is("domain") &&
-					node.head.domain === "string" &&
-					node.morphs[1] ===
-						keywords.string.json.parse.internal.assertIs("morph").morphs[1])
-			)
-				return fc.json()
-			const input = node.declaredIn ?? node.head
-			return input ? buildArbitrary(input as never, ctx) : fc.anything()
-		}
+		case "morph":
+			return buildMorphArbitrary(node, ctx)
 		case "alias":
 			if (ctx.tieStack.length < 1)
 				throwInternalError("Tie has not been initialized")
@@ -179,88 +176,247 @@ export const buildStructureArbitrary = (
 			})
 	}
 
+	const seq = structure?.sequence
 	const fcArrayConstraints: fc.ArrayConstraints = {}
-	if (node.inner.exactLength) {
-		fcArrayConstraints.minLength = node.inner.exactLength.rule
-		fcArrayConstraints.maxLength = node.inner.exactLength.rule
+	if (seq) {
+		if (seq.minLength > 0) fcArrayConstraints.minLength = seq.minLength
+		if (seq.maxLength !== null) fcArrayConstraints.maxLength = seq.maxLength
 	}
-	if (node.inner.minLength)
-		fcArrayConstraints.minLength = node.inner.minLength.rule
-	if (node.inner.maxLength)
-		fcArrayConstraints.maxLength = node.inner.maxLength.rule
+	if (node.inner.exactLength) {
+		fcArrayConstraints.minLength = Math.max(
+			fcArrayConstraints.minLength ?? 0,
+			node.inner.exactLength.rule
+		)
+		fcArrayConstraints.maxLength =
+			fcArrayConstraints.maxLength !== undefined ?
+				Math.min(fcArrayConstraints.maxLength, node.inner.exactLength.rule)
+			:	node.inner.exactLength.rule
+	}
+	if (node.inner.minLength) {
+		fcArrayConstraints.minLength = Math.max(
+			fcArrayConstraints.minLength ?? 0,
+			node.inner.minLength.rule
+		)
+	}
+	if (node.inner.maxLength) {
+		fcArrayConstraints.maxLength =
+			fcArrayConstraints.maxLength !== undefined ?
+				Math.min(fcArrayConstraints.maxLength, node.inner.maxLength.rule)
+			:	node.inner.maxLength.rule
+	}
+
+	const clampMaxLength = (bound: number) => {
+		fcArrayConstraints.maxLength =
+			fcArrayConstraints.maxLength !== undefined ?
+				Math.min(fcArrayConstraints.maxLength, bound)
+			:	bound
+	}
+
+	const universalIndexes: nodeOfKind<"index">[] = []
+	const selectiveIndexes: nodeOfKind<"index">[] = []
+	for (const idx of structure?.index ?? []) {
+		if (matchesAllStrings(idx.signature)) universalIndexes.push(idx)
+		else if (!isSymbolOnly(idx.signature)) selectiveIndexes.push(idx)
+	}
+
+	let universalValue: BaseRoot | undefined
+	if (universalIndexes.length) {
+		universalValue = universalIndexes
+			.slice(1)
+			.reduce(
+				(acc, idx) => acc.intersect(idx.value).toNeverIfDisjoint(),
+				universalIndexes[0].value
+			)
+		if (universalValue.isNever()) clampMaxLength(0)
+		else if (seq) {
+			for (const el of seq.prefix ?? []) {
+				if (el.intersect(universalValue).toNeverIfDisjoint().isNever()) {
+					throwError(
+						"No array element satisfies the intersected index signature constraints."
+					)
+				}
+			}
+			for (const el of seq.postfix ?? []) {
+				if (el.intersect(universalValue).toNeverIfDisjoint().isNever()) {
+					if (!seq.maybes.length) {
+						throwError(
+							"No array element satisfies the intersected index signature constraints."
+						)
+					}
+					clampMaxLength(seq.preLen + seq.maybes.length)
+					break
+				}
+			}
+			for (let m = 0; m < seq.maybes.length; m++) {
+				if (
+					seq.maybes[m].intersect(universalValue).toNeverIfDisjoint().isNever()
+				) {
+					clampMaxLength(seq.preLen + m)
+					break
+				}
+			}
+			if (
+				seq.variadic &&
+				seq.variadic.intersect(universalValue).toNeverIfDisjoint().isNever()
+			)
+				clampMaxLength(seq.preLen + seq.maybes.length + seq.postLen)
+		}
+	}
+
+	const effectiveElement = (el: BaseRoot): BaseRoot =>
+		universalValue ? el.intersect(universalValue).toNeverIfDisjoint() : el
 
 	let lengthProp: nodeOfKind<"required" | "optional"> | undefined
 	const indexProps: IndexedArrayProp[] = []
 	const extraProps: nodeOfKind<"required" | "optional">[] = []
+	const forbiddenLengths = new Set<number>()
+	const declaredIndexKeys = new Set<number>()
+
+	const applyIndexConstraint = (
+		index: number,
+		optional: boolean,
+		declared: BaseRoot
+	) => {
+		if (declared.isNever()) {
+			if (!optional) {
+				throwError(
+					`No array element at index ${index} satisfies the intersected constraints.`
+				)
+			}
+			clampMaxLength(index)
+			return
+		}
+		if (!optional) {
+			fcArrayConstraints.minLength = Math.max(
+				fcArrayConstraints.minLength ?? 0,
+				index + 1
+			)
+		}
+		if (!seq) {
+			const value = effectiveElement(declared) as nodeOfKind<NodeKind>
+			if (value.isNever()) {
+				if (!optional) {
+					throwError(
+						`No array element at index ${index} satisfies the intersected constraints.`
+					)
+				}
+				clampMaxLength(index)
+				return
+			}
+			indexProps.push({ index, optional, value, declared })
+			return
+		}
+		const leadingLen = seq.preLen + seq.maybes.length
+		if (index < leadingLen) {
+			const baseEl =
+				index < seq.preLen ? seq.prefix![index] : seq.maybes[index - seq.preLen]
+			const value = declared
+				.intersect(effectiveElement(baseEl))
+				.toNeverIfDisjoint() as nodeOfKind<NodeKind>
+			if (value.isNever()) {
+				if (!optional) {
+					throwError(
+						`No array element at index ${index} satisfies the intersected constraints.`
+					)
+				}
+				clampMaxLength(index)
+				return
+			}
+			indexProps.push({ index, optional, value, declared })
+			return
+		}
+		if (!seq.variadic) return
+
+		const varValue = declared
+			.intersect(effectiveElement(seq.variadic))
+			.toNeverIfDisjoint() as nodeOfKind<NodeKind>
+		if (varValue.isNever()) clampMaxLength(index + seq.postLen)
+
+		let hasSatisfiablePostfix = false
+		const minVarLen = leadingLen + seq.postLen
+		for (let p = 0; p < seq.postLen; p++) {
+			const collidingLength = index - p + seq.postLen
+			if (collidingLength < minVarLen) continue
+			const postValue = declared
+				.intersect(effectiveElement(seq.postfix![p]))
+				.toNeverIfDisjoint()
+			if (postValue.isNever()) forbiddenLengths.add(collidingLength)
+			else hasSatisfiablePostfix = true
+		}
+
+		if (varValue.isNever() && !hasSatisfiablePostfix) {
+			if (!optional) {
+				throwError(
+					`No array element at index ${index} satisfies the intersected constraints.`
+				)
+			}
+			clampMaxLength(index)
+			return
+		}
+		indexProps.push({ index, optional, value: varValue, declared })
+	}
 
 	for (const prop of structure?.props ?? []) {
 		if (prop.key === "length") {
 			lengthProp = prop
 			const bounds = extractLengthBounds(prop.value as never)
+			if (bounds.unsatisfiable)
+				throwError(`No array length satisfies ${prop.value.expression}.`)
 			if (bounds.min !== undefined) {
 				fcArrayConstraints.minLength = Math.max(
 					fcArrayConstraints.minLength ?? 0,
 					bounds.min
 				)
 			}
-			if (bounds.max !== undefined) {
-				fcArrayConstraints.maxLength =
-					fcArrayConstraints.maxLength !== undefined ?
-						Math.min(fcArrayConstraints.maxLength, bounds.max)
-					:	bounds.max
-			}
+			if (bounds.max !== undefined) clampMaxLength(bounds.max)
 		} else if (isArrayIndexKey(prop.key)) {
 			const index = Number(prop.key)
-			const seq = structure?.sequence
-			const baseEl = elementNodeAt(seq, index)
-			const value = (
-				baseEl ?
-					prop.value.intersect(baseEl).toNeverIfDisjoint()
-				:	prop.value) as nodeOfKind<NodeKind>
-			if (value.isNever()) {
-				if (!prop.optional) {
-					throwError(
-						`No array element at index ${index} satisfies the intersected constraints.`
-					)
-				}
-				fcArrayConstraints.maxLength =
-					fcArrayConstraints.maxLength !== undefined ?
-						Math.min(fcArrayConstraints.maxLength, index)
-					:	index
-			} else {
-				if (!prop.optional) {
-					fcArrayConstraints.minLength = Math.max(
-						fcArrayConstraints.minLength ?? 0,
-						index + 1
-					)
-				}
-				// if a postfix element could land at `index` and is disjoint from `value`,
-				// push minLength past the postfix overlap so `index` lands in the variadic range
-				if (seq?.postLen && seq.variadic && index >= seq.preLen) {
-					for (let p = 0; p < seq.postLen; p++) {
-						const collidingLength = index - p + seq.postLen
-						if (collidingLength < seq.preLen + seq.postLen) continue
-						if (
-							prop.value
-								.intersect(seq.postfix![p])
-								.toNeverIfDisjoint()
-								.isNever()
-						) {
-							fcArrayConstraints.minLength = Math.max(
-								fcArrayConstraints.minLength ?? 0,
-								collidingLength + 1
-							)
-						}
-					}
-				}
-				indexProps.push({
-					index,
-					optional: prop.optional,
-					value,
-					declared: prop.value
-				})
-			}
+			declaredIndexKeys.add(index)
+			const declared = indexedValueOf(structure?.index, prop) as BaseRoot
+			applyIndexConstraint(index, prop.optional, declared)
 		} else extraProps.push(prop)
+	}
+
+	const scanSelectiveIndexes = (scanHi: number) => {
+		for (let i = 0; i < scanHi; i++) {
+			if (
+				fcArrayConstraints.maxLength !== undefined &&
+				i >= fcArrayConstraints.maxLength
+			)
+				break
+			if (declaredIndexKeys.has(i)) continue
+			const key = String(i)
+			let matched: BaseRoot | undefined
+			for (const idx of selectiveIndexes) {
+				if (!idx.signature.allows(key)) continue
+				matched =
+					matched ? matched.intersect(idx.value).toNeverIfDisjoint() : idx.value
+			}
+			if (matched) applyIndexConstraint(i, true, matched)
+		}
+	}
+
+	const maxReasonableArrayLength = 10_000
+	if (!lengthProp && selectiveIndexes.length) {
+		const scanHi = Math.min(
+			fcArrayConstraints.maxLength ?? (fcArrayConstraints.minLength ?? 0) + 10,
+			maxReasonableArrayLength
+		)
+		scanSelectiveIndexes(scanHi)
+		if (fcArrayConstraints.maxLength === undefined)
+			fcArrayConstraints.maxLength = scanHi
+	}
+
+	if (forbiddenLengths.size) {
+		let lo = fcArrayConstraints.minLength ?? 0
+		while (forbiddenLengths.has(lo)) lo++
+		if (lo > 0 || fcArrayConstraints.minLength !== undefined)
+			fcArrayConstraints.minLength = lo
+		if (fcArrayConstraints.maxLength !== undefined) {
+			let hi = fcArrayConstraints.maxLength
+			while (hi >= lo && forbiddenLengths.has(hi)) hi--
+			fcArrayConstraints.maxLength = hi
+		}
 	}
 
 	if (
@@ -273,7 +429,6 @@ export const buildStructureArbitrary = (
 		)
 	}
 
-	const maxReasonableArrayLength = 10_000
 	if ((fcArrayConstraints.minLength ?? 0) > maxReasonableArrayLength) {
 		throwError(
 			`Cannot generate array with minLength ${fcArrayConstraints.minLength} (exceeds maximum ${maxReasonableArrayLength}).`
@@ -281,13 +436,19 @@ export const buildStructureArbitrary = (
 	}
 
 	const sequenceArbitraryOf =
-		structure?.sequence && sequenceArbitraryFor(structure.sequence, ctx)
+		seq && sequenceArbitraryFor(seq, ctx, universalValue)
+	let untypedElementArbitrary: fc.Arbitrary<unknown> | undefined
 	const buildArrOf = (
 		constraints: fc.ArrayConstraints
-	): fc.Arbitrary<unknown[]> =>
-		constraints.maxLength === 0 ? fc.tuple()
-		: sequenceArbitraryOf ? sequenceArbitraryOf(constraints)
-		: fc.array(fc.anything(), constraints)
+	): fc.Arbitrary<unknown[]> => {
+		if (constraints.maxLength === 0) return fc.tuple()
+		if (sequenceArbitraryOf) return sequenceArbitraryOf(constraints)
+		untypedElementArbitrary ??=
+			universalValue && !universalValue.isNever() ?
+				buildArbitrary(universalValue as never, ctx)
+			:	fc.anything()
+		return fc.array(untypedElementArbitrary, constraints)
+	}
 
 	let arrArbitrary: fc.Arbitrary<unknown[]>
 	if (lengthProp) {
@@ -299,15 +460,27 @@ export const buildStructureArbitrary = (
 		)
 		// lengths within 256 of the lowest are preferred, but sparse ones, e.g.
 		// `number % 500`, are searched for up to the maximum
-		const validLengths: number[] = []
+		let validLengths: number[] = []
 		for (
 			let len = lo;
 			len <= searchHi &&
 			validLengths.length < 32 &&
 			(len <= lo + 256 || !validLengths.length);
 			len++
-		)
-			if (lengthValue.allows(len)) validLengths.push(len)
+		) {
+			if (!forbiddenLengths.has(len) && lengthValue.allows(len))
+				validLengths.push(len)
+		}
+		if (selectiveIndexes.length && validLengths.length) {
+			scanSelectiveIndexes(validLengths[validLengths.length - 1])
+			validLengths = validLengths.filter(
+				len =>
+					len >= (fcArrayConstraints.minLength ?? 0) &&
+					(fcArrayConstraints.maxLength === undefined ||
+						len <= fcArrayConstraints.maxLength) &&
+					!forbiddenLengths.has(len)
+			)
+		}
 		if (!validLengths.length) {
 			throwError(
 				`No array length within ${lo}..${searchHi} satisfies ${lengthValue.expression}.`
@@ -331,28 +504,72 @@ export const buildStructureArbitrary = (
 					...byLength
 				)
 			:	fc.oneof(...byLength)
-	} else arrArbitrary = buildArrOf(fcArrayConstraints)
+	} else {
+		const lo = fcArrayConstraints.minLength ?? 0
+		const hi = fcArrayConstraints.maxLength
+		const holes = [...forbiddenLengths]
+			.filter(l => l > lo && (hi === undefined || l < hi))
+			.sort((a, b) => a - b)
+		if (!holes.length) arrArbitrary = buildArrOf(fcArrayConstraints)
+		else {
+			const intervals: fc.ArrayConstraints[] = []
+			let start = lo
+			for (const hole of holes) {
+				if (start <= hole - 1)
+					intervals.push({ minLength: start, maxLength: hole - 1 })
+				start = hole + 1
+			}
+			if (hi === undefined || start <= hi) {
+				intervals.push(
+					hi !== undefined ?
+						{ minLength: start, maxLength: hi }
+					:	{ minLength: start }
+				)
+			}
+			const byInterval = intervals.map(c => buildArrOf(c))
+			arrArbitrary =
+				byInterval.length === 1 ? byInterval[0]
+				: ctx.tieStack.length ?
+					fc.oneof(
+						{ maxDepth: 4, depthIdentifier: ctx.depthIdentifier },
+						...byInterval
+					)
+				:	fc.oneof(...byInterval)
+		}
+	}
 
 	if (indexProps.length) {
 		// an index prop's value is only generated once the array is known to
 		// reach it: generating it unconditionally recursed forever through a
 		// cyclic value, and omitting it afterwards meant truncating the array,
 		// which broke its length prop, prefix or postfix
-		const seq = structure?.sequence
 		const postfix = seq?.variadic ? (seq.postfix ?? []) : []
+		const leadingLen = seq ? seq.preLen + seq.maybes.length : 0
+		const minVarLen = leadingLen + postfix.length
+		const arbByNodeId = new Map<string, fc.Arbitrary<unknown>>()
+		const cachedBuild = (n: nodeOfKind<NodeKind>) => {
+			let arb = arbByNodeId.get(n.id)
+			if (!arb) {
+				arb = buildArbitrary(n, ctx)
+				arbByNodeId.set(n.id, arb)
+			}
+			return arb
+		}
 		const indexArbitraries = indexProps.map(
 			({ index, value, declared }): IndexArbitraries => ({
 				index,
-				arbitrary: buildArbitrary(value, ctx),
+				arbitrary: value.isNever() ? undefined : cachedBuild(value),
 				// which postfix element an index lands on depends on the array's
 				// length, so its value is also built against each postfix element
-				// it can land on (undefined where they're disjoint: the minLength
-				// bump above keeps the index off those)
+				// it can land on (undefined where they're disjoint: forbiddenLengths
+				// above keeps the index off those)
 				postfixArbitraries: postfix.map((element, p) => {
-					if (index - p < (seq?.preLen ?? 0)) return
-					const atPostfix = declared.intersect(element).toNeverIfDisjoint()
+					if (index - p < leadingLen) return
+					const atPostfix = declared
+						.intersect(effectiveElement(element))
+						.toNeverIfDisjoint()
 					return atPostfix.isNever() ? undefined : (
-							buildArbitrary(atPostfix as never, ctx)
+							cachedBuild(atPostfix as never)
 						)
 				})
 			})
@@ -361,8 +578,18 @@ export const buildStructureArbitrary = (
 			{ index, arbitrary, postfixArbitraries }: IndexArbitraries,
 			length: number
 		): fc.Arbitrary<unknown> => {
-			const p = index - (length - postfix.length)
-			if (p < 0) return arbitrary
+			const p =
+				postfix.length && length >= minVarLen ?
+					index - (length - postfix.length)
+				:	-1
+			if (p < 0) {
+				return (
+					arbitrary ??
+					throwInternalError(
+						`Index ${index} of a length ${length} array lands on a disjoint element.`
+					)
+				)
+			}
 			return (
 				postfixArbitraries[p] ??
 				throwInternalError(
@@ -390,13 +617,20 @@ export const buildStructureArbitrary = (
 		// the inherited prototype member must be written as an own property
 		const forceRequired = new Set<PropertyKey>()
 		for (const prop of extraProps) {
+			const value = indexedValueOf(structure?.index, prop)
 			if (
 				prop.optional &&
 				typeof prop.key === "string" &&
 				prop.key in emptyArray &&
-				!prop.value.allows(emptyArray[prop.key as never] as never)
-			)
+				!value.allows(emptyArray[prop.key as never] as never)
+			) {
+				if (value.isNever()) {
+					throwError(
+						`No array value satisfies property '${prop.key}' (inherited from Array.prototype).`
+					)
+				}
 				forceRequired.add(prop.key)
+			}
 		}
 		const objectArbitrary = buildPropsArbitrary(
 			extraProps,
@@ -417,32 +651,24 @@ export const buildStructureArbitrary = (
 
 const emptyArray: unknown[] = []
 
-const isArrayIndexKey = (key: PropertyKey): key is string =>
-	typeof key === "string" &&
-	/^(?:0|[1-9]\d*)$/.test(key) &&
-	Number(key) < 0xffffffff
+const matchesAllStrings = (signature: BaseRoot): boolean =>
+	signature.is("domain") ? signature.domain === "string"
+	: signature.is("union") ?
+		signature.children.some(child => matchesAllStrings(child as never))
+	:	false
 
-const elementNodeAt = (
-	sequence: nodeOfKind<"sequence"> | undefined,
-	index: number
-): nodeOfKind<NodeKind> | undefined => {
-	if (!sequence) return undefined
-	if (index < sequence.preLen) return sequence.prefix?.[index] as never
-	const maybeIndex = index - sequence.preLen
-	if (maybeIndex < sequence.maybes.length)
-		return sequence.maybes[maybeIndex] as never
-	if (sequence.variadic) return sequence.variadic as never
-	if (sequence.postLen) {
-		const postIndex = index - sequence.preLen
-		if (postIndex >= 0 && postIndex < sequence.postLen)
-			return sequence.postfix?.[postIndex] as never
-	}
-	return undefined
-}
+const isSymbolOnly = (signature: BaseRoot): boolean =>
+	signature.is("domain") ? signature.domain === "symbol"
+	: signature.is("unit") ? typeof signature.unit === "symbol"
+	: signature.is("union") ?
+		signature.children.every(child => isSymbolOnly(child as never))
+	: signature.is("intersection") ?
+		signature.basis !== null && isSymbolOnly(signature.basis as never)
+	:	false
 
 type IndexArbitraries = {
 	index: number
-	arbitrary: fc.Arbitrary<unknown>
+	arbitrary: fc.Arbitrary<unknown> | undefined
 	postfixArbitraries: (fc.Arbitrary<unknown> | undefined)[]
 }
 
@@ -452,55 +678,6 @@ type IndexedArrayProp = {
 	/** the prop's value intersected with the element before any postfix */
 	value: nodeOfKind<NodeKind>
 	declared: BaseRoot
-}
-
-type LengthBounds = {
-	min?: number
-	max?: number
-}
-
-const extractLengthBounds = (node: nodeOfKind<NodeKind>): LengthBounds => {
-	if (node.is("unit")) {
-		const u = node.unit
-		if (typeof u !== "number" || !Number.isInteger(u) || u < 0)
-			throwError(`No array length satisfies ${String(u)}.`)
-		return { min: u, max: u }
-	}
-	if (node.is("intersection")) {
-		const out: LengthBounds = {}
-		if (node.inner.min) {
-			const r = node.inner.min.rule
-			const min = node.inner.min.exclusive ? Math.floor(r) + 1 : Math.ceil(r)
-			out.min = Math.max(0, min)
-		}
-		if (node.inner.max) {
-			const r = node.inner.max.rule
-			const max = node.inner.max.exclusive ? Math.ceil(r) - 1 : Math.floor(r)
-			if (max < 0) throwError(`No array length satisfies <= ${max}.`)
-			out.max = max
-		}
-		return out
-	}
-	if (node.is("union")) {
-		let min: number | undefined
-		let max: number | undefined
-		let minUnbounded = false
-		let maxUnbounded = false
-		for (const child of node.children) {
-			const b = extractLengthBounds(child as never)
-			if (b.min === undefined) minUnbounded = true
-			else if (!minUnbounded)
-				min = min === undefined ? b.min : Math.min(min, b.min)
-			if (b.max === undefined) maxUnbounded = true
-			else if (!maxUnbounded)
-				max = max === undefined ? b.max : Math.max(max, b.max)
-		}
-		return {
-			...(!minUnbounded && min !== undefined ? { min } : {}),
-			...(!maxUnbounded && max !== undefined ? { max } : {})
-		}
-	}
-	return {}
 }
 
 const branchRecursionRank = (branch: nodeOfKind<NodeKind>, ctx: Ctx): number =>
@@ -530,9 +707,19 @@ const buildPropsArbitrary = (
 
 	for (const prop of props) {
 		const value = indexedValueOf(indexNodes, prop)
-		// an optional key no index value allows is left out
-		if (value.isNever()) continue
 		const isRequired = !prop.optional || Boolean(forceRequired?.has(prop.key))
+		// an optional key no index value allows is left out; if it collides with
+		// Object.prototype, the object still needs a null prototype to hide it
+		if (value.isNever()) {
+			if (isRequired) {
+				throwError(
+					`Cannot generate values for required property '${String(prop.key)}' with unsatisfiable type ('never').`
+				)
+			}
+			if (typeof prop.key === "string" && prop.key in emptyObject)
+				protoConflictKeys.push(prop.key)
+			continue
+		}
 		if (isRequired) requiredKeys.push(prop.key)
 		if (prop.key === "__proto__") hasProtoKey = true
 		if (
@@ -647,13 +834,22 @@ type SequenceArbitraryOf = (
 // several lengths can share them
 const sequenceArbitraryFor = (
 	node: nodeOfKind<"sequence">,
-	ctx: Ctx
+	ctx: Ctx,
+	universalValue?: BaseRoot
 ): SequenceArbitraryOf => {
 	let elementArbitraries: fc.Arbitrary<unknown>[] | undefined
 	return refinements => {
-		elementArbitraries ??= node.tuple.map(element =>
-			buildArbitrary(element.node as never, ctx)
-		)
+		elementArbitraries ??= node.tuple.map(element => {
+			const elNode =
+				universalValue ?
+					element.node.intersect(universalValue).toNeverIfDisjoint()
+				:	element.node
+			// unreachable optional/variadic slots whose intersection is never
+			// are guarded by maxLength above so this placeholder is never sampled
+			return elNode.isNever() ?
+					fc.constant(undefined)
+				:	buildArbitrary(elNode as never, ctx)
+		})
 		//Arrays will always have a single element and the kind will be variadic
 		if (node.tuple.length === 1 && node.tuple[0].kind === "variadic") {
 			return getPossiblyWeightedArray(
@@ -665,4 +861,179 @@ const sequenceArbitraryFor = (
 		}
 		return spreadVariadicElements(elementArbitraries, node, refinements, ctx)
 	}
+}
+
+type MorphInverses = {
+	parseJson: unknown
+	parseNumeric: unknown
+	parseInteger: unknown
+	parseBoolean: unknown
+	parseDate: unknown
+	parseIsoDate: unknown
+	parseEpoch: unknown
+	parseUrl: unknown
+	safeInteger: BaseRoot
+	isoDateRange: BaseRoot
+	stringKeepMorphs: Set<unknown>
+}
+
+const morphStepOf = (kw: { internal?: BaseRoot; root?: BaseRoot }) =>
+	(kw.internal ?? kw.root)!.assertIs("morph").piped[0]
+
+let cachedMorphInverses: MorphInverses | undefined
+
+const getMorphInverses = (): MorphInverses => {
+	if (cachedMorphInverses) return cachedMorphInverses
+	const safeInteger = keywords.number.integer.internal
+		.intersect(keywords.number.safe.internal)
+		.toNeverIfDisjoint()
+	const isoDateRange = keywords.Date.atOrAfter(
+		new Date("-009999-01-01T00:00:00.000Z")
+	).atOrBefore(new Date("9999-12-31T23:59:59.999Z")).internal
+	cachedMorphInverses = {
+		parseJson: morphStepOf(keywords.string.json.parse),
+		parseNumeric: morphStepOf(keywords.string.numeric.parse),
+		parseInteger: morphStepOf(keywords.string.integer.parse),
+		parseBoolean: morphStepOf(keywords.string.boolean.parse),
+		parseDate: morphStepOf(keywords.string.date.parse),
+		parseIsoDate: morphStepOf(keywords.string.date.iso.parse),
+		parseEpoch: morphStepOf(keywords.string.date.epoch.parse),
+		parseUrl: morphStepOf(keywords.string.url.parse),
+		safeInteger,
+		isoDateRange,
+		stringKeepMorphs: new Set([
+			morphStepOf(keywords.string.trim),
+			morphStepOf(keywords.string.lower),
+			morphStepOf(keywords.string.upper),
+			morphStepOf(keywords.string.capitalize),
+			morphStepOf(keywords.string.normalize.NFC),
+			morphStepOf(keywords.string.normalize.NFD),
+			morphStepOf(keywords.string.normalize.NFKC),
+			morphStepOf(keywords.string.normalize.NFKD)
+		])
+	}
+	return cachedMorphInverses
+}
+
+const acceptsMorph = (node: nodeOfKind<"morph">, data: unknown): boolean =>
+	(!node.declaredIn || node.declaredIn.allows(data)) &&
+	!(node.traverse(data) instanceof ArkErrors)
+
+const safeJsonStringify = (value: unknown): string | undefined => {
+	try {
+		return JSON.stringify(value)
+	} catch {
+		return undefined
+	}
+}
+
+const formatIsoDate = (date: Date): string => {
+	const iso = date.toISOString()
+	// ECMAScript pads negative years to 6 digits (-000001-...); string.date.iso expects 4
+	return iso.startsWith("-00") ? `-${iso.slice(3)}` : iso
+}
+
+const buildMorphArbitrary = (
+	node: nodeOfKind<"morph">,
+	ctx: Ctx
+): fc.Arbitrary<unknown> => {
+	const inv = getMorphInverses()
+	const firstStep = node.piped[0]
+	const secondStep = node.piped[1]
+	const target =
+		secondStep !== undefined && hasArkKind(secondStep, "root") ?
+			secondStep
+		:	undefined
+
+	if (target) {
+		if (firstStep === inv.parseJson) {
+			return buildArbitrary(target as never, ctx)
+				.map(safeJsonStringify)
+				.filter(
+					(s): s is string => typeof s === "string" && acceptsMorph(node, s)
+				)
+		}
+		if (firstStep === inv.parseNumeric) {
+			const out = target.intersect(keywords.number.root).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(n =>
+					typeof n === "number" && Number.isFinite(n) ? String(n) : undefined
+				)
+				.filter(
+					(s): s is string => typeof s === "string" && acceptsMorph(node, s)
+				)
+		}
+		if (firstStep === inv.parseInteger) {
+			const out = target.intersect(inv.safeInteger).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(n => String(n))
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (firstStep === inv.parseBoolean) {
+			const out = target
+				.intersect(keywords.boolean.internal)
+				.toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(b => String(b))
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (firstStep === inv.parseDate) {
+			const out = target.intersect(keywords.Date.internal).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(d => formatIsoDate(d as Date))
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (firstStep === inv.parseIsoDate) {
+			const out = target.intersect(inv.isoDateRange).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(d => formatIsoDate(d as Date))
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (firstStep === inv.parseEpoch) {
+			const out = target.intersect(keywords.Date.internal).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(d => String((d as Date).getTime()))
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (firstStep === inv.parseUrl) {
+			const out = target.intersect(keywords.URL.internal).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx)
+				.map(u => (u as URL).href)
+				.filter(s => acceptsMorph(node, s))
+		}
+		if (
+			inv.stringKeepMorphs.has(firstStep) &&
+			node.head?.is("domain") &&
+			node.head.domain === "string"
+		) {
+			const out = target.intersect(keywords.string.root).toNeverIfDisjoint()
+			return buildArbitrary(out as never, ctx).filter(s =>
+				acceptsMorph(node, s)
+			)
+		}
+	}
+
+	const headOffset = node.head ? 1 : 0
+	if (
+		node.meta.keyword === "string.json.parse" ||
+		(!node.declaredIn &&
+			node.head?.is("domain") &&
+			node.head.domain === "string" &&
+			firstStep === inv.parseJson)
+	) {
+		const needsFilter = node.piped.some(
+			(step, i) =>
+				hasArkKind(step, "root") || (i > 0 && !node.contextFree[i + headOffset])
+		)
+		return needsFilter ?
+				fc.json().filter(s => acceptsMorph(node, s))
+			:	fc.json()
+	}
+
+	const input = node.declaredIn ?? node.head
+	const base = input ? buildArbitrary(input as never, ctx) : fc.anything()
+	const hasDownstreamCheck = node.piped.some(
+		(step, i) => hasArkKind(step, "root") || !node.contextFree[i + headOffset]
+	)
+	return hasDownstreamCheck ? base.filter(v => acceptsMorph(node, v)) : base
 }

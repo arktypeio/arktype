@@ -1,7 +1,8 @@
-import type { BaseNode } from "arktype/schema"
+import { hasArkKind, type BaseNode } from "arktype/schema"
 import { throwInternalError } from "arktype/util"
 import { letrec, type Arbitrary, type LetrecValue } from "fast-check"
 import type { Ctx } from "../fastCheckContext.ts"
+import { isArrayIndexKey, minValidLengthFor } from "./array.ts"
 
 export const buildCyclicArbitrary = (
 	node: BaseNode,
@@ -50,12 +51,18 @@ export const hasFiniteMember = (
 		return node.children.some(child => hasFiniteMember(child, resolving, memo))
 	if (node.is("morph")) {
 		const input = node.declaredIn ?? node.head
-		return !input || hasFiniteMember(input, resolving, memo)
+		if (input && !hasFiniteMember(input, resolving, memo)) return false
+		return node.piped.every(
+			step =>
+				!hasArkKind(step, "root") || hasFiniteMember(step, resolving, memo)
+		)
 	}
 	if (!node.is("intersection") || !node.structure) return true
 	const structure = node.structure
-	const minLength =
-		node.inner.minLength?.rule ?? node.inner.exactLength?.rule ?? 0
+	let minLength = Math.max(
+		node.inner.minLength?.rule ?? 0,
+		node.inner.exactLength?.rule ?? 0
+	)
 	const sequence = structure.sequence
 	if (
 		structure.required?.every(prop =>
@@ -64,6 +71,24 @@ export const hasFiniteMember = (
 	)
 		return false
 	if (!sequence) return true
+	for (const prop of structure.props) {
+		if (prop.key === "length") {
+			const minValid = minValidLengthFor(prop.value, minLength)
+			if (minValid === undefined) return false
+			minLength = Math.max(minLength, minValid)
+		} else if (!prop.optional && isArrayIndexKey(prop.key))
+			minLength = Math.max(minLength, Number(prop.key) + 1)
+	}
+	if (node.inner.notEqualLength?.length) {
+		while (node.inner.notEqualLength.some(ex => ex.rule === minLength))
+			minLength++
+	}
+	const maxLength = node.inner.exactLength?.rule ?? node.inner.maxLength?.rule
+	if (
+		(maxLength !== undefined && minLength > maxLength) ||
+		(sequence.maxLength !== null && minLength > sequence.maxLength)
+	)
+		return false
 	if (
 		sequence.prefix?.some(el => !hasFiniteMember(el, resolving, memo)) ||
 		sequence.postfix?.some(el => !hasFiniteMember(el, resolving, memo))

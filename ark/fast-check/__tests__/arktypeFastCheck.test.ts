@@ -914,6 +914,158 @@ contextualize(() => {
 			})
 			assertProperty(arkToArbitrary(HugeDivisor), HugeDivisor)
 		})
+
+		it("optional Object.prototype and Array.prototype keys with never value", () => {
+			for (const T of [
+				type({ "toString?": "never" }),
+				type({ "__proto__?": "never" }),
+				type({ "[string]": "number", "toString?": "string" }),
+				type({ "[string]": "number", "toString?": "Function" })
+			])
+				assertProperty(arkToArbitrary(T), T)
+
+			attest(() =>
+				arkToArbitrary(type("number[]").and({ "toString?": "never" }))
+			).throws(
+				"No array value satisfies property 'toString' (inherited from Array.prototype)."
+			)
+			attest(() =>
+				arkToArbitrary(
+					type("number[]").and({ "[string]": "number", "toString?": "string" })
+				)
+			).throws(
+				"No array value satisfies property 'toString' (inherited from Array.prototype)."
+			)
+		})
+
+		it("arrays intersected with string index signatures", () => {
+			for (const T of [
+				type("number[]").and({ "[string]": "string" }),
+				type("number[]").and({ "[/^0$/]": "string" }),
+				type("number[]").and({ "[/^1$/]": "string" }),
+				type("number[]").and({ "[string]": "number > 5" }),
+				type("number[]").and({ "[/^0$/]": "number > 5" }),
+				type("number[]").and({ "[/^\\d+$/]": "number > 5" }),
+				type("unknown[]").and({ "[string]": "number" }),
+				type("Array").and({ "[string]": "number" }),
+				type("number[]").and({ "[/^foo/]": "string" }),
+				type("number[]").and({ "[symbol]": "string" }),
+				type(["...", "number[]", "string"]).and({ "[string]": "string" }),
+				type(["...", "string[]", "number"]).and({ "[/^0$/]": "number" }),
+				type(["...", "string[]", "number"]).and({ "[/^0$/]": "string" }),
+				type(["string", "number?"]).and({ "[string]": "string" })
+			])
+				assertProperty(arkToArbitrary(T), T)
+
+			attest(
+				sample(
+					arkToArbitrary(type("number[]").and({ "[string]": "string" })),
+					10
+				)
+			).equals(Array(10).fill([]))
+
+			attest(() =>
+				arkToArbitrary(type("number[] >= 1").and({ "[string]": "string" }))
+			).throws(/No array length satisfies constraints/)
+			attest(() =>
+				arkToArbitrary(type(["number", "number"]).and({ "[/^1$/]": "string" }))
+			).throws(/No array length satisfies constraints/)
+		})
+
+		it("recursive arrays constrained by length or numeric index props", () => {
+			const InfLength = scope({
+				b: ["b[]", "&", { length: "1" }]
+			} as never).type("b" as never)
+			attest(() => arkToArbitrary(InfLength)).throws(
+				"Infinitely deep cycles are not supported."
+			)
+
+			const InfIndex = scope({
+				node: ["node[]", "&", { "1": "unknown" }]
+			} as never).type("node" as never)
+			attest(() => arkToArbitrary(InfIndex)).throws(
+				"Infinitely deep cycles are not supported."
+			)
+
+			const UnionWithInfLength = scope({
+				a: "b | number",
+				b: ["b[]", "&", { length: "1" }]
+			} as never).type("a" as never)
+			assertProperty(arkToArbitrary(UnionWithInfLength), UnionWithInfLength)
+
+			const UnionWithInfIndex = scope({
+				a: "b | number",
+				b: ["b[]", "&", { "1": "unknown" }]
+			} as never).type("a" as never)
+			assertProperty(arkToArbitrary(UnionWithInfIndex), UnionWithInfIndex)
+
+			const FiniteCycle = scope({
+				a: "b | number",
+				b: ["a[]", "&", { "1": "unknown" }]
+			} as never).type("a" as never)
+			assertProperty(arkToArbitrary(FiniteCycle), FiniteCycle)
+		})
+
+		it("morphs with downstream .to() and .narrow() output constraints", () => {
+			for (const T of [
+				type("string.json.parse").to({ a: "number" }),
+				type("string.json.parse")
+					.to({ a: "number" })
+					.narrow(o => o.a > 10),
+				type("string.numeric.parse").to("number > 10"),
+				type("string.integer.parse").to("number > 10"),
+				type("string.boolean.parse").to("true"),
+				type("string.date.parse").to("Date > d'2020-01-01'"),
+				type("string.date.iso.parse").to("Date > d'2020-01-01'"),
+				type("string.date.epoch.parse").to("Date > d'2020-01-01'"),
+				type("string.trim").to("string >= 3"),
+				type("string.lower").to("'abc'"),
+				type("string")
+					.pipe(s => s.length)
+					.to("number > 3")
+			])
+				assertProperty(arkToArbitrary(T), T)
+
+			attest(() =>
+				arkToArbitrary(type("string.json.parse").to("never"))
+			).throws("Cannot generate values for an unsatisfiable type ('never')")
+			attest(() =>
+				arkToArbitrary(type("string.integer.parse").to("4 < number < 5"))
+			).throws("No integer value satisfies >5 & <4")
+		})
+
+		it("satisfiable postfix tuples intersected with numeric index properties", () => {
+			const PostfixZero = type(["...", "string[]", "number"]).and({
+				"0": "number"
+			})
+			assertProperty(arkToArbitrary(PostfixZero), PostfixZero)
+
+			const PostfixOptAtMost1 = type(["...", "string[]", "number"])
+				.and({ "1?": "string" })
+				.atMostLength(1)
+			assertProperty(arkToArbitrary(PostfixOptAtMost1), PostfixOptAtMost1)
+
+			const PostfixOptUnbounded = type(["...", "string[]", "number"]).and({
+				"1?": "string"
+			})
+			assertProperty(arkToArbitrary(PostfixOptUnbounded), PostfixOptUnbounded)
+
+			const PostfixMulti = type(["...", "string[]", "number", "boolean"]).and({
+				"1": "number"
+			})
+			assertProperty(arkToArbitrary(PostfixMulti), PostfixMulti)
+
+			attest(() =>
+				arkToArbitrary(
+					type(["...", "string[]", "number"]).and({ "0": "boolean" })
+				)
+			).throws(/No array element at index 0/)
+			attest(() =>
+				arkToArbitrary(
+					type(["...", "string[]", "number"]).and({ "0?": "boolean" })
+				)
+			).throws(/No array length satisfies constraints/)
+		})
 	})
 })
 
