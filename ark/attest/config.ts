@@ -47,6 +47,8 @@ type BaseAttestConfig = {
 
 export type AttestConfig = Partial<BaseAttestConfig>
 
+export const defaultFormatCmd = `npm exec --no -- prettier --write`
+
 export const getDefaultAttestConfig = (): BaseAttestConfig => ({
 	tsconfig:
 		existsSync(fromCwd("tsconfig.json")) ? fromCwd("tsconfig.json") : undefined,
@@ -62,7 +64,7 @@ export const getDefaultAttestConfig = (): BaseAttestConfig => ({
 	benchErrorOnThresholdExceeded: true,
 	filter: undefined,
 	testDeclarationAliases: ["bench", "it", "test"],
-	formatCmd: `npm exec --no -- prettier --write`,
+	formatCmd: defaultFormatCmd,
 	shouldFormat: true,
 	typeToStringFormat: {}
 })

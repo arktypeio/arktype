@@ -349,10 +349,12 @@ const generateTraceData = (
 	packageDir: string
 ): string => {
 	try {
-		const output = getDiagnosticTscOutput(
-			packageDir,
-			`--project "${tsconfigPath}" --generateTrace "${traceDir}"`
-		)
+		const output = getDiagnosticTscOutput(packageDir, [
+			"--project",
+			tsconfigPath,
+			"--generateTrace",
+			traceDir
+		])
 		process.stdout.write(output) // Display tsc output directly
 		return output
 	} catch (error: any) {
