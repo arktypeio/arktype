@@ -32,9 +32,16 @@ const files =
 	positionals.length ? positionals : (
 		globSync(
 			"ark/{fast-check,json-schema,regex,schema,sets,type}/__tests__/**/*.test.ts",
-			// the worker sets $ark.eagerTypes, so what this suite asserts about
-			// building a Type at its first read can't hold there
-			{ exclude: ["ark/type/__tests__/deferred.test.ts"] }
+			// deferred.test.ts: the worker sets $ark.eagerTypes, so what it asserts
+			// about building a Type at its first read can't hold there.
+			// gc.test.ts: collectTarget loops until V8 GC frees WeakRefs, so its
+			// nextJob call count varies nondeterministically between runs.
+			{
+				exclude: [
+					"ark/type/__tests__/deferred.test.ts",
+					"ark/type/__tests__/gc.test.ts"
+				]
+			}
 		).sort()
 	)
 

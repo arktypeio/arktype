@@ -280,10 +280,10 @@ contextualize(() => {
 	})
 
 	it("preserves brand on readonly and excludes brand key from structural ops", () => {
-		const Obj = type({ a: "string", b: "number" }).brand("x")
+		const Obj = type({ x: "string", y: "number" }).brand("x")
 		const Ro = Obj.readonly()
-		attest<Brand<{ readonly a: string; readonly b: number }, "x">>(Ro.infer)
-		attest<{ readonly a: string; readonly b: number }>(Ro.inferIn)
+		attest<Brand<{ readonly x: string; readonly y: number }, "x">>(Ro.infer)
+		attest<{ readonly x: string; readonly y: number }>(Ro.inferIn)
 
 		// @ts-expect-error
 		attest(() => Obj.get(" brand"))
