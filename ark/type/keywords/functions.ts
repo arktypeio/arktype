@@ -328,7 +328,11 @@ export const stringifyJson = (
 }
 
 // inverses of parse keywords, which arktype/codecs encodes with
-export const writeIsoDate = (date: Date): string => date.toISOString()
+export const writeIsoDate = (date: Date): string => {
+	const iso = date.toISOString()
+	// ECMAScript pads negative years to 6 digits (-000001-...); string.date.iso expects 4 (-0001-...)
+	return iso.startsWith("-00") ? `-${iso.slice(3)}` : iso
+}
 
 export const writeEpoch = (date: Date): string => `${date.getTime()}`
 

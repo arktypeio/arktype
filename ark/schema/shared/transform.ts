@@ -258,7 +258,6 @@ export const copyDeclared = (
 			if (out === data) out = copyOf(data)
 			setOwnValue(out, changes[i] as Key, changes[i + 2])
 		}
-		if (out !== data) for (const k of declared) keepOwn(out, data, k)
 	}
 	for (const k of [
 		...Object.keys(data),
@@ -268,6 +267,7 @@ export const copyDeclared = (
 		if (out === data) out = copyOf(data)
 		delete out[k as never]
 	}
+	if (out !== data) for (const k of declared) keepOwn(out, data, k)
 	return out
 }
 
@@ -287,7 +287,13 @@ export const mergeTransformed = (
 		return r
 	const merged: any = copyOf(l)
 	for (const k in input) if (!hasOwn(r, k)) delete merged[k]
+	for (const k of Object.getOwnPropertySymbols(input))
+		if (!hasOwn(r, k)) delete merged[k]
 	for (const k in r) {
+		if (!(k in input) || !Object.is(r[k as never], input[k as never]))
+			setOwnValue(merged, k, r[k as never])
+	}
+	for (const k of Object.getOwnPropertySymbols(r)) {
 		if (!(k in input) || !Object.is(r[k as never], input[k as never]))
 			setOwnValue(merged, k, r[k as never])
 	}

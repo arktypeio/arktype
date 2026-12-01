@@ -720,4 +720,36 @@ pair[1] must be a Date`)
 			}
 		}
 	})
+
+	it("encodes cyclic codecs whose cycle passes through a piped target", () => {
+		const S = scope({
+			box: ["string.json.parse", "|>", { v: "number", "child?": "box" }]
+		}).export()
+		const raw = '{"v":1,"child":"{\\"v\\":2}"}'
+		const decoded = S.box.assert(raw)
+		attest(decoded).equals({ v: 1, child: { v: 2 } })
+		attest(S.box.encode(decoded)).equals(raw)
+	})
+
+	it("preserves joined key retention when encoding delete unions overlapping a plain branch", () => {
+		const U = type({ "+": "delete", a: "string" })
+			.or({ "+": "delete", b: "number" })
+			.or({ c: "boolean" })
+		attest(U.encode({ a: "hi", b: 1, extra: 99 } as never)).equals({
+			a: "hi",
+			b: 1
+		})
+		attest(U.encode({ a: "hi", c: true, extra: 99 } as never)).equals({
+			a: "hi",
+			c: true,
+			extra: 99
+		})
+	})
+
+	it("round-trips negative four-digit ISO years through string.date.iso.parse", () => {
+		const Iso = type("string.date.iso.parse")
+		const raw = "-0001-01-01T00:00:00.000Z"
+		const date = Iso.assert(raw)
+		attest(Iso.encode(date)).equals(raw)
+	})
 })

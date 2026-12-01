@@ -1428,71 +1428,73 @@ export abstract class BaseNode<
 
 		ctx.seen[this.id] = () => transformedNode
 
-		if (
-			this.is("structure") &&
-			this.handlesUndeclared !== ctx.undeclaredHandling
-		) {
-			ctx = {
-				...ctx,
-				undeclaredHandling: this.handlesUndeclared
+		try {
+			if (
+				this.is("structure") &&
+				this.handlesUndeclared !== ctx.undeclaredHandling
+			) {
+				ctx = {
+					...ctx,
+					undeclaredHandling: this.handlesUndeclared
+				}
 			}
+
+			const innerWithTransformedChildren = this._tfChildren(mapper, ctx)
+
+			const innerWithMeta = Object.assign(innerWithTransformedChildren, {
+				meta: this.meta
+			})
+
+			// a node with a selected node's id is that node as another object, as an unread
+			// Type built to a node that already existed is and as one bound to another
+			// scope is. It's selected too unless the selector's predicate refuses it, as
+			// one asking for an object does
+			const selected =
+				!ctx.selected ||
+				ctx.selected.includes(this) ||
+				(ctx.selected.some(node => node.id === this.id) &&
+					(!ctx.selectedWhere || ctx.selectedWhere(this)))
+
+			let transformedInner =
+				selected ? mapper(this.kind, innerWithMeta, ctx) : innerWithMeta
+
+			if (transformedInner === null) return null
+
+			if (isNode(transformedInner))
+				return (transformedNode = transformedInner as never)
+
+			const transformedKeys = Object.keys(transformedInner)
+			const hasNoTypedKeys =
+				transformedKeys.length === 0 ||
+				(transformedKeys.length === 1 && transformedKeys[0] === "meta")
+
+			if (
+				hasNoTypedKeys &&
+				// if inner was previously an empty object (e.g. unknown) ensure it is not pruned
+				!isEmptyObject(this.inner)
+			)
+				return null
+
+			if (
+				this.hasKindIn("required", "optional", "index") &&
+				!("value" in transformedInner)
+			) {
+				if (!ctx.undeclaredHandling) return null
+				transformedInner = {
+					...transformedInner,
+					value: $ark.kw.unknown
+				} as never
+			}
+
+			return (transformedNode = $.node(
+				this.kind,
+				transformedInner as never,
+				ctx.parseOptions
+			) as never)
+		} finally {
+			if (seen) ctx.seen[this.id] = seen
+			else delete ctx.seen[this.id]
 		}
-
-		const innerWithTransformedChildren = this._tfChildren(mapper, ctx)
-
-		if (seen) ctx.seen[this.id] = seen
-		else delete ctx.seen[this.id]
-
-		const innerWithMeta = Object.assign(innerWithTransformedChildren, {
-			meta: this.meta
-		})
-
-		// a node with a selected node's id is that node as another object, as an unread
-		// Type built to a node that already existed is and as one bound to another
-		// scope is. It's selected too unless the selector's predicate refuses it, as
-		// one asking for an object does
-		const selected =
-			!ctx.selected ||
-			ctx.selected.includes(this) ||
-			(ctx.selected.some(node => node.id === this.id) &&
-				(!ctx.selectedWhere || ctx.selectedWhere(this)))
-
-		let transformedInner =
-			selected ? mapper(this.kind, innerWithMeta, ctx) : innerWithMeta
-
-		if (transformedInner === null) return null
-
-		if (isNode(transformedInner))
-			return (transformedNode = transformedInner as never)
-
-		const transformedKeys = Object.keys(transformedInner)
-		const hasNoTypedKeys =
-			transformedKeys.length === 0 ||
-			(transformedKeys.length === 1 && transformedKeys[0] === "meta")
-
-		if (
-			hasNoTypedKeys &&
-			// if inner was previously an empty object (e.g. unknown) ensure it is not pruned
-			!isEmptyObject(this.inner)
-		)
-			return null
-
-		if (
-			this.hasKindIn("required", "optional", "index") &&
-			!("value" in transformedInner)
-		) {
-			if (!ctx.undeclaredHandling) return null
-			transformedInner = {
-				...transformedInner,
-				value: $ark.kw.unknown
-			} as never
-		}
-
-		return (transformedNode = $.node(
-			this.kind,
-			transformedInner as never,
-			ctx.parseOptions
-		) as never)
 	}
 
 	/** its inner with each child transformed, a child the mapper removed left out */

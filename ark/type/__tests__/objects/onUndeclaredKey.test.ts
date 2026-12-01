@@ -1151,5 +1151,59 @@ hasOwnProperty must be removed`)
 				delete (Object.prototype as Record<string, unknown>)[propName]
 			}
 		})
+
+		it("preserves declared non-enumerable own props on class instances and null-proto objects", () => {
+			class WithHidden {
+				a = "hi"
+				extra = 1
+				declare secret: string
+				constructor() {
+					Object.defineProperty(this, "secret", {
+						value: "keep",
+						enumerable: false,
+						configurable: true
+					})
+				}
+			}
+			for (const jitless of [false, true]) {
+				const T = scope({}, { jitless }).type({
+					"+": "delete",
+					a: "string",
+					secret: "string"
+				})
+				for (let i = 0; i < 3; i++) {
+					const out = T(new WithHidden()) as WithHidden
+					attest(out.secret).equals("keep")
+					attest("extra" in out).equals(false)
+					attest(T.allows(out)).equals(true)
+
+					const nullProto = Object.create(null) as Record<string, unknown>
+					nullProto.a = "hi"
+					nullProto.extra = 1
+					Object.defineProperty(nullProto, "secret", {
+						value: "keep",
+						enumerable: false,
+						configurable: true
+					})
+					const outNull = T(nullProto) as Record<string, unknown>
+					attest(outNull.secret).equals("keep")
+					attest("extra" in outNull).equals(false)
+					attest(T.allows(outNull)).equals(true)
+				}
+			}
+		})
+
+		it("merges symbol-keyed transforms when a named prop and index signature both transform", () => {
+			const sym = Symbol("s")
+			const T = type({
+				a: { x: "string.numeric.parse" },
+				"[string]": { x: "string", [sym]: "string.trim" }
+			})
+			const out = T({ a: { x: "42", [sym]: "  hi  " } }) as {
+				a: { x: number; [sym]: string }
+			}
+			attest(out.a.x).equals(42)
+			attest(out.a[sym]).equals("hi")
+		})
 	})
 })

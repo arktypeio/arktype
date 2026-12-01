@@ -916,7 +916,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			addMorphErrs(ctx, failed)
 		}
 		// an object's copy drops a declared key data holds as a non-enumerable own prop
-		if (out !== data && !sequence) {
+		const keepDeclared = () => {
+			if (sequence) return
 			for (const prop of this.inOrder) {
 				if (!(prop.key in out) && prop.key in data)
 					setOwnValue(out, prop.key, data[prop.key as never])
@@ -926,6 +927,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					setOwnValue(out, prop.key, data[prop.key as never])
 			}
 		}
+		if (out !== data) keepDeclared()
 		if (this.undeclared !== "delete" || sliced) return out
 		// a result is built of own values, so data's own "__proto__" is copied
 		// only where it's declared, as compiled
@@ -935,8 +937,10 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		) {
 			const undeclaredKeys = ownKeysOf(data).filter(k => !this.declaresKey(k))
 			if (!undeclaredKeys.length) return out
-			if (out === data) out = this.copy(data)
+			const copiedOnDelete = out === data
+			if (copiedOnDelete) out = this.copy(data)
 			for (const k of undeclaredKeys) delete out[k as never]
+			if (copiedOnDelete) keepDeclared()
 			return out
 		}
 		const result: Record<Key, unknown> = {}
@@ -1401,8 +1405,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	/** writes the deletion of undeclared keys from a copy of data, after its transforms and defaults */
 	private jsDeleteFromCopy(
 		js: NodeCompiler,
-		transformedProps: Prop.Node[],
-		outMayBeCopied: boolean
+		transformedProps: Prop.Node[]
 	): NodeCompiler {
 		for (let i = 0; i < transformedProps.length; i++) {
 			const prop = transformedProps[i]
@@ -1419,9 +1422,6 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			)
 		}
 		this.jsDefaults(js)
-		// out can differ from data only after a transform or a default
-		if (outMayBeCopied || transformedProps.length || this.defaultable.length)
-			this.jsDeclaredCopy(js)
 		const deletes = () =>
 			this.jsForOwnKeys(
 				js,
@@ -1437,6 +1437,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			)
 		if (this.sequence) js.if("!indexed", deletes)
 		else deletes()
+		this.jsDeclaredCopy(js)
 		return js.return("out")
 	}
 
@@ -1447,7 +1448,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		outMayBeCopied: boolean
 	): void {
 		const deleteFromCopy = (js: NodeCompiler) =>
-			this.jsDeleteFromCopy(js, transformedProps, outMayBeCopied)
+			this.jsDeleteFromCopy(js, transformedProps)
 		if (this.sequence) {
 			// only an array with non-index keys is scanned for undeclared ones
 			js.const(

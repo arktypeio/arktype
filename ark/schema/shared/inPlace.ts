@@ -94,14 +94,19 @@ const writesOf = (structure: StructureNode): Writes => {
 		if (!returnsInput(prop.value)) writes.values.named.add(prop.key)
 		if (prop.hasDef()) {
 			writes.added.named.add(prop.key)
-			if (prop.value.tfs) writes.addsOnlyDefaults = false
+			if (prop.value.tfs || typeof prop.default === "function")
+				writes.addsOnlyDefaults = false
 		}
 	}
 	if (structure.index?.some(index => !returnsInput(index.value)))
 		writes.values.every = true
 	if (sequence?.defaultables) {
 		writes.added.indices = true
-		if (sequence.defaultables.some(([node]) => node.tfs))
+		if (
+			sequence.defaultables.some(
+				([node, value]) => node.tfs || typeof value === "function"
+			)
+		)
 			writes.addsOnlyDefaults = false
 	}
 	return writes
@@ -117,7 +122,8 @@ const readsOf = (node: BaseRoot): Reads | undefined => {
 	const readsLength = !!(
 		node.inner.exactLength ||
 		node.inner.minLength ||
-		node.inner.maxLength
+		node.inner.maxLength ||
+		node.inner.notEqualLength
 	)
 	if (!structure && !readsLength) return
 	const reads: Reads = { values: keys(), everyPresence: false }
@@ -284,7 +290,7 @@ const writesUnread = (places: Map<string, Place>): boolean => {
 /** arktype's morphs passed ctx that read only their input through it */
 export const inputOnlyMorphs: WeakSet<Function> = new WeakSet()
 
-// a morph passed ctx can read the input's writes through ctx.root
+// a morph or user predicate passed ctx can read the input's writes through ctx.root
 const passesContext = (places: Map<string, Place>): boolean => {
 	for (const { node } of places.values()) {
 		if (
@@ -294,6 +300,13 @@ const passesContext = (places: Map<string, Place>): boolean => {
 					!hasArkKind(morph, "root") &&
 					arityOf(morph) !== 1 &&
 					!inputOnlyMorphs.has(morph)
+			)
+		)
+			return true
+		if (
+			node.is("intersection") &&
+			node.inner.predicate?.some(
+				p => p.meta.keyword === undefined && arityOf(p.predicate) !== 1
 			)
 		)
 			return true

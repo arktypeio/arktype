@@ -392,6 +392,41 @@ contextualize(() => {
 		attest(InnerCyclic.internal.unitFn).is(undefined)
 	})
 
+	it("copies where a notEqualLength bound, contextual narrow, or repeated thunk default could observe writes", () => {
+		const WithNeq = guarded.type({
+			a: ["string", ["number", "=", 1]],
+			b: guarded.type("unknown[]").constrain("notEqualLength", 2)
+		})
+		const sharedArr = ["x"]
+		attest(WithNeq({ a: sharedArr, b: sharedArr })).snap({
+			a: ["x", 1],
+			b: ["x"]
+		})
+		attest(sharedArr).snap(["x"])
+
+		const WithCtxNarrow = guarded.type({
+			a: "string.numeric.parse",
+			b: guarded
+				.type("string.numeric.parse")
+				.to(
+					guarded
+						.type("number")
+						.narrow(
+							(_v, ctx) => typeof (ctx.root as { a: unknown }).a === "string"
+						)
+				)
+		})
+		attest(WithCtxNarrow({ a: "42", b: "10" })).snap({ a: 42, b: 10 })
+
+		const Items = guarded.type({ id: "number", tags: "string[] = []" }).array()
+		const sharedObj = { id: 1 }
+		const out = Items([sharedObj, sharedObj]) as {
+			id: number
+			tags: string[]
+		}[]
+		attest(out[0].tags !== out[1].tags).is(true)
+	})
+
 	it("throws without arktype/mutatesInput", () => {
 		const installed = $ark.inPlace!
 		delete $ark.inPlace

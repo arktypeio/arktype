@@ -135,7 +135,7 @@ const encodeUnion = (
 	const overlapsPlain = plain.some(p =>
 		morphedBranches.some(m => p._in.overlaps(m._in))
 	)
-	if (!overlapsPlain)
+	if (!overlapsPlain || morphedBranches.every(b => b.deletesOnly))
 		return { ...inner, branches: [...plain, ...morphedBranches] }
 	const plainBranches =
 		plain.length > 1 ? $.node("union", { branches: plain }).branches : plain
