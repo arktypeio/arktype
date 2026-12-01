@@ -681,6 +681,13 @@ var recordOf = value => {
 }
 var holdsValue = (checker, data, k) =>
 	checker.u ? data[k] !== void 0 : k in data
+var keepDeclared = (declared, data, out) => {
+	if (out !== data) {
+		for (const k in declared)
+			if (!(k in out) && k in data) setOwnValue(out, k, data[k])
+	}
+	return out
+}
 var writtenProps = (declared, changing, data) => {
 	let out = data
 	for (const k in changing) {
@@ -692,10 +699,7 @@ var writtenProps = (declared, changing, data) => {
 			setOwnValue(out, k, value)
 		}
 	}
-	if (out !== data) {
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var isDefaulted = ({ d, w }) => !!(w || d?.length)
 var changingIn = declared => {
@@ -730,10 +734,7 @@ var writtenValues = (declared, changing, data, values) => {
 			else setOwnValue(out, k, checker.d[0])
 		}
 	}
-	if (out !== data) {
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var deletes = (declared, data, out) => {
 	for (const k of [
@@ -744,16 +745,13 @@ var deletes = (declared, data, out) => {
 		if (out === data) out = copyOf(data)
 		delete out[k]
 	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var sitedKeeps = (declared, checkers, write, fallback) => (data, values) => {
 	if (Object.getPrototypeOf(data) !== Object.prototype)
 		return fallback(data, values)
 	const out = write(data, checkers, values, copyOf)
-	if (out !== data) {
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var sitedProps = (allows, declared, write, walks = props(declared)) => {
 	const checkers = Object.values(declared)
