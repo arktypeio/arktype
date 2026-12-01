@@ -87,6 +87,31 @@ contextualize(() => {
 		)
 	})
 
+	it("validates contains subschema even when minContains is 0", () => {
+		attest(() =>
+			fromJsonSchema({
+				type: "array",
+				contains: { type: "bogus" },
+				minContains: 0
+			} as never)
+		).throws.snap(
+			'ParseError: #/contains/type must be a type name or an array of type names (was "bogus")'
+		)
+		const Noop = fromJsonSchema({
+			type: "array",
+			contains: { type: "number" },
+			minContains: 0
+		})
+		attest(Noop.expression).snap("Array")
+		const CyclicNoop = fromJsonSchema({
+			type: "array",
+			contains: { $ref: "#" },
+			minContains: 0
+		})
+		attest(CyclicNoop.allows([])).equals(true)
+		attest(CyclicNoop.allows(["a"])).equals(true)
+	})
+
 	it("uniqueItems", () => {
 		const T = fromJsonSchema({ type: "array", uniqueItems: true })
 		// arrays are only equal in the same order

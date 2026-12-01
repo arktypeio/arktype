@@ -228,13 +228,17 @@ const addAliasNames = ($: BaseScope, ctx: JsonSchemaContext): void => {
 	if (!listed && $.isBuiltin) return
 	// a submodule's aliases are named by their own names, like cyclic ones
 	const add = (path: string, name: string): boolean => {
-		const def = path
-			.split(".")
-			.reduce<unknown>((m, k) => (m as dict | undefined)?.[k], $.aliases)
+		const segments = path.split(".")
+		let def: unknown = $.aliases
+		for (let i = 0; i < segments.length; i++) {
+			const k = segments[i]
+			if ((i > 0 && !hasArkKind(def, "module")) || !hasOwn(def, k)) return false
+			def = (def as dict)[k]
+		}
 		// the scope binds each of a module's aliases anew, so they're reached
 		// through it by their paths, and its root by its own
 		if (hasArkKind(def, "module")) {
-			for (const k in def) {
+			for (const k of Object.keys(def)) {
 				if (k === "root") addResolution(path, name)
 				else add(`${path}.${k}`, k)
 			}

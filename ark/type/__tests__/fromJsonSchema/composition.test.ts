@@ -44,4 +44,31 @@ contextualize(() => {
 		attest<string>(T.infer)
 		attest(T.expression).snap("string")
 	})
+
+	it("validates subschemas in incomplete if/then/else", () => {
+		attest(() =>
+			fromJsonSchema({ if: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/if/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(() =>
+			fromJsonSchema({ then: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/then/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(() =>
+			fromJsonSchema({ else: { type: "bogus" } } as never)
+		).throws.snap(
+			'ParseError: #/else/type must be a type name or an array of type names (was "bogus")'
+		)
+		attest(
+			fromJsonSchema({ type: "string", if: { minLength: 1 } }).expression
+		).snap("string")
+		attest(
+			fromJsonSchema({
+				$defs: { a: { type: "string", then: { $ref: "#/$defs/a" } } },
+				$ref: "#/$defs/a"
+			}).expression
+		).snap("string")
+	})
 })

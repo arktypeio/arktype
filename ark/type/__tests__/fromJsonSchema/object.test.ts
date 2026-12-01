@@ -297,4 +297,42 @@ contextualize(() => {
 			).equals(false)
 		}
 	})
+
+	it("ignores removed draft-07 dependencies under explicit draft 2020-12", () => {
+		const Draft2020 = fromJsonSchema({
+			$schema: "https://json-schema.org/draft/2020-12/schema",
+			type: "object",
+			dependencies: { a: ["b"], c: { required: ["d"] } },
+			dependentRequired: { x: ["y"] }
+		})
+		attest(Draft2020.allows({ a: 1 })).equals(true)
+		attest(Draft2020.allows({ c: 1 })).equals(true)
+		attest(Draft2020.allows({ x: 1 })).equals(false)
+		attest(Draft2020.allows({ x: 1, y: 2 })).equals(true)
+
+		// non-object dependencies is treated as an unknown annotation in 2020-12
+		attest(
+			fromJsonSchema({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				type: "object",
+				dependencies: "annotation" as never
+			}).allows({ a: 1 })
+		).equals(true)
+
+		// draft-07 and unversioned schemas still enforce dependencies
+		const Draft07 = fromJsonSchema({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			type: "object",
+			dependencies: { a: ["b"] }
+		})
+		attest(Draft07.allows({ a: 1 })).equals(false)
+		attest(Draft07.allows({ a: 1, b: 2 })).equals(true)
+
+		const Unversioned = fromJsonSchema({
+			type: "object",
+			dependencies: { a: ["b"] }
+		})
+		attest(Unversioned.allows({ a: 1 })).equals(false)
+		attest(Unversioned.allows({ a: 1, b: 2 })).equals(true)
+	})
 })

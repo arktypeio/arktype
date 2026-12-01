@@ -547,6 +547,64 @@ contextualize(() => {
 				})
 			).equals(false)
 		})
+
+		it("rejects inherited Object.prototype names and non-module paths in aliasDefs", () => {
+			const sub = schemaScope({
+				item: { domain: "object", required: [{ key: "x", value: "string" }] }
+			}).export()
+			const subWithOwnProto = schemaScope({
+				toString: {
+					domain: "object",
+					required: [{ key: "s", value: "string" }]
+				}
+			}).export()
+			const $ = schemaScope({
+				sub,
+				subWithOwnProto,
+				box: { domain: "object", required: [{ key: "x", value: "string" }] },
+				root: {
+					domain: "object",
+					required: [
+						{ key: "item", value: "$sub.item" },
+						{ key: "str", value: "$subWithOwnProto.toString" }
+					]
+				}
+			})
+			const defs = $.export()
+			attest(() =>
+				defs.root.toJsonSchema({ aliasDefs: ["sub.toString"] })
+			).throws.snap("ParseError: 'sub.toString' is unresolvable")
+			attest(() =>
+				defs.root.toJsonSchema({ aliasDefs: ["sub.constructor"] })
+			).throws.snap("ParseError: 'sub.constructor' is unresolvable")
+			attest(() =>
+				defs.root.toJsonSchema({ aliasDefs: ["box.required"] })
+			).throws.snap("ParseError: 'box.required' is unresolvable")
+			attest(
+				defs.root.toJsonSchema({
+					aliasDefs: ["subWithOwnProto.toString"],
+					dialect: null
+				})
+			).snap({
+				type: "object",
+				properties: {
+					item: {
+						type: "object",
+						properties: { x: { type: "string" } },
+						required: ["x"]
+					},
+					str: { $ref: "#/$defs/toString" }
+				},
+				required: ["item", "str"],
+				$defs: {
+					toString: {
+						type: "object",
+						properties: { s: { type: "string" } },
+						required: ["s"]
+					}
+				}
+			})
+		})
 	})
 
 	describe("Standard JSON Schema output with undefined and target precedence", () => {

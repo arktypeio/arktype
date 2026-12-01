@@ -17,6 +17,17 @@ contextualize(() => {
 		attest(fromJsonSchema({ type: "integer", multipleOf: 5 }).expression).snap(
 			"number % 5"
 		)
+		const E22 = fromJsonSchema({ type: "number", multipleOf: 1e22 })
+		attest(E22.allows(5e22)).equals(true)
+		attest(E22.allows(-5e22)).equals(true)
+		attest(E22.allows(0)).equals(true)
+		attest(E22.allows(5e22 + 1e10)).equals(false)
+		attest(E22.allows(1.5e22)).equals(false)
+
+		const E23 = fromJsonSchema({ type: "number", multipleOf: 1e23 })
+		attest(E23.allows(3e23)).equals(true)
+		attest(E23.allows(3e23 + 1e10)).equals(false)
+		attest(E23.allows(1.5e23)).equals(false)
 	})
 
 	it("draft-04 / OpenAPI 3.0 boolean exclusive bounds", () => {

@@ -250,6 +250,54 @@ contextualize(() => {
 				definitions: { name: { id: "#name", type: "number" } }
 			}).expression
 		).snap("number")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				definitions: {
+					A: { $id: "http://example.com/nested.json#foo", type: "string" }
+				},
+				$ref: "http://example.com/nested.json#foo"
+			}).expression
+		).snap("string")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json",
+				definitions: {
+					A: {
+						$id: "root.json#foo",
+						type: "object",
+						properties: { b: { $ref: "#/definitions/B" } }
+					},
+					B: { type: "number" }
+				},
+				type: "object",
+				properties: {
+					a: { $ref: "http://example.com/root.json#foo" },
+					b: { $ref: "http://example.com/root.json#/definitions/B" }
+				}
+			}).expression
+		).snap("{ a?: { b?: number } & isNonArray, b?: number } & isNonArray")
+		attest(
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-04/schema#",
+				definitions: {
+					A: { id: "http://example.com/nested.json#foo", type: "number" }
+				},
+				allOf: [{ $ref: "http://example.com/nested.json#foo" }]
+			}).expression
+		).snap("number")
+		attest(() =>
+			fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				definitions: {
+					A: { $id: "http://example.com/nested.json#foo", type: "string" }
+				},
+				$ref: "http://example.com/nested.json"
+			})
+		).throws.snap(
+			"ParseError: #/$ref must reference a schema in its own document (was http://example.com/nested.json)"
+		)
 	})
 
 	it("anchor in an embedded resource", () => {

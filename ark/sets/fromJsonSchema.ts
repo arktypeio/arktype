@@ -40,6 +40,8 @@ interface ReadContext {
 	dialectBefore2019: boolean
 	// 2019-09 and earlier don't define 2020-12's prefixItems or $dynamicRef
 	dialectBefore2020: boolean
+	// explicit 2020-12 removed draft-07's dependencies keyword
+	dialect2020: boolean
 	// draft-06 onward replaced draft-04's boolean exclusive bounds with numbers;
 	// unversioned schemas still allow booleans for OpenAPI 3.0 compatibility
 	numericExclusiveBounds: boolean
@@ -71,6 +73,7 @@ interface ReadContext {
 interface Dialect {
 	dialectBefore2019: boolean
 	dialectBefore2020: boolean
+	dialect2020: boolean
 	numericExclusiveBounds: boolean
 	idKey: "$id" | "id"
 }
@@ -88,6 +91,7 @@ const dialectOf = ($schema: unknown, fallback?: Dialect): Dialect => {
 	return {
 		dialectBefore2019,
 		dialectBefore2020: dialectBefore2019 || /2019-09/.test(s),
+		dialect2020: /2020-12/.test(s),
 		numericExclusiveBounds: /draft-0[67]|2019-09|2020-12/.test(s),
 		idKey: /draft-0[34]/.test(s) ? "id" : "$id"
 	}
@@ -97,6 +101,7 @@ const setResource = (ctx: ReadContext, resource: Resource): void => {
 	ctx.resource = resource
 	ctx.dialectBefore2019 = resource.dialect.dialectBefore2019
 	ctx.dialectBefore2020 = resource.dialect.dialectBefore2020
+	ctx.dialect2020 = resource.dialect.dialect2020
 	ctx.numericExclusiveBounds = resource.dialect.numericExclusiveBounds
 	ctx.idKey = resource.dialect.idKey
 }
@@ -203,10 +208,20 @@ const read = (schema: unknown, pointer: string, ctx: ReadContext): BaseRoot => {
 		const o = schema as dict
 		const id = schema === enclosing.schema ? undefined : idOf(o, ctx)
 		if (id !== undefined) {
+			const parsed = resolveUriParts(
+				id,
+				enclosing.uri,
+				`${pointer}/${ctx.idKey}`
+			)
+			const dialect = dialectOf(o.$schema, enclosing.dialect)
+			const isSameBaseAnchor =
+				parsed.uri === enclosing.uri &&
+				dialect.dialectBefore2019 &&
+				isPlainAnchor(parsed.fragment)
 			setResource(ctx, {
-				schema,
-				uri: resolveUri(id, enclosing.uri, `${pointer}/${ctx.idKey}`),
-				dialect: dialectOf(o.$schema, enclosing.dialect)
+				schema: isSameBaseAnchor ? enclosing.schema : schema,
+				uri: parsed.uri,
+				dialect
 			})
 		}
 		for (const k in o) checkKeyword(o, k, pointer, ctx)
@@ -489,14 +504,24 @@ const resolveRef = (
 	const fragment = uri.hash.slice(1)
 	uri.hash = ""
 	const resource = ctx.resourcesByUri[uri.href]
+	if (isPlainAnchor(fragment)) {
+		const anchored = ctx.resourcesByUri[`${uri.href}#${fragment}`]
+		if (anchored) {
+			return {
+				schema: anchored.schema,
+				resource: resource ?? anchored,
+				fragment
+			}
+		}
+		return throwParseError(
+			resource ?
+				writeUnresolvableRefMessage(ref, refPointer)
+			:	writeUnsupportedRefMessage(ref, refPointer)
+		)
+	}
 	if (!resource)
 		return throwParseError(writeUnsupportedRefMessage(ref, refPointer))
-	if (fragment === "" || fragment[0] === "/")
-		return resolvePointer(ref, fragment, resource, refPointer)
-	const anchored = ctx.resourcesByUri[`${uri.href}#${fragment}`]
-	return anchored ?
-			{ schema: anchored.schema, resource, fragment }
-		:	throwParseError(writeUnresolvableRefMessage(ref, refPointer))
+	return resolvePointer(ref, fragment, resource, refPointer)
 }
 
 // segments are percent-decoded, then unescaped (RFC 6901)
@@ -514,13 +539,19 @@ const resolvePointer = (
 			if (target !== resource.schema) {
 				const id = idOf(target, resource.dialect)
 				if (id !== undefined) {
+					const parsed = resolveUriParts(id, resource.uri, ref)
+					const dialect = dialectOf(
+						isJsonSchemaObject(target) ? (target as dict).$schema : undefined,
+						resource.dialect
+					)
+					const isSameBaseAnchor =
+						parsed.uri === resource.uri &&
+						dialect.dialectBefore2019 &&
+						isPlainAnchor(parsed.fragment)
 					resource = {
-						schema: target,
-						uri: resolveUri(id, resource.uri, ref),
-						dialect: dialectOf(
-							isJsonSchemaObject(target) ? (target as dict).$schema : undefined,
-							resource.dialect
-						)
+						schema: isSameBaseAnchor ? resource.schema : target,
+						uri: parsed.uri,
+						dialect
 					}
 				}
 			}
@@ -561,15 +592,31 @@ const idOf = (schema: unknown, dialect: Dialect): string | undefined => {
 	return typeof id === "string" && id[0] !== "#" ? id : undefined
 }
 
+type ParsedUri = {
+	uri: string
+	fragment: string
+}
+
+const isPlainAnchor = (fragment: string): boolean =>
+	fragment !== "" && fragment[0] !== "/"
+
 const resolveUri = (id: string, base: string, pointer: string): string =>
-	uriOf(id, base) ??
+	resolveUriParts(id, base, pointer).uri
+
+const resolveUriParts = (
+	id: string,
+	base: string,
+	pointer: string
+): ParsedUri =>
+	parseUri(id, base) ??
 	throwParseError(writeInvalidKeywordMessage(pointer, "a URI reference", id))
 
-const uriOf = (id: string, base: string): string | undefined => {
+const parseUri = (id: string, base: string): ParsedUri | undefined => {
 	try {
-		const uri = new URL(id, base)
-		uri.hash = ""
-		return uri.href
+		const parsed = new URL(id, base)
+		const fragment = parsed.hash.slice(1)
+		parsed.hash = ""
+		return { uri: parsed.href, fragment }
 	} catch {
 		return
 	}
@@ -593,13 +640,33 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 		const o = schema as dict
 		const id = schema === ctx.document ? undefined : idOf(o, enclosing.dialect)
 		// an invalid $id throws where it's read
-		const uri = id === undefined ? undefined : uriOf(id, enclosing.uri)
+		const parsed = id === undefined ? undefined : parseUri(id, enclosing.uri)
+		const dialect =
+			parsed === undefined ?
+				enclosing.dialect
+			:	dialectOf(o.$schema, enclosing.dialect)
+		const isAnchorId =
+			parsed !== undefined &&
+			dialect.dialectBefore2019 &&
+			isPlainAnchor(parsed.fragment)
 		const resource: Resource =
-			uri === undefined ? enclosing : (
-				{ schema, uri, dialect: dialectOf(o.$schema, enclosing.dialect) }
+			parsed === undefined ? enclosing : (
+				{
+					schema:
+						isAnchorId && parsed.uri === enclosing.uri ?
+							enclosing.schema
+						:	schema,
+					uri: parsed.uri,
+					dialect
+				}
 			)
-		if (uri !== undefined) resourcesByUri[uri] = resource
-		for (const anchor of anchorsOf(o, resource.dialect)) {
+		if (parsed !== undefined && !isAnchorId)
+			resourcesByUri[parsed.uri] = resource
+		for (const anchor of anchorsOf(
+			o,
+			resource.dialect,
+			schema === ctx.document ? documentUri : enclosing.uri
+		)) {
 			resourcesByUri[`${resource.uri}#${anchor}`] = {
 				schema,
 				uri: resource.uri,
@@ -610,7 +677,8 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 		for (const k in o) {
 			if (
 				(resource.dialect.dialectBefore2019 && keywordsFrom2019.has(k)) ||
-				(resource.dialect.dialectBefore2020 && k === "prefixItems")
+				(resource.dialect.dialectBefore2020 && k === "prefixItems") ||
+				(resource.dialect.dialect2020 && k === "dependencies")
 			)
 				continue
 			const kind = keywordValueKinds[k]
@@ -654,15 +722,19 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 	return resourcesByUri
 }
 
-// before 2019-09, an anchor is an id that's only a fragment
-const anchorsOf = (o: dict, dialect: Dialect): string[] => {
+// before 2019-09, an anchor is a fragment-only id or the fragment of a URI id
+const anchorsOf = (o: dict, dialect: Dialect, baseUri: string): string[] => {
 	if (o.$ref !== undefined && dialect.dialectBefore2019) return []
 	const id = o[dialect.idKey]
-	return [
-		o.$anchor,
-		o.$dynamicAnchor,
-		typeof id === "string" && id[0] === "#" ? id.slice(1) : undefined
-	].filter((anchor): anchor is string => typeof anchor === "string" && !!anchor)
+	const idFragment =
+		typeof id === "string" && (id[0] === "#" || dialect.dialectBefore2019) ?
+			parseUri(id, baseUri)?.fragment
+		:	undefined
+	const idAnchor =
+		idFragment && isPlainAnchor(idFragment) ? idFragment : undefined
+	return [o.$anchor, o.$dynamicAnchor, idAnchor].filter(
+		(anchor): anchor is string => typeof anchor === "string" && !!anchor
+	)
 }
 
 // OpenAPI 3.0's nullable adds null to the type beside it, as ajv reads it: the
@@ -728,7 +800,7 @@ const keywordReaders: KeywordReader[] = [
 		if (o.multipleOf !== undefined) {
 			const divisor = o.multipleOf as number
 			constraints.push(
-				Number.isInteger(divisor) ?
+				Number.isSafeInteger(divisor) ?
 					{ divisor }
 				:	{
 						predicate: [
@@ -807,8 +879,14 @@ const keywordReaders: KeywordReader[] = [
 		)
 	},
 	(o, pointer, ctx) => {
-		if (o.if === undefined || (o.then === undefined && o.else === undefined))
+		if (o.if === undefined || (o.then === undefined && o.else === undefined)) {
+			withChildValue(ctx, () => {
+				if (o.if !== undefined) read(o.if, `${pointer}/if`, ctx)
+				if (o.then !== undefined) read(o.then, `${pointer}/then`, ctx)
+				if (o.else !== undefined) read(o.else, `${pointer}/else`, ctx)
+			})
 			return
+		}
 		const [condition, consequent, alternative] = withShallowPredicate(
 			ctx,
 			() => [
@@ -898,29 +976,28 @@ const readArray = (
 		ctx.dialectBefore2019 ?
 			Number.POSITIVE_INFINITY
 		:	(o.maxContains ?? Number.POSITIVE_INFINITY)) as number
-	// any array has at least 0 items that are anything, so that relates as Array
-	if (
-		o.contains !== undefined &&
-		(min !== 0 || max !== Number.POSITIVE_INFINITY)
-	) {
+	if (o.contains !== undefined) {
 		const contained = withChildValue(ctx, () =>
 			read(o.contains, `${pointer}/contains`, ctx)
 		)
-		constraints.push({
-			predicate: [
-				opaque(
-					["contains", contained.id, min, max],
-					min === 1 && max === Number.POSITIVE_INFINITY ?
-						`an array containing ${expectedOf(contained)}`
-					:	`an array with ${describeCount(min, max, "item that is", "items that are")} ${expectedOf(contained)}`,
-					(data: array) => {
-						const count = data.filter(item => contained.allows(item)).length
-						return count >= min && count <= max
-					},
-					"`contains` keyword"
-				)
-			]
-		})
+		// any array has at least 0 items that are anything, so that relates as Array
+		if (min !== 0 || max !== Number.POSITIVE_INFINITY) {
+			constraints.push({
+				predicate: [
+					opaque(
+						["contains", contained.id, min, max],
+						min === 1 && max === Number.POSITIVE_INFINITY ?
+							`an array containing ${expectedOf(contained)}`
+						:	`an array with ${describeCount(min, max, "item that is", "items that are")} ${expectedOf(contained)}`,
+						(data: array) => {
+							const count = data.filter(item => contained.allows(item)).length
+							return count >= min && count <= max
+						},
+						"`contains` keyword"
+					)
+				]
+			})
+		}
 	}
 	return constraints
 }
@@ -1072,9 +1149,9 @@ const readKeyPredicates = (
 		)
 	}
 	const dependencyKeywords =
-		ctx.dialectBefore2019 ?
-			(["dependencies"] as const)
-		:	(["dependencies", "dependentRequired", "dependentSchemas"] as const)
+		ctx.dialectBefore2019 ? (["dependencies"] as const)
+		: ctx.dialect2020 ? (["dependentRequired", "dependentSchemas"] as const)
+		: (["dependencies", "dependentRequired", "dependentSchemas"] as const)
 	for (const keyword of dependencyKeywords) {
 		const dependencies = o[keyword] as dict
 		for (const key in dependencies) {
@@ -1782,6 +1859,7 @@ const checkKeyword = (
 	if (o[k] === undefined) return
 	if (ctx.dialectBefore2019 && keywordsFrom2019.has(k)) return
 	if (ctx.dialectBefore2020 && k === "prefixItems") return
+	if (ctx.dialect2020 && k === "dependencies") return
 	if (
 		(unsupportedKeywordsFrom2019.has(k) && !ctx.dialectBefore2019) ||
 		(k === "$dynamicRef" && !ctx.dialectBefore2020)
