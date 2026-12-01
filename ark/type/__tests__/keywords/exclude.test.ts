@@ -150,6 +150,7 @@ contextualize(() => {
 		attest(ExcludedByMorph("5").toString()).snap("must be a number")
 
 		const ExcludedByInput = U.exclude("string")
+		attest<(In: number) => Out<string>>(ExcludedByInput.t)
 		attest(ExcludedByInput.expression).equals(NumPrint.expression)
 	})
 

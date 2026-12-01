@@ -50,11 +50,7 @@ import type { instantiateType } from "./instantiate.ts"
 interface Type<out t extends object = object, in out $ = {}>
 	extends BaseType<t, $> {
 	readonly(): t extends array ? ArrayType<{ readonly [i in keyof t]: t[i] }, $>
-	:	Type<
-			isObjectKeyword<t> extends true ? object
-			:	{ readonly [k in keyof t]: t[k] },
-			$
-		>
+	:	Type<readonlyObjectOf<t>, $>
 
 	// a builtin whose keys aren't props, as an overload only one matches: a
 	// conditional return, here or on the one below, would be deferred for a
@@ -345,12 +341,35 @@ type arrayRequiredOf<t extends array> =
 				>
 	:	never
 
+type readonlyObjectOf<t extends object> =
+	isObjectKeyword<t> extends true ? object
+	: t extends { readonly [brand]: [infer base extends object, infer id] } ?
+		Brand<readonlyObjectOf<base>, id>
+	:	{ readonly [k in keyof t]: t[k] }
+
 type partialOf<t> =
 	t extends array ?
 		isBareArray<t> extends true ?
-			{ [k in keyof t]?: t[k] }
+			isPostfixVariadicTuple<t> extends true ?
+				t
+			:	{ [k in keyof t]?: t[k] }
 		:	arrayPartialOf<t>
-	:	{ [k in keyof t]?: t[k] }
+	: [inferredDefaultKeyOf<t>] extends [never] ? { [k in keyof t]?: t[k] }
+	: show<
+			{
+				[k in keyof t as isInferredDefault<t[k]> extends true ? k : never]: t[k]
+			} & {
+				[k in keyof t as isInferredDefault<t[k]> extends true ? never
+				:	k]?: t[k]
+			}
+		>
+
+type isPostfixVariadicTuple<t extends array> =
+	number extends t["length"] ?
+		t extends readonly [...unknown[], unknown] ?
+			true
+		:	false
+	:	false
 
 type arrayPartialOf<t extends array> =
 	propKeyOf<t> extends infer pk ?

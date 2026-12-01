@@ -317,11 +317,9 @@ type validateStringCases<cases, ctx extends MatchParserContext> =
 		}
 
 type stringValue<ctx extends MatchParserContext> =
-	ctx["input"] extends string ? ctx["input"]
+	ctx["key"] extends null ? Extract<ctx["input"], string>
 	: ctx["key"] extends keyof ctx["input"] ?
-		ctx["input"][ctx["key"]] extends infer s extends string ?
-			s
-		:	never
+		Extract<ctx["input"][ctx["key"]], string>
 	:	never
 
 interface AtParser<ctx extends MatchParserContext> {

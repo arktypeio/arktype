@@ -136,4 +136,17 @@ contextualize(() => {
 		attest(T.expression).equals(Measured.expression)
 		attest(T({ a: " a ", k: "a" })).equals({ a: 3, k: "a" })
 	})
+
+	it("extracts morph branch by its input type", () => {
+		const U = type("string.numeric.parse").or("boolean")
+		const Extracted = U.extract("string")
+		attest<number>(Extracted.infer)
+		attest<string>(Extracted.inferIn)
+		attest(Extracted("42")).equals(42)
+
+		const Excluded = U.exclude("string")
+		attest<boolean>(Excluded.infer)
+		attest<boolean>(Excluded.inferIn)
+		attest(Excluded(true)).equals(true)
+	})
 })

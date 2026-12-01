@@ -320,4 +320,16 @@ contextualize(() => {
 				`Type '"getTime"' has no properties in common with type 'cast<never>'.`
 			)
 	})
+
+	it("preserves defaulted key output requiredness and postfix variadic tuples on 0-arg partial", () => {
+		const WithDef = type({ a: "string", b: "number = 0" }).partial()
+		attest<{ a?: string; b: number }>(WithDef.infer)
+		attest<{ a?: string; b?: number }>(WithDef.inferIn)
+		attest(WithDef({})).equals({ b: 0 })
+
+		const Postfix = type(["...", "string[]", "number"]).partial()
+		attest<[...string[], number]>(Postfix.infer)
+		attest(Postfix([1])).equals([1])
+		attest(Postfix([]).toString()).snap("must be non-empty")
+	})
 })

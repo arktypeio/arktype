@@ -710,7 +710,7 @@ interface Type<out t = unknown, in out $ = {}>
 	 */
 	extract<
 		const def,
-		r = instantiateType<t extends inferDefinition<def, $> ? t : never, $>
+		r = instantiateType<extractBranches<t, inferDefinition<def, $>>, $>
 	>(
 		r: type.validate<def, $>
 	): r extends infer _ extends r ? _ : never
@@ -724,7 +724,7 @@ interface Type<out t = unknown, in out $ = {}>
 	 */
 	exclude<
 		const def,
-		r = instantiateType<t extends inferDefinition<def, $> ? never : t, $>
+		r = instantiateType<excludeBranches<t, inferDefinition<def, $>>, $>
 	>(
 		r: type.validate<def, $>
 	): r extends infer _ ? _ : never
@@ -801,5 +801,30 @@ type validateChainedAsArgs<t> =
 				ErrorMessage<"as requires an explicit type parameter like myType.as<t>()">
 			]
 	:	[]
+
+type branchExtends<branch, target> =
+	branch extends InferredMorph<infer i, unknown> ?
+		[Extract<target, InferredMorph>] extends [never] ?
+			i extends target ?
+				true
+			:	false
+		: branch extends target ? true
+		: false
+	: branch extends target ? true
+	: false
+
+type extractBranches<t, target> =
+	t extends unknown ?
+		branchExtends<t, target> extends true ?
+			t
+		:	never
+	:	never
+
+type excludeBranches<t, target> =
+	t extends unknown ?
+		branchExtends<t, target> extends true ?
+			never
+		:	t
+	:	never
 
 export type { Type as BaseType }

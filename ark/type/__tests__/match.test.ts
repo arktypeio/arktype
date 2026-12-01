@@ -1563,4 +1563,25 @@ contextualize(() => {
 			"TraversalError: count must be a number (was missing)"
 		)
 	})
+
+	it("accepts string cases in .strings() for unions with non-string branches and optional keys", () => {
+		const mixed = match.in<"a" | "b" | 1>().strings({
+			a: () => 1,
+			b: () => 2,
+			default: () => 0
+		})
+		attest<number>(mixed("a")).equals(1)
+		attest<number>(mixed(1)).equals(0)
+
+		const optKey = match
+			.in<{ kind?: "a" | "b" }>()
+			.at("kind")
+			.strings({
+				a: () => 1,
+				b: () => 2,
+				default: () => 0
+			})
+		attest<number>(optKey({ kind: "b" })).equals(2)
+		attest<number>(optKey({ kind: undefined })).equals(0)
+	})
 })

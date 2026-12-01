@@ -278,4 +278,20 @@ contextualize(() => {
 		const Tags = type("string[]#tags").atLeastLength(1)
 		attest<Brand<string[], "tags">>(Tags.infer)
 	})
+
+	it("preserves brand on readonly and excludes brand key from structural ops", () => {
+		const Obj = type({ a: "string", b: "number" }).brand("x")
+		const Ro = Obj.readonly()
+		attest<Brand<{ readonly a: string; readonly b: number }, "x">>(Ro.infer)
+		attest<{ readonly a: string; readonly b: number }>(Ro.inferIn)
+
+		// @ts-expect-error
+		attest(() => Obj.get(" brand"))
+			.throws('Key " brand" does not exist')
+			.type.errors("not assignable to parameter")
+		// @ts-expect-error
+		attest(() => Obj.pick(" brand"))
+			.throws('Key " brand" does not exist')
+			.type.errors("not assignable to parameter")
+	})
 })

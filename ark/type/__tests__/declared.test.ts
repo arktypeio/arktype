@@ -1054,5 +1054,32 @@ contextualize(() => {
 				})
 			).type.errors("declared: { id: string; }; inferred: { id?: string; }")
 		})
+
+		it("validates optional symbol and numeric keys", () => {
+			const sym = Symbol("opt")
+			type WithOptSym = { a: string; [sym]?: number }
+			attest(() =>
+				// @ts-expect-error
+				declare<WithOptSym>().type({ a: "string" })
+			).type.errors("Property '[sym]' is missing")
+
+			const OkSym = declare<WithOptSym>().type({
+				a: "string",
+				[sym]: "number?"
+			})
+			attest<WithOptSym>(OkSym.infer)
+
+			type WithOptNum = { a: string; 0?: number }
+			attest(() =>
+				// @ts-expect-error
+				declare<WithOptNum>().type({ a: "string" })
+			).type.errors("Property '\"0?\"' is missing")
+
+			const OkNum = declare<WithOptNum>().type({
+				a: "string",
+				"0?": "number"
+			})
+			attest<WithOptNum>(OkNum.infer)
+		})
 	})
 })

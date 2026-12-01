@@ -213,10 +213,19 @@ export type LengthBoundKind =
 	| "exactLength"
 	| "notEqualLength"
 
-export const writeInvalidLengthBoundMessage = (
-	kind: LengthBoundKind,
-	limit: number
-): string => `${kind} bound must be a positive integer (was ${limit})`
+export const writeInvalidLengthBoundMessage = <
+	kind extends LengthBoundKind,
+	limit extends number
+>(
+	kind: kind,
+	limit: limit
+): writeInvalidLengthBoundMessage<kind, limit> =>
+	`${kind} bound must be a positive integer (was ${limit})`
+
+export type writeInvalidLengthBoundMessage<
+	kind extends LengthBoundKind,
+	limit extends number
+> = `${kind} bound must be a positive integer (was ${limit})`
 
 export const writeInvalidRangeRuleMessage = (
 	kind: RangeKind,

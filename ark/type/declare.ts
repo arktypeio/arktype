@@ -389,14 +389,13 @@ type validateDeclaredKeys<
 	validateAssignableOptionalKeys<def, declared, $, args, ctx>
 : ctx["side"] extends "in" ?
 	{
-		[k in optionalKeyOf<declared> &
-			string as declaredInputOptionalKeySuggestion<
+		[k in optionalKeyOf<declared> as declaredInputOptionalKeySuggestion<
 			k,
 			def
 		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
 	}
 :	{
-		[k in optionalKeyOf<declared> & string as declaredOptionalKeySuggestion<
+		[k in optionalKeyOf<declared> as declaredOptionalKeySuggestion<
 			k,
 			def
 		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
@@ -436,12 +435,18 @@ type validateAssignableOptionalKeys<
 	args,
 	ctx extends DeclareContext
 > = {
-	[k in optionalKeyOf<declared> & string as k extends keyof def ? k
-	: `${k}?` extends keyof def ? `${k}?`
-	: k | `${k}?`]?: (
+	[k in optionalKeyOf<declared> as k extends keyof def ? k
+	: k extends string | number ?
+		`${k}?` extends keyof def ?
+			`${k}?`
+		:	k | `${k}?`
+	:	k]?: (
 		k extends keyof def ? k
-		: `${k}?` extends keyof def ? `${k}?`
-		: never
+		: k extends string | number ?
+			`${k}?` extends keyof def ?
+				`${k}?`
+			:	never
+		:	never
 	) extends infer defKey extends keyof def ?
 		[defKey] extends [never] ?
 			declared[k]
@@ -477,7 +482,7 @@ type validateEscapedDeclaredKeys<
 	:	declared[k]
 } & {
 	// an escaped key can only be optional through its value
-	[k in optionalKeyOf<declared> & string as k extends MetaKey ? declaredKey<k>
+	[k in optionalKeyOf<declared> as k extends MetaKey ? declaredKey<k>
 	: ctx["side"] extends "in" ? declaredInputOptionalKeySuggestion<k, def>
 	: declaredOptionalKeySuggestion<k, def>]: k extends MetaKey ?
 		declaredEscapedOptionalValueSuggestion<def, k, declared, $, args, ctx>
@@ -492,23 +497,27 @@ type DeclaredObjectSettings = {
 
 type declaredKey<k> = k extends MetaKey ? `${Backslash}${k}` : k
 
-type declaredOptionalKeySuggestion<k extends string, def> =
-	k extends keyof def ?
-		def[k] extends OptionalPropertyDefinition ?
-			k
+type declaredOptionalKeySuggestion<k extends PropertyKey, def> =
+	k extends string | number ?
+		k extends keyof def ?
+			def[k] extends OptionalPropertyDefinition ?
+				k
+			:	`${k}?`
 		:	`${k}?`
-	:	`${k}?`
+	:	k
 
 // on the input side, a key with a default is optional. whether a string has
 // one is only known parsing it, which costs too much to do for a key's name,
 // so a key keeps its name for any string with an `=` and its value is rejected
 // if that isn't a default
-type declaredInputOptionalKeySuggestion<k extends string, def> =
-	k extends keyof def ?
-		def[k] extends PossibleOptionalValue ?
-			k
+type declaredInputOptionalKeySuggestion<k extends PropertyKey, def> =
+	k extends string | number ?
+		k extends keyof def ?
+			def[k] extends PossibleOptionalValue ?
+				k
+			:	`${k}?`
 		:	`${k}?`
-	:	`${k}?`
+	:	k
 
 // a definition that may make its key optional. a string with an `=` only does
 // if it parses as a default: `"number >= 3"` and `"'a=b'"` don't
@@ -567,7 +576,7 @@ type declaredEscapedOptionalValueSuggestion<
 
 type declaredOptionalValueSuggestion<
 	def,
-	k extends keyof declared & string,
+	k extends keyof declared,
 	declared,
 	$,
 	args,
@@ -585,16 +594,19 @@ type declaredOptionalValueSuggestion<
 		: // the input side kept this key's name for a string that isn't a default
 		[ctx["side"], def[k]] extends ["in", PossibleDefaultableStringDefinition] ?
 			OptionalPropertyDefinition
+		: k extends symbol ? OptionalPropertyDefinition
+		: declared[k]
+	: k extends string | number ?
+		`${k}?` extends keyof def ?
+			validateInference<
+				def[`${k}?`],
+				declaredOptionalValue<declared, k, def[`${k}?`], $, args, ctx>,
+				$,
+				args,
+				ctx
+			>
 		:	declared[k]
-	: `${k}?` extends keyof def ?
-		validateInference<
-			def[`${k}?`],
-			declaredOptionalValue<declared, k, def[`${k}?`], $, args, ctx>,
-			$,
-			args,
-			ctx
-		>
-	:	declared[k]
+	:	OptionalPropertyDefinition
 
 // what the definition infers is read on the side being declared: a morph or a
 // default allows undefined through its input or output, which neither is

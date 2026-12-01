@@ -1312,4 +1312,19 @@ contextualize(() => {
 		})
 		attest(ltInf.or(gtInf).allows(Number.POSITIVE_INFINITY)).equals(false)
 	})
+
+	it("rejects negative and fractional length bounds at compile time", () => {
+		// @ts-expect-error
+		attest(() => type("string >= -1")).throwsAndHasTypeError(
+			"minLength bound must be a positive integer (was -1)"
+		)
+		// @ts-expect-error
+		attest(() => type("string >= 1.5")).throwsAndHasTypeError(
+			"minLength bound must be a positive integer (was 1.5)"
+		)
+		// @ts-expect-error
+		attest(() => type("string < 0")).throwsAndHasTypeError(
+			"maxLength bound must be a positive integer (was -1)"
+		)
+	})
 })
