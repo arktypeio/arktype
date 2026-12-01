@@ -29,6 +29,7 @@ import type {
 	inferIntersection,
 	inferPipe,
 	InferredMorph,
+	isDistillableOn,
 	Out,
 	To
 } from "../attributes.ts"
@@ -480,12 +481,7 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 */
 	filter<
 		narrowed extends this["inferIn"] = never,
-		r = instantiateType<
-			[narrowed] extends [never] ? t
-			: t extends InferredMorph<never, infer o> ? (In: narrowed) => o
-			: narrowed,
-			$
-		>
+		r = instantiateType<filterType<t, narrowed>, $>
 	>(
 		predicate: Predicate.Castable<this["inferIn"], narrowed>
 	): r extends infer _ ? _ : never
@@ -510,15 +506,7 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 */
 	narrow<
 		narrowed extends this["infer"] = never,
-		r = instantiateType<
-			[narrowed] extends [never] ? t
-			: t extends InferredMorph<infer i, infer o> ?
-				o extends To ?
-					(In: i) => To<narrowed>
-				:	(In: i) => Out<narrowed>
-			:	narrowed,
-			$
-		>
+		r = instantiateType<narrowType<t, narrowed>, $>
 	>(
 		predicate: Predicate.Castable<this["infer"], narrowed>
 	): r extends infer _ ? _ : never
@@ -801,6 +789,27 @@ type validateChainedAsArgs<t> =
 				ErrorMessage<"as requires an explicit type parameter like myType.as<t>()">
 			]
 	:	[]
+
+type filterType<t, narrowed> =
+	[narrowed] extends [never] ? t : inferIntersection<narrowed, t>
+
+type narrowType<t, narrowed> =
+	[narrowed] extends [never] ? t : narrowBranch<t, narrowed>
+
+type narrowBranch<t, narrowed> =
+	t extends unknown ?
+		t extends InferredMorph<infer i, infer o> ?
+			inferIntersection<o["t"], narrowed> extends infer out ?
+				[out] extends [never] ? never
+				: o extends To ? (In: i) => To<out>
+				: (In: i) => Out<out>
+			:	never
+		: isDistillableOn<t, "in"> extends true ?
+			[inferIntersection<distill.Out<t>, narrowed>] extends [never] ?
+				never
+			:	inferPipe<t, narrowed>
+		:	inferIntersection<t, narrowed>
+	:	never
 
 type branchExtends<branch, target> =
 	branch extends InferredMorph<infer i, unknown> ?
