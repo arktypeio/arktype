@@ -12,6 +12,15 @@ import {
 	type ArkError,
 	type Traversal
 } from "@ark/schema"
+import {
+	ArkErrors as LeanArkErrors,
+	lineOf as leanLineOf
+} from "@ark/schema/internal/shared/issuesLean.ts"
+import {
+	ArkErrors as StandaloneArkErrors,
+	labeledIssue,
+	lineOf as standaloneLineOf
+} from "@ark/schema/runtime"
 
 contextualize(() => {
 	it("shallow", () => {
@@ -408,5 +417,38 @@ n must be at least 2`)
 		attest(() => messageIn(first, undefined as never)).throws(
 			writeInvalidLocaleObjectMessage(undefined)
 		)
+	})
+
+	it("keeps leaf path on live standalone custom messages containing default text and preserves label notes when re-nested", () => {
+		for (const [ErrorsClass, lineFn] of [
+			[StandaloneArkErrors, standaloneLineOf],
+			[LeanArkErrors, leanLineOf]
+		] as const) {
+			const e = new ErrorsClass()
+			e._p = ["user", "name"]
+			e._e(123, "domain", "a string", "The value must be a string")
+			attest(e.summary).snap("user.name: The value must be a string")
+			attest(lineFn(e.issues[0])).snap("user.name: The value must be a string")
+		}
+
+		const labeled = new StandaloneArkErrors()
+		labeled._p = ["price"]
+		labeled._e(-1, "min", "positive", "Unit price must be positive")
+		labeledIssue(labeled._[0], "Unit price")
+		const mid = rootSchema({
+			domain: "object",
+			required: {
+				key: "item",
+				value: { in: {}, morphs: () => labeled }
+			}
+		})({ item: -1 }) as ArkErrors
+		const outer = rootSchema({
+			domain: "object",
+			required: {
+				key: "order",
+				value: { in: {}, morphs: () => mid }
+			}
+		})({ order: {} }) as ArkErrors
+		attest(outer.summary).snap("order.item: Unit price must be positive")
 	})
 })

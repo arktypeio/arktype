@@ -440,4 +440,20 @@ console.log(
 		attest(out).snap(`[[true,"date"],[true,"date"]]
 `)
 	})
+
+	it("precompiles code checking instanceof ToJsonSchemaError imported from arktype", async () => {
+		const out = await loggedEither("jsonSchemaErrorFromArktype", {
+			"main.ts": `import { ToJsonSchemaError, type } from "arktype"
+
+const Event = type({ at: "Date" })
+try {
+	Event.toJsonSchema()
+} catch (e) {
+	console.log(JSON.stringify([e instanceof ToJsonSchemaError, e instanceof ToJsonSchemaError && e.code]))
+}
+`
+		})
+		attest(out).snap(`[true,"date"]
+`)
+	})
 })

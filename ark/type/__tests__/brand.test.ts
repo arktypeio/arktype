@@ -294,4 +294,45 @@ contextualize(() => {
 			.throws('Key " brand" does not exist')
 			.type.errors("not assignable to parameter")
 	})
+
+	it("distills nested morphs and defaults inside branded objects and tuples", () => {
+		const MorphedObj = type({ a: "string.numeric.parse" }).brand("B")
+		attest<Brand<{ a: number }, "B">>(MorphedObj.infer)
+		attest<{ a: string }>(MorphedObj.inferIn)
+		attest<Brand<{ a: number }, "B">>(MorphedObj.assert({ a: "42" }))
+		attest(MorphedObj.assert({ a: "42" }) as unknown).equals({ a: 42 })
+
+		const DefaultedObj = type({ a: "string = 'x'" }).brand("B")
+		attest<Brand<{ a: string }, "B">>(DefaultedObj.infer)
+		attest<{ a?: string }>(DefaultedObj.inferIn)
+		attest<Brand<{ a: string }, "B">>(DefaultedObj.assert({}))
+		attest(DefaultedObj.assert({}) as unknown).equals({ a: "x" })
+
+		const MorphedTuple = type(["string.numeric.parse"]).brand("B")
+		attest<Brand<[number], "B">>(MorphedTuple.infer)
+		attest<[string]>(MorphedTuple.inferIn)
+
+		const DefaultedTuple = type(["string = 'x'"]).brand("B")
+		attest<Brand<[string], "B">>(DefaultedTuple.infer)
+		attest<[string?]>(DefaultedTuple.inferIn)
+
+		// distinct double-branded types survive distillation intact
+		const DoubleMorphed = type("string.numeric.parse").brand("A").brand("B")
+		attest<Brand<Brand<number, "A">, "B">>(DoubleMorphed.infer)
+		attest<string>(DoubleMorphed.inferIn)
+
+		const DoubleInObj = type({
+			a: "string.numeric.parse",
+			b: type("number").brand("A").brand("B")
+		})
+		attest<{ a: number; b: Brand<Brand<number, "A">, "B"> }>(DoubleInObj.infer)
+
+		const DoubleBesideDefault = type({
+			a: "string = 'x'",
+			b: type("number").brand("A").brand("B")
+		})
+		attest<{ a: string; b: Brand<Brand<number, "A">, "B"> }>(
+			DoubleBesideDefault.infer
+		)
+	})
 })

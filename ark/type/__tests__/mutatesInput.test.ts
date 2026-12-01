@@ -427,6 +427,52 @@ contextualize(() => {
 		attest(out[0].tags !== out[1].tags).is(true)
 	})
 
+	it("transforms sequence elements alongside undeclared delete and transformed prop", () => {
+		for (const jitless of [false, true]) {
+			const s = scope({}, { mutatesInput: true, jitless })
+			const T = s
+				.type("string.numeric.parse[]")
+				.and({ "+": "delete", tag: "string.trim" })
+			for (const tag of [" hi ", "hi"]) {
+				for (let i = 0; i < 3; i++) {
+					const a = Object.assign(["1"], { tag, extra: 99 })
+					const out = T.assert(a)
+					attest((out as unknown) === a).is(false)
+					attest(a[0]).equals("1")
+					attest(a.tag).equals(tag)
+					attest(a.extra).equals(99)
+					attest(out[0]).equals(1)
+					attest(out.tag).equals("hi")
+					attest("extra" in out).equals(false)
+				}
+			}
+		}
+	})
+
+	it("keeps mutating in place across calls when frozen before first compilation", () => {
+		const guarded = scope({}, { mutatesInput: true })
+		const T = Object.freeze(guarded.type({ n: "string.numeric.parse" }))
+		for (let i = 0; i < 3; i++) {
+			const input: Record<string, unknown> = { n: "7" }
+			const out = T(input)
+			attest(out === input).is(true)
+			attest(input.n).equals(7)
+		}
+	})
+
+	it("keeps compiled code on shared children when held by a jitless mutating scope", () => {
+		const guarded = scope({}, { mutatesInput: true })
+		const Inner = guarded.type({ m: "string.numeric.parse" })
+		Inner({ m: "1" })
+		Inner({ m: "2" })
+		attest(typeof Inner.internal.unitFn).equals("function")
+		const JitlessOuter = scope({}, { mutatesInput: true, jitless: true }).type({
+			inner: Inner
+		})
+		JitlessOuter({ inner: { m: "3" } })
+		attest(typeof Inner.internal.unitFn).equals("function")
+	})
+
 	it("throws without arktype/mutatesInput", () => {
 		const installed = $ark.inPlace!
 		delete $ark.inPlace

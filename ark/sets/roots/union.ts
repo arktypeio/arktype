@@ -9,6 +9,7 @@ import {
 	flatRefsAreEqual,
 	hasArkKind,
 	hashesMatch,
+	isCustomBoundUnit,
 	isNode,
 	isResolutionFinal,
 	queueUnchecked,
@@ -2020,6 +2021,26 @@ const branchWithRange = (
 	}) as Union.ChildNode
 }
 
+const commonBoundUnit = (
+	bounds: readonly BaseNode[]
+): BoundUnit | undefined => {
+	let custom: BoundUnit | undefined | null
+	let fallback: BoundUnit | undefined | null
+	for (const b of bounds) {
+		const unit = boundUnitOf(b)
+		if (!unit) continue
+		if (isCustomBoundUnit(unit)) {
+			if (custom === undefined) custom = unit
+			else if (custom !== null && !sameBoundUnit(custom, unit)) custom = null
+		} else {
+			if (fallback === undefined) fallback = unit
+			else if (fallback !== null && !sameBoundUnit(fallback, unit))
+				fallback = null
+		}
+	}
+	return custom !== undefined ? (custom ?? undefined) : (fallback ?? undefined)
+}
+
 const splitRangeBranch = (
 	branch: Intersection.Node,
 	rNode: BaseRoot,
@@ -2034,10 +2055,9 @@ const splitRangeBranch = (
 	)
 	const boundMeta = sameMeta(bounds) ? (bounds[0]?.meta ?? {}) : {}
 	const boundUnit =
-		family.lower === "after" || !bounds.length ? undefined
-		: bounds.every(b => sameBoundUnit(boundUnitOf(b), boundUnitOf(bounds[0]))) ?
-			boundUnitOf(bounds[0])
-		:	undefined
+		family.lower === "after" || !bounds.length ?
+			undefined
+		:	commonBoundUnit(bounds)
 	for (const r of rNode.branches) {
 		if (!branch.overlaps(r)) continue
 		const rRange = rRangeOf(r, family)

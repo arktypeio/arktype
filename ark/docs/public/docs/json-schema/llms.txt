@@ -736,7 +736,7 @@ const User = fromJsonSchema({ ...openApi, $ref: "#/components/schemas/User" })
 User.allows({ name: "Ada" }) // true
 ```
 
-OpenAPI 3.0's `nullable: true` adds `null` to the `type` beside it, as ajv reads it, and infers it there too. Draft-04 and OpenAPI 3.0 boolean `exclusiveMinimum` and `exclusiveMaximum` (beside `minimum`/`maximum`) are supported as well.
+OpenAPI 3.0's `nullable: true` adds `null` to the `type` beside it, or unions the schema with `null` when no `type` is set, and infers it there too. Draft-04 and OpenAPI 3.0 boolean `exclusiveMinimum` and `exclusiveMaximum` (beside `minimum`/`maximum`) are supported as well.
 
 A static `fromJsonSchema` call — including `"object"` schemas — precompiles in a standalone [`@ark/aot`](https://arktype.io/docs/precompile) build like `type()`.
 

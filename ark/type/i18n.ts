@@ -1,10 +1,13 @@
 export {
+	authoredDescriptionOf,
 	describeCause,
 	describeMissing,
 	groupByPath,
+	isCustomBoundUnit,
 	labelOf,
 	printedActualOf,
 	writeKeywordExpected,
+	type BoundUnit,
 	type MissingBasis,
 	type MissingValue,
 	type PathGroup

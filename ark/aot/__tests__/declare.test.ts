@@ -1672,6 +1672,66 @@ export type root = {
 		}
 	}).timeout(120_000)
 
+	it("keeps a parameter portability diagnostic on a redeclared function under tsjs, tsgo, and tsrs", () => {
+		const dir = tempPath("declare-param-portability")
+		try {
+			writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"tsconfig.json": JSON.stringify({
+						compilerOptions: {
+							target: "esnext",
+							module: "nodenext",
+							moduleResolution: "nodenext",
+							strict: true,
+							skipLibCheck: true,
+							declaration: true,
+							rootDir: "src",
+							outDir: "out",
+							customConditions: ["ark-ts"]
+						},
+						include: ["src"]
+					}),
+					"node_modules/@pkg/helper/package.json": JSON.stringify({
+						name: "@pkg/helper",
+						type: "module",
+						exports: {
+							".": {
+								types: "./index.d.ts",
+								default: "./index.js"
+							}
+						}
+					}),
+					"node_modules/@pkg/helper/internal.d.ts":
+						"export interface Internal { secret: number }\n",
+					"node_modules/@pkg/helper/index.d.ts":
+						'import type { Internal } from "./internal.js"\nexport declare function makeInternal(): Internal\n',
+					"src/index.ts": `import { makeInternal } from "@pkg/helper"
+import { type } from "arktype"
+export function f(opts = makeInternal()) {
+	return type({ a: "string" })
+}
+export const leaked = makeInternal()
+`
+				},
+				dir
+			)
+			for (const checker of checkers) {
+				const res = emitDeclarations({ cwd: dir, checker })
+				attest([
+					checker,
+					res.shapes,
+					res.errors > 0,
+					/TS(?:2742|2883)/.test(res.diagnostics),
+					res.diagnostics.includes("'opts'"),
+					res.diagnostics.includes("'leaked'")
+				]).equals([checker, 1, true, true, true, true])
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true })
+		}
+	}).timeout(120_000)
+
 	it("declares renamed and mixed ArkType / non-ArkType destructured exports under tsjs and tsgo", () => {
 		const dir = tempPath("declare-destructured-renamed-mixed")
 		try {

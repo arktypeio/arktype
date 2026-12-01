@@ -1285,6 +1285,24 @@ contextualize(() => {
 			attest($.s("a").toString()).snap("must be minimum 4 characters")
 			attest($.a(["a"]).toString()).snap("must be minimum 4 items")
 		})
+
+		it("preserves custom bound unit when excluding from a mixed custom/default range", () => {
+			const T = type("string")
+				.atLeastLength({ rule: 3, unit: "byte" })
+				.atMostLength(10)
+			attest(T.exclude("string == 3")("abc").toString()).snap(
+				"must be at least 4 bytes"
+			)
+
+			// order-independent even when conflicting default units precede the custom unit
+			const Mixed = type("string")
+				.atLeastLength({ rule: 1, unit: "item" })
+				.atMostLength(10)
+				.internal.constrain("notEqualLength", { rule: 5, unit: "byte" })
+			attest(String(Mixed.exclude(type("string == 1").internal)("a"))).snap(
+				"must be at least 2 bytes"
+			)
+		})
 	})
 
 	it("handles complete-coverage range splits, extreme Date notEqual, and infinite bound merges", () => {

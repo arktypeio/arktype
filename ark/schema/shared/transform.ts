@@ -234,10 +234,10 @@ export const setOwnValue = (
 }
 
 // keeps data's own key on its copy where the spread skipped it, as a
-// non-enumerable one. A key data inherits is reachable through the copy's
-// prototype, which copyOf keeps, so `in` rejects the usual key at once
+// restores a declared key data holds as a non-enumerable own prop after a copy
+// (including one that shadows a prototype property)
 export const keepOwn = (out: object, data: object, k: Key): void => {
-	if (!(k in out) && hasOwn(data, k)) setOwnValue(out, k, data[k as never])
+	if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k as never])
 }
 
 /**

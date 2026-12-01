@@ -772,7 +772,8 @@ const holdsArkValue = (value: unknown, seen = new Set<unknown>()): boolean => {
 	)
 		return false
 	seen.add(value)
-	if ((value as any)[" arkKind"]) return true
+	if ((value as any)[" arkKind"] || value instanceof arktypeRuntime.ArkErrors)
+		return true
 	if (typeof value === "function") return false
 	return Reflect.ownKeys(value).some(k => {
 		const descriptor = Object.getOwnPropertyDescriptor(value, k)!
