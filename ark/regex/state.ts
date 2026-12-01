@@ -16,7 +16,8 @@ import type {
 	IndexedCaptures,
 	NamedCaptures,
 	Regex,
-	RegexContext
+	RegexContext,
+	UnicodeFlag
 } from "./regex.ts"
 
 export interface State extends State.Group {
@@ -96,6 +97,18 @@ export type AnchorMarker<inner extends Anchor = Anchor> =
 
 export type StartAnchorMarker = AnchorMarker<"^">
 export type EndAnchorMarker = AnchorMarker<"$">
+
+/**
+ * Under `u` or `v`, Unicode Simple Case Folding maps ASCII `k`/`K` with Kelvin
+ * sign `\u212A` and `s`/`S` with long s `\u017F` (the only ASCII code points
+ * with non-ASCII case-folding equivalents).
+ */
+export type foldCase<char extends string, unicode extends boolean> =
+	unicode extends true ?
+		char extends "k" | "K" | "\u212A" ? "k" | "K" | "\u212A"
+		: char extends "s" | "S" | "\u017F" ? "s" | "S" | "\u017F"
+		: Lowercase<char> | Uppercase<char>
+	:	Lowercase<char> | Uppercase<char>
 
 /**
  * Tracks whether case-insensitive matching is active alongside the cased-char
@@ -410,14 +423,22 @@ export declare namespace ReferenceNode {
 				// to help users avoid it
 				FinalizationResult.error<ctx, writeIncompleteReferenceError<to>>
 			:	FinalizationResult.from<{
-					pattern: inferReference<ctx["captures"][to], self["caseInsensitive"]>
+					pattern: inferReference<
+						ctx["captures"][to],
+						self["caseInsensitive"],
+						ctx["flags"]
+					>
 					ctx: ctx
 				}>
 		: to extends keyof ctx["names"] ?
 			ctx["names"][to] extends IncompleteCaptureGroup ?
 				FinalizationResult.error<ctx, writeIncompleteReferenceError<to>>
 			:	FinalizationResult.from<{
-					pattern: inferReference<ctx["names"][to], self["caseInsensitive"]>
+					pattern: inferReference<
+						ctx["names"][to],
+						self["caseInsensitive"],
+						ctx["flags"]
+					>
 					ctx: ctx
 				}>
 		: to extends ctx["priorBranchNames"] ?
@@ -429,26 +450,34 @@ export declare namespace ReferenceNode {
 
 	type inferReference<
 		to extends string | undefined,
-		caseInsensitive extends boolean
+		caseInsensitive extends boolean,
+		flags extends Flags
 	> =
 		to extends string ?
 			caseInsensitive extends true ?
-				expandBackreferenceCase<to>
+				expandBackreferenceCase<to, contains<flags, UnicodeFlag>>
 			:	to
 		:	""
 
-	type expandBackreferenceCase<s extends string, cased extends 1[] = []> =
+	type expandBackreferenceCase<
+		s extends string,
+		unicode extends boolean,
+		cased extends 1[] = []
+	> =
 		s extends "" ? ""
 		: string extends s ? string
 		: s extends `${infer head}${infer tail}` ?
 			string extends head ?
-				appendNonRedundant<string, expandBackreferenceCase<tail, cased>>
+				appendNonRedundant<
+					string,
+					expandBackreferenceCase<tail, unicode, cased>
+				>
 			: `${number}` extends head ?
-				`${number}${expandBackreferenceCase<tail, cased>}`
+				`${number}${expandBackreferenceCase<tail, unicode, cased>}`
 			: Lowercase<head> extends Uppercase<head> ?
-				`${head}${expandBackreferenceCase<tail, cased>}`
+				`${head}${expandBackreferenceCase<tail, unicode, cased>}`
 			: cased["length"] extends 6 ? string
-			: `${Lowercase<head> | Uppercase<head>}${expandBackreferenceCase<tail, [...cased, 1]>}`
+			: `${foldCase<head, unicode>}${expandBackreferenceCase<tail, unicode, [...cased, 1]>}`
 		:	string
 }
 

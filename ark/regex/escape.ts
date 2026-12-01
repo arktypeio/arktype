@@ -1,9 +1,5 @@
-import type {
-	contains,
-	ErrorMessage,
-	parseNonNegativeInteger,
-	Scanner
-} from "@ark/util"
+import type { Backslash, contains, ErrorMessage, Scanner } from "@ark/util"
+import type { decodeGroupName } from "./group.ts"
 import type { UnicodeFlag } from "./regex.ts"
 import type { Control, ReferenceNode, s, State } from "./state.ts"
 
@@ -23,21 +19,12 @@ export type parseEscape<s extends State, unscanned extends string> =
 	:	s.error<trailingBackslashMessage>
 
 type isQuantifierBody<body extends string> =
-	body extends `${infer l extends `${number}`},${infer r extends `${number}`}` ?
-		[parseNonNegativeInteger<l>, parseNonNegativeInteger<r>] extends (
-			[never, unknown] | [unknown, never]
-		) ?
-			false
-		:	true
-	: body extends `${infer l extends `${number}`},` ?
-		[parseNonNegativeInteger<l>] extends [never] ?
-			false
-		:	true
-	: body extends `${infer l extends `${number}`}` ?
-		[parseNonNegativeInteger<l>] extends [never] ?
-			false
-		:	true
-	:	false
+	body extends `${infer l},` ? isAsciiDigits<l>
+	: body extends `${infer l},${infer r}` ?
+		[isAsciiDigits<l>, isAsciiDigits<r>] extends [true, true] ?
+			true
+		:	false
+	:	isAsciiDigits<body>
 
 type parseNumericBackreference<
 	s extends State,
@@ -58,10 +45,38 @@ type parseNamedBackreference<s extends State, unscanned extends string> =
 	unscanned extends `<${infer ref}>${infer following}` ?
 		s.shiftQuantifiable<
 			s,
-			ReferenceNode<ref, s["caseInsensitive"][0]>,
+			ReferenceNode<
+				ref extends `${string}${Backslash}${string}` ?
+					decodeGroupName<ref> extends infer decoded extends string ?
+						decoded
+					:	ref
+				:	ref,
+				s["caseInsensitive"][0]
+			>,
 			following
 		>
 	:	s.error<missingBackreferenceNameMessage>
+
+export type UnicodeStringProperty =
+	| "Basic_Emoji"
+	| "Emoji_Keycap_Sequence"
+	| "RGI_Emoji_Modifier_Sequence"
+	| "RGI_Emoji_Flag_Sequence"
+	| "RGI_Emoji_Tag_Sequence"
+	| "RGI_Emoji_ZWJ_Sequence"
+	| "RGI_Emoji"
+
+export type validateUnicodeProperty<
+	char extends UnicodePropertyChar,
+	prop extends string,
+	hasVFlag extends boolean
+> =
+	prop extends "" ? writeInvalidUnicodePropertyMessage<char>
+	: prop extends UnicodeStringProperty ?
+		char extends "P" ? writeNegatedUnicodeStringPropertyMessage<prop>
+		: hasVFlag extends true ? null
+		: writeUnicodeStringPropertyRequiresVFlagMessage<prop>
+	:	null
 
 type parseUnicodeProperty<
 	s extends State,
@@ -69,8 +84,10 @@ type parseUnicodeProperty<
 	unscanned extends string
 > =
 	unscanned extends `{${infer prop}}${infer following}` ?
-		prop extends "" ?
-			s.error<writeInvalidUnicodePropertyMessage<char>>
+		validateUnicodeProperty<char, prop, contains<s["flags"], "v">> extends (
+			infer msg extends string
+		) ?
+			s.error<msg>
 		:	s.shiftQuantifiable<s, string, following>
 	:	s.error<writeInvalidUnicodePropertyMessage<char>>
 
@@ -142,6 +159,27 @@ export type writeUnicodePropertyRequiresFlagMessage<
 	char extends UnicodePropertyChar
 > = `\\${char}{...} requires the 'u' or 'v' flag`
 
+export const writeNegatedUnicodeStringPropertyMessage = <
+	prop extends UnicodeStringProperty
+>(
+	prop: prop
+): string => `Property of strings '${prop}' cannot be negated with '\\\\P'`
+
+export type writeNegatedUnicodeStringPropertyMessage<
+	prop extends UnicodeStringProperty
+> = `Property of strings '${prop}' cannot be negated with '\\P'`
+
+export const writeUnicodeStringPropertyRequiresVFlagMessage = <
+	prop extends UnicodeStringProperty
+>(
+	prop: prop
+): writeUnicodeStringPropertyRequiresVFlagMessage<prop> =>
+	`Property of strings '${prop}' requires the 'v' flag`
+
+export type writeUnicodeStringPropertyRequiresVFlagMessage<
+	prop extends UnicodeStringProperty
+> = `Property of strings '${prop}' requires the 'v' flag`
+
 export const writeUnnecessaryEscapeMessage = <char extends string>(
 	char: char
 ): writeUnnecessaryEscapeMessage<char> =>
@@ -192,6 +230,13 @@ export type HexDigit =
 	| "D"
 	| "E"
 	| "F"
+
+export type stripLeadingZeroes<s extends string> =
+	s extends `0${infer rest}` ?
+		rest extends "" ?
+			"0"
+		:	stripLeadingZeroes<rest>
+	:	s
 
 export type isAsciiDigits<s extends string> =
 	s extends StringDigit ? true

@@ -4,7 +4,12 @@ import type {
 	Scanner,
 	writeUnclosedGroupMessage
 } from "@ark/util"
-import type { isHexDigits, shiftFourHexDigits, StringDigit } from "./escape.ts"
+import type {
+	HexDigit,
+	isHexDigits,
+	StringDigit,
+	stripLeadingZeroes
+} from "./escape.ts"
 import type { State, s } from "./state.ts"
 
 type LookaroundChar = "=" | "!"
@@ -199,14 +204,121 @@ type InvalidGroupName =
 	| `${StringDigit}${string}`
 	| `${string}${InvalidGroupNameChar}${string}`
 
-type isValidGroupName<name extends string> =
-	name extends `${string}${Backslash}${string}` ? validateEscapedGroupName<name>
-	: name extends InvalidGroupName ? false
-	: true
+type AsciiIdentStartHex = {
+	"24": "$"
+	"41": "A"
+	"42": "B"
+	"43": "C"
+	"44": "D"
+	"45": "E"
+	"46": "F"
+	"47": "G"
+	"48": "H"
+	"49": "I"
+	"4a": "J"
+	"4b": "K"
+	"4c": "L"
+	"4d": "M"
+	"4e": "N"
+	"4f": "O"
+	"50": "P"
+	"51": "Q"
+	"52": "R"
+	"53": "S"
+	"54": "T"
+	"55": "U"
+	"56": "V"
+	"57": "W"
+	"58": "X"
+	"59": "Y"
+	"5a": "Z"
+	"5f": "_"
+	"61": "a"
+	"62": "b"
+	"63": "c"
+	"64": "d"
+	"65": "e"
+	"66": "f"
+	"67": "g"
+	"68": "h"
+	"69": "i"
+	"6a": "j"
+	"6b": "k"
+	"6c": "l"
+	"6d": "m"
+	"6e": "n"
+	"6f": "o"
+	"70": "p"
+	"71": "q"
+	"72": "r"
+	"73": "s"
+	"74": "t"
+	"75": "u"
+	"76": "v"
+	"77": "w"
+	"78": "x"
+	"79": "y"
+	"7a": "z"
+}
 
-type validateEscapedGroupName<
+type AsciiIdentDigitHex = {
+	"30": "0"
+	"31": "1"
+	"32": "2"
+	"33": "3"
+	"34": "4"
+	"35": "5"
+	"36": "6"
+	"37": "7"
+	"38": "8"
+	"39": "9"
+}
+
+type isValidUnicodeHex<
+	norm extends string,
+	remaining extends string = norm,
+	digits extends 1[] = []
+> =
+	remaining extends Scanner.shift<string, infer rest> ?
+		digits["length"] extends 6 ?
+			false
+		:	isValidUnicodeHex<norm, rest, [...digits, 1]>
+	: digits["length"] extends 6 ?
+		norm extends `10${string}` ?
+			true
+		:	false
+	:	true
+
+type decodeIdentHex<
+	hex extends string,
+	isStart extends boolean,
+	raw extends string,
+	norm extends string = Lowercase<stripLeadingZeroes<hex>>
+> =
+	norm extends keyof AsciiIdentStartHex ? AsciiIdentStartHex[norm]
+	: norm extends keyof AsciiIdentDigitHex ?
+		isStart extends true ?
+			null
+		:	AsciiIdentDigitHex[norm]
+	: norm extends `${infer h1}${infer h2}` ?
+		h2 extends "" ? null
+		: h1 extends "1" | "2" | "3" | "4" | "5" | "6" | "7" ?
+			h2 extends HexDigit ? null
+			: isValidUnicodeHex<norm> extends true ? raw
+			: null
+		: isValidUnicodeHex<norm> extends true ? raw
+		: null
+	:	null
+
+export type decodeGroupName<name extends string> =
+	name extends `${string}${Backslash}${string}` ? decodeEscapedGroupName<name>
+	: name extends InvalidGroupName ? null
+	: name
+
+type decodeEscapedGroupName<
 	remaining extends string,
-	isStart extends boolean = true
+	isStart extends boolean = true,
+	acc extends string = ""
 > =
 	remaining extends `${infer head}${Backslash}${infer afterBs}` ?
 		(
@@ -219,27 +331,48 @@ type validateEscapedGroupName<
 		) extends true ?
 			afterBs extends `u{${infer hex}}${infer tail}` ?
 				isHexDigits<hex> extends true ?
-					validateEscapedGroupName<tail, false>
-				:	false
-			: afterBs extends `u${infer rest}` ?
-				shiftFourHexDigits<rest> extends infer tail extends string ?
-					validateEscapedGroupName<tail, false>
-				:	false
-			:	false
-		:	false
+					decodeIdentHex<
+						hex,
+						head extends "" ? isStart : false,
+						`${Backslash}u{${hex}}`
+					> extends infer decoded extends string ?
+						decodeEscapedGroupName<tail, false, `${acc}${head}${decoded}`>
+					:	null
+				:	null
+			: afterBs extends (
+				`u${infer h1}${infer h2}${infer h3}${infer h4}${infer tail}`
+			) ?
+				h1 extends HexDigit ?
+					h2 extends HexDigit ?
+						h3 extends HexDigit ?
+							h4 extends HexDigit ?
+								decodeIdentHex<
+									`${h1}${h2}${h3}${h4}`,
+									head extends "" ? isStart : false,
+									`${Backslash}u${h1}${h2}${h3}${h4}`
+								> extends infer decoded extends string ?
+									decodeEscapedGroupName<tail, false, `${acc}${head}${decoded}`>
+								:	null
+							:	null
+						:	null
+					:	null
+				:	null
+			:	null
+		:	null
 	: isStart extends true ?
 		remaining extends InvalidGroupName ?
-			false
-		:	true
-	: remaining extends `${string}${InvalidGroupNameChar}${string}` ? false
-	: true
+			null
+		:	`${acc}${remaining}`
+	: remaining extends `${string}${InvalidGroupNameChar}${string}` ? null
+	: `${acc}${remaining}`
 
 type shiftNamedGroup<unscanned extends string> =
 	unscanned extends `${infer name}>${infer next}` ?
 		name extends "" ?
 			Scanner.shiftResult<"", ErrorMessage<unnamedCaptureGroupMessage>>
-		: isValidGroupName<name> extends true ? Scanner.shiftResult<name, next>
-		: Scanner.shiftResult<
+		: decodeGroupName<name> extends infer decoded extends string ?
+			Scanner.shiftResult<decoded, next>
+		:	Scanner.shiftResult<
 				"",
 				ErrorMessage<writeInvalidCaptureGroupNameMessage<name>>
 			>

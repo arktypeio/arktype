@@ -20,8 +20,10 @@ import {
 	missingBackreferenceNameMessage,
 	trailingBackslashMessage,
 	writeInvalidUnicodePropertyMessage,
+	writeNegatedUnicodeStringPropertyMessage,
 	writeStringEscapableMessage,
 	writeUnicodePropertyRequiresFlagMessage,
+	writeUnicodeStringPropertyRequiresVFlagMessage,
 	writeUnnecessaryEscapeMessage,
 	writeUnresolvableBackreferenceMessage
 } from "arkregex/internal/escape.ts"
@@ -39,8 +41,7 @@ import {
 	incompleteQuantifierMessage,
 	loneClosingBraceMessage,
 	writeMinExceedsMaxQuantifierError,
-	writeUnmatchedQuantifierError,
-	writeUnnaturalNumberQuantifierError
+	writeUnmatchedQuantifierError
 } from "arkregex/internal/quantify.ts"
 import {
 	mutuallyExclusiveUnicodeFlagsMessage,
@@ -519,9 +520,35 @@ contextualize(() => {
 		})
 
 		it("leading zeroes", () => {
+			const Zero = regex("^a{00}$")
+			attest<Regex<"", {}>>(Zero)
+			attest(Zero.test("")).equals(true)
+			attest(Zero.test("a")).equals(false)
+
+			const Two = regex("^a{02}$")
+			attest<Regex<"aa", {}>>(Two)
+			attest(Two.test("aa")).equals(true)
+
+			attest<Regex<"aa", {}>>(regex("^a{002}$"))
+
+			const Range = regex("^a{01,02}$")
+			attest<Regex<"a" | "aa", {}>>(Range)
+			attest(Range.test("a")).equals(true)
+			attest(Range.test("aa")).equals(true)
+			attest(Range.test("aaa")).equals(false)
+
+			attest<Regex<`aa${string}`, {}>>(regex("^a{02,}$"))
+			attest<Regex<"aa", { flags: "u" }>>(regex("^a{02}$", "u"))
+
 			// @ts-expect-error
-			attest(() => regex("^a{002}$")).type.errors(
-				writeUnnaturalNumberQuantifierError("{002}")
+			attest(() => regex("^a{02,01}$"))
+				.throws("numbers out of order in {} quantifier")
+				.type.errors(writeMinExceedsMaxQuantifierError("{02,01}"))
+
+			// quantified identity escape with leading zero without u/v is not a unicode property escape
+			// @ts-expect-error
+			attest(() => regex("^\\p{02}$")).type.errors(
+				writeUnnecessaryEscapeMessage("p")
 			)
 		})
 
@@ -1786,15 +1813,42 @@ contextualize(() => {
 			attest<Regex<"x", { captures: ["x"]; names: { é: "x" } }>>(
 				regex("^(?<é>x)$")
 			)
-			attest<Regex<"1", { captures: ["1"]; names: { "a\\u0062": "1" } }>>(
-				regex("^(?<a\\u0062>1)$")
-			)
-			attest<Regex<"1", { captures: ["1"]; names: { "a\\u{62}": "1" } }>>(
-				regex("^(?<a\\u{62}>1)$")
-			)
-			attest<Regex<"1", { captures: ["1"]; names: { "\\u{61}1": "1" } }>>(
-				regex("^(?<\\u{61}1>1)$")
-			)
+			const DecodedHex = regex("^(?<a\\u0062>1)$")
+			attest<Regex<"1", { captures: ["1"]; names: { ab: "1" } }>>(DecodedHex)
+			attest(DecodedHex.exec("1")?.groups?.ab).equals("1")
+
+			const DecodedBraced = regex("^(?<a\\u{62}>1)$")
+			attest<Regex<"1", { captures: ["1"]; names: { ab: "1" } }>>(DecodedBraced)
+			attest(DecodedBraced.exec("1")?.groups?.ab).equals("1")
+
+			const DecodedStart = regex("^(?<\\u{61}1>1)$")
+			attest<Regex<"1", { captures: ["1"]; names: { a1: "1" } }>>(DecodedStart)
+			attest(DecodedStart.exec("1")?.groups?.a1).equals("1")
+
+			const RefUnescaped = regex("^(?<a\\u0062>1)\\k<ab>$")
+			attest<Regex<"11", { captures: ["1"]; names: { ab: "1" } }>>(RefUnescaped)
+			attest(RefUnescaped.test("11")).equals(true)
+
+			const RefEscaped = regex("^(?<ab>1)\\k<a\\u0062>$")
+			attest<Regex<"11", { captures: ["1"]; names: { ab: "1" } }>>(RefEscaped)
+			attest(RefEscaped.test("11")).equals(true)
+
+			// @ts-expect-error
+			attest(() => regex("^(?<ab>1)(?<a\\u0062>2)$"))
+				.throws("Duplicate capture group name")
+				.type.errors(writeDuplicateCaptureGroupNameError("ab"))
+			// @ts-expect-error
+			attest(() => regex("^(?<\\u0031a>1)$"))
+				.throws("Invalid capture group name")
+				.type.errors(writeInvalidCaptureGroupNameMessage("\\\\u0031a"))
+			// @ts-expect-error
+			attest(() => regex("^(?<a\\u0020b>1)$"))
+				.throws("Invalid capture group name")
+				.type.errors(writeInvalidCaptureGroupNameMessage("a\\\\u0020b"))
+			// @ts-expect-error
+			attest(() => regex("^(?<\\u{110000}>1)$"))
+				.throws("Invalid Unicode escape")
+				.type.errors(writeInvalidCaptureGroupNameMessage("\\\\u{110000}"))
 		})
 
 		it("case-insensitive backreferences", () => {
@@ -2669,5 +2723,152 @@ contextualize(() => {
 		attest(() => regex("^[[^\\q{ab}]]$", "v"))
 			.throws("Negated character class may contain strings")
 			.type.errors(negatedClassStringsMessage)
+	})
+
+	it("validates ES2024 properties of strings under u and v flags", () => {
+		const Rgi = regex("^\\p{RGI_Emoji}$", "v")
+		attest<Regex<string, { flags: "v" }>>(Rgi)
+		attest(Rgi.test("👨‍👩‍👧‍👦")).equals(true)
+
+		attest<Regex<string, { flags: "v" }>>(regex("^[\\p{Basic_Emoji}]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^a--\\p{RGI_Emoji}]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\p{RGI_Emoji}&&a]$", "v"))
+
+		// @ts-expect-error
+		attest(() => regex("^\\P{RGI_Emoji}$", "v"))
+			.throws("Invalid property name")
+			.type.errors(writeNegatedUnicodeStringPropertyMessage("RGI_Emoji"))
+		// @ts-expect-error
+		attest(() => regex("^[\\P{Basic_Emoji}]$", "v"))
+			.throws("Invalid property name in character class")
+			.type.errors(writeNegatedUnicodeStringPropertyMessage("Basic_Emoji"))
+		// @ts-expect-error
+		attest(() => regex("^[^\\p{RGI_Emoji}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\p{Emoji_Keycap_Sequence}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\p{RGI_Emoji}--a]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\p{RGI_Emoji}&&\\q{ab}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^[\\p{RGI_Emoji_ZWJ_Sequence}]]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[[^\\p{RGI_Emoji}]]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\\\[\\p{RGI_Emoji}]]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+
+		// under u (without v), properties of strings are invalid
+		// @ts-expect-error
+		attest(() => regex("^\\p{RGI_Emoji}$", "u"))
+			.throws("Invalid property name")
+			.type.errors(writeUnicodeStringPropertyRequiresVFlagMessage("RGI_Emoji"))
+		// @ts-expect-error
+		attest(() => regex("^[\\p{RGI_Emoji}]$", "u"))
+			.throws("Invalid property name in character class")
+			.type.errors(writeUnicodeStringPropertyRequiresVFlagMessage("RGI_Emoji"))
+		// @ts-expect-error
+		attest(() => regex("^\\P{RGI_Emoji}$", "u"))
+			.throws("Invalid property name")
+			.type.errors(writeNegatedUnicodeStringPropertyMessage("RGI_Emoji"))
+	})
+
+	it("allows single astral code points in negated v-flag \\q{...}", () => {
+		const Astral = regex("^[^\\q{😀}]$", "v")
+		attest<Regex<string, { flags: "v" }>>(Astral)
+		attest(Astral.test("a")).equals(true)
+		attest(Astral.test("😀")).equals(false)
+
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\q{😀|a}]$", "v"))
+		attest<Regex<string, { flags: "v" }>>(
+			regex("^[^\\q{\\uD83D\\uDE00}]$", "v")
+		)
+		attest<Regex<string, { flags: "v" }>>(regex("^[^\\q{\\uD83D}]$", "v"))
+
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{😀a}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{😀😀}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{👨‍👩‍👧‍👦}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+		// @ts-expect-error
+		attest(() => regex("^[^\\q{\\uD83D\\u0061}]$", "v"))
+			.throws("Negated character class may contain strings")
+			.type.errors(negatedClassStringsMessage)
+	})
+
+	it("folds k/K with Kelvin sign and s/S with long s under iu and iv", () => {
+		const K = regex("^k$", "iu")
+		attest<Regex<"k" | "K" | "\u212A", { flags: "iu" }>>(K)
+		attest(K.test("\u212A")).equals(true)
+
+		const S = regex("^S$", "iv")
+		attest<Regex<"s" | "S" | "\u017F", { flags: "iv" }>>(S)
+		attest(S.test("\u017F")).equals(true)
+
+		const Kelvin = regex("^\u212A$", "iu")
+		attest<Regex<"k" | "K" | "\u212A", { flags: "iu" }>>(Kelvin)
+		attest(Kelvin.test("K")).equals(true)
+		attest(Kelvin.test("k")).equals(true)
+
+		const LongS = regex("^\u017F$", "iv")
+		attest<Regex<"s" | "S" | "\u017F", { flags: "iv" }>>(LongS)
+		attest(LongS.test("s")).equals(true)
+		attest(LongS.test("S")).equals(true)
+
+		const CharsetK = regex("^[k]$", "iu")
+		attest<Regex<"k" | "K" | "\u212A", { flags: "iu" }>>(CharsetK)
+		attest(CharsetK.test("\u212A")).equals(true)
+
+		const CharsetS = regex("^[s]$", "iv")
+		attest<Regex<"s" | "S" | "\u017F", { flags: "iv" }>>(CharsetS)
+		attest(CharsetS.test("\u017F")).equals(true)
+
+		const ModK = regex("^(?i:k)$", "u")
+		attest<Regex<"k" | "K" | "\u212A", { flags: "u" }>>(ModK)
+		attest(ModK.test("\u212A")).equals(true)
+
+		const NegModK = regex("^(?-i:k)$", "iu")
+		attest<Regex<"k", { flags: "iu" }>>(NegModK)
+		attest(NegModK.test("\u212A")).equals(false)
+
+		const RefK = regex("^(k)(?i:\\1)$", "u")
+		attest<Regex<"kk" | "kK" | "k\u212A", { captures: ["k"]; flags: "u" }>>(
+			RefK
+		)
+		attest(RefK.test("k\u212A")).equals(true)
+
+		// without u/v, ASCII k and s do not fold to \u212A or \u017F
+		const NonUnicodeK = regex("^k$", "i")
+		attest<Regex<"k" | "K", { flags: "i" }>>(NonUnicodeK)
+		attest(NonUnicodeK.test("\u212A")).equals(false)
+
+		const NonUnicodeS = regex("^s$", "i")
+		attest<Regex<"s" | "S", { flags: "i" }>>(NonUnicodeS)
+		attest(NonUnicodeS.test("\u017F")).equals(false)
+
+		// long iu sequence widens cleanly without TS2589
+		const LongK = regex("^kkkkkkk$", "iu")
+		const ok: typeof LongK.infer = "kK\u212AkK\u212Ak"
+		attest(LongK.test(ok)).equals(true)
 	})
 })

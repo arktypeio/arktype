@@ -1,5 +1,5 @@
 import type { contains, parseNonNegativeInteger, Scanner } from "@ark/util"
-import type { isAsciiDigits } from "./escape.ts"
+import type { isAsciiDigits, stripLeadingZeroes } from "./escape.ts"
 import type { UnicodeFlag } from "./regex.ts"
 import type { appendString, s, State } from "./state.ts"
 
@@ -45,15 +45,21 @@ type parsePossibleRangeString<unscanned extends string> =
 	) ?
 		[isAsciiDigits<l>, isAsciiDigits<r>] extends [true, true] ?
 			ParsedRange.from<{
-				min: parseNonNegativeInteger<l>
-				max: parseNonNegativeInteger<r>
+				min: parseNonNegativeInteger<
+					l extends `0${string}` ? stripLeadingZeroes<l> : l
+				>
+				max: parseNonNegativeInteger<
+					r extends `0${string}` ? stripLeadingZeroes<r> : r
+				>
 				unscanned: skipPossibleQuestionMark<next>
 			}>
 		:	null
 	: unscanned extends `${infer l extends `${number}`},}${infer next}` ?
 		isAsciiDigits<l> extends true ?
 			ParsedRange.from<{
-				min: parseNonNegativeInteger<l>
+				min: parseNonNegativeInteger<
+					l extends `0${string}` ? stripLeadingZeroes<l> : l
+				>
 				max: null
 				unscanned: skipPossibleQuestionMark<next>
 			}>
@@ -61,8 +67,12 @@ type parsePossibleRangeString<unscanned extends string> =
 	: unscanned extends `${infer l extends `${number}`}}${infer next}` ?
 		isAsciiDigits<l> extends true ?
 			ParsedRange.from<{
-				min: parseNonNegativeInteger<l>
-				max: parseNonNegativeInteger<l>
+				min: parseNonNegativeInteger<
+					l extends `0${string}` ? stripLeadingZeroes<l> : l
+				>
+				max: parseNonNegativeInteger<
+					l extends `0${string}` ? stripLeadingZeroes<l> : l
+				>
 				unscanned: skipPossibleQuestionMark<next>
 			}>
 		:	null
