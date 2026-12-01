@@ -148,5 +148,11 @@ contextualize(() => {
 		attest<boolean>(Excluded.infer)
 		attest<boolean>(Excluded.inferIn)
 		attest(Excluded(true)).equals(true)
+
+		const M = type("string.numeric.parse")
+		attest<never>(M.extract("Function").infer)
+		attest<number>(M.exclude("Function").infer)
+		attest<never>(M.extract("object").infer)
+		attest<number>(M.exclude("object").infer)
 	})
 })

@@ -214,12 +214,16 @@ const read = (schema: unknown, pointer: string, ctx: ReadContext): BaseRoot => {
 				`${pointer}/${ctx.idKey}`
 			)
 			const dialect = dialectOf(o.$schema, enclosing.dialect)
-			const isSameBaseAnchor =
-				parsed.uri === enclosing.uri &&
-				dialect.dialectBefore2019 &&
-				isPlainAnchor(parsed.fragment)
+			const isAnchorId =
+				dialect.dialectBefore2019 && isPlainAnchor(parsed.fragment)
 			setResource(ctx, {
-				schema: isSameBaseAnchor ? enclosing.schema : schema,
+				schema:
+					isAnchorId ?
+						parsed.uri === enclosing.uri ?
+							enclosing.schema
+						:	((ctx.resourcesByUri ??= indexResources(ctx))[parsed.uri]
+								?.schema ?? schema)
+					:	schema,
 				uri: parsed.uri,
 				dialect
 			})
@@ -493,7 +497,7 @@ const resolveRef = (
 ): RefTarget => {
 	const refPointer = `${pointer}/$ref`
 	if (ref === "#" || ref.startsWith("#/"))
-		return resolvePointer(ref, ref.slice(1), ctx.resource, refPointer)
+		return resolvePointer(ref, ref.slice(1), ctx.resource, refPointer, ctx)
 	ctx.resourcesByUri ??= indexResources(ctx)
 	let uri: URL
 	try {
@@ -521,7 +525,7 @@ const resolveRef = (
 	}
 	if (!resource)
 		return throwParseError(writeUnsupportedRefMessage(ref, refPointer))
-	return resolvePointer(ref, fragment, resource, refPointer)
+	return resolvePointer(ref, fragment, resource, refPointer, ctx)
 }
 
 // segments are percent-decoded, then unescaped (RFC 6901)
@@ -529,7 +533,8 @@ const resolvePointer = (
 	ref: string,
 	fragment: string,
 	from: Resource,
-	refPointer: string
+	refPointer: string,
+	ctx: ReadContext
 ): RefTarget => {
 	let resource = from
 	const target = fragment
@@ -544,12 +549,16 @@ const resolvePointer = (
 						isJsonSchemaObject(target) ? (target as dict).$schema : undefined,
 						resource.dialect
 					)
-					const isSameBaseAnchor =
-						parsed.uri === resource.uri &&
-						dialect.dialectBefore2019 &&
-						isPlainAnchor(parsed.fragment)
+					const isAnchorId =
+						dialect.dialectBefore2019 && isPlainAnchor(parsed.fragment)
 					resource = {
-						schema: isSameBaseAnchor ? resource.schema : target,
+						schema:
+							isAnchorId ?
+								parsed.uri === resource.uri ?
+									resource.schema
+								:	((ctx.resourcesByUri ??= indexResources(ctx))[parsed.uri]
+										?.schema ?? target)
+							:	target,
 						uri: parsed.uri,
 						dialect
 					}
@@ -649,13 +658,15 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 			parsed !== undefined &&
 			dialect.dialectBefore2019 &&
 			isPlainAnchor(parsed.fragment)
+		const baseResource = isAnchorId ? resourcesByUri[parsed.uri] : undefined
 		const resource: Resource =
 			parsed === undefined ? enclosing : (
 				{
 					schema:
-						isAnchorId && parsed.uri === enclosing.uri ?
+						baseResource?.schema ??
+						(isAnchorId && parsed.uri === enclosing.uri ?
 							enclosing.schema
-						:	schema,
+						:	schema),
 					uri: parsed.uri,
 					dialect
 				}

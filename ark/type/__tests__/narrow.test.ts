@@ -5,7 +5,7 @@ import {
 	type Traversal
 } from "@ark/schema"
 import type { equals } from "@ark/util"
-import { scope, type } from "arktype"
+import { scope, type, type Brand } from "arktype"
 import type { Out } from "arktype/internal/attributes.ts"
 
 contextualize(() => {
@@ -595,5 +595,24 @@ b must be equal to a`)
 		attest<number>(Union.infer)
 		attest<string>(Union.inferIn)
 		attest(Union.assert("42")).equals(42)
+
+		const Def = type({ a: "string = 'hi'" }).narrow(
+			(o): o is { a: "hi" } => o.a === "hi"
+		)
+		attest<{ a: "hi" }>(Def.infer)
+		attest<{ a?: "hi" }>(Def.inferIn)
+		attest(Def.assert({})).equals({ a: "hi" })
+
+		const Branded = type("string")
+			.brand("b")
+			.narrow((s): s is Brand<"a", "b"> => s === "a")
+		attest<Brand<"a", "b">>(Branded.infer)
+
+		const NestedUnion = type({
+			a: type("string.numeric.parse").or("boolean")
+		}).narrow((o): o is { a: true } => o.a === true)
+		attest<{ a: true }>(NestedUnion.infer)
+		attest<{ a: true }>(NestedUnion.inferIn)
+		attest(NestedUnion.assert({ a: true })).equals({ a: true })
 	})
 })

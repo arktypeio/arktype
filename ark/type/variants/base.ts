@@ -27,6 +27,7 @@ import type {
 	distill,
 	distillEncoded,
 	inferIntersection,
+	inferNarrow,
 	inferPipe,
 	InferredMorph,
 	isDistillableOn,
@@ -699,12 +700,16 @@ interface Type<out t = unknown, in out $ = {}>
 	extract<
 		const def,
 		r = instantiateType<
-			t extends inferDefinition<def, $> ? t
-			: t extends InferredMorph<infer i> ?
-				i extends inferDefinition<def, $> ?
+			t extends (...args: never) => anyOrNever ?
+				t extends inferDefinition<def, $> ?
 					t
 				:	never
-			:	never,
+			: t extends InferredMorph<infer i> ?
+				i extends distill.In<inferDefinition<def, $>> ?
+					t
+				:	never
+			: t extends inferDefinition<def, $> ? t
+			: never,
 			$
 		>
 	>(
@@ -721,12 +726,16 @@ interface Type<out t = unknown, in out $ = {}>
 	exclude<
 		const def,
 		r = instantiateType<
-			t extends inferDefinition<def, $> ? never
-			: t extends InferredMorph<infer i> ?
-				i extends inferDefinition<def, $> ?
+			t extends (...args: never) => anyOrNever ?
+				t extends inferDefinition<def, $> ?
 					never
 				:	t
-			:	t,
+			: t extends InferredMorph<infer i> ?
+				i extends distill.In<inferDefinition<def, $>> ?
+					never
+				:	t
+			: t extends inferDefinition<def, $> ? never
+			: t,
 			$
 		>
 	>(
@@ -823,7 +832,7 @@ type narrowBranch<t, narrowed> =
 		: isDistillableOn<t, "in"> extends true ?
 			[inferIntersection<distill.Out<t>, narrowed>] extends [never] ?
 				never
-			:	inferPipe<t, narrowed>
+			:	inferNarrow<t, narrowed>
 		:	inferIntersection<t, narrowed>
 	:	never
 

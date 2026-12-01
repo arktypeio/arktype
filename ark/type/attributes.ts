@@ -439,7 +439,11 @@ export type inferPipe<l, r> = normalizeMorphDistribution<
 	_inferIntersection<l, r, true>
 >
 
-type _inferIntersection<l, r, piped extends boolean> =
+export type inferNarrow<l, r> = normalizeMorphDistribution<
+	_inferIntersection<l, r, "narrow">
+>
+
+type _inferIntersection<l, r, piped extends boolean | "narrow"> =
 	[l & r] extends [infer t extends anyOrNever] ? t
 	: l extends InferredMorph<infer lIn, infer lOut> ?
 		r extends InferredMorph<never, infer rOut> ?
@@ -449,13 +453,33 @@ type _inferIntersection<l, r, piped extends boolean> =
 			r extends InferredMorph<infer rIn> ?
 				morphFrom<_inferIntersection<lIn, rIn, false>, rOut>
 			:	never
+		: piped extends "narrow" ?
+			_inferIntersection<lOut["t"], r, false> extends infer out ?
+				[out] extends [never] ? never
+				: lOut extends To ? (In: lIn) => To<out>
+				: (In: lIn) => Out<out>
+			:	never
 		: piped extends true ? (In: lIn) => To<r>
 		: morphFrom<_inferIntersection<lIn, r, false>, lOut>
 	: r extends InferredMorph<infer rIn, infer rOut> ?
 		morphFrom<_inferIntersection<rIn, l, false>, rOut>
+	: l extends Default<infer lBase, infer v> ?
+		_inferIntersection<lBase, r, piped> extends infer next ?
+			[next] extends [never] ?
+				never
+			:	Default<next, v>
+		:	never
+	: r extends Default<infer rBase, infer v> ?
+		_inferIntersection<l, rBase, piped> extends infer next ?
+			[next] extends [never] ?
+				never
+			:	Default<next, v>
+		:	never
 	: // brand what the base intersects to, as distill.In reads the base back
 	l extends { readonly [brand]: [infer base, infer id] } ?
-		Brand<_inferIntersection<base, r, piped>, id>
+		r extends { readonly [brand]: [infer rBase, id] } ?
+			Brand<_inferIntersection<base, rBase, piped>, id>
+		:	Brand<_inferIntersection<base, r, piped>, id>
 	: r extends { readonly [brand]: [infer base, infer id] } ?
 		Brand<_inferIntersection<l, base, piped>, id>
 	: [l, r] extends [object, object] ?
@@ -469,12 +493,12 @@ type _inferIntersection<l, r, piped extends boolean> =
 // from a union as runtime drops it
 type morphFrom<i, o> = [i] extends [never] ? never : (In: i) => o
 
-interface MorphableIntersection<piped extends boolean>
+interface MorphableIntersection<piped extends boolean | "narrow">
 	extends Hkt<[unknown, unknown]> {
 	body: _inferIntersection<this[0], this[1], piped>
 }
 
-type intersectObjects<l, r, piped extends boolean> =
+type intersectObjects<l, r, piped extends boolean | "narrow"> =
 	l extends array ?
 		r extends array ?
 			intersectArrays<l, r, MorphableIntersection<piped>>

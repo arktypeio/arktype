@@ -331,5 +331,9 @@ contextualize(() => {
 		attest<[...string[], number]>(Postfix.infer)
 		attest(Postfix([1])).equals([1])
 		attest(Postfix([]).toString()).snap("must be non-empty")
+
+		const ArrWithDef = type("string[]").and({ x: "number = 1" }).partial()
+		attest<(string | undefined)[] & { x: number }>(ArrWithDef.infer)
+		attest<(string | undefined)[] & { x?: number }>(ArrWithDef.inferIn)
 	})
 })

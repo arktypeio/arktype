@@ -375,15 +375,28 @@ type isPostfixVariadicTuple<t extends array> =
 type arrayPartialOf<t extends array> =
 	propKeyOf<t> extends infer pk ?
 		[pk | Extract<keyof t, typeof brand>] extends [never] ?
-			{ [k in keyof t]?: t[k] }
-		: arrayBaseOf<t> extends infer base ?
-			{ [k in keyof base]?: base[k] } & show<
-				{
-					[k in keyof t as k extends typeof brand ? k : never]: t[k]
-				} & {
-					[k in keyof t as k extends pk ? k : never]?: t[k]
-				}
-			>
+			isPostfixVariadicTuple<t> extends true ?
+				t
+			:	{ [k in keyof t]?: t[k] }
+		: arrayBaseOf<t> extends infer base extends array ?
+			(isPostfixVariadicTuple<base> extends true ? base
+			:	{ [k in keyof base]?: base[k] }) &
+				show<
+					{
+						[k in keyof t as k extends typeof brand ? k
+						: k extends pk ?
+							isInferredDefault<t[k]> extends true ?
+								k
+							:	never
+						:	never]: t[k]
+					} & {
+						[k in keyof t as k extends pk ?
+							isInferredDefault<t[k]> extends true ?
+								never
+							:	k
+						:	never]?: t[k]
+					}
+				>
 		:	never
 	:	never
 

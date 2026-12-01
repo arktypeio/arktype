@@ -432,7 +432,8 @@ export const inPlaceTransforms: InPlaceTransforms = {
 			node.tApply = proto.tApply
 			if (proto.tTransform) node.tTransform = proto.tTransform
 			node.unitFn = undefined
-			delete node.c.rootApply
+			if (node === root || (node.isRoot() && writesInPlaceAsConfigured(node)))
+				delete node.c.rootApply
 		}
 	},
 	runtimeOf: (root, runtime) =>

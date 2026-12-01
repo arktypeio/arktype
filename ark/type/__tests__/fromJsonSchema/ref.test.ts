@@ -515,4 +515,28 @@ contextualize(() => {
 		attest(T.allows({ p: 42 })).equals(true)
 		attest(T.allows({ p: true })).equals(false)
 	})
+
+	it("resolves ancestor-base anchor $id pointers in draft-07", () => {
+		const T = fromJsonSchema({
+			$schema: "http://json-schema.org/draft-07/schema#",
+			$id: "http://example.com/root.json",
+			definitions: {
+				bar: { type: "number" },
+				other: {
+					$id: "http://example.com/other.json",
+					type: "object",
+					properties: {
+						a: {
+							$id: "http://example.com/root.json#anchor",
+							type: "object",
+							properties: { x: { $ref: "#/definitions/bar" as never } }
+						}
+					}
+				}
+			},
+			allOf: [{ $ref: "#/definitions/other" }]
+		})
+		attest(T.allows({ a: { x: 42 } })).equals(true)
+		attest(T.allows({ a: { x: "nope" } })).equals(false)
+	})
 })
