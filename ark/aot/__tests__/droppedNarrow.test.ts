@@ -163,6 +163,27 @@ export const ScopedGenericNarrow = $.type("Partial<dates>").narrow(o => !!o)`
 			attest(diagnosticsOf(source)).equals([])
 		})
 
+		it("does not warn when re-narrowed through .label(), .onUndeclaredKey(), .and(), .merge(), or type.raw()", () => {
+			const source = `import { type } from "arktype"
+${datesDecl}
+const check = (o: { issued: string; due: string }) => o.due >= o.issued
+const Base = type({ total: "number" })
+export const LabelNarrow = type({ "...": Dates, total: "number" }).label("invoice").narrow(check)
+export const OnUndeclaredNarrow = type({ "...": Dates, total: "number" }).onUndeclaredKey("reject").narrow(check)
+export const AndSpreadNarrow = Base.and({ "...": Dates }).narrow(check)
+export const MergeSpreadNarrow = Base.merge({ "...": Dates }).narrow(check)
+export const RawSpreadNarrow = type.raw({ "...": Dates, total: "number" }).narrow(check)
+// without re-narrowing, the spread drops still warn
+export const AndSpread = Base.and({ "...": Dates })
+export const MergeSpread = Base.merge({ "...": Dates })
+export const RawSpread = type.raw({ "...": Dates, total: "number" })`
+			attest(diagnosticsOf(source).map(d => d.split("\n")[0])).snap([
+				'/main.ts:17:37  `Dates` has a narrow that `"..."` drops',
+				'/main.ts:18:41  `Dates` has a narrow that `"..."` drops',
+				'/main.ts:19:37  `Dates` has a narrow that `"..."` drops'
+			])
+		})
+
 		it("still warns when a nested spread is not narrowed, when a later op drops the re-narrow, or across separate declarations", () => {
 			const source = `import { scope, type } from "arktype"
 ${datesDecl}
@@ -641,6 +662,25 @@ const $ = scope({
 export const out = $.export()
 export const DirectTrailing = $.type("Partial<dates>") // @ark-allow-drop-narrow`
 			attest(diagnosticsOf(source)).equals([])
+		})
+
+		it("suppresses block comments before trailing punctuation and inline before spread values", () => {
+			const source = `import { type } from "arktype"
+${datesDecl}
+export const BlockTrailingSemi = Dates.pick("issued") /* @ark-allow-drop-narrow */;
+export const BlockSemiLineComment = Dates.omit("due") /* @ark-allow-drop-narrow */; // intentional
+export const BlockBeforeComma = type({
+	"...": Dates /* @ark-allow-drop-narrow */,
+	total: "number"
+})
+export const BlockBeforeParen = type({ "...": Dates } /* @ark-allow-drop-narrow */)
+export const BlockInlineSpreadVal = type({ "...": /* @ark-allow-drop-narrow */ Dates, total: "number" })
+export const BlockInlineSpreadSibling = type({
+	a: { "...": /* @ark-allow-drop-narrow */ Dates, x: "number" }, b: { "...": Dates, y: "number" }
+})`
+			attest(diagnosticsOf(source).map(d => d.split("\n")[0])).snap([
+				'/main.ts:18:70  `Dates` has a narrow that `"..."` drops'
+			])
 		})
 	})
 

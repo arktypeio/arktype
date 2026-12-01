@@ -168,6 +168,8 @@ const renarrowRootMethods = new Set<Function>([
 const rootPropagatingMethods = new Set<Function>([
 	BaseRoot.prototype.describe,
 	BaseRoot.prototype.configure,
+	BaseRoot.prototype.label,
+	BaseRoot.prototype.onUndeclaredKey,
 	BaseRoot.prototype.and,
 	BaseRoot.prototype.intersect
 ])
@@ -326,7 +328,16 @@ export const recordDroppedNarrows = ({
 				module,
 				site,
 				spreadsByObject,
-				stringPropsByObject
+				stringPropsByObject,
+				false,
+				undefined,
+				(
+					fn === BaseRoot.prototype.and ||
+						fn === BaseRoot.prototype.intersect ||
+						fn === BaseRoot.prototype.merge
+				) ?
+					result
+				:	undefined
 			)
 		}
 		return
@@ -470,7 +481,8 @@ export const recordDroppedNarrows = ({
 			(
 				parserMember === undefined ||
 					parserMember === "type" ||
-					parserMember === "and"
+					parserMember === "and" ||
+					parserMember === "raw"
 			) ?
 				result
 			:	undefined
@@ -1365,13 +1377,16 @@ const checkStringGenericDrops = (
 export const isDropNarrowSuppressed = (
 	module: SourceModule,
 	span: Span,
-	operatorNode?: Node
+	operatorNode?: Node,
+	operandNode?: Node
 ): boolean => {
 	const { nodes, leadingLines, trailingLines } = module.allowDropNarrows
 	if (
 		nodes.some(
 			mark =>
-				contains(mark, span) || (!!operatorNode && contains(mark, operatorNode))
+				contains(mark, span) ||
+				(!!operatorNode && contains(mark, operatorNode)) ||
+				(!!operandNode && contains(mark, operandNode))
 		)
 	)
 		return true
@@ -1431,8 +1446,15 @@ export const resolveDroppedNarrowDiagnostics = (
 		const inSiteScope =
 			drop.module === module &&
 			(dropInsideSite || enclosingFunctionOf(drop.node) === siteFn)
+		const spreadOperandNode =
+			op === '"..."' && typeof operand !== "string" ? operand : undefined
 		if (
-			isDropNarrowSuppressed(drop.module, drop.node, drop.operatorNode) ||
+			isDropNarrowSuppressed(
+				drop.module,
+				drop.node,
+				drop.operatorNode,
+				spreadOperandNode
+			) ||
 			(inSiteScope ?
 				module.allowDropNarrows.nodes.some(mark => contains(mark, siteNode)) ||
 				(!dropInsideSite &&

@@ -1023,12 +1023,16 @@ export const openNative = (
 						!diagnostic.fileName
 					)
 						return true
-					// a destructured const is reported for its pattern, which holds each name
+					// a destructured const is reported for its pattern, which holds each name;
+					// portability errors on a function's parameter or const's initializer must
+					// not match a redeclared return/binding name (see isSupersededPortabilityDiagnostic)
 					const reported = inferredInFile
 						.get(diagnostic.fileName)
-						?.filter(
-							inferred =>
-								inferred.pos < diagnostic.end! && diagnostic.pos! < inferred.end
+						?.filter(inferred =>
+							isPortability ?
+								inferred.namePos < diagnostic.end! &&
+								diagnostic.pos! < inferred.nameEnd
+							:	inferred.pos < diagnostic.end! && diagnostic.pos! < inferred.end
 						)
 					if (!reported?.length) return true
 					// what's redeclared whole no longer holds the reference TypeScript's
