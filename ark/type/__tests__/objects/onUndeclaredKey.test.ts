@@ -1191,6 +1191,31 @@ hasOwnProperty must be removed`)
 					attest(T.allows(outNull)).equals(true)
 				}
 			}
+
+			class Base {
+				declare secret: unknown
+			}
+			Base.prototype.secret = 123
+			for (const jitless of [false, true]) {
+				const T = scope({}, { jitless }).type({
+					"+": "delete",
+					secret: "string"
+				})
+				for (let i = 0; i < 3; i++) {
+					const o = Object.create(Base.prototype) as Record<string, unknown>
+					Object.defineProperty(o, "secret", {
+						value: "hello",
+						enumerable: false,
+						configurable: true,
+						writable: true
+					})
+					o.extra = 99
+					const out = T(o) as Record<string, unknown>
+					attest(out.secret).equals("hello")
+					attest("extra" in out).equals(false)
+					attest(T.allows(out)).equals(true)
+				}
+			}
 		})
 
 		it("merges symbol-keyed transforms when a named prop and index signature both transform", () => {

@@ -846,7 +846,7 @@ interface WrittenValues {
 const keepDeclared = (declared: Props, data: any, out: any): any => {
 	if (out !== data) {
 		for (const k in declared)
-			if (!(k in out) && k in data) setOwnValue(out, k, data[k])
+			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
 	}
 	return out
 }

@@ -1483,6 +1483,8 @@ export const unwrittenError = (
 		// a line another validator listed whole paths in holds at the same path
 		const line = (error as ArkIssue)._l
 		if (!prefix && line !== undefined) noteLine(stamped, line)
+		const label = (error as ArkIssue)._n
+		if (label !== undefined) labeledIssue(stamped, label)
 	}
 	const bases = basesByUnion.get(error)
 	if (bases) {

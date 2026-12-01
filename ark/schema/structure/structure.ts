@@ -760,8 +760,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.slicesSeq)
 			out = this.sequence!.tfElems(data as array, ctx, sliceOf)
 		else if (this.sequence?.tfs) {
-			const transformedSequence = transform(ctx, this.sequence, data)
-			if (transformedSequence !== data)
+			const transformedSequence = transform(ctx, this.sequence, out)
+			if (transformedSequence !== out)
 				out = this.copy(out, transformedSequence as object)
 		}
 		if (this.index) {
@@ -919,10 +919,6 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		const keepDeclared = () => {
 			if (sequence) return
 			for (const prop of this.inOrder) {
-				if (!(prop.key in out) && prop.key in data)
-					setOwnValue(out, prop.key, data[prop.key as never])
-			}
-			for (const prop of this.protoProps) {
 				if (!hasOwn(out, prop.key) && hasOwn(data, prop.key))
 					setOwnValue(out, prop.key, data[prop.key as never])
 			}

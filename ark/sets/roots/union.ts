@@ -11,6 +11,7 @@ import {
 	hashesMatch,
 	isNode,
 	isResolutionFinal,
+	preferBoundUnit,
 	queueUnchecked,
 	reachesDefault,
 	sameBoundUnit,
@@ -2034,10 +2035,15 @@ const splitRangeBranch = (
 	)
 	const boundMeta = sameMeta(bounds) ? (bounds[0]?.meta ?? {}) : {}
 	const boundUnit =
-		family.lower === "after" || !bounds.length ? undefined
-		: bounds.every(b => sameBoundUnit(boundUnitOf(b), boundUnitOf(bounds[0]))) ?
-			boundUnitOf(bounds[0])
-		:	undefined
+		family.lower === "after" || !bounds.length ?
+			undefined
+		:	(bounds.reduce<BoundUnit | undefined | null>(
+				(acc, b) =>
+					acc === null ? null
+					: acc === undefined ? boundUnitOf(b)
+					: (preferBoundUnit(acc, boundUnitOf(b)) ?? null),
+				undefined
+			) ?? undefined)
 	for (const r of rNode.branches) {
 		if (!branch.overlaps(r)) continue
 		const rRange = rRangeOf(r, family)

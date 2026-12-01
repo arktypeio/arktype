@@ -419,6 +419,7 @@ const isLabeledIssue = (
 	)
 		return true
 	return (
+		!("data" in issue) &&
 		(issue.expected !== undefined || issue.code === "required") &&
 		message.length > defaultMessage.length + 1 &&
 		(message.endsWith(" " + defaultMessage) ||

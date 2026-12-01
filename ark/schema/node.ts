@@ -898,8 +898,7 @@ export abstract class BaseNode<
 				compileRootApply($ark.inPlace?.applied(this as never) ?? this)
 			)
 		if (compiled) return (this.c.rootApply = compiled)
-		if (this.unitFn && this.isRoot())
-			$ark.inPlace?.unbindCompiled(this as never)
+		if (this.isRoot()) $ark.inPlace?.unbindCompiled(this as never)
 		return (this.c.rootApply = this.createRootApply())
 	}
 
