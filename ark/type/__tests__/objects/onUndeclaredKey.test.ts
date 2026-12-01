@@ -1216,6 +1216,19 @@ hasOwnProperty must be removed`)
 					attest(T.allows(out)).equals(true)
 				}
 			}
+			for (const jitless of [false, true]) {
+				const Arr = scope({}, { jitless })
+					.type("string.numeric.parse[]")
+					.and({ toString: "Function" })
+				for (let i = 0; i < 3; i++) {
+					const a = ["1"]
+					const out = Arr.assert(a)
+					attest(out[0]).equals(1)
+					attest(Object.prototype.hasOwnProperty.call(out, "toString")).equals(
+						false
+					)
+				}
+			}
 		})
 
 		it("merges symbol-keyed transforms when a named prop and index signature both transform", () => {

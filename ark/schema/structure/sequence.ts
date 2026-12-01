@@ -447,7 +447,7 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		let i = 0
 		this.jsElements(js, (keyExpr, node) => {
 			const element = `element${i}`
-			const transformed = `transformed${i++}`
+			const transformed = `elementTf${i++}`
 			return js
 				.const(element, `data[${keyExpr}]`)
 				.tfKey(transformed, element, [{ node }], {

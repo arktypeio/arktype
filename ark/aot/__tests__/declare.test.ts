@@ -1711,6 +1711,7 @@ import { type } from "arktype"
 export function f(opts = makeInternal()) {
 	return type({ a: "string" })
 }
+export const leaked = makeInternal()
 `
 				},
 				dir
@@ -1722,8 +1723,9 @@ export function f(opts = makeInternal()) {
 					res.shapes,
 					res.errors > 0,
 					/TS(?:2742|2883)/.test(res.diagnostics),
-					res.diagnostics.includes("'opts'")
-				]).equals([checker, 1, true, true, true])
+					res.diagnostics.includes("'opts'"),
+					res.diagnostics.includes("'leaked'")
+				]).equals([checker, 1, true, true, true, true])
 			}
 		} finally {
 			rmSync(dir, { recursive: true, force: true })

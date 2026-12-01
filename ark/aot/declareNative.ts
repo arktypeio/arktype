@@ -829,13 +829,24 @@ export const openNative = (
 		}
 		// what the last emit redeclared, so TypeScript's cycle that it named isn't reported
 		let redeclared = new Set<Inferred>()
+		// what the last emit redeclared whole, superseding portability errors on its name
+		let redeclaredWhole = new Set<Inferred>()
 		let inferredInFile = new Map<string, Inferred[]>()
+		const hasPortabilityDiagnostic = (inferred: Inferred): boolean =>
+			emit.diagnostics.some(
+				d =>
+					portabilityCodes.has(d.code) &&
+					d.fileName === inferred.fileName &&
+					inferred.namePos < d.end! &&
+					d.pos! < inferred.nameEnd
+			)
 		const emitModules: Frontend["emitModules"] = ({
 			inferredByNode,
 			retype,
 			onElided
 		}) => {
 			redeclared = new Set()
+			redeclaredWhole = new Set()
 			inferredInFile = new Map()
 			const indexByFile = new Map<
 				string,
@@ -926,6 +937,7 @@ export const openNative = (
 						if (!result) return
 						if (!result.byNode) {
 							redeclared.add(inferred)
+							redeclaredWhole.add(inferred)
 							return result.printed
 						}
 						const start = node.getStart(file)
@@ -950,9 +962,12 @@ export const openNative = (
 						// a cycle no shape names is declared as printed, where it could be
 						if (isElided && result.printed !== undefined) {
 							redeclared.add(inferred)
+							redeclaredWhole.add(inferred)
 							return result.printed
 						}
 						if (!written) return replacements.length ? named : undefined
+						// don't overwrite `: any` with a checker-printed non-portable type
+						if (hasPortabilityDiagnostic(inferred)) return undefined
 						if (!isElided) redeclared.add(inferred)
 						return named
 					}
@@ -1038,7 +1053,7 @@ export const openNative = (
 					// what's redeclared whole no longer holds the reference TypeScript's
 					// own inferred type would have had, as ark/aot/declare.ts drops for tsjs
 					if (isPortability)
-						return !reported.every(inferred => redeclared.has(inferred))
+						return !reported.every(inferred => redeclaredWhole.has(inferred))
 					// TypeScript 7.1 writes a cycle it can't name as any and reports it,
 					// where 6 wrote it as any without a word, so either is warned of alike
 					for (const inferred of reported)

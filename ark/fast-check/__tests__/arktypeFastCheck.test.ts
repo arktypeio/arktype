@@ -1069,7 +1069,13 @@ contextualize(() => {
 			for (const T of [
 				type({ "[string]": "never" }),
 				type({ a: "string", "[/^x/]": "never" }),
-				fromJsonSchema({ type: "object", patternProperties: { "^x": false } })
+				fromJsonSchema({ type: "object", patternProperties: { "^x": false } }),
+				fromJsonSchema({
+					type: "object",
+					patternProperties: { "^x": false },
+					minProperties: 1
+				}),
+				fromJsonSchema({ type: "object", patternProperties: { ".*": false } })
 			])
 				assertProperty(arkToArbitrary(T), T)
 		})

@@ -315,5 +315,24 @@ contextualize(() => {
 		const DefaultedTuple = type(["string = 'x'"]).brand("B")
 		attest<Brand<[string], "B">>(DefaultedTuple.infer)
 		attest<[string?]>(DefaultedTuple.inferIn)
+
+		// distinct double-branded types survive distillation intact
+		const DoubleMorphed = type("string.numeric.parse").brand("A").brand("B")
+		attest<Brand<Brand<number, "A">, "B">>(DoubleMorphed.infer)
+		attest<string>(DoubleMorphed.inferIn)
+
+		const DoubleInObj = type({
+			a: "string.numeric.parse",
+			b: type("number").brand("A").brand("B")
+		})
+		attest<{ a: number; b: Brand<Brand<number, "A">, "B"> }>(DoubleInObj.infer)
+
+		const DoubleBesideDefault = type({
+			a: "string = 'x'",
+			b: type("number").brand("A").brand("B")
+		})
+		attest<{ a: string; b: Brand<Brand<number, "A">, "B"> }>(
+			DoubleBesideDefault.infer
+		)
 	})
 })

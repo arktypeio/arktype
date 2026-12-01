@@ -272,6 +272,7 @@ export const errorOfIssue = (
 	)
 	// its line is the validator's, which wrote it as arktype would have
 	if (!isCustomIssue(issue)) templated.add(error)
+	if (!prefix.length && issue._l !== undefined) noteLine(error, issue._l)
 	if (issue._n !== undefined) labeledIssue(error, issue._n)
 	return error
 }

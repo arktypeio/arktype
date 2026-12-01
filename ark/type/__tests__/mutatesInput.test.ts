@@ -433,12 +433,18 @@ contextualize(() => {
 			const T = s
 				.type("string.numeric.parse[]")
 				.and({ "+": "delete", tag: "string.trim" })
-			for (let i = 0; i < 3; i++) {
-				const a = Object.assign(["1"], { tag: " hi ", extra: 99 })
-				const out = T.assert(a)
-				attest(out[0]).equals(1)
-				attest(out.tag).equals("hi")
-				attest("extra" in out).equals(false)
+			for (const tag of [" hi ", "hi"]) {
+				for (let i = 0; i < 3; i++) {
+					const a = Object.assign(["1"], { tag, extra: 99 })
+					const out = T.assert(a)
+					attest((out as unknown) === a).is(false)
+					attest(a[0]).equals("1")
+					attest(a.tag).equals(tag)
+					attest(a.extra).equals(99)
+					attest(out[0]).equals(1)
+					attest(out.tag).equals("hi")
+					attest("extra" in out).equals(false)
+				}
 			}
 		}
 	})
@@ -452,6 +458,19 @@ contextualize(() => {
 			attest(out === input).is(true)
 			attest(input.n).equals(7)
 		}
+	})
+
+	it("keeps compiled code on shared children when held by a jitless mutating scope", () => {
+		const guarded = scope({}, { mutatesInput: true })
+		const Inner = guarded.type({ m: "string.numeric.parse" })
+		Inner({ m: "1" })
+		Inner({ m: "2" })
+		attest(typeof Inner.internal.unitFn).equals("function")
+		const JitlessOuter = scope({}, { mutatesInput: true, jitless: true }).type({
+			inner: Inner
+		})
+		JitlessOuter({ inner: { m: "3" } })
+		attest(typeof Inner.internal.unitFn).equals("function")
 	})
 
 	it("throws without arktype/mutatesInput", () => {

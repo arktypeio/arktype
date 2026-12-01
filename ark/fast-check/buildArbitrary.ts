@@ -158,7 +158,11 @@ export const buildStructureArbitrary = (
 		if (!hasKey(structure, "index") || !structure.index)
 			return buildObjectArbitrary(structure, ctx)
 
-		const indexArbitrary = buildIndexSignatureArbitrary(structure.index, ctx)
+		const indexArbitrary = buildIndexSignatureArbitrary(
+			structure.index,
+			ctx,
+			structure.undeclared
+		)
 		if (!structure.props.length) return indexArbitrary
 
 		// declared props replace index keys that share their name
@@ -776,10 +780,27 @@ const indexedValueOf = (
 	) as never
 }
 
+const neverIndexProbeKeys = ["a", "b", "0", "_", "!", "A", ""] as const
+
 const buildIndexSignatureArbitrary = (
 	indexNodes: readonly nodeOfKind<"index">[],
-	ctx: Ctx
+	ctx: Ctx,
+	undeclared?: "reject" | "delete" | "ignore"
 ): fc.Arbitrary<Record<string, unknown>> => {
+	if (indexNodes.every(idx => idx.value.isNever())) {
+		if (
+			undeclared === "reject" ||
+			indexNodes.some(idx => matchesAllStrings(idx.signature)) ||
+			!neverIndexProbeKeys.some(k =>
+				indexNodes.every(idx => !idx.signature.allows(k))
+			)
+		)
+			return fc.constant(null).map(() => ({}))
+		const allowedKey = fc
+			.string()
+			.filter(k => indexNodes.every(idx => !idx.signature.allows(k)))
+		return fc.dictionary(allowedKey, fc.anything())
+	}
 	if (indexNodes.length === 1) return getDictionaryArbitrary(indexNodes[0], ctx)
 
 	const dictionaryArbitraries = []

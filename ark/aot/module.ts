@@ -278,7 +278,7 @@ const dropNarrowSuppressionsOf = (
 		const lineEnd = source.indexOf("\n", comment.end)
 		const hasCodeAfterOnLine =
 			comment.type === "Block" &&
-			!/^[\s),;\]}]*(?:\/\/.*)?$/.test(
+			!/^(?:[\s),;\]}]|\/\*[\S\s]*?\*\/)*(?:\/\/.*)?$/.test(
 				source.slice(comment.end, lineEnd === -1 ? source.length : lineEnd)
 			)
 		if (hasCodeBefore && !hasCodeAfterOnLine) {

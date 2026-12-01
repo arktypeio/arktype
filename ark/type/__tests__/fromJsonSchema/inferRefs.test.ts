@@ -864,6 +864,63 @@ contextualize(() => {
 				allOf: [{ $ref: "#/definitions/bar" }]
 			})
 			attest<{ x: unknown }>(OtherBase)
+
+			// child dialect switches govern whether base+anchor starts a new resource
+			const Child2020 = fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$schema: "https://json-schema.org/draft/2020-12/schema",
+						$id: "http://example.com/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: number }>(Child2020.infer)
+			attest(Child2020.expression).snap("{ x: number } & isNonArray")
+
+			const ChildDraft07 = fromJsonSchema({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				$id: "http://example.com/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$schema: "http://json-schema.org/draft-07/schema#",
+						$id: "http://example.com/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: string }>(ChildDraft07.infer)
+			attest(ChildDraft07.expression).snap("{ x: string } & isNonArray")
+
+			// relative directory $id resolves against its directory, not the root URI
+			const RelDir = inferred({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "dir/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$id: "dir/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: unknown }>(RelDir)
 		})
 	})
 

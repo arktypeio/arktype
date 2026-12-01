@@ -760,7 +760,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.slicesSeq)
 			out = this.sequence!.tfElems(data as array, ctx, sliceOf)
 		else if (this.sequence?.tfs) {
-			const transformedSequence = transform(ctx, this.sequence, out)
+			const transformedSequence =
+				this.undeclared === "delete" && ctx.inPlace ?
+					this.sequence.tfElems(
+						out as array,
+						ctx,
+						out === data ? copyOf : undefined
+					)
+				:	transform(ctx, this.sequence, out)
 			if (transformedSequence !== out)
 				out = this.copy(out, transformedSequence as object)
 		}
@@ -963,7 +970,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	private copy(data: object, copy = copyOf(data)): object {
 		if (this.sequence) {
 			for (const prop of this.inOrder) {
-				if (prop.key in data)
+				if (hasOwn(data, prop.key))
 					setOwnValue(copy, prop.key, data[prop.key as never])
 			}
 		}
@@ -1202,13 +1209,19 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.slicesSeq)
 			this.sequence!.jsElemTfs(js, "Array.prototype.slice.call(data)")
 		else if (this.sequence?.tfs) {
-			js.tfKey("transformedSequence", "data", [{ node: this.sequence }], {
-				onChange: () =>
-					this.jsCopyProps(js, "out", "transformedSequence").set(
-						"out",
-						"transformedSequence"
-					)
-			})
+			if (deletes && js.inPlace) {
+				this.sequence.jsElemTfs(js, `${js.ref(copyOf)}(data)`)
+				if (this.inOrder.length)
+					js.if("out !== data", () => this.jsCopyProps(js, "data", "out"))
+			} else {
+				js.tfKey("transformedSequence", "data", [{ node: this.sequence }], {
+					onChange: () =>
+						this.jsCopyProps(js, "out", "transformedSequence").set(
+							"out",
+							"transformedSequence"
+						)
+				})
+			}
 		}
 		if (transformedIndex.length) {
 			js.const("isArray", "Array.isArray(data)")
@@ -1346,14 +1359,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		to: string
 	): NodeCompiler {
 		for (const prop of this.inOrder) {
-			const store = jsSetOwnProp(
-				js,
-				to,
-				prop.key,
-				`${from}${js.prop(prop.key)}`
+			js.if(
+				`Object.prototype.hasOwnProperty.call(${from}, ${js.serialize(prop.key)})`,
+				() =>
+					js.line(jsSetOwnProp(js, to, prop.key, `${from}${js.prop(prop.key)}`))
 			)
-			if (prop.required) js.line(store)
-			else js.if(`${js.serialize(prop.key)} in data`, () => js.line(store))
 		}
 		return js
 	}

@@ -169,7 +169,9 @@ const rootPropagatingMethods = new Set<Function>([
 	BaseRoot.prototype.describe,
 	BaseRoot.prototype.configure,
 	BaseRoot.prototype.label,
+	BaseRoot.prototype.message,
 	BaseRoot.prototype.onUndeclaredKey,
+	BaseRoot.prototype.onDeepUndeclaredKey,
 	BaseRoot.prototype.and,
 	BaseRoot.prototype.intersect
 ])
@@ -370,7 +372,10 @@ export const recordDroppedNarrows = ({
 			module,
 			site,
 			spreadsByObject,
-			stringPropsByObject
+			stringPropsByObject,
+			false,
+			undefined,
+			result
 		)
 		return
 	}
@@ -402,7 +407,10 @@ export const recordDroppedNarrows = ({
 			module,
 			site,
 			spreadsByObject,
-			stringPropsByObject
+			stringPropsByObject,
+			false,
+			undefined,
+			result
 		)
 		return
 	}

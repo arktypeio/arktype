@@ -129,11 +129,19 @@ export type identifiedRootOf<
 	: schema[key] extends Anchor ? root
 	: schema[key] extends `${infer base}#${infer frag}` ?
 		frag extends "" | `/${string}` ? resourceIn<schema, root>
-		: draftsOf<root> extends SiblinglessRefDraft ?
+		: draftsOf<resourceIn<schema, root>> extends SiblinglessRefDraft ?
 			root extends RefNode ? UnresolvedRef
-			: root extends { [_ in key]: base | `${base}#${string}` } ? root
-			: UnresolvedRef
-		: draftsOf<root> extends SiblingRefDraft ? resourceIn<schema, root>
+			: (
+				base extends `${string}:${string}` ? true
+				: base extends `${string}/${string}` ? false
+				: true
+			) extends true ?
+				root extends { [_ in key]: base | `${base}#${string}` } ?
+					root
+				:	UnresolvedRef
+			:	UnresolvedRef
+		: draftsOf<resourceIn<schema, root>> extends SiblingRefDraft ?
+			resourceIn<schema, root>
 		: [schema, root] extends [root, schema] ? root
 		: UnresolvedRef
 	:	resourceIn<schema, root>

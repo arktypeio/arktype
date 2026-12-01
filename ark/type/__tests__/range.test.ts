@@ -1293,6 +1293,15 @@ contextualize(() => {
 			attest(T.exclude("string == 3")("abc").toString()).snap(
 				"must be at least 4 bytes"
 			)
+
+			// order-independent even when conflicting default units precede the custom unit
+			const Mixed = type("string")
+				.atLeastLength({ rule: 1, unit: "item" })
+				.atMostLength(10)
+				.internal.constrain("notEqualLength", { rule: 5, unit: "byte" })
+			attest(String(Mixed.exclude(type("string == 1").internal)("a"))).snap(
+				"must be at least 2 bytes"
+			)
 		})
 	})
 
