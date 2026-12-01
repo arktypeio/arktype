@@ -411,19 +411,16 @@ export const inexactExportsOf = (
 			{ cwd: fixture, encoding: "utf8" }
 		)
 		if (tsc.error) throw tsc.error
-		const inexact = [
+		if (tsc.signal || (tsc.status !== 0 && !tsc.stdout)) {
+			throw new Error(
+				tsc.stderr || `tsc exited with ${tsc.status ?? tsc.signal}`
+			)
+		}
+		return [
 			...tsc.stdout.matchAll(/^(consumer\.ts|out\/[^(]+)\((\d+),.*$/gm)
 		].map(([text, file, line]) =>
 			file === "consumer.ts" ? exportsByLine[+line - 1] || text : text
 		)
-		if (tsc.status !== 0 && !inexact.length) {
-			throw new Error(
-				tsc.stderr ||
-					tsc.stdout ||
-					`tsc exited with ${tsc.status ?? tsc.signal}`
-			)
-		}
-		return inexact
 	} finally {
 		rmSync(join(fixture, "out"), { recursive: true, force: true })
 		rmSync(join(fixture, "consumer.ts"), { force: true })
