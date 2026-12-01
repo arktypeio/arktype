@@ -15,6 +15,7 @@ export {
 	type ArkEnv,
 	type ArkError,
 	type ArkErrorCode,
+	type BoundUnit,
 	type ExpectedConfig,
 	type GenericAst,
 	type JsonSchema,

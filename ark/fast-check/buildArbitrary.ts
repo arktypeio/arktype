@@ -807,6 +807,8 @@ const buildIndexSignatureArbitrary = (
 }
 
 const getDictionaryArbitrary = (node: nodeOfKind<"index">, ctx: Ctx) => {
+	// a never-valued index signature forbids matching keys, so it only allows {}
+	if (node.value.isNever()) return fc.constant(null).map(() => ({}))
 	const signatureArbitrary = buildArbitrary(node.signature, ctx)
 	const valueArbitrary = buildArbitrary(node.value as never, ctx)
 

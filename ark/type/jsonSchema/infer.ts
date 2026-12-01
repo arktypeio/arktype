@@ -127,7 +127,16 @@ export type identifiedRootOf<
 		: schema extends { [_ in key]: unknown } ? UnresolvedRef
 		: root
 	: schema[key] extends Anchor ? root
-	: resourceIn<schema, root>
+	: schema[key] extends `${infer base}#${infer frag}` ?
+		frag extends "" | `/${string}` ? resourceIn<schema, root>
+		: draftsOf<root> extends SiblinglessRefDraft ?
+			root extends RefNode ? UnresolvedRef
+			: root extends { [_ in key]: base | `${base}#${string}` } ? root
+			: UnresolvedRef
+		: draftsOf<root> extends SiblingRefDraft ? resourceIn<schema, root>
+		: [schema, root] extends [root, schema] ? root
+		: UnresolvedRef
+	:	resourceIn<schema, root>
 
 /** an embedded resource is read in its document's dialect unless it declares
  * its own */

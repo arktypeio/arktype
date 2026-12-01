@@ -70,7 +70,8 @@ type distilledSidesOf<t> =
 	t extends undefined ? never
 	: [t] extends [anyOrNever] ? never
 	: unknown extends t ? never
-	: t extends Brand ? "in"
+	: t extends { readonly [brand]: [infer base, unknown] } ?
+		"in" | distilledSidesOf<base>
 	: t extends TerminallyInferredObject | Primitive ? never
 	: t extends Function ?
 		t extends (...args: never) => anyOrNever ? never
@@ -124,11 +125,11 @@ type _distill<t, side extends DistillSide> =
 	t extends undefined ? t
 	: [t] extends [anyOrNever] ? t
 	: unknown extends t ? unknown
-	: t extends { readonly [brand]: [infer base, unknown] } ?
+	: t extends { readonly [brand]: [infer base, infer id] } ?
 		side extends "in" | "encoded" ?
 			// a base branded again is unbranded again
 			_distill<base, side>
-		:	t
+		:	Brand<_distill<base, side>, id>
 	: // Function is excluded from TerminallyInferredObjectKind so that
 	// those types could be inferred before checking for morphs
 	t extends TerminallyInferredObject | Primitive ? t

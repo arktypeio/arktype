@@ -147,6 +147,7 @@ export {
 	throwIssues,
 	throwOnDefault,
 	TransformErrors,
+	ToJsonSchemaError,
 	transformed,
 	transformedInApply,
 	transformIfAllowed,

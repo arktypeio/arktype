@@ -1064,6 +1064,15 @@ contextualize(() => {
 				)
 			).throws(/No array length satisfies constraints/)
 		})
+
+		it("never-valued index signatures", () => {
+			for (const T of [
+				type({ "[string]": "never" }),
+				type({ a: "string", "[/^x/]": "never" }),
+				fromJsonSchema({ type: "object", patternProperties: { "^x": false } })
+			])
+				assertProperty(arkToArbitrary(T), T)
+		})
 	})
 })
 

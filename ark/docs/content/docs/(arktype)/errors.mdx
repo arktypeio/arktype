@@ -169,7 +169,7 @@ An error's `code` tells you its other fields:
 | `unit`                                  | `unit`, the expected value                                                                                                                                    |
 | `proto`                                 | `proto`, the expected constructor                                                                                                                             |
 | `min`, `max`                            | `rule`, `exclusive` when the bound is exclusive, and `unit` (`BoundUnit`) when set                                                                            |
-| `minLength`, `maxLength`, `exactLength` | `rule`, and `unit` (`BoundUnit`, e.g. `"character"` / `"item"` or custom) when set                                                                            |
+| `minLength`, `maxLength`, `exactLength` | `rule`, and `unit` (`BoundUnit`, e.g. `{ singular: "character", plural: "characters" }` / `{ singular: "item", plural: "items" }` or custom) when set         |
 | `divisor`                               | `rule`                                                                                                                                                        |
 | `pattern`                               | `rule` (the regex source) and `flags`                                                                                                                         |
 | `before`, `after`                       | `rule`, a `Date`                                                                                                                                              |

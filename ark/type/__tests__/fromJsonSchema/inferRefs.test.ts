@@ -790,6 +790,81 @@ contextualize(() => {
 				{} as jsonSchema.infer<Document<{ not: { const: [] } }>>
 			)
 		})
+
+		it("a pre-2019 base+anchor $id keeps its enclosing resource", () => {
+			const Draft07 = fromJsonSchema({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$id: "http://example.com/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: string }>(Draft07.infer)
+			attest(Draft07.expression).snap("{ x: string } & isNonArray")
+
+			// root $id with trailing fragment still matches base
+			const TrailingHash = inferred({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json#",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$id: "http://example.com/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: string }>(TrailingHash)
+
+			// draft-04 id with base+anchor
+			const Draft04 = fromJsonSchema({
+				$schema: "http://json-schema.org/draft-04/schema#",
+				id: "http://example.com/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						id: "http://example.com/root.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: string }>(Draft04.infer)
+			attest(Draft04.expression).snap("{ x: string } & isNonArray")
+
+			// non-matching base+anchor does not resolve against bar's local definitions
+			const OtherBase = inferred({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$id: "http://example.com/root.json",
+				definitions: {
+					foo: { type: "string" },
+					bar: {
+						$id: "http://example.com/other.json#bar",
+						definitions: { foo: { type: "number" } },
+						type: "object",
+						properties: { x: { $ref: "#/definitions/foo" } },
+						required: ["x"]
+					}
+				},
+				allOf: [{ $ref: "#/definitions/bar" }]
+			})
+			attest<{ x: unknown }>(OtherBase)
+		})
 	})
 
 	describe("roots", () => {
