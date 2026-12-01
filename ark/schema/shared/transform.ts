@@ -16,6 +16,8 @@ export interface InPlaceTransforms {
 	// root/runtime, writing in place where configured
 	writesInPlace(root: BaseRoot): boolean
 	applied(root: BaseRoot): BaseRoot
+	// restores uncompiled traversals when codegen is refused after binding
+	unbindCompiled(root: BaseRoot): void
 	runtimeOf(root: BaseRoot, runtime: RootApplyRuntime): RootApplyRuntime
 }
 

@@ -411,6 +411,17 @@ export const inPlaceTransforms: InPlaceTransforms = {
 			tTransform: { value: root.c.transformInPlace }
 		})
 	},
+	unbindCompiled: root => {
+		if (!writesInPlaceAsConfigured(root)) return
+		for (const node of transformsCalledBy(root)) {
+			if (!node.unitFn || !Object.isExtensible(node)) continue
+			const proto = Object.getPrototypeOf(node) as BaseNode
+			node.tApply = proto.tApply
+			if (proto.tTransform) node.tTransform = proto.tTransform
+			node.unitFn = undefined
+			delete node.c.rootApply
+		}
+	},
 	runtimeOf: (root, runtime) =>
 		writesInPlaceAsConfigured(root) ? inPlaceRuntimeOf(runtime) : runtime
 }

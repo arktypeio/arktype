@@ -3,7 +3,6 @@ import {
 	arkUtilVersion,
 	hashOf,
 	hasDomain,
-	hasOwn,
 	includes,
 	isArray,
 	isIpv4,
@@ -120,7 +119,7 @@ export const precompile = (
 		Object.values(link.dependencies).map(([node, kind]) => {
 			const traverse: Fn = node[`t${kind}`]!
 			// an uncompiled node's traversal is its method, which reads the node
-			return hasOwn(node, `t${kind}`) ? traverse : traverse.bind(node)
+			return node.unitFn ? traverse : traverse.bind(node)
 		}),
 		[...link.refs.keys()]
 	)
@@ -130,6 +129,23 @@ export const precompile = (
 		if (!pruned.has(link.reached[i])) continue
 		bound.push(link.reached[i])
 		boundTraversals.push(traversals[declared.length + i])
+	}
+	const inPlace = $ark.inPlace
+	if (inPlace) {
+		for (const reference of references) {
+			if (
+				reference === root ||
+				!reference.tfs ||
+				!reference.isRoot() ||
+				canJit(reference.$.cfg) ||
+				!inPlace.writesInPlace(reference)
+			)
+				continue
+			unbound ??= new Map()
+			for (const id in reference.byId)
+				unbound.set(reference.byId[id], undefined)
+		}
+		if (root) unbound?.delete(root)
 	}
 	bindUnit(bound, unitFn, boundTraversals, link.byId, owningScope, unbound)
 	return unitFn

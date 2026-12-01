@@ -371,6 +371,27 @@ contextualize(() => {
 		}
 	})
 
+	it("leaves a jitless writer unbound when a compiling scope holds it", () => {
+		const Inner = scope({}, { jitless: true, mutatesInput: true }).type({
+			n: "string.numeric.parse"
+		})
+		const Outer = type({ inner: Inner })
+		for (let i = 0; i < 3; i++) Outer({ inner: { n: "1" } })
+		const input = { n: "2" }
+		attest(Inner(input) as object).is(input)
+		attest(input as object).snap({ n: 2 })
+		attest(Inner.internal.unitFn).is(undefined)
+
+		const InnerCyclic = scope({}, { jitless: true, mutatesInput: true }).type({
+			n: "string.numeric.parse"
+		})
+		scope({ node: { inner: InnerCyclic, "next?": "node" } }).export()
+		const cyclicInput = { n: "3" }
+		attest(InnerCyclic(cyclicInput) as object).is(cyclicInput)
+		attest(cyclicInput as object).snap({ n: 3 })
+		attest(InnerCyclic.internal.unitFn).is(undefined)
+	})
+
 	it("throws without arktype/mutatesInput", () => {
 		const installed = $ark.inPlace!
 		delete $ark.inPlace

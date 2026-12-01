@@ -890,14 +890,17 @@ export abstract class BaseNode<
 			}
 			this.$.jit(this)
 		}
-		return (this.c.rootApply =
-			(this.unitFn &&
-				this.isRoot() &&
-				canJit(this.$.cfg) &&
-				tryJit(() =>
-					compileRootApply($ark.inPlace?.applied(this as never) ?? this)
-				)) ||
-			this.createRootApply())
+		const compiled =
+			this.unitFn &&
+			this.isRoot() &&
+			canJit(this.$.cfg) &&
+			tryJit(() =>
+				compileRootApply($ark.inPlace?.applied(this as never) ?? this)
+			)
+		if (compiled) return (this.c.rootApply = compiled)
+		if (this.unitFn && this.isRoot())
+			$ark.inPlace?.unbindCompiled(this as never)
+		return (this.c.rootApply = this.createRootApply())
 	}
 
 	protected createRootApply(): RootApply {
