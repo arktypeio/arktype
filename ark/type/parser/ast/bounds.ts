@@ -30,9 +30,19 @@ export type validateBound<
 	inferAstRoot<boundedAst, $, args> extends infer bounded ?
 		isNumericallyBoundable<bounded> extends true ?
 			limit extends number ?
-				[bounded] extends [number] ?
-					validateAst<boundedAst, $, args>
-				:	validateLengthLimit<boundedAst, comparator, limit, boundKind, $, args>
+				[bounded] extends [number] ? validateAst<boundedAst, $, args>
+				: `${limit}` extends `-${string}` | `${string}.${string}` ?
+					ErrorMessage<
+						writeInvalidLengthBoundMessage<
+							lengthBoundKindOf<comparator, boundKind>,
+							limit
+						>
+					>
+				: limit extends 0 ?
+					[boundKind, comparator] extends ["right", "<"] | ["left", ">"] ?
+						ErrorMessage<writeInvalidLengthBoundMessage<"maxLength", -1>>
+					:	validateAst<boundedAst, $, args>
+				:	validateAst<boundedAst, $, args>
 			:	ErrorMessage<writeInvalidLimitMessage<comparator, limit, boundKind>>
 		: [bounded] extends [Date] ?
 			// allow numeric or date literal as a Date limit
@@ -54,27 +64,6 @@ type lengthBoundKindOf<
 		:	"maxLength"
 	: comparator extends "<" | "<=" ? "minLength"
 	: "maxLength"
-
-type validateLengthLimit<
-	boundedAst,
-	comparator extends Comparator,
-	limit extends number,
-	boundKind extends BoundExpressionKind,
-	$,
-	args
-> =
-	`${limit}` extends `-${string}` | `${string}.${string}` ?
-		ErrorMessage<
-			writeInvalidLengthBoundMessage<
-				lengthBoundKindOf<comparator, boundKind>,
-				limit
-			>
-		>
-	: [boundKind, comparator, limit] extends (
-		["right", "<", 0] | ["left", ">", 0]
-	) ?
-		ErrorMessage<writeInvalidLengthBoundMessage<"maxLength", -1>>
-	:	validateAst<boundedAst, $, args>
 
 // Check each numerically boundable type individually so an expression comprised
 // of mixed bound kinds like (string|number)<5 isn't allowed
