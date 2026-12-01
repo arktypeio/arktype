@@ -842,6 +842,15 @@ interface WrittenValues {
 	defaulted(write: DefaultWrite, out: any): void
 }
 
+// restores declared keys data held as non-enumerable own props after a copy
+const keepDeclared = (declared: Props, data: any, out: any): any => {
+	if (out !== data) {
+		for (const k in declared)
+			if (!(k in out) && k in data) setOwnValue(out, k, data[k])
+	}
+	return out
+}
+
 // what props write where nothing can fail, a value's transform returning an
 // object and a default being a literal. Only the keys changing can write are
 // read, and the rest only where data's copied
@@ -856,9 +865,7 @@ const writtenProps = (declared: Props, changing: Props, data: any): any => {
 			setOwnValue(out, k, value)
 		}
 	}
-	if (out !== data)
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	return out
+	return keepDeclared(declared, data, out)
 }
 
 const isDefaulted = ({ d, w }: Checker) => !!(w || d?.length)
@@ -905,9 +912,7 @@ const writtenValues = (
 			else setOwnValue(out, k, checker.d![0])
 		}
 	}
-	if (out !== data)
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	return out
+	return keepDeclared(declared, data, out)
 }
 
 // a t reading each value through what it's passed
@@ -967,7 +972,7 @@ const deletes = (declared: Props, data: any, out: any): any => {
 		if (out === data) out = copyOf(data)
 		delete out[k]
 	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 
 // a result of the keys it declares, in order; an instance is copied where it
@@ -1053,9 +1058,7 @@ const sitedKeeps =
 		if (Object.getPrototypeOf(data) !== Object.prototype)
 			return fallback(data, values)
 		const out = write(data, checkers, values, copyOf)
-		if (out !== data)
-			for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-		return out
+		return keepDeclared(declared, data, out)
 	}
 
 // a shape of many keys that may be absent, reading and writing each at a site

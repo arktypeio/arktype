@@ -2451,5 +2451,36 @@ ${repaying}
 				].join("\n") + "\n"
 			)
 		})
+
+		it("preserves declared non-enumerable own props when deleting undeclared keys", async () => {
+			const root = fixture(
+				"delete-non-enum",
+				`import { type } from "arktype"
+
+const Clean = type({ a: "string", secret: "string", "+": "delete" })
+class WithHidden {
+	a = "hi"
+	extra = 1
+	constructor() {
+		Object.defineProperty(this, "secret", { value: "keep", enumerable: false })
+	}
+}
+const nullProto = Object.assign(Object.create(null), { a: "hi", extra: 1 })
+Object.defineProperty(nullProto, "secret", { value: "keep", enumerable: false })
+
+const out1 = Clean(new WithHidden()) as any
+const out2 = Clean(nullProto) as any
+console.log(JSON.stringify([out1.a, out1.secret, "extra" in out1, out1 instanceof WithHidden]))
+console.log(JSON.stringify([out2.a, out2.secret, "extra" in out2, Object.getPrototypeOf(out2) === null]))
+${repaying}
+`
+			)
+			const expected = `["hi","keep",false,true]\n["hi","keep",false,true]\n`
+			attest(behaviorOf(await bundle(root))).equals(expected)
+			attest(behaviorOf(await bundle(root, { optimize: "size" }))).equals(
+				expected
+			)
+			attest(behaviorOf(await bundle(root, smallest))).equals(expected)
+		})
 	})
 })
