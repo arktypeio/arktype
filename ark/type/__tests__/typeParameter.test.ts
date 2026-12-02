@@ -183,6 +183,6 @@ contextualize(() => {
 
 		const members = <t>(T: Type<t>) =>
 			[T.inferIn, T.infer, T.inferIntrospectableOut, T.encode] as const
-		attest(members).type.toString(/^(?![\s\S]*noInfer)[\s\S]*distill</)
+		attest(members).type.toString(/^(?![\S\s]*noInfer)[\S\s]*distill</)
 	})
 })
