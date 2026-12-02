@@ -26,9 +26,10 @@ const setup = readFileSync(
 	join(repo, "ark/docs/content/docs/precompile/setup.mdx"),
 	"utf8"
 )
-const config = /```js title="next\.config\.js"\n([\S\s]*?)^```$/m.exec(
-	setup
-)?.[1]
+const config =
+	/```(?:js|ts) title="next\.config\.(?:js|ts)"\n([\S\s]*?)^```$/m.exec(
+		setup
+	)?.[1]
 if (!config) throw new Error("Found no next.config.js in Setup")
 const bundles = "bundlePagesRouterDependencies: true,"
 if (!config.includes(bundles)) throw new Error(`Found no ${bundles} in Setup`)

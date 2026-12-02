@@ -27,7 +27,7 @@ const appDir = fileURLToPath(new URL("./temp/next-dev/", import.meta.url))
 // the configs Setup shows, so the docs and these servers can't drift
 const configs = [
 	...readFileSync(setup, "utf8").matchAll(
-		/```js title="next\.config\.js"\n([\S\s]*?)^```$/gm
+		/```(?:js|ts) title="next\.config\.(?:js|ts)"\n([\S\s]*?)^```$/gm
 	)
 ].map(match => match[1])
 const configNamed = (key: string) => {
