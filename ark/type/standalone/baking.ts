@@ -363,10 +363,14 @@ export interface IssueFeatures {
 	failsInBranches: boolean
 	discriminatesBooleans: boolean
 	labelsValues: boolean
+	joinsKept: boolean
+	readsContext: boolean
+	readsIssues: boolean
 	readsSummary: boolean
 	readsErrors: boolean
 	holdsExpression: boolean
 	namesTraversalError: boolean
+	mayDefineTraversalError: boolean
 	findsOnRead: boolean
 }
 
@@ -383,10 +387,14 @@ export const noIssueFeatures: IssueFeatures = {
 	failsInBranches: false,
 	discriminatesBooleans: false,
 	labelsValues: false,
+	joinsKept: false,
+	readsContext: false,
+	readsIssues: false,
 	readsSummary: false,
 	readsErrors: false,
 	holdsExpression: false,
 	namesTraversalError: false,
+	mayDefineTraversalError: false,
 	findsOnRead: false
 }
 

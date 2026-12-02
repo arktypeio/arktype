@@ -603,21 +603,60 @@ type Measured = {
 	arkType: string
 }
 
+type PriorSuite = {
+	id: string
+	rows: Row[]
+	measured?: Measured
+}
+
+// formatted as the repo's prettier config formats it, so a rewrite passes lint
+const out =
+	freshDir ?
+		join(freshDir, "leaderboard.json")
+	:	join(docs, "lib", "bench", "leaderboard.json")
+
+const priorSuites = new Map<string, PriorSuite>(
+	!freshDir && existsSync(out) ?
+		(JSON.parse(readFileSync(out, "utf8")).suites as PriorSuite[]).map(
+			suite => [suite.id, suite]
+		)
+	:	[]
+)
+
+// suites whose run.json key is shared across multiple result files (e.g. "sb"
+// covers both sbCounts and sbDownload; "sury" covers suryCounts and surySize).
+// A size-only run updates runs.sb / runs.sury without rewriting sb-counts.json
+// or sury-counts.json, so preserve unchanged suites' measured stamps instead of
+// falsely attributing them to the size-only run.
+const sharedRunKeys = new Set(
+	Object.values(runOf).filter((suite, i, all) => all.indexOf(suite) !== i)
+)
+
 // When a suite read from result files was last measured, which the site
 // prints beside its results: by its --newest run if it has one, otherwise by
 // the latest date its rivals' files are named for and the commit ArkType's
 // rows file is named for. A fresh run's rows are today's and this checkout's.
-const measuredOf = (source: string | string[]): Measured | undefined => {
+const measuredOf = (suite: (typeof suites)[number]): Measured | undefined => {
 	const kind = (Object.keys(fileNames) as (keyof typeof fileNames)[]).find(
-		kind => sources[kind] === source
+		kind => sources[kind] === suite.source
 	)
 	if (!kind || freshDir) return
 	const files = sources[kind]
-	const run =
-		files.some(file => file.startsWith("results/newest/")) ?
-			runs[runOf[kind]]
-		:	undefined
-	if (run) return { rivals: run.date, arkType: run.commit }
+	if (files.some(file => file.startsWith("results/newest/"))) {
+		const kindRun = runs[kind]
+		if (kindRun) return { rivals: kindRun.date, arkType: kindRun.commit }
+		const runKey = runOf[kind]
+		if (sharedRunKeys.has(runKey)) {
+			const prior = priorSuites.get(suite.id)
+			if (
+				prior?.measured &&
+				JSON.stringify(prior.rows) === JSON.stringify(suite.rows)
+			)
+				return prior.measured
+		}
+		const run = runs[runKey]
+		if (run) return { rivals: run.date, arkType: run.commit }
+	}
 	const dates = files.flatMap(file => /\d{4}-\d{2}-\d{2}/.exec(file) ?? [])
 	// ArkType's rows are the last file's that measures this kind, wherever two
 	// measure the same one: a later file may hold other measures alone
@@ -640,11 +679,6 @@ const measured =
 			.map(run => run.date)
 			.reduce((l, r) => (l > r ? l : r))
 
-// formatted as the repo's prettier config formats it, so a rewrite passes lint
-const out =
-	freshDir ?
-		join(freshDir, "leaderboard.json")
-	:	join(docs, "lib", "bench", "leaderboard.json")
 writeFileSync(
 	out,
 	await format(
@@ -656,7 +690,7 @@ writeFileSync(
 				downloads,
 				suites: suites.map(suite => ({
 					...suite,
-					measured: measuredOf(suite.source)
+					measured: measuredOf(suite)
 				}))
 			},
 			null,

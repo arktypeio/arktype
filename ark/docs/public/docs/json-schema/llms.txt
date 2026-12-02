@@ -738,7 +738,7 @@ User.allows({ name: "Ada" }) // true
 
 OpenAPI 3.0's `nullable: true` adds `null` to the `type` beside it, or unions the schema with `null` when no `type` is set, and infers it there too. Draft-04 and OpenAPI 3.0 boolean `exclusiveMinimum` and `exclusiveMaximum` (beside `minimum`/`maximum`) are supported as well.
 
-A static `fromJsonSchema` call — including `"object"` schemas — precompiles in a standalone [`@ark/aot`](https://arktype.io/docs/precompile) build like `type()`.
+A static `fromJsonSchema` call — including `"object"` schemas — precompiles in a standalone [`@ark/aot`](https://arktype.io/docs/precompile) build like `type()`. Keywords compiled through runtime helpers (like `uniqueItems`, `not`, `if`/`then`/`else`, `contains`, non-disjoint `oneOf`, or fractional `multipleOf`) require a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`) or `runtime: "arktype"`.
 
 A schema's `description` is kept on `T.description` and metadata so it round-trips through `toJsonSchema()`, without replacing validation error `expected` phrasing.
 

@@ -1,6 +1,7 @@
 import { defineValue, hasDomain, hasOwn, isArray, type Key } from "@ark/util"
 import type { BaseNode, RootApply } from "../node.ts"
 import type { BaseRoot } from "../roots/root.ts"
+import { joinsKept } from "./issueFeatures.ts"
 import type { ArkErrors } from "./issues.ts"
 import type { RootApplyRuntime } from "./rootApply.ts"
 import type { InternalTraversal, TraverseTransform } from "./traversal.ts"
@@ -98,13 +99,13 @@ export const copyOf = (data: object): object => {
 	const prototype = Object.getPrototypeOf(data)
 	if (prototype === Object.prototype) return { ...data }
 	// a copy standing in for an object written in place is written as it is
-	if (copiedInPlace?.has(data)) return data
+	if (joinsKept && copiedInPlace?.has(data)) return data
 	// a builtin keeps state in internal slots, so it's written in place. Each
 	// has its own toString tag, as does a host object, where a class instance
 	// is tagged Object
 	if (Object.prototype.toString.call(data) === "[object Object]")
 		return Object.setPrototypeOf({ ...data }, prototype)
-	if (!copiedInPlace) return data
+	if (!joinsKept || !copiedInPlace) return data
 	// each branch of a union joining what they keep writes a copy of the keys
 	// it could delete, which the union writes from once it has joined them.
 	// Without a prototype, the copy is passed here again rather than spread

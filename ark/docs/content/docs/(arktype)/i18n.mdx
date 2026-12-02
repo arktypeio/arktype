@@ -38,7 +38,7 @@ Like other [global config](/docs/configuration#global), a locale is configured b
 
 Shipped locales like `arktype/locales/de` work when imported. A locale you write, or a locale function, also needs `import "arktype/i18n"` unless a shipped locale is imported. Without it, creating a Type, `summaryIn` or `messageIn` with that locale throws. This keeps other locales out of bundles that only use `en`.
 
-Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English.
+Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](/docs/precompile) builds write English errors only; use a [runtime island](/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`) or `runtime: "arktype"` for localized errors.
 
 ## Labels
 

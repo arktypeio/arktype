@@ -173,7 +173,7 @@ pnpm i && pnpm build
 
 ### The board
 
-`pnpm benchExternal <suite>` clones a benchmark at the commit its published rows were counted on, installs it from its own lockfile, adds ArkType and runs it. The clones take about 4.5 GB under `ark/repo/bench/external/out/clones/`.
+`pnpm benchExternal <suite>` clones a benchmark at the commit its published rows were counted on, installs it from its own lockfile, adds ArkType and runs it. Pass `--newest` (e.g. `pnpm benchExternal size --newest`) to measure against the newest rival releases shown on the published board. The clones take about 4.5 GB under `ark/repo/bench/external/out/clones/`.
 
 | Graph            | Command                                               | Needs                    | Takes            |
 | ---------------- | ----------------------------------------------------- | ------------------------ | ---------------- |

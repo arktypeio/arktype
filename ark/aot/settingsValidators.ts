@@ -38,9 +38,13 @@ var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
 var labelsValues = true
+var joinsKept = true
+var readsContext = true
+var readsIssues = true
 var readsSummary = true
 var readsErrors = true
 var namesTraversalError = true
+var mayDefineTraversalError = true
 var findsOnRead = false
 
 // ark/schema/shared/issues.ts
@@ -66,7 +70,7 @@ var ReadIssues = class {
 	 * Each issue, its message written when they are first read.
 	 */
 	get issues() {
-		return serializableIssues(this._)
+		return readsIssues ? serializableIssues(this._) : this._
 	}
 	/**
 	 * @internal fails data at the path it's at. Every bundle holds this, so it
@@ -109,7 +113,7 @@ var UnreadIssues = class {
 		return this._.length
 	}
 	get issues() {
-		return serializableIssues(this._)
+		return readsIssues ? serializableIssues(this._) : this._
 	}
 	_e(data, code, expected, message, text) {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
@@ -178,7 +182,7 @@ var Issues =
 				get summary() {
 					let summary = ""
 					for (const issue of this._)
-						summary += (summary && "\n") + lineOf(issue)
+						summary += (summary && "\n") + issueLineOf(issue)
 					return summary
 				}
 				summaryIn(locale) {
@@ -187,7 +191,8 @@ var Issues =
 				}
 				throw() {
 					if (namesTraversalError) throw new ThrownIssues(this)
-					if (definedThrown) throw new definedThrown(this)
+					if (mayDefineTraversalError && definedThrown)
+						throw new definedThrown(this)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
 					throw Object.defineProperty(thrown, "arkErrors", { value: this })
@@ -230,7 +235,7 @@ var Issues =
 				get summary() {
 					let summary = ""
 					for (const issue of this._)
-						summary += (summary && "\n") + lineOf(issue)
+						summary += (summary && "\n") + issueLineOf(issue)
 					return summary
 				}
 				summaryIn(locale) {
@@ -245,7 +250,8 @@ var Issues =
 				// writing the flag as a literal folds as well
 				throw() {
 					if (namesTraversalError) throw new ThrownIssues(this)
-					if (definedThrown) throw new definedThrown(this)
+					if (mayDefineTraversalError && definedThrown)
+						throw new definedThrown(this)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
 					throw Object.defineProperty(thrown, "arkErrors", { value: this })
@@ -264,7 +270,8 @@ var Issues =
 		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
 				let summary = ""
-				for (const issue of this._) summary += (summary && "\n") + lineOf(issue)
+				for (const issue of this._)
+					summary += (summary && "\n") + issueLineOf(issue)
 				return summary
 			}
 		}
@@ -329,7 +336,6 @@ var pathOf = issue => {
 	}
 	return path
 }
-var formatArkError
 var isLabeledIssue = (issue, message, defaultMessage) => {
 	if (issue._n !== void 0) return true
 	const meta = issue.code === "required" ? issue.valueMeta : issue.meta
@@ -347,11 +353,7 @@ var isLabeledIssue = (issue, message, defaultMessage) => {
 			message.includes(" " + defaultMessage + " "))
 	)
 }
-var lineOf = issue => {
-	if (formatArkError) {
-		const formatted = formatArkError(issue)
-		if (formatted !== void 0) return formatted
-	}
+var issueLineOf = issue => {
 	const defaultMessage = messageOf(issue)
 	const message = issue.message ?? defaultMessage
 	const path =
@@ -439,10 +441,10 @@ var copyOf = data => {
 	}
 	const prototype = Object.getPrototypeOf(data)
 	if (prototype === Object.prototype) return { ...data }
-	if (copiedInPlace?.has(data)) return data
+	if (joinsKept && copiedInPlace?.has(data)) return data
 	if (Object.prototype.toString.call(data) === "[object Object]")
 		return Object.setPrototypeOf({ ...data }, prototype)
-	if (!copiedInPlace) return data
+	if (!joinsKept || !copiedInPlace) return data
 	const copy = /* @__PURE__ */ Object.create(null)
 	for (const k of deletableKeysOf(data)) copy[k] = data[k]
 	copiedInPlace.set(copy, data)
@@ -917,6 +919,8 @@ var domains = (cases, description = describeDomains(cases), fails) => {
 
 // ark/type/runtime.ts
 var freeze = /* @__PURE__ */ (() => Object.freeze)()
+var withContextOf2 = (validator, context) =>
+	readsContext ? withContextOf(validator, context) : validator
 var siteOf = (code, description, message) => ({ code, description, x: message })
 var failsAt = (ctx, site, data) => !ctx?._e || failsSite(ctx, site, data)
 var failsAtKey = (ctx, site, data, key) =>
@@ -1223,7 +1227,7 @@ var create1q5hta0h0lh5t = ([allows], id, holes = []) => {
 				pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail
 			)
 	validator.allows = freeze(allows)
-	validator.withContext = freeze(context => withContextOf(validator, context))
+	validator.withContext = freeze(context => withContextOf2(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
 var intersection1wq6sd31bdhaey = /* @__PURE__ */ (([

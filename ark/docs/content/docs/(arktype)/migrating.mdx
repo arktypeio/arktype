@@ -127,17 +127,17 @@ Zod Mini spells most methods as functions, so `z.optional(z.string())` maps like
 
 ### Numbers
 
-| Zod                                                              | ArkType                                                                                      |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
-| `.int()`, `z.int()`                                              | `"number.integer & number.safe"`, or `"number.integer"` in Zod 3                             |
-| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()` | `"number > 0"`, `"number >= 0"`, `"number < 0"`, `"number <= 0"`                             |
-| `.gt(n)`, `.gte(n)` or `.min(n)`                                 | `"number > n"`, `"number >= n"`                                                              |
-| `.lt(n)`, `.lte(n)` or `.max(n)`                                 | `"number < n"`, `"number <= n"`                                                              |
-| `.int().min(1).max(5)`                                           | `"1 <= number.integer <= 5"`                                                                 |
-| `.multipleOf(5)`, `.step(5)`                                     | `"number % 5"`, for an integer divisor                                                       |
-| `.multipleOf(0.01)`                                              | `.narrow((n, ctx) => Math.round(n * 100) / 100 === n \|\| ctx.mustBe("a multiple of 0.01"))` |
-| `.finite()`                                                      | `"number"`, which already rejects `Infinity` and `NaN`                                       |
-| `.safe()` (Zod 3)                                                | `"number.safe"`                                                                              |
+| Zod                                                              | ArkType                                                                                                                                                           |
+| ---------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.int()`, `z.int()`                                              | `"number.integer & number.safe"`, or `"number.integer"` in Zod 3                                                                                                  |
+| `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()` | `"number > 0"`, `"number >= 0"`, `"number < 0"`, `"number <= 0"`                                                                                                  |
+| `.gt(n)`, `.gte(n)` or `.min(n)`                                 | `"number > n"`, `"number >= n"`                                                                                                                                   |
+| `.lt(n)`, `.lte(n)` or `.max(n)`                                 | `"number < n"`, `"number <= n"`                                                                                                                                   |
+| `.int().min(1).max(5)`                                           | `"1 <= number.integer <= 5"` (bounded safe ranges imply `number.safe`; don't write `"1 <= number.integer & number.safe <= 5"`, since `<=` binds tighter than `&`) |
+| `.multipleOf(5)`, `.step(5)`                                     | `"number % 5"`, for an integer divisor                                                                                                                            |
+| `.multipleOf(0.01)`                                              | `.narrow((n, ctx) => Math.round(n * 100) / 100 === n \|\| ctx.mustBe("a multiple of 0.01"))`                                                                      |
+| `.finite()`                                                      | `"number"`, which already rejects `Infinity` and `NaN`                                                                                                            |
+| `.safe()` (Zod 3)                                                | `"number.safe"`                                                                                                                                                   |
 
 ### Objects
 
@@ -295,33 +295,33 @@ A [precompiled](/docs/precompile) build takes a function for the table's other c
 
 ### Less common
 
-| Zod                                                           | ArkType                                                                                    |
-| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `z.hex()`, `z.base64url()`, `z.uuidv4()`                      | `"string.hex"`, `"string.base64.url"`, `"string.uuid.v4"`                                  |
-| `z.nanoid()`, `z.ulid()`, `z.cuid2()`, `z.e164()`, `z.guid()` | no keyword: a regex, like the one Zod exports as `z.regexes.ulid`                          |
-| `z.iso.time()`, `z.iso.duration()`                            | the same, from `z.regexes.time({})` and `z.regexes.duration`                               |
-| `z.hostname()`, `z.cidrv4()`, `z.cidrv6()`                    | the same, from `z.regexes.hostname`, `z.regexes.cidrv4` and `z.regexes.cidrv6`             |
-| `z.httpUrl()`                                                 | `"string.url.http"`                                                                        |
-| `.lowercase()`, `.uppercase()`, `.normalize()`                | `"string.lower.preformatted"`, `"string.upper.preformatted"`, `"string.normalize"`         |
-| `z.templateLiteral(["user-", z.number()])`                    | a regex, like `/^user-\d+$/`                                                               |
-| `z.int32()`, `z.uint32()`                                     | `"-2147483648 <= number.integer <= 2147483647"`, `"0 <= number.integer <= 4294967295"`     |
-| `z.nan()`                                                     | `"number.NaN"`                                                                             |
-| `z.bigint().min(5n)`                                          | `"bigint"` with a `.narrow()`                                                              |
-| `z.file()`, with `.max(n)` or `.mime(type)`                   | `"File"`, with a `.narrow()` on its `size` and `type`                                      |
-| `z.promise(T)`, `z.function()`                                | `"Promise"`, `"Function"`                                                                  |
-| `z.xor([A, B])`                                               | a `.pipe()` that calls both and rejects unless one passes                                  |
-| `.prefault(x)`                                                | `.default(x)`, which is an input as `.prefault()`'s is                                     |
-| `.overwrite(fn)`                                              | `.pipe(fn)`                                                                                |
-| `.nonoptional()`                                              | the key without its `?`                                                                    |
-| `.unwrap()` on a nullable or optional schema                  | `T.exclude("null")`, `T.exclude("undefined")`                                              |
-| `T.element` on an array, `T.valueType` on a record            | keep that Type in a `const`: `T.get(0)` and `T.get("key")` add `undefined` to it           |
-| `.isOptional()`, `.isNullable()`                              | `T.allows(undefined)`, `T.allows(null)`                                                    |
-| `T.options`, `T.enum.a` on a `z.enum`                         | `T.select("unit").map(u => u.unit)`, or keep the values in an `as const` array of your own |
-| `schema instanceof z.ZodObject`                               | `T.extends("object")`                                                                      |
-| `.meta({ title, examples })`, a registry                      | `.configure({ title, examples })`, read back from `T.meta`                                 |
-| `z.config(z.locales.de())`                                    | `configure({ locale: de })`, see [i18n](/docs/i18n); only `en` and `de` ship               |
-| `zfd.formData({ ... })` from `zod-form-data`                  | `type("FormData.parse").to({ ... })`, see [Form data](#form-data)                          |
-| `z.fromJSONSchema(schema)`                                    | [`fromJsonSchema(schema)`](/docs/json-schema/from-json-schema)                             |
+| Zod                                                           | ArkType                                                                                                                                                                             |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `z.hex()`, `z.base64url()`, `z.uuidv4()`                      | `"string.hex"`, `"string.base64.url"`, `"string.uuid.v4"`                                                                                                                           |
+| `z.nanoid()`, `z.ulid()`, `z.cuid2()`, `z.e164()`, `z.guid()` | no keyword: a regex, like the one Zod exports as `z.regexes.ulid`                                                                                                                   |
+| `z.iso.time()`, `z.iso.duration()`                            | the same, from `z.regexes.time({})` and `z.regexes.duration`                                                                                                                        |
+| `z.hostname()`, `z.cidrv4()`, `z.cidrv6()`                    | the same, from `z.regexes.hostname`, `z.regexes.cidrv4` and `z.regexes.cidrv6`                                                                                                      |
+| `z.httpUrl()`                                                 | `"string.url.http"`                                                                                                                                                                 |
+| `.lowercase()`, `.uppercase()`, `.normalize()`                | `"string.lower.preformatted"`, `"string.upper.preformatted"`, `"string.normalize"`                                                                                                  |
+| `z.templateLiteral(["user-", z.number()])`                    | a regex, like `/^user-\d+$/`                                                                                                                                                        |
+| `z.int32()`, `z.uint32()`                                     | `"-2147483648 <= number.integer <= 2147483647"`, `"0 <= number.integer <= 4294967295"`                                                                                              |
+| `z.nan()`                                                     | `"number.NaN"`                                                                                                                                                                      |
+| `z.bigint().min(5n)`                                          | `"bigint"` with a `.narrow()`                                                                                                                                                       |
+| `z.file()`, with `.max(n)` or `.mime(type)`                   | `"File"`, with a `.narrow()` on its `size` and `type`                                                                                                                               |
+| `z.promise(T)`, `z.function()`                                | `"Promise"`, `"Function"`                                                                                                                                                           |
+| `z.xor([A, B])`                                               | a `.pipe()` that calls both and rejects unless one passes                                                                                                                           |
+| `.prefault(x)`                                                | `.default(x)`, which is an input as `.prefault()`'s is                                                                                                                              |
+| `.overwrite(fn)`                                              | `.pipe(fn)`                                                                                                                                                                         |
+| `.nonoptional()`                                              | the key without its `?`                                                                                                                                                             |
+| `.unwrap()` on a nullable or optional schema                  | `T.exclude("null")`, `T.exclude("undefined")`                                                                                                                                       |
+| `T.element` on an array, `T.valueType` on a record            | keep that Type in a `const`: `T.get(0)` and `T.get("key")` add `undefined` to it                                                                                                    |
+| `.isOptional()`, `.isNullable()`                              | `T.allows(undefined)`, `T.allows(null)`                                                                                                                                             |
+| `T.options`, `T.enum.a` on a `z.enum`                         | `T.select("unit").map(u => u.unit)`, or keep the values in an `as const` array of your own (required when precompiling with `@ark/aot`, since standalone validators omit `.select`) |
+| `schema instanceof z.ZodObject`                               | `T.extends("object")`                                                                                                                                                               |
+| `.meta({ title, examples })`, a registry                      | `.configure({ title, examples })`, read back from `T.meta`                                                                                                                          |
+| `z.config(z.locales.de())`                                    | `configure({ locale: de })`, see [i18n](/docs/i18n); only `en` and `de` ship                                                                                                        |
+| `zfd.formData({ ... })` from `zod-form-data`                  | `type("FormData.parse").to({ ... })`, see [Form data](#form-data)                                                                                                                   |
+| `z.fromJSONSchema(schema)`                                    | [`fromJsonSchema(schema)`](/docs/json-schema/from-json-schema)                                                                                                                      |
 
 ## Defaults that differ
 
@@ -1012,7 +1012,7 @@ const argsSchema = {
     - **Neovim:** installable now from this repository (`ark/neovim`, [arktype.nvim](https://github.com/arktypeio/arktype/tree/main/ark/neovim)) for Neovim 0.11+ with `lazy.nvim`, `vim.pack` or `packer.nvim`; see [Neovim](/docs/editor#neovim).
     - **Helix:** highlighting is available now from [`ark/tree-sitter/helix`](https://github.com/arktypeio/arktype/tree/main/ark/tree-sitter/helix) (append `languages.toml` to `~/.config/helix/languages.toml`, copy `runtime/queries` into `~/.config/helix/runtime/queries`, then run `hx --grammar fetch && hx --grammar build`); see [Helix](/docs/editor#helix).
     - **Zed:** [`ark/zed`](https://github.com/arktypeio/arktype/tree/main/ark/zed) is waiting on Zed to publish the extension ([zed-industries/extensions#8453](https://github.com/zed-industries/extensions/pull/8453)) and merge the syntax-highlighting injections ([zed-industries/zed#67445](https://github.com/zed-industries/zed/pull/67445)); see [Zed](/docs/editor#zed).
-    - **JetBrains IDEs (WebStorm, IntelliJ IDEA):** [`ark/jetbrains`](https://github.com/arktypeio/arktype/tree/main/ark/jetbrains) is waiting to be published on the JetBrains Marketplace; see [JetBrains IDEs](/docs/editor#jetbrains-ides).
+    - **JetBrains IDEs (WebStorm, IntelliJ IDEA):** published as [arktype.io](https://plugins.jetbrains.com/plugin/36458-arktype-io) on the JetBrains Marketplace for 2025.2+; see [JetBrains IDEs](/docs/editor#jetbrains-ides).
 
 ## How to convert
 

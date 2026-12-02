@@ -8,13 +8,15 @@
 		"precompile",
 		"aot",
 		"vite",
+		"vite-plugin",
 		"rollup",
 		"webpack",
 		"esbuild",
 		"unplugin"
 	],
-	"version": "3.0.0-rc.12",
+	"version": "3.0.0",
 	"license": "MIT",
+	"homepage": "https://arktype.io/docs/precompile",
 	"author": {
 		"name": "David Blass",
 		"email": "david@arktype.io",

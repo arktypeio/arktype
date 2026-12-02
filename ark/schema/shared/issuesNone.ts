@@ -1,7 +1,10 @@
 import { arkKind } from "@ark/util"
-import { namesTraversalError } from "./issueFeatures.ts"
+import {
+	mayDefineTraversalError,
+	namesTraversalError
+} from "./issueFeatures.ts"
 import type { ArkIssue } from "./issues.ts"
-import { lineOf } from "./issuesUndetailed.ts"
+import { issueLineOf } from "./issuesUndetailed.ts"
 
 export * from "./issuesUndetailed.ts"
 
@@ -31,7 +34,7 @@ export class ArkErrors {
 
 	get summary(): string {
 		return this._.reduce(
-			(summary, issue) => summary + (summary && "\n") + lineOf(issue),
+			(summary, issue) => summary + (summary && "\n") + issueLineOf(issue),
 			""
 		)
 	}
@@ -44,7 +47,7 @@ export class ArkErrors {
 	// the class, and otherwise an Error with the same name, message and errors
 	throw(): never {
 		if (namesTraversalError) throw new ThrownErrors(this)
-		if (definedThrown) throw new definedThrown(this)
+		if (mayDefineTraversalError && definedThrown) throw new definedThrown(this)
 		const thrown = Error(this.summary)
 		thrown.name = "TraversalError"
 		throw Object.defineProperty(thrown, "arkErrors", { value: this })

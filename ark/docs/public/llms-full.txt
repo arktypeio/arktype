@@ -934,7 +934,7 @@ To have auto-import pick ArkType's `type` instead of the `type` function from No
 
 ## JetBrains IDEs
 
-[ArkType for JetBrains IDEs](https://github.com/arktypeio/arktype/tree/main/ark/jetbrains) works in WebStorm, IntelliJ IDEA and any other JetBrains IDE with JavaScript support, version 2025.2 or later. We're waiting on JetBrains to publish it to the JetBrains Marketplace — once it's live, this page will link directly to the listing. It does what the VS Code extension does:
+Install [arktype.io](https://plugins.jetbrains.com/plugin/36458-arktype-io) from the JetBrains Marketplace (by ArkType, rather than the older community plugin; source in [`ark/jetbrains`](https://github.com/arktypeio/arktype/tree/main/ark/jetbrains)). It works in WebStorm, IntelliJ IDEA and any other JetBrains IDE with JavaScript support, version 2025.2 or later, and does what the VS Code extension does:
 
 - syntax highlighting for strings in ArkType definitions, in the same files, from the VS Code extension's own grammar
 - the same one-line summary of the problem closest to your cursor at the end of its line
@@ -1142,7 +1142,7 @@ Zod Mini spells most methods as functions, so `z.optional(z.string())` maps like
 | `.positive()`, `.nonnegative()`, `.negative()`, `.nonpositive()` | `"number > 0"`, `"number >= 0"`, `"number < 0"`, `"number <= 0"` |
 | `.gt(n)`, `.gte(n)` or `.min(n)` | `"number > n"`, `"number >= n"` |
 | `.lt(n)`, `.lte(n)` or `.max(n)` | `"number < n"`, `"number <= n"` |
-| `.int().min(1).max(5)` | `"1 <= number.integer <= 5"` |
+| `.int().min(1).max(5)` | `"1 <= number.integer <= 5"` (bounded safe ranges imply `number.safe`; don't write `"1 <= number.integer & number.safe <= 5"`, since `<=` binds tighter than `&`) |
 | `.multipleOf(5)`, `.step(5)` | `"number % 5"`, for an integer divisor |
 | `.multipleOf(0.01)` | `.narrow((n, ctx) => Math.round(n * 100) / 100 === n \|\| ctx.mustBe("a multiple of 0.01"))` |
 | `.finite()` | `"number"`, which already rejects `Infinity` and `NaN` |
@@ -1325,7 +1325,7 @@ A [precompiled](https://arktype.io/docs/precompile) build takes a function for t
 | `.unwrap()` on a nullable or optional schema | `T.exclude("null")`, `T.exclude("undefined")` |
 | `T.element` on an array, `T.valueType` on a record | keep that Type in a `const`: `T.get(0)` and `T.get("key")` add `undefined` to it |
 | `.isOptional()`, `.isNullable()` | `T.allows(undefined)`, `T.allows(null)` |
-| `T.options`, `T.enum.a` on a `z.enum` | `T.select("unit").map(u => u.unit)`, or keep the values in an `as const` array of your own |
+| `T.options`, `T.enum.a` on a `z.enum` | `T.select("unit").map(u => u.unit)`, or keep the values in an `as const` array of your own (required when precompiling with `@ark/aot`, since standalone validators omit `.select`) |
 | `schema instanceof z.ZodObject` | `T.extends("object")` |
 | `.meta({ title, examples })`, a registry | `.configure({ title, examples })`, read back from `T.meta` |
 | `z.config(z.locales.de())` | `configure({ locale: de })`, see [i18n](https://arktype.io/docs/i18n); only `en` and `de` ship |
@@ -2018,7 +2018,7 @@ const argsSchema = {
     - **Neovim:** installable now from this repository (`ark/neovim`, [arktype.nvim](https://github.com/arktypeio/arktype/tree/main/ark/neovim)) for Neovim 0.11+ with `lazy.nvim`, `vim.pack` or `packer.nvim`; see [Neovim](https://arktype.io/docs/editor#neovim).
     - **Helix:** highlighting is available now from [`ark/tree-sitter/helix`](https://github.com/arktypeio/arktype/tree/main/ark/tree-sitter/helix) (append `languages.toml` to `~/.config/helix/languages.toml`, copy `runtime/queries` into `~/.config/helix/runtime/queries`, then run `hx --grammar fetch && hx --grammar build`); see [Helix](https://arktype.io/docs/editor#helix).
     - **Zed:** [`ark/zed`](https://github.com/arktypeio/arktype/tree/main/ark/zed) is waiting on Zed to publish the extension ([zed-industries/extensions#8453](https://github.com/zed-industries/extensions/pull/8453)) and merge the syntax-highlighting injections ([zed-industries/zed#67445](https://github.com/zed-industries/zed/pull/67445)); see [Zed](https://arktype.io/docs/editor#zed).
-    - **JetBrains IDEs (WebStorm, IntelliJ IDEA):** [`ark/jetbrains`](https://github.com/arktypeio/arktype/tree/main/ark/jetbrains) is waiting to be published on the JetBrains Marketplace; see [JetBrains IDEs](https://arktype.io/docs/editor#jetbrains-ides).
+    - **JetBrains IDEs (WebStorm, IntelliJ IDEA):** published as [arktype.io](https://plugins.jetbrains.com/plugin/36458-arktype-io) on the JetBrains Marketplace for 2025.2+; see [JetBrains IDEs](https://arktype.io/docs/editor#jetbrains-ides).
 
 ## How to convert
 
@@ -2353,14 +2353,14 @@ The changes most code meets are to errors. The [checklist](https://arktype.io/do
 | `message: ctx => ...`, reading `ctx.problem` | [`message: (error, locale) => ...`](https://arktype.io/docs/upgrading#error-writers-receive-the-error-and-the-locale), from `error.expected` |
 | a snapshot ending `(was a number)` | [the same text without it](https://arktype.io/docs/upgrading#messages-leave-out-the-value) |
 | `configure()` after a Type exists, `clone` | [a config file imported first](https://arktype.io/docs/upgrading#configure-before-any-type-is-created); [remove `clone`](https://arktype.io/docs/upgrading#the-clone-option-is-removed) |
-| `@hono/arktype-validator`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5 | [the library's Standard Schema entry point](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2), until the adapter is updated |
+| `@hono/arktype-validator` `<2.0.2`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5 | [the library's Standard Schema entry point](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2), until the adapter is updated |
 
 ## Checklist
 
 Go down the list. Each question your code answers yes to links to what to change. Fixes and new features are in each package's CHANGELOG: [arktype](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md), [@ark/aot](https://github.com/arktypeio/arktype/blob/main/ark/aot/CHANGELOG.md), [@ark/fast-check](https://github.com/arktypeio/arktype/blob/main/ark/fast-check/CHANGELOG.md), [arkregex](https://github.com/arktypeio/arktype/blob/main/ark/regex/CHANGELOG.md) and [@ark/attest](https://github.com/arktypeio/arktype/blob/main/ark/attest/CHANGELOG.md).
 
-- Do you install with npm, beside a package that peers on `arktype@^2`, like `@hookform/resolvers` or `@t3-oss/env-core`? [Override its peer](https://arktype.io/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2).
-- Do you use `arktypeResolver` from `@hookform/resolvers` 3 or 4, `@hono/arktype-validator`, `sveltekit-superforms`, `@arkenv/core` or `@typeschema/arktype`? [Each fails on invalid input](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2), and all but ArkEnv have a replacement that works today.
+- Do you install with npm, beside a package that peers on `arktype@^2`, like `@t3-oss/env-core`, `@standard-community/standard-json`, or `@hookform/resolvers` `<7.0.10`? [Override its peer](https://arktype.io/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2).
+- Do you use `arktypeResolver` from `@hookform/resolvers` 3 or 4, `@hono/arktype-validator` `<2.0.2`, `sveltekit-superforms`, `@arkenv/core` or `@typeschema/arktype`? [Each fails on invalid input](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2), and all but ArkEnv have a replacement that works today.
 - Do you keep a package that depends on arktype 2 itself, like `@ark/json-schema@0.0.14`? [Its Types are Standard Schemas](https://arktype.io/docs/upgrading#packages-that-depend-on-arktype-2).
 - Do you ship arktype to a browser without a build step that precompiles? [It's larger](https://arktype.io/docs/upgrading#unprecompiled-arktype-is-larger).
 - Do you validate within Cloudflare Workers requests, or anywhere `new Function` is blocked once your app has loaded? [Types compile when they're first used](https://arktype.io/docs/upgrading#types-compile-when-theyre-first-used).
@@ -2395,13 +2395,13 @@ Go down the list. Each question your code answers yes to links to what to change
 
 ### npm refuses packages that peer on arktype 2
 
-Some packages list `arktype@^2` as a peer dependency, like `@hookform/resolvers` (from 5.4.1), `@t3-oss/env-core`, `@t3-oss/env-nextjs`, `@t3-oss/env-nuxt`, `sveltekit-superforms`, `@standard-community/standard-json` and `@standard-community/standard-openapi` (which `hono-openapi` installs), `xsschema`, `@regle/schemas`, `@tanstack/arktype-adapter`, `@typeschema/arktype`, `@hono/arktype-validator` and `@arkenv/core`. npm won't install one beside a later major version of `arktype`, even where its peer is optional: `npm install arktype@latest` only warns, but each install after it, `npm ci` included, fails with `ERESOLVE`. Until a package widens its range, point its peer at your `arktype` in `package.json`, one entry for each package the error names:
+Some packages list `arktype@^2` as a peer dependency, like `@t3-oss/env-core`, `@t3-oss/env-nextjs`, `@t3-oss/env-nuxt`, `@standard-community/standard-json` and `@standard-community/standard-openapi` (which `hono-openapi` installs), `@tanstack/arktype-adapter`, `@typeschema/arktype`, `@arkenv/core`, and older versions of `@hookform/resolvers` (`5.4.1` to `7.0.9`; `7.0.10+` peers on `^3.0.0`), `@hono/arktype-validator` (`<2.0.2`), `xsschema` (`<1.0.0-beta.10`) and `@regle/schemas` (`<1.30.1`). npm won't install one beside a later major version of `arktype`, even where its peer is optional: `npm install arktype@latest` only warns, but each install after it, `npm ci` included, fails with `ERESOLVE`. Note that `sveltekit-superforms@3.1.0` also lists `optionalDependencies.arktype: "^2.2.7"`, so npm and pnpm silently install a nested `arktype@2.2.10` instead of failing with `ERESOLVE`; switch to its `standard()` / `standardClient()` adapters as noted below. Until a package widens its range, point its peer at your `arktype` in `package.json`, one entry for each package the error names:
 
 ```json
 {
 	"overrides": {
-		"@hookform/resolvers": { "arktype": "$arktype" },
-		"@t3-oss/env-core": { "arktype": "$arktype" }
+		"@t3-oss/env-core": { "arktype": "$arktype" },
+		"@standard-community/standard-json": { "arktype": "$arktype" }
 	}
 }
 ```
@@ -2424,17 +2424,17 @@ An adapter that reads [`ArkErrors` as an array](https://arktype.io/docs/upgradin
 
 | Package | Beside arktype 3 | Use |
 | - | - | - |
-| `@hookform/resolvers` 5.0.0, 5.9.1, 6.0.2, 7.0.6 | works: `arktypeResolver` validates through Standard Schema | `arktypeResolver` or `standardSchemaResolver`, which return the same errors |
+| `@hookform/resolvers` 5.0.0–7.0.10 | works: `arktypeResolver` validates through Standard Schema; `7.0.10+` widens its peer to `^3.0.0` (only `5.4.1`–`7.0.9` need an npm override) | `arktypeResolver` or `standardSchemaResolver`, which return the same errors |
 | `@hookform/resolvers` 4.1.3 | `arktypeResolver` throws `TypeError: Cannot read properties of undefined (reading 'join')` on invalid values | `standardSchemaResolver` from `@hookform/resolvers/standard-schema`, there since 4.0.0, or upgrade to 5 |
 | `@hookform/resolvers` 3.10.0 | `arktypeResolver` throws a `TypeError` ending `forEach is not a function` on invalid values | upgrade to 5 or later, which needs `react-hook-form@7.55`; version 3 has no `standardSchemaResolver` |
-| `@hono/arktype-validator` 2.0.1 | an invalid `header` is a 500, `TypeError: out.map is not a function`; `json` and `query` still respond 400 | `sValidator` from [`@hono/standard-validator`](https://arktype.io/docs/integrations#hono) |
-| `sveltekit-superforms` 3.1.0 | `arktype()` and `arktypeClient()` report every error's message as `undefined` on an invalid form, since they read `problem` | `standard(T, { jsonSchema: T.toJsonSchema() })` and `standardClient(T)` from `sveltekit-superforms/adapters`, with a [`fallback`](https://arktype.io/docs/json-schema/to-json-schema#fallbacks) for a `Date` or `bigint` |
-| `@arkenv/core` 1.0.0-rc.4, `arkenv` 0.7.3 | an invalid environment throws `TypeError: Cannot convert undefined or null to object` in place of its report | nothing yet: a valid environment loads, so only the report of what's wrong is lost |
+| `@hono/arktype-validator` `<2.0.2` (`2.0.2+` works) | `<2.0.2` responds 500 on invalid `header`, `TypeError: out.map is not a function`; `2.0.2+` fixes it and widens its peer (custom hooks reading `errors` as an array still need `errors.issues`) | upgrade to `2.0.2+`, or use `sValidator` from [`@hono/standard-validator`](https://arktype.io/docs/integrations#hono) (recommended with `@ark/aot`) |
+| `sveltekit-superforms` 3.1.0 | its `optionalDependencies.arktype: "^2.2.7"` silently installs a nested `arktype@2.2.10`, making `arktype()` fail `instanceof type.errors` and silently accept invalid forms as `{ success: true }`; even with an override, `arktype()` and `arktypeClient()` report every error's message as `undefined` since they read `problem` | `standard(T, { jsonSchema: T.toJsonSchema() })` and `standardClient(T)` from `sveltekit-superforms/adapters`, with a [`fallback`](https://arktype.io/docs/json-schema/to-json-schema#fallbacks) for a `Date` or `bigint` |
+| `@arkenv/core` 1.0.0-rc.4, `arkenv` 1.0.0-rc.3 (0.7.3) | an invalid environment throws `TypeError: Cannot convert undefined or null to object` in place of its report | nothing yet: a valid environment loads, so only the report of what's wrong is lost |
 | `@typeschema/arktype` 0.14.0 | `validate` returns `{ success: false, issues: [] }`, and `assert` throws without saying why | pass the Type itself wherever the library accepts a Standard Schema |
 | `@t3-oss/env-core` 0.13.11, `@tanstack/arktype-adapter` 1.167.0 | work, `presets-arktype` included | as before |
-| `@standard-community/standard-json` 0.4.0, `xsschema` 1.0.0-beta.8 | work: they call `toJsonSchema()` and `~standard` | as before |
+| `@standard-community/standard-json` 0.4.1, `xsschema` 1.0.0-beta.10 | work: they call `toJsonSchema()` and `~standard`; `xsschema@1.0.0-beta.10+` peers on `^3.0.0` | as before |
 | `hono-openapi` 1.5.0, with `@standard-community/standard-json` 0.3.7 and `@standard-community/standard-openapi` 0.2.11 | works: `validator`, `resolver` and the generated document, except that a `ref` set with `.configure({ ref })` no longer names a component, since [meta is written only where it's an annotation](https://arktype.io/docs/upgrading#output) | as before |
-| `@regle/schemas` 1.29.5, `@t3-oss/env-nextjs` and `@t3-oss/env-nuxt` 0.13.11 | untested; `@regle/schemas` has no code specific to arktype, and the other two wrap `@t3-oss/env-core` | as before |
+| `@regle/schemas` 1.30.1, `@t3-oss/env-nextjs` and `@t3-oss/env-nuxt` 0.13.11 | `@regle/schemas@1.30.1+` peers on `^3.0.0` and has no code specific to arktype; the other two wrap `@t3-oss/env-core` | as before |
 
 The error text is V8's, as Node and Chrome write it. `@hookform/resolvers` 3, 4 and 5.0 to 5.4.0 don't peer on arktype, so npm installs them beside arktype 3 without an error. From version 5, and through `standardSchemaResolver`, a field error's `type` is `""`, where `arktypeResolver` 3 and 4 set it to the error's `code`. The `errors` a `@hono/arktype-validator` hook receives is the `ArkErrors`, so a hook that reads it as an array needs [`errors.issues`](https://arktype.io/docs/upgrading#arkerrors-is-no-longer-an-array) too.
 
@@ -3143,6 +3143,8 @@ Each was a bug, but code may depend on it:
 - `Exclude` and `Extract` over a definition still being defined throw `ParseError: Extract can't filter a type still being defined`.
 - `type(["string", "toString"])` throws that `'toString'` is unresolvable, where it threw an internal TypeError.
 - A class as a definition, like `{ createdAt: Date }`, is a type error, as it already threw: write `type.instanceOf(MyClass)` or a keyword like `"Date"`.
+- `string.email`'s regex is tightened (`#1762`): it rejects leading, trailing or consecutive dots in the local part (`.a@example.com`, `a..b@example.com`) and leading or trailing hyphens in domain labels (`a@-example.com`), and updates the `pattern` written by `toJsonSchema()`.
+- Error path segments for array elements matched through an index signature are numeric indices instead of strings (`#1785`).
 
 ### Shallow cycles throw
 
@@ -3274,7 +3276,7 @@ Object.keys(User) // its node's keys
 These change what `toJsonSchema()`, `.expression` and `.json` return, which matters if you store or snapshot them.
 
 - `jsonSchema` meta is the Type's JSON Schema, replacing what its constraints imply, where it was written into the schema as an ordinary `jsonSchema` key. See [Your own schema](https://arktype.io/docs/json-schema/to-json-schema#your-own-schema).
-- Meta is written only where it's a JSON Schema annotation, like `title` or `description`, or a key starting with `x-`, where every key was written: `type("string").configure({ ref: "Id" }).toJsonSchema()` is `{ type: "string" }`, before: `{ type: "string", ref: "Id" }`. A tool that read its own key from the JSON Schema can read it from the Type's `meta`, or the key can be written through `jsonSchema` or renamed with an `x-` prefix. See [Meta](https://arktype.io/docs/json-schema/to-json-schema#meta).
+- Meta is written only where it's a JSON Schema annotation (`title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `contentEncoding` and `contentMediaType`) or a key starting with `x-`, where every key was written (a configured `expected`, `actual` or `message` string included): `type("string").configure({ ref: "Id" }).toJsonSchema()` is `{ type: "string" }`, before: `{ type: "string", ref: "Id" }`. A tool that read its own key from the JSON Schema can read it from the Type's `meta`, or the key can be written through [`jsonSchema` meta](https://arktype.io/docs/json-schema/to-json-schema#your-own-schema) or renamed with an `x-` prefix. See [Meta](https://arktype.io/docs/json-schema/to-json-schema#meta).
 - Unions of ranges that overlap, meet or leave out one value, and of objects alike but for one key's value, are one range or object: `1 < number < 10 | 10 <= number < 100` is `1 < number < 100`, `number < 0 | number > 0` is `number != 0`, and `{ kind: "a", x: string } | { kind: "b", x: string }` is `{ kind: "a" | "b", x: string }`.
 - `string.uuid` is one pattern, so its JSON Schema is `{ type: "string", format: "uuid", pattern: "..." }`, before: an `anyOf` of the pattern and the nil and max UUIDs as `const`s.
 - `string.date.iso` writes `format: "date-time"` beside its `pattern`, whose groups no longer capture, and a format keyword constrained further keeps its `format`: `"string.email < 255"` writes `format: "email"`, before: none. The [CHANGELOG](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md#write-string-keywords-formats-in-json-schema) lists each keyword's.
@@ -3287,7 +3289,6 @@ These change what `toJsonSchema()`, `.expression` and `.json` return, which matt
 - `toJsonSchema()` throws for a `NaN`, `Infinity` or `-Infinity` literal, like `number.NaN` or `number.Infinity`, since JSON can't hold one, where it wrote `const: Infinity`, which serializes as `null`. [Handle the `unit` code](https://arktype.io/docs/json-schema/to-json-schema#fallback-codes), e.g. `unit: ctx => (typeof ctx.unit === "number" ? { type: "number" } : ctx.base)`.
 - `object.json`, and the Types it's part of, like `string.json.parse`'s output, are written `{ anyOf: [{ type: "object" }, { type: "array", items: {} }] }`, leaving out its check that an object is plain, which JSON Schema can't express.
 - `never` is `{ not: {} }`, before: `{ enum: [] }`, which OpenAPI 3.0 rejects.
-- Only JSON Schema's annotations (`title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `contentEncoding` and `contentMediaType`) and `x-` keys of a Type's meta reach its JSON Schema, where every key did, a configured `expected`, `actual` or `message` string included. Write anything else with [`jsonSchema` meta](https://arktype.io/docs/json-schema/to-json-schema#your-own-schema).
 - An object declaring no keys is `{ type: "object", properties: {} }`, before: `{ type: "object" }`.
 - `"+": "delete"` no longer writes `additionalProperties: false`, since input may hold the keys it deletes. Call `.out.toJsonSchema()` for the output's schema, which writes it.
 - A keyword's `pattern` has no lookahead or backreference, so RE2 reads it: `string.integer` is `^(?:0|-?[1-9]\d*)$`, and `string.numeric` and `string.date.iso` match what they did.
@@ -3310,6 +3311,9 @@ These change what `toJsonSchema()`, `.expression` and `.json` return, which matt
 - A morph that returns `any` infers `any` as its output: `type({ a: ["string", "=>", s => JSON.parse(s)] }).infer` is `{ a: any }`, before: `{ a: (In: string) => Out<any> }`.
 - Without TypeScript's `exactOptionalPropertyTypes`, a key or index signature whose value is a Type allowing `undefined` infers it: `type({ "[string]": Settings.or("undefined") }).infer` is `{ [k: string]: Settings | undefined }`, before: `{ [k: string]: Settings }`, so `settings[k].isHidden` needs a check, as TypeScript's "Object is possibly 'undefined'" says.
 - A defaulted key beside an index signature is optional in `inferIn`: `type({ a: "number = 5", "[string]": "number" })` infers `a?: number` as input, before: `a: number`.
+- `object.json` and `object.json.stringify` infer `JsonStructure` (objects and arrays) instead of `Json` (which included JSON primitives).
+- Chained `.pipe(fn)` type-checks `fn`'s parameter against the preceding output type (`#1753`), so mismatched morph callbacks like `type("string").pipe((n: number) => ...)` are now type errors.
+- `T.props` and `type.fn` preserve tighter types: `T.props[i].value` is one `Type<A | B>` instead of split per union branch and retains `undefined`, and `type.fn`'s `.returns` preserves `(In: ...) => To<...>` instead of output-only `Type<Out>`.
 
 ## @ark/schema
 
@@ -3355,6 +3359,7 @@ Other patterns infer what they match more exactly, which can widen or narrow an 
 - With the `m` flag, `^` and `$` don't anchor: `regex("^abc$", "m")` is `` `${string}abc${string}` ``, before: `"abc"`.
 - In a character set, `[\b]` is a backspace and `[\/]` is `/`, before: `""` and an error message.
 - A capture inside a lookaround is counted: `regex("^(?=(a))a(b)$")` captures `["a", "b"]`, before: `["b"]`.
+- With the `d` flag, `indices[i]` and `indices.groups[name]` include `| undefined`, before: `[number, number]`.
 
 ## @ark/json-schema
 
@@ -8172,7 +8177,7 @@ Like other [global config](https://arktype.io/docs/configuration#global), a loca
 
 Shipped locales like `arktype/locales/de` work when imported. A locale you write, or a locale function, also needs `import "arktype/i18n"` unless a shipped locale is imported. Without it, creating a Type, `summaryIn` or `messageIn` with that locale throws. This keeps other locales out of bundles that only use `en`.
 
-Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English.
+Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](https://arktype.io/docs/precompile) builds write English errors only; use a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`) or `runtime: "arktype"` for localized errors.
 
 ## Labels
 

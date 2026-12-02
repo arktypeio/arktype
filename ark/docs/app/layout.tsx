@@ -50,11 +50,17 @@ export const viewport: Viewport = {
 	viewportFit: "cover"
 }
 
+// when the prerelease /3 site moves to root, rescue old /3/* links before first paint
+const legacyMajorRedirect =
+	basePath ? "" : (
+		`if(/^\\/3(\\/|$)/.test(location.pathname)){location.replace((location.pathname.slice(2)||"/")+location.search+location.hash);return}`
+	)
+
 // runs before first paint: marks the theme and whether the banner was closed,
 // follows a link to a section that moved before the old page shows, and marks
 // persisted tab choices and the platform so CSS picks them and nothing shifts
 // when the page hydrates
-const prepaint = `${themeScript}${bannerScript}try{var t=location.hash&&${JSON.stringify(hashRedirects)}[location.pathname.slice(${basePath.length}).replace(/(.)\\/$/,"$1")+location.hash.toLowerCase()];if(t)location.replace(${JSON.stringify(basePath)}+t);var d=document.documentElement;if(/Mac|iPhone|iPad/.test(navigator.platform))d.dataset.mac="";var s=new URLSearchParams(location.search).get("syntax")||localStorage.getItem("ark-syntax");if(s)d.dataset.syntax=s;for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf("ark-tabs:")===0)d.setAttribute("data-tab-"+k.slice(9),localStorage.getItem(k))}}catch(e){}`
+const prepaint = `(function(){try{${legacyMajorRedirect}}catch(e){}${themeScript}${bannerScript}try{var t=location.hash&&${JSON.stringify(hashRedirects)}[location.pathname.slice(${basePath.length}).replace(/(.)\\/$/,"$1")+location.hash.toLowerCase()];if(t)location.replace(${JSON.stringify(basePath)}+t);var d=document.documentElement;if(/Mac|iPhone|iPad/.test(navigator.platform))d.dataset.mac="";var s=new URLSearchParams(location.search).get("syntax")||localStorage.getItem("ark-syntax");if(s)d.dataset.syntax=s;for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k&&k.indexOf("ark-tabs:")===0)d.setAttribute("data-tab-"+k.slice(9),localStorage.getItem(k))}}catch(e){}})()`
 
 export default function RootLayout({ children }: { children: ReactNode }) {
 	return (

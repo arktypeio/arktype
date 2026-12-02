@@ -713,7 +713,10 @@ const dynamicText = (
 	}
 	if (crossings.length === 1 && smallerAtLargest === "dynamic") {
 		const [{ at, between, seedRange }] = crossings
-		return `smaller until about ${aboutText(at)} Types, as ${slopes}: it's the smaller at ${countText(between[0])} and the larger at ${countText(between[1])}, and the seeds' lines cross between ${aboutText(seedRange[0])} and ${aboutText(seedRange[1])}`
+		const lo = aboutText(seedRange[0])
+		const hi = aboutText(seedRange[1])
+		const seedText = lo === hi ? `near ${lo}` : `between ${lo} and ${hi}`
+		return `smaller until about ${aboutText(at)} Types, as ${slopes}: it's the smaller at ${countText(between[0])} and the larger at ${countText(between[1])}, and the seeds' lines cross ${seedText}`
 	}
 	return sizeStandingText(corpus, build, "dynamic", metric)
 }

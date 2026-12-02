@@ -19,6 +19,7 @@ export {
 	holdsExpression,
 	labelsValues,
 	listsUnions,
+	readsContext,
 	transformsBranches,
 	traversesUnions
 } from "./shared/issueFeatures.ts"

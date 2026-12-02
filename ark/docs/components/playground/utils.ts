@@ -54,9 +54,8 @@ export const encodePlaygroundCode = (code: string): string =>
 export const decodePlaygroundCode = (encoded: string): string => {
 	try {
 		return decodeURIComponent(encoded)
-	} catch (e) {
-		console.error("Failed to decode playground code:", e)
-		return defaultPlaygroundCode
+	} catch {
+		return encoded
 	}
 }
 

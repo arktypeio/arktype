@@ -1,6 +1,6 @@
 # @ark/aot
 
-## Unreleased
+## 3.0.0
 
 - Warn (`dropped-narrow`) when structural operations (`"..."`, `.merge()`, `.pick()`, `.omit()`, `.partial()`, `.required()`, `.map()`, and their generic/string-syntax equivalents) drop a root `.narrow()` or `.filter()` predicate: immediately chaining `.narrow()`/`.filter()` silences the warning, JSON Schema internal predicates are skipped, individual sites can suppress via `// @ark-allow-drop-narrow` / `/* @ark-allow-drop-narrow */` in all comment layouts, and the check can be disabled globally via `droppedNarrow: false` (`--no-dropped-narrow` / ESLint option) (#1730).
 - Fixed 9 standalone validator soundness, crash, `actual`, and `.label()` parity bugs, plus added standalone support for `#1752` joined delete-only unions, `#1811` bound units, and `#1785` numeric array index paths.
@@ -9,19 +9,13 @@
 - Added `--json` to `ark check` (including structured JSON on stdout for pre-check failures) and `-v` / `--version`; supported solution-style `tsconfig.json` files (`files: []` with `references`) in `ark declare` across `tsjs`, `tsgo`, and `tsrs` with topological ordering, in-memory `.d.ts` overlay, omitted composite `rootDir` default, intermediate solution config diagnostics, `module: "nodenext"` resolution fallback, `.mts`/`.cts` dual-export resolution, identifier/destructured default exports, overloaded function signatures, and bounded `ShapePrinter.settle`; decoupled `@ark/aot/unplugin` `.d.ts` from the TypeScript 6 compiler API (fixing TS 7 `skipLibCheck: false`); standardized remaining CLI error wording to `ark check` / `ark emit` / `ark declare` (#1781, #1777, #1766).
 - Hardened join/forwarding pruning soundness, esbuild/builtin ENOENT handling, `Array.from`/`String.raw` evaluation, unplugin `buildEnd(error)` guard, symlinked `cwd`/config realpath canonicalization, Node loader filesystem path checks, ESLint rule resilience & LRU caching, and cache validation (#1781).
 
-## 3.0.0-rc.10
-
 Fixed R4 false positives on reads of Type-named properties like `.label` and `.message` where the build can prove no Type reaches the value, and closed an interface inheritance soundness gap:
 
 - Callbacks passed as props or render-prop children of resolved JSX components read their parameter types from the component's prop annotations, explicit JSX type arguments (`<Comp<Item>>`) and covariant sibling props (`items={options}`), while still refusing components that pass a Type or spread opaque props.
 - Reads guarded by `typeof x === "object"` (or any other non-function `typeof`), `typeof x !== "function"` or `Array.isArray(x)` on an un-reassigned binding are narrowed out as Types, since every Type and standalone validator is callable.
 - Generic type aliases and interfaces now bind their type arguments (`Box<Item>`), `typeof` queries resolve local block/function bindings as well as module-level ones, conditional types without `infer` and nested indexed accesses (`Config["headers"][number]`) evaluate their branches/elements, method signatures in interfaces and type literals (`reset(): void`) read their return types instead of marking the object opaque, objects holding functions that return opaque data keep `opaque` instead of escalating to `unknown`, and `interface Sub extends Base` now checks inherited members so a Type held in `Base` is no longer missed.
 
-## 3.0.0-rc.9
-
 Removed the standalone `arktype-precompile` binary; all precompiler CLI commands now run through `ark` (`ark check`, `ark emit`, `ark declare`, or `npx arktype check`/`emit`/`declare`).
-
-## 3.0.0-rc.7
 
 A standalone validator writes a `.label()`'s messages and summary lines as arktype does.
 
@@ -29,31 +23,19 @@ Reading an error off a Type chained from a keyword `type` holds, like `type.stri
 
 A standalone build fails where a narrow or morph passes `ctx.reject()` or `ctx.error()` a key its validator's error leaves out: `meta`, or any key past those it reads where no `code` is passed, as in `ctx.reject({ flags: FLAG, message: "Must be unique." })`. arktype's error keeps every key it's passed, while a standalone validator's is written only from `code`, the path keys, `data`, `expected`, `description`, `actual` and `message`, so a program reading `issue.flags` found it in development and silently didn't in production. A code's own context, like `rule` for `code: "minLength"`, which its type requires, still builds. A runtime island or `runtime: "arktype"` keeps every key, as before.
 
-## 3.0.0-rc.5
-
 A webpack or Rspack compiler releases its precompiler worker once it closes, and a Vite dev server once it closes. A production build that failed never reached the hook releasing it, and a dev server's never did, so a process running several, like a test runner or a dev server restarting for a changed config, held a worker of about 150 MB for each until it exited.
-
-## 3.0.0-rc.4
 
 `byPath`, `flatByPath`, `flatMessagesByPath` and `byAncestorPath` precompile: `arktype/runtime` exports them, and they read a validator's errors as they read arktype's, keying each path as arktype writes it, like `items[0].id`. A build with `runtime: "arktype/runtime"` failed where code called one, asking for it to be rewritten over `out.issues`. `messageIn`, which writes a locale, still fails the build.
 
 `regex` from `arktype` or `arktype/regex` builds a pattern known only at runtime, like `regex(source, "i")`, outside a definition: the build writes each call, and each `regex.as` call, as `new RegExp(source, "i")`, saving a call, and `arktype/runtime` exports `regex` for a read that isn't a call, like `[regex]`. A standalone build failed on either.
 
-## 3.0.0-rc.3
-
 An annotation of a `readonly` array, like `issues: readonly ArkError[]`, tells the build what its elements are, as `ArkError[]` does, so reading `issue.message` in `for (const issue of issues)` no longer fails as a read off what may be a Type.
-
-## 3.0.0-rc.2
 
 `arktype-precompile --check` also checks each script outside the current directory that one it checks imports, as a bundler transforms it, like a workspace package's source linked into `node_modules`. It reported every definition accepted where the build failed on a read in such a module.
 
 Shadow mode passes arktype a value written as a shorthand property under its key, so `Contact.merge({ address })` no longer compares against arktype validating a key named for the placeholder, like `$arkh0`, and reporting it missing.
 
-## 3.0.0-rc.1
-
 A build stores what it scanned in `node_modules/.cache/ark` only once it ends, so one killed partway, as by Ctrl-C, leaves nothing the next build reads. A later build was served such a scan, then scanned the program again for the check the killed build never stored, and failed with "scanned this build's program unlike an earlier build did" wherever files changed in between, as a package install relinking `node_modules` changes them. A build whose files change while it builds now fails saying so, rather than asking for a report.
-
-## 3.0.0-beta.1
 
 Initial release: constructs arktype definitions at build time, so arktype's parser never ships (#810). It runs as a bundler plugin, as Node, Bun and Turbopack drivers, as `arktype-precompile --check`, as `arktype-precompile --emit` over what `tsc` emits and as an ESLint rule, and `arktype-precompile --declare` emits declarations sharing one file of shapes. See the [README](./README.md).
 

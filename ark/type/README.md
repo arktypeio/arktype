@@ -1,9 +1,9 @@
 <p align="center">
 	<a href="https://arktype.io">
 		<img
-			src="https://arktype.io/3/image/og.png"
+			src="https://arktype.io/image/og.png?v=3"
 			width="720"
-			alt="ArkType — TypeScript's smallest, fastest validator. One prompt away."
+			alt="ArkType: TypeScript's smallest, fastest validator. One prompt away."
 		/>
 	</a>
 </p>

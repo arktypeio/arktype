@@ -526,9 +526,21 @@ const sb = () => {
 			}
 		}
 	)
-	cpSync(
-		join(dir, "bench/download.json"),
-		join(fresh, `sb-download${suffix}.json`)
+	const arkTypeVersion = (
+		JSON.parse(readFileSync(join(repo, "ark/type/package.json"), "utf8")) as {
+			version: string
+		}
+	).version
+	const download = JSON.parse(
+		readFileSync(join(dir, "bench/download.json"), "utf8")
+	) as Record<string, { libraryName: string; version: string }[]>
+	for (const entries of Object.values(download)) {
+		for (const entry of entries)
+			if (isArkType(entry.libraryName)) entry.version = arkTypeVersion
+	}
+	writeFileSync(
+		join(fresh, `sb-download${suffix}.json`),
+		`${JSON.stringify(download, null, 2)}\n`
 	)
 }
 
