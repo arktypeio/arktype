@@ -549,20 +549,46 @@ contextualize(() => {
 					nickname: {
 						type: ["string", "null"],
 						description: "Optional display nickname."
+					},
+					kind: {
+						const: "customer",
+						description: "Internal record discriminator."
+					},
+					status: {
+						enum: ["active"],
+						description: "Initial lifecycle status."
+					},
+					tags: {
+						type: "array",
+						description: "Arbitrary labels attached to the customer."
 					}
 				},
-				required: ["tax_exempt"]
+				required: ["tax_exempt", "kind", "status", "tags"]
 			} as const)
 
-			attest(Customer({ tax_exempt: "x" }).toString()).snap(
-				'tax_exempt must be "exempt" or "none"'
-			)
+			attest(
+				Customer({
+					tax_exempt: "x",
+					kind: "customer",
+					status: "active",
+					tags: []
+				}).toString()
+			).snap('tax_exempt must be "exempt" or "none"')
 			attest(Customer({}).toString()).snap(
-				'tax_exempt must be "exempt" or "none" (was missing)'
+				`tax_exempt must be "exempt" or "none" (was missing)
+kind must be "customer" (was missing)
+status must be "active" (was missing)
+tags must be an array (was missing)`
 			)
-			attest(Customer({ tax_exempt: "none", nickname: 123 }).toString()).snap(
-				"nickname must be a string or null"
-			)
+			attest(
+				Customer({
+					tax_exempt: "none",
+					kind: "customer",
+					status: "active",
+					tags: [],
+					nickname: 123
+				}).toString()
+			).snap("nickname must be a string or null")
 
 			const emitted = Customer.toJsonSchema({ dialect: null }) as {
 				properties: {

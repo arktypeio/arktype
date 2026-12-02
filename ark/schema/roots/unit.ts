@@ -120,9 +120,12 @@ export class UnitNode extends InternalBasis<Unit.Declaration> {
 	domain: Domain = domainOf(this.unit)
 
 	get brief(): string {
-		return this.domain === "object" ?
-				domainDescriptions.object
-			:	this.description
+		return (
+			this.domain === "object" ? domainDescriptions.object
+			: this.meta.keyword === undefined && this.meta.expected === undefined ?
+				this.description
+			:	describeUnit(this.unit)
+		)
 	}
 
 	tAllows: TraverseAllows = (() => {

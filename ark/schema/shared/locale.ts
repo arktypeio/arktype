@@ -277,7 +277,7 @@ export const describeMissing = (
 	if (missing.code === "intersection") return locale.nouns.unknown
 	if (missing.code !== "union") return describeBasis(missing, locale)
 	if (missing.branches.length === 0) return locale.nouns.never
-	if (isBooleanPair(missing.branches)) return locale.nouns.boolean
+	if (isMissingBooleanPair(missing.branches)) return locale.nouns.boolean
 	return locale.list(describeEachMissing(missing, locale), "or")
 }
 
@@ -290,7 +290,7 @@ const describeEachMissing = (
 		missing.code !== "union" ||
 		authoredDescriptionOf(missing.meta) !== undefined ||
 		missing.branches.length === 0 ||
-		isBooleanPair(missing.branches)
+		isMissingBooleanPair(missing.branches)
 	)
 		return [describeMissing(missing, locale)]
 	const branches: string[] = []
@@ -299,33 +299,48 @@ const describeEachMissing = (
 	return branches
 }
 
-// a unit or proto's description is authored unless it is what arktype writes for it
+// a unit or proto's scope-configured description, excluding keyword phrases and descriptions overridden by expected
+const customBasisDescriptionOf = (basis: MissingBasis): string | undefined => {
+	if (
+		(basis.code !== "unit" && basis.code !== "proto") ||
+		basis.meta.keyword !== undefined ||
+		basis.meta.expected !== undefined
+	)
+		return
+	const defaultDescription = defaultConfig[basis.code].description
+	return (
+			basis.description !==
+				(typeof defaultDescription === "string" ? defaultDescription : (
+					defaultDescription(basis as never)
+				))
+		) ?
+			basis.description
+		:	undefined
+}
+
 const describeBasis = (
 	basis: MissingBasis,
 	locale: Locale.Resolved
 ): string => {
-	const defaultDescription = defaultConfig[basis.code].description
-	return (
-			(basis.code === "unit" || basis.code === "proto") &&
-				basis.meta.keyword === undefined &&
-				basis.description !==
-					(typeof defaultDescription === "string" ? defaultDescription : (
-						defaultDescription(basis as never)
-					))
-		) ?
-			locale.cite(basis.description!)
-		:	locale.basis(basis, locale)
+	const custom = customBasisDescriptionOf(basis)
+	return custom === undefined ?
+			locale.basis(basis, locale)
+		:	locale.cite(custom)
 }
 
-// a missing value or an error, read for whether it is a unit
-type UnitCandidate = {
-	readonly code: string
-	readonly unit?: unknown
-	readonly meta?: ArkEnv.meta
-}
+// undescribed false and true among a missing value's branches, which a locale names as one
+const isMissingBooleanPair = (values: readonly MissingValue[]) =>
+	values.length === 2 &&
+	values.every(
+		value =>
+			value.code === "unit" &&
+			typeof value.unit === "boolean" &&
+			authoredDescriptionOf(value.meta) === undefined &&
+			customBasisDescriptionOf(value) === undefined
+	)
 
-// undescribed false and true, missing or failed, which a locale names as one
-const isBooleanPair = (values: readonly UnitCandidate[]) =>
+// undescribed false and true errors, which a locale names as one
+const isBooleanPair = (values: readonly ArkError[]) =>
 	values.length === 2 &&
 	values.every(
 		value =>

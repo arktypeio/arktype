@@ -574,6 +574,34 @@ next fehlt (muss ein Wert gemäß der Beschreibung „the next node“ sein)`
 		attest((PipedJson({}) as ArkErrors).summaryIn(de)).snap(
 			'tax_exempt fehlt (muss "exempt" oder "none" sein)'
 		)
+
+		// fromJsonSchema const/array and keyword/expected+description on unit/proto/boolean stay structural
+		const NonAuthored = type({
+			kind: fromJsonSchema({ const: "a", description: "Doc text." } as const),
+			tags: fromJsonSchema({
+				type: "array",
+				description: "Doc text."
+			} as const),
+			kwDate: type("Date").configure({
+				keyword: "custom.kw",
+				description: "ein Zeitstempel"
+			}),
+			kwUnit: type("'x'").configure({
+				keyword: "custom.kw",
+				description: "der Marker x"
+			}),
+			bool: type("boolean").configure({
+				expected: "a flag",
+				description: "nur Doku"
+			})
+		})
+		attest((NonAuthored({}) as ArkErrors).summaryIn(de)).snap(
+			`kind fehlt (muss "a" sein)
+tags fehlt (muss ein Array sein)
+kwDate fehlt (muss ein Date-Objekt sein)
+kwUnit fehlt (muss "x" sein)
+bool fehlt (muss ein Wahrheitswert sein)`
+		)
 	})
 
 	it("formats individual errors with lineOf in the active locale", () => {
