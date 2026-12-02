@@ -1,10 +1,13 @@
-import type {
-	arkKind,
-	BaseParseContext,
-	GenericAst,
-	resolvableReferenceIn
+import {
+	hasArkKind,
+	type arkKind,
+	type BaseParseContext,
+	type BaseRoot,
+	type GenericAst,
+	type resolvableReferenceIn
 } from "@ark/schema"
 import {
+	hasOwn,
 	Scanner,
 	throwInternalError,
 	throwParseError,
@@ -12,15 +15,17 @@ import {
 	type Backslash,
 	type BigintLiteral,
 	type ErrorMessage,
+	type noSuggest,
 	type NumberLiteral,
 	type WhitespaceChar
 } from "@ark/util"
 import type { DateLiteral } from "../attributes.ts"
-import type { ArkAmbient } from "../config.ts"
+import type { ambientOf } from "../config.ts"
 import type { InnerParseResult, resolutionToAst } from "../scope.ts"
 import type { InferredAst, inferAstRoot } from "./ast/infer.ts"
 import { RuntimeState, type RootedRuntimeState } from "./reduce/dynamic.ts"
 import type {
+	BranchOperator,
 	Comparator,
 	InvertedComparators,
 	MaxComparator,
@@ -28,23 +33,53 @@ import type {
 } from "./reduce/shared.ts"
 import type { s, StaticState } from "./reduce/static.ts"
 import type { EnclosingQuote } from "./shift/operand/enclosed.ts"
-import type { writeInvalidGenericArgCountMessage } from "./shift/operand/genericArgs.ts"
+import { writeInvalidGenericArgCountMessage } from "./shift/operand/genericArgs.ts"
 import type { parseOperand } from "./shift/operand/operand.ts"
+import { writeMissingRightOperandMessage } from "./shift/operand/unenclosed.ts"
 import { parseDefault } from "./shift/operator/default.ts"
 import {
 	writeUnexpectedCharacterMessage,
 	type parseOperator
 } from "./shift/operator/operator.ts"
 
+// a generic's parameter or `this` is what its name references ahead of a
+// keyword or private alias, as an expression resolves it and as parseString
+// infers it. Only a public alias is found first, which ark's own aren't to a
+// definition checked in it, where each is a keyword
+const isArg = (name: string, ctx: BaseParseContext): boolean =>
+	ctx.args !== undefined &&
+	hasOwn(ctx.args, name) &&
+	(ctx.$.isBuiltin || !ctx.$.exportedNames.includes(name))
+
+// a generic found this way is missing its args, as it is to parseString, even
+// if a parameter shares its name. Left to an expression, that name would
+// resolve to the parameter
+const maybeResolveReference = (
+	name: string,
+	ctx: BaseParseContext
+): BaseRoot | undefined => {
+	if (isArg(name, ctx)) return
+	const resolution = ctx.$.maybeResolve(name)
+	if (hasArkKind(resolution, "generic")) {
+		return throwParseError(
+			writeInvalidGenericArgCountMessage(name, resolution.names, [])
+		)
+	}
+	return resolution
+}
+
 export const parseString = (
 	def: string,
 	ctx: BaseParseContext
 ): InnerParseResult => {
-	const aliasResolution = ctx.$.maybeResolveRoot(def)
+	const aliasResolution = maybeResolveReference(def, ctx)
 	if (aliasResolution) return aliasResolution
 
 	if (def.endsWith("[]")) {
-		const possibleElementResolution = ctx.$.maybeResolveRoot(def.slice(0, -2))
+		const possibleElementResolution = maybeResolveReference(
+			def.slice(0, -2),
+			ctx
+		)
 		if (possibleElementResolution) return possibleElementResolution.rawArray()
 	}
 
@@ -52,7 +87,14 @@ export const parseString = (
 
 	const node = fullStringParse(s)
 
-	if (s.finalizer === ">") throwParseError(writeUnexpectedCharacterMessage(">"))
+	if (s.finalizer === ">") {
+		const beforeGt = s.sc.scanned.trimEnd().slice(0, -1).trimEnd()
+		throwParseError(
+			s.trailingRightBounded || beforeGt.endsWith(">") ?
+				writeUnexpectedCharacterMessage(">")
+			:	writeMissingRightOperandMessage(">")
+		)
+	}
 
 	return node
 }
@@ -63,7 +105,8 @@ export const parseString = (
  */
 export type parseString<def extends string, $, args> =
 	def extends keyof $ ?
-		$[def] extends GenericAst ?
+		def extends noSuggest ? parseNonReference<def, $, args>
+		: $[def] extends GenericAst ?
 			[$[def]] extends [anyOrNever] ?
 				resolutionToAst<def, $[def]>
 			:	ErrorMessage<
@@ -72,7 +115,10 @@ export type parseString<def extends string, $, args> =
 		:	resolutionToAst<def, $[def]>
 	: def extends `${string}[]` ?
 		def extends `${infer child}[]` ?
-			child extends keyof $ ? [resolutionToAst<child, $[child]>, "[]"]
+			child extends keyof $ ?
+				child extends noSuggest ?
+					parseNonReference<def, $, args>
+				:	[resolutionToAst<child, $[child]>, "[]"]
 			: resolveAmbient<child, $> extends [unknown] ?
 				parseAmbientReference<def, child, resolveAmbient<child, $>[0], $, args>
 			:	parseNonReference<def, $, args>
@@ -118,19 +164,24 @@ type parseDefaultExpression<def extends string, $, args> =
 	:	never
 
 // wrapped so a generic def isn't distributed over keywords
-type resolveAmbient<reference, $> =
-	[reference] extends [keyof ArkAmbient.$] ? [ArkAmbient.$[reference]]
+type resolveAmbient<reference extends string, $, ambient = ambientOf<$>> =
+	[`#${reference}`] extends [keyof $] ? null
+	: [reference] extends [keyof ambient] ? [ambient[reference]]
 	: reference extends `${string}.${string}` ?
 		reference extends `${infer submodule}.${infer name}` ?
 			[submodule] extends [keyof $] ? null
-			: [submodule] extends [keyof ArkAmbient.$] ?
-				resolveSubmodule<ArkAmbient.$[submodule], name>
+			: [`#${submodule}`] extends [keyof $] ? null
+			: [submodule] extends [keyof ambient] ?
+				resolveSubmodule<ambient[submodule], name>
 			:	null
 		:	null
 	:	null
 
 type resolveSubmodule<submodule, reference> =
-	submodule extends { [arkKind]: "module" } ?
+	// never, like the keyword never, is no module, and a naked check would
+	// distribute over it, so it's left to tryResolveSubmodule's error
+	[submodule] extends [never] ? null
+	: submodule extends { [arkKind]: "module" } ?
 		[reference] extends [keyof submodule] ? [submodule[reference]]
 		: reference extends `${infer nested}.${infer name}` ?
 			[nested] extends [keyof submodule] ?
@@ -215,7 +266,10 @@ type parseOperandToken<token extends string, $, args> =
 		:	never
 	: token extends `${EnclosingQuote}${string}` ? parseQuotedToken<token>
 	: [token] extends [keyof args] ? null
-	: token extends keyof $ ? referenceToAst<token, $[token]>
+	: token extends keyof $ ?
+		token extends noSuggest ?
+			null
+		:	referenceToAst<token, $[token]>
 	: resolveAmbient<token, $> extends [unknown] ?
 		referenceToAst<token, resolveAmbient<token, $>[0]>
 	: `#${token}` extends keyof $ ? null
@@ -290,7 +344,7 @@ export type inferString<def extends string, $, args> = inferAstRoot<
 
 export type BaseCompletions<$, args, otherSuggestions extends string = never> =
 	| resolvableReferenceIn<$>
-	| resolvableReferenceIn<ArkAmbient.$>
+	| resolvableReferenceIn<ambientOf<$>>
 	| (keyof args & string)
 	| StringifiablePrefixOperator
 	| otherSuggestions
@@ -305,7 +359,17 @@ export const fullStringParse = (s: RuntimeState): InnerParseResult => {
 	}
 
 	if (s.finalizer === "=") result = parseDefault(s as RootedRuntimeState)
-	else if (s.finalizer === "?") result = [result, "?"]
+	else if (s.finalizer === "?") {
+		result = [result, "?"]
+		// a property is optional to TypeScript where its definition ends with
+		// "?", which whitespace after it would hide
+		if (s.sc.skipSpace() && !s.sc.peek)
+			throwParseError(whitespaceAfterOptionalMessage)
+	}
+	// only a generic's args end at ",", so one here is unexpected whatever
+	// follows it, as extractFinalizedResult has it (parseString reports ">")
+	else if (s.finalizer === ",")
+		throwParseError(writeUnexpectedCharacterMessage(","))
 
 	s.sc.skipSpace()
 	if (s.sc.peek) {
@@ -340,6 +404,39 @@ type next<s extends StaticState, $, args> =
 export type extractFinalizedResult<s extends StaticState> =
 	s["finalizer"] extends "" ? s["root"]
 	: s["finalizer"] extends ErrorMessage ? s["finalizer"]
-	: s["finalizer"] extends "?" ? [s["root"], "?"]
+	: s["finalizer"] extends "?" ?
+		s["unscanned"] extends "" ? [s["root"], "?"]
+		: Scanner.skipWhitespace<s["unscanned"]> extends `${infer next}${string}` ?
+			ErrorMessage<writeUnexpectedCharacterMessage<next>>
+		:	ErrorMessage<whitespaceAfterOptionalMessage>
 	: s["finalizer"] extends "=" ? parseDefault<s["root"], s["unscanned"]>
+	: s["finalizer"] extends ">" ? finalizeTrailingGt<s>
 	: ErrorMessage<writeUnexpectedCharacterMessage<s["finalizer"] & string>>
+
+type finalizeTrailingGt<s extends StaticState> =
+	Scanner.skipWhitespace<s["unscanned"]> extends "" ?
+		s["scanned"] extends `${infer before}>` ?
+			trimTrailingSpace<before> extends `${string}>` ?
+				ErrorMessage<writeUnexpectedCharacterMessage<">">>
+			: trimTrailingSpace<before> extends `${string})` ?
+				ErrorMessage<writeMissingRightOperandMessage<">">>
+			: trailingAst<s["root"]> extends readonly [unknown, Comparator, unknown] ?
+				ErrorMessage<writeUnexpectedCharacterMessage<">">>
+			:	ErrorMessage<writeMissingRightOperandMessage<">">>
+		:	ErrorMessage<writeUnexpectedCharacterMessage<">">>
+	:	ErrorMessage<writeUnexpectedCharacterMessage<">">>
+
+type trimTrailingSpace<s extends string> =
+	s extends `${infer rest}${WhitespaceChar}` ? trimTrailingSpace<rest> : s
+
+type trailingAst<ast> =
+	ast extends readonly [unknown, BranchOperator, infer r] ? trailingAst<r>
+	: ast extends readonly ["keyof", infer r] ? trailingAst<r>
+	: ast extends readonly [infer l, "#", unknown] ? trailingAst<l>
+	: ast
+
+export const whitespaceAfterOptionalMessage =
+	"Optional definitions like 'string?' must end with '?' (was followed by whitespace)"
+
+export type whitespaceAfterOptionalMessage =
+	typeof whitespaceAfterOptionalMessage

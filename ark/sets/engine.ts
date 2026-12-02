@@ -2,8 +2,9 @@ import { $ark, type SetEngine } from "@ark/schema"
 import { intersectNodesRoot, pipeNodesRoot } from "./intersections.ts"
 import { setImplementationsByKind } from "./kinds.ts"
 import { constrainIntersection } from "./roots/intersection.ts"
-import { discriminateUnion } from "./roots/union.ts"
+import { discriminateUnion, excludeRoot, extractRoot } from "./roots/union.ts"
 import {
+	jsonSchemaContextOf,
 	jsonSchemaWriters,
 	rootToJsonSchema,
 	toJsonSchemaRecurse
@@ -16,16 +17,12 @@ export const setEngine: SetEngine = {
 	reduce: (kind, inner, $) => setImplementationsByKind[kind].reduce?.(inner, $),
 	sort: (kind, inner) => setImplementationsByKind[kind].sort?.(inner),
 	discriminate: discriminateUnion,
+	extract: extractRoot,
+	exclude: excludeRoot,
 	toJsonSchema: rootToJsonSchema,
 	toJsonSchemaRecurse: (node, ctx) =>
-		toJsonSchemaRecurse(node, {
-			...ctx,
-			path: "",
-			open: [],
-			defNamesById: {},
-			defs: {},
-			writers: jsonSchemaWriters
-		})
+		toJsonSchemaRecurse(node, jsonSchemaContextOf(ctx, jsonSchemaWriters)),
+	registry: $ark
 }
 
 // must precede parsing, since nodes are reduced and discriminated when parsed

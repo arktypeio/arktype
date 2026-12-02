@@ -1,6 +1,7 @@
 import {
 	foreignTypesByMorph,
 	ToJsonSchema,
+	writeDefaultJsonSchema,
 	writeNullableJsonSchema,
 	writeUnionJsonSchema,
 	type BaseNode,
@@ -70,7 +71,14 @@ const isUnreplayable = (node: BaseNode): boolean =>
 
 const writersByName: UnionJsonSchemaWriters = {
 	union: writeUnionJsonSchema,
-	nullable: writeNullableJsonSchema
+	nullable: writeNullableJsonSchema,
+	default: writeDefaultJsonSchema
+}
+
+const runtimeWriterNames: Record<keyof UnionJsonSchemaWriters, string> = {
+	union: "writeUnionJsonSchema",
+	nullable: "writeNullableJsonSchema",
+	default: "writeDefaultJsonSchema"
 }
 
 const defaultCallsOf = (steps: Step[]): Set<number> =>
@@ -257,7 +265,7 @@ export const traceFallbacks = (
 						refOf(
 							// a union's meta, whose functions, like onFail, no
 							// schema holds
-							name === "union" && i > 1 ?
+							name === "union" && (i === 2 || i === 3) ?
 								Object.fromEntries(
 									Object.entries(arg as object).filter(
 										([, v]) => typeof v !== "function"
@@ -328,7 +336,11 @@ const isOpaque = (trace: FallbackTrace, copies: number[]): boolean => {
 			"code" in step ?
 				step.code !== "defs" || !holdsResult({ object: step.ctx }, "defs")
 			: "set" in step ? !isDefault(step.ref) || step.key === "default"
-			: !("args" in step) || !step.args.some(isDefault)
+			: !("args" in step) ||
+				// a default's writer omits the value where it's undefined
+				!step.args.some(
+					(arg, i) => isDefault(arg) && !(step.write === "default" && i === 1)
+				)
 		) &&
 		copies.every((count, hole) => count <= landed[hole].size)
 	)
@@ -376,6 +388,15 @@ export const writeReplay = (
 	const written: Entry[][] = []
 
 	const isDefault = (ref: Ref) => "hole" in ref && defaults.has(ref.hole)
+
+	const hasEmptyBase = (ctx: Entry[]) =>
+		ctx.some(
+			entry =>
+				"key" in entry &&
+				entry.key === "base" &&
+				"object" in entry.ref &&
+				!states[entry.ref.object].length
+		)
 
 	const expressionOf = (ref: Ref): string =>
 		"hole" in ref ? read(`h${ref.hole}`, true)
@@ -456,8 +477,10 @@ export const writeReplay = (
 				const ctx = objectAt(step.ctx)
 				const fallsBack = `f(${JSON.stringify(step.code)}, ${ctx}${handlerArg(handlerOf(step.code, step.call))})`
 				// arktype writes a Date with the proto handler where the date
-				// handler returns nullish
-				const isDate = step.code === "date" && states[step.ctx].length === 2
+				// handler returns nullish for the call writing the Date itself,
+				// with its bounds, whose base is empty. A subclass of Date is
+				// written by proto, then its bounds by date
+				const isDate = step.code === "date" && hasEmptyBase(states[step.ctx])
 				statements.push(
 					`const h${step.call} = ${
 						isDate ?
@@ -468,7 +491,7 @@ export const writeReplay = (
 			} else if ("args" in step) {
 				const args = step.args.map(expressionOf)
 				statements.push(
-					`const h${step.hole} = runtime.${step.write === "union" ? "writeUnionJsonSchema" : "writeNullableJsonSchema"}(${args.join(", ")})`
+					`const h${step.hole} = runtime.${runtimeWriterNames[step.write]}(${args.join(", ")})`
 				)
 			} else if ("ref" in step) assignKey(`h${step.set}`, step.key, step.ref)
 			else

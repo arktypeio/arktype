@@ -6,7 +6,12 @@ import { build } from "esbuild"
 import { writeFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { format, resolveConfig } from "prettier"
-import { ArkJson, PackageArk, PrecompileOptions } from "./settingsSchema.ts"
+import {
+	ArkJson,
+	ArkJsonSchema,
+	PackageArk,
+	PrecompileOptions
+} from "./settingsSchema.ts"
 
 export const validatorsPath = fromHere("..", "settingsValidators.ts")
 
@@ -19,6 +24,9 @@ interface OptionSchema {
 	anyOf?: OptionSchema[]
 }
 
+const isNumeric = (schema: OptionSchema) =>
+	schema.type === "integer" || schema.type === "number"
+
 // what the CLI's usage says an option takes, whose strings are all paths
 const valuesOf = (schema: OptionSchema): string =>
 	schema.anyOf ? schema.anyOf.map(valuesOf).join("|")
@@ -27,6 +35,7 @@ const valuesOf = (schema: OptionSchema): string =>
 	: schema.type === "boolean" ? "true|false"
 	: schema.type === "array" ? "a,b"
 	: schema.type === "object" ? "json"
+	: isNumeric(schema) ? "number"
 	: "path"
 
 // a flag for each option, parsed as its schema's type
@@ -48,7 +57,8 @@ const cliOptionsOf = () =>
 						schema.type === "object"
 					) ?
 						schema.type
-					:	"string",
+					: isNumeric(schema) ? "number"
+					: "string",
 				values: valuesOf(schema)
 			}
 		])
@@ -61,6 +71,9 @@ const formatted = async (code: string, path: string) =>
 // configuration before the program's configure() could set it, and bundled,
 // since the runtime a program loads must be the one the build resolves
 export const writeSettingsFiles = async (): Promise<Record<string, string>> => {
+	const arkJsonSchema = ArkJsonSchema.toJsonSchema() as {
+		properties: { precompile: object }
+	}
 	const { code } = precompileStandalone(
 		{ PrecompileOptions, ArkJson, PackageArk } as never,
 		{
@@ -93,11 +106,11 @@ export const writeSettingsFiles = async (): Promise<Record<string, string>> => {
 	})
 	return {
 		[validatorsPath]: await formatted(
-			`/* eslint-disable */\n// @ts-nocheck\n// written by __tests__/writeSettings.ts from __tests__/settingsSchema.ts\n${outputFiles[0].text}\nexport const cliOptions = ${JSON.stringify(cliOptionsOf())}\n`,
+			`/* eslint-disable */\n// @ts-nocheck\n// written by __tests__/writeSettings.ts from __tests__/settingsSchema.ts\n${outputFiles[0].text}\nexport const cliOptions = ${JSON.stringify(cliOptionsOf())}\n\n// what ark.json's precompile takes, as the ESLint rule's options\nexport const precompileJsonSchema = ${JSON.stringify(arkJsonSchema.properties.precompile)}\n`,
 			validatorsPath
 		),
 		[jsonSchemaPath]: await formatted(
-			JSON.stringify(ArkJson.toJsonSchema()),
+			JSON.stringify(arkJsonSchema),
 			jsonSchemaPath
 		)
 	}

@@ -3,6 +3,7 @@ import { build, buildSync } from "esbuild"
 import { spawnSync } from "node:child_process"
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { createRequire, registerHooks } from "node:module"
+import { dirname } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import { ts } from "ts-morph"
 import { publicEntryPoints } from "./bundle.ts"
@@ -21,6 +22,19 @@ registerHooks({
 await import("arktype/config")
 const { scope, type } = await import("arktype")
 
+// a lookbehind in a regex literal is an early error before Safari 16.4, so one
+// in a module the main entry loads fails the whole import there
+for (const url of loadedUrls) {
+	if (
+		url.startsWith("file:") &&
+		/\(\?<[!=]/.test(readFileSync(fileURLToPath(url), "utf8"))
+	) {
+		throw new Error(
+			`⚠️  Importing arktype loads ${url}, which has a regex lookbehind.`
+		)
+	}
+}
+
 console.log(
 	"📦 Checking that each built package's entries share one set of modules...\n"
 )
@@ -31,7 +45,7 @@ if ("$ark2" in globalThis) {
 	)
 }
 
-const packages = ["util", "schema", "sets", "regex", "type"]
+const packages = ["regex", "type"]
 
 const fromPackage = (pkg: string, path = "") =>
 	new URL(`../${pkg}/${path}`, import.meta.url)
@@ -46,6 +60,17 @@ const entryUrls = (pkg: string) =>
 		path => pathToFileURL(path).href
 	)
 
+for (const pkg of packages) {
+	for (const file of readdirSync(fromPackage(pkg, "out"), {
+		recursive: true,
+		encoding: "utf8"
+	})) {
+		if (!file.endsWith(".js")) continue
+		if (readFileSync(fromPackage(pkg, `out/${file}`), "utf8").trim() === "")
+			throw new Error(`⚠️  ${pkg} ships an empty chunk out/${file}.`)
+	}
+}
+
 for (const url of packages.flatMap(entryUrls)) await import(url)
 
 for (const url of loadedUrls) {
@@ -58,21 +83,12 @@ for (const url of loadedUrls) {
 	}
 }
 
-const arkSchema = await importBuilt("@ark/schema")
-
-for (const [name, value] of Object.entries(
-	await importBuilt("@ark/schema/config")
-)) {
-	if (value !== arkSchema[name])
-		throw new Error(`⚠️  @ark/schema/config has its own copy of ${name}.`)
-}
+const arkSchema = await importBuilt("arktype/schema")
 
 // configuring through a deep import must run before the package evaluates
-for (const pkg of ["arktype", "@ark/schema"]) {
-	for (const path of ["internal/config.ts", "internal/config.js"]) {
-		if (resolve(`${pkg}/${path}`) !== resolve(`${pkg}/config`))
-			throw new Error(`⚠️  ${pkg}/${path} loads more than ${pkg}/config.`)
-	}
+for (const path of ["internal/config.ts", "internal/config.js"]) {
+	if (resolve(`arktype/${path}`) !== resolve("arktype/config"))
+		throw new Error(`⚠️  arktype/${path} loads more than arktype/config.`)
 }
 
 const stringKeywords = await importBuilt("arktype/internal/keywords/string.ts")
@@ -87,14 +103,24 @@ if (
 	)
 }
 
-const modulesOf = (pkg: string) =>
+const modulesOf = (pkg: string, includeInlined = false) =>
 	readdirSync(fromPackage(pkg, "out"), { recursive: true, encoding: "utf8" })
-		.filter(path => path.endsWith(".d.ts"))
+		.filter(
+			path =>
+				path.endsWith(".d.ts") &&
+				(includeInlined ||
+					(!path.startsWith("_internal/") &&
+						!path.startsWith("_internal\\") &&
+						!path.startsWith("_util/") &&
+						!path.startsWith("_util\\") &&
+						path !== "shared/issueFeatures.d.ts" &&
+						path !== "shared\\issueFeatures.d.ts"))
+		)
 		.map(path => path.slice(0, -".d.ts".length).replace(/\\/g, "/"))
 
 const program = ts.createProgram(
 	packages.flatMap(pkg =>
-		modulesOf(pkg).map(module =>
+		modulesOf(pkg, true).map(module =>
 			fileURLToPath(fromPackage(pkg, `out/${module}.d.ts`))
 		)
 	),
@@ -123,24 +149,30 @@ for (const pkg of packages) {
 		if (resolve(`${name}/${path}`) !== internalPath)
 			throw new Error(`⚠️  ${name}/${path} isn't ${name}/internal.`)
 	}
-	const internalNames = exportedNamesOf(internalPath)
+	const namesByPath: Record<string, Set<string>> = {}
 	for (const module of modulesOf(pkg)) {
-		// these also export @ark/schema's runtime, which internal can't
+		// arktype/runtime under the "development" condition and the standalone
+		// ark CLI, which nothing imports by a deep path
 		if (
 			name === "arktype" &&
-			(module === "runtime" ||
-				module === "runtimeDevelopment" ||
-				module === "runtimeExports" ||
-				module === "checkers")
+			(module === "runtimeDevelopment" || module === "cli")
 		)
 			continue
-		for (const exportedName of exportedNamesOf(
+		const moduleNames = exportedNamesOf(
 			fileURLToPath(fromPackage(pkg, `out/${module}.js`))
-		)) {
-			if (!internalNames.has(exportedName)) {
-				throw new Error(
-					`⚠️  ${name}/internal lacks ${module}'s ${exportedName}.`
-				)
+		)
+		// a deep import loads internal, or an entry the package names for the
+		// module, as arktype does its runtime, which exports @ark/schema's
+		// runtime under names internal exports arktype's own by
+		for (const path of [`internal/${module}.ts`, `internal/${module}.js`]) {
+			const loaded = resolve(`${name}/${path}`)
+			const loadedNames = (namesByPath[loaded] ??= exportedNamesOf(loaded))
+			for (const exportedName of moduleNames) {
+				if (!loadedNames.has(exportedName)) {
+					throw new Error(
+						`⚠️  ${name}/${path} loads ${loaded}, which lacks ${module}'s ${exportedName}.`
+					)
+				}
 			}
 		}
 	}
@@ -157,18 +189,7 @@ if ("$ark2" in globalThis)
 
 // every published declaration as the strictest consumer checks it, under TS 6
 // and 7. Errors in third-party declarations are theirs
-const declaringPackages = [
-	"aot",
-	"attest",
-	"fast-check",
-	"fs",
-	"json-schema",
-	"regex",
-	"schema",
-	"sets",
-	"type",
-	"util"
-]
+const declaringPackages = ["aot", "attest", "fast-check", "fs", "regex", "type"]
 
 const consumer = fileURLToPath(new URL("temp/consumer/", import.meta.url))
 mkdirSync(consumer, { recursive: true })
@@ -176,33 +197,39 @@ mkdirSync(consumer, { recursive: true })
 const tsDir = (version: number) =>
 	fileURLToPath(fromPackage("attest", `node_modules/typescript-${version}`))
 
-writeFileSync(
-	`${consumer}tsconfig.json`,
-	JSON.stringify({
-		compilerOptions: {
-			module: "nodenext",
-			target: "esnext",
-			strict: true,
-			exactOptionalPropertyTypes: true,
-			skipLibCheck: false,
-			noEmit: true,
-			types: ["node"],
-			// attest's cache modules use the JS API, which TS 7 doesn't publish
-			paths: { typescript: [`${tsDir(6)}/lib/typescript.d.ts`] }
-		},
-		files: declaringPackages.flatMap(pkg =>
-			modulesOf(pkg).map(module =>
-				fileURLToPath(fromPackage(pkg, `out/${module}.d.ts`))
-			)
-		)
-	})
-)
-
 const ownDeclarations = new RegExp(
 	`^ark/(${declaringPackages.join("|")})/out/|^error`
 )
 
 for (const version of [6, 7]) {
+	writeFileSync(
+		`${consumer}tsconfig.json`,
+		JSON.stringify({
+			compilerOptions: {
+				module: "nodenext",
+				target: "esnext",
+				strict: true,
+				exactOptionalPropertyTypes: true,
+				skipLibCheck: false,
+				noEmit: true,
+				types: ["node"],
+				// attest's cache modules use the JS API, which TS 7 doesn't publish;
+				// under TS 6 also remap typescript/* so TS 7.1-only subpaths fail to resolve
+				paths: {
+					typescript: [`${tsDir(6)}/lib/typescript.d.ts`],
+					...(version === 6 ? { "typescript/*": [`${tsDir(6)}/lib/*`] } : {})
+				}
+			},
+			files: declaringPackages.flatMap(pkg =>
+				modulesOf(pkg, true)
+					.filter(
+						module =>
+							version !== 6 || pkg !== "attest" || !module.startsWith("ts7/")
+					)
+					.map(module => fileURLToPath(fromPackage(pkg, `out/${module}.d.ts`)))
+			)
+		})
+	)
 	const { stdout } = spawnSync(
 		process.execPath,
 		[`${tsDir(version)}/bin/tsc`, "--project", consumer, "--pretty", "false"],
@@ -219,30 +246,101 @@ for (const version of [6, 7]) {
 	}
 }
 
+// what tsc declares for a library built on the published arktype names it by
+// arktype and its public entries alone. Anything else, a path under
+// arktype/internal or a package arktype bundles, is either not semver-stable
+// or not installed beside it, so a library publishing it would break
+const declaringConsumer = fileURLToPath(
+	new URL("temp/declarations/", import.meta.url)
+)
+const consumerSource = fileURLToPath(
+	new URL("__tests__/declarations/consumer.ts", import.meta.url)
+)
+mkdirSync(declaringConsumer, { recursive: true })
+writeFileSync(
+	`${declaringConsumer}tsconfig.json`,
+	JSON.stringify({
+		compilerOptions: {
+			module: "nodenext",
+			target: "esnext",
+			strict: true,
+			skipLibCheck: true,
+			declaration: true,
+			emitDeclarationOnly: true,
+			rootDir: dirname(consumerSource),
+			outDir: "out",
+			lib: ["esnext", "dom"],
+			types: []
+		},
+		files: [consumerSource]
+	})
+)
+const { stdout: consumerErrors } = spawnSync(
+	process.execPath,
+	[`${tsDir(7)}/bin/tsc`, "--project", declaringConsumer, "--pretty", "false"],
+	{ encoding: "utf8" }
+)
+if (consumerErrors)
+	throw new Error(`⚠️  consumer.ts doesn't type check:\n${consumerErrors}`)
+
+const publicSpecifiers = new Set(
+	Object.keys(
+		JSON.parse(readFileSync(fromPackage("type", "package.json"), "utf8"))
+			.exports
+	)
+		.filter(path => !path.startsWith("./internal"))
+		.map(path => `arktype${path.slice(1)}`)
+)
+const consumerDeclarations = readFileSync(
+	`${declaringConsumer}out/consumer.d.ts`,
+	"utf8"
+)
+const unstableSpecifiers = [
+	...consumerDeclarations.matchAll(/import\("([^"]+)"\)/g)
+]
+	.map(match => match[1])
+	.filter(specifier => !publicSpecifiers.has(specifier))
+if (unstableSpecifiers.length) {
+	throw new Error(
+		`⚠️  Declarations emitted for a library built on arktype name it by ${[...new Set(unstableSpecifiers)].join(", ")}. Export each type they reach there from arktype's root, or keep it out of arktype's public signatures.`
+	)
+}
+
+// tsc writes a class it can't name out by its members, with `this` resolved
+// to never: an Hkt declared that way, by the key its arguments are held at,
+// infers never from whatever its generic is called with
+if (consumerDeclarations.includes('" args"')) {
+	throw new Error(
+		"⚠️  Declarations emitted for a library built on arktype write an Hkt out by its members. Export its class from arktype's root."
+	)
+}
+
 const runtimeNames = Object.keys(
-	await importBuilt("@ark/schema/runtime")
+	await importBuilt("arktype/schema/runtime")
 ).join()
 
 // what errors "none" and builds writing errors for size load in place of
-// @ark/schema/runtime
+// arktype/schema/runtime
 const runtimeVariant = async (variant: string) => {
-	const runtime = await importBuilt(`@ark/schema/runtime/${variant}`)
+	const runtime = await importBuilt(`arktype/schema/runtime/${variant}`)
 	if (Object.keys(runtime).join() !== runtimeNames) {
 		throw new Error(
-			`⚠️  @ark/schema/runtime/${variant} exports other names than @ark/schema/runtime.`
+			`⚠️  arktype/schema/runtime/${variant} exports other names than arktype/schema/runtime.`
 		)
 	}
 	return (runtime.ArkErrors as Function).prototype
 }
 
 if ("_at" in (await runtimeVariant("none")))
-	throw new Error("⚠️  @ark/schema/runtime/none bundles shared/issues.ts.")
+	throw new Error("⚠️  arktype/schema/runtime/none bundles shared/issues.ts.")
 
 for (const variant of ["lean", "none-lean"]) {
-	// only the errors they replace have an arkKind
-	if (Object.getOwnPropertySymbols(await runtimeVariant(variant)).length) {
+	// only the errors they replace have an arkKind, the symbol keying a member
+	// beside Symbol.iterator, which all errors have
+	const symbols = Object.getOwnPropertySymbols(await runtimeVariant(variant))
+	if (symbols.some(symbol => symbol !== Symbol.iterator)) {
 		throw new Error(
-			`⚠️  @ark/schema/runtime/${variant} bundles the errors it replaces.`
+			`⚠️  arktype/schema/runtime/${variant} bundles the errors it replaces.`
 		)
 	}
 }
@@ -263,18 +361,21 @@ const algebraMarkers = [
 	"$defs"
 ]
 
-const schemaOut = fromPackage("schema", "out/")
+const schemaBundle = buildSync({
+	stdin: {
+		contents: `export * from "arktype/schema"`,
+		resolveDir: fileURLToPath(fromPackage("type")),
+		loader: "js"
+	},
+	bundle: true,
+	format: "esm",
+	platform: "neutral",
+	write: false
+}).outputFiles[0].text
 
-for (const name of readdirSync(schemaOut)) {
-	if (!name.endsWith(".js")) continue
-	const js = readFileSync(new URL(name, schemaOut), "utf8")
-	for (const marker of algebraMarkers) {
-		if (js.includes(marker)) {
-			throw new Error(
-				`⚠️  @ark/schema's out/${name} includes set algebra: ${marker}`
-			)
-		}
-	}
+for (const marker of algebraMarkers) {
+	if (schemaBundle.includes(marker))
+		throw new Error(`⚠️  arktype/schema includes set algebra: ${marker}`)
 }
 
 // what arktype/runtime can't drop ships in every artifact
@@ -323,24 +424,26 @@ const undetailedLogsOf = async (
 	}).stdout
 }
 
-// errors "none" runs on it as published, where errors have no throw()
+// errors "none" runs on it as published, whose errors throw a TraversalError
+// as a detailed build's do and serialize without their data
 const undetailedOutput = await undetailedLogsOf(
 	"main.ts",
 	`import { type } from "arktype"
 
 const T = type({ a: "string" })
 const errors = T({ a: 1 })
-console.log(errors instanceof type.errors, String(errors), typeof (errors as any).throw)
+console.log(errors instanceof type.errors, String(errors), JSON.stringify(errors), [...(errors as any)].length)
 try {
 	T.assert({ a: 1 })
 } catch (e) {
-	console.log(String(e), (e as any).cause instanceof type.errors)
+	console.log(String(e), (e as any).arkErrors instanceof type.errors)
 }
 `
 )
 
 if (
-	undetailedOutput !== "true is invalid undefined\nError: is invalid true\n"
+	undetailedOutput !==
+	'true is invalid [{"code":"predicate","path":[],"expected":"valid","message":"is invalid"}] 1\nTraversalError: is invalid true\n'
 ) {
 	throw new Error(
 		`⚠️  A program built with errors: "none" logs ${JSON.stringify(undetailedOutput)}.`
@@ -356,10 +459,51 @@ const inspectedOutput = await undetailedLogsOf(
 
 if (
 	inspectedOutput.replace(/\s+/g, " ") !==
-	"[ { code: 'predicate', path: [], data: { a: 1 }, message: 'is invalid' } ] "
+	"ArkErrors { summary: 'is invalid', issues: [ { code: 'predicate', path: [], data: { a: 1 }, expected: 'valid', message: 'is invalid' } ] } "
 ) {
 	throw new Error(
 		`⚠️  A development build logs its errors as ${JSON.stringify(inspectedOutput)}.`
+	)
+}
+
+// the build keeps, of a barrel's re-exports of arktype, what arktype/runtime
+// exports, which it must ask of that entry: built, a path under
+// arktype/internal loads arktype's own exports, match and scope among them,
+// so the barrel would link only from source. Run as published, by Node's driver
+const barrel = fileURLToPath(new URL("temp/barrel/", import.meta.url))
+mkdirSync(barrel, { recursive: true })
+writeFileSync(
+	`${barrel}ark.ts`,
+	`export { match, scope, type } from "arktype"\n`
+)
+writeFileSync(
+	`${barrel}main.ts`,
+	`import { match, scope, type } from "./ark.ts"
+
+const types = scope({ user: { name: "string" } }).export()
+const Id = type("string")
+
+console.log(String(types.user({ name: 5 })), Id("x"))
+`
+)
+
+const nodeDriver = pathToFileURL(
+	createRequire(import.meta.url).resolve("@ark/aot/node")
+)
+
+const barrelRun = spawnSync(
+	process.execPath,
+	[
+		"--import",
+		`data:text/javascript,import { register } from "${nodeDriver}"; register(${JSON.stringify({ cwd: barrel })})`,
+		"main.ts"
+	],
+	{ cwd: barrel, encoding: "utf8", timeout: 60_000 }
+)
+
+if (barrelRun.stdout !== "name must be a string x\n") {
+	throw new Error(
+		`⚠️  A barrel re-exporting what arktype/runtime lacks logs ${JSON.stringify(barrelRun.stdout)} run by the built Node driver:\n${barrelRun.stderr}`
 	)
 }
 

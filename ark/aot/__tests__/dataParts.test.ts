@@ -1,9 +1,8 @@
 import { attest, contextualize } from "@ark/attest"
-import { fromHere } from "@ark/fs"
 import { precompile, type PrecompileUnpluginOptions } from "@ark/aot/unplugin"
 import { build } from "esbuild"
 import { join } from "node:path"
-import { run, runPlain, writeFixture } from "./utils.ts"
+import { run, runPlain, tempPath, writeFixture } from "./utils.ts"
 
 // json and a JSON Schema repeat a Type at each reference, so one reused at each
 // level would multiply what a build bakes where it can't see what reads them
@@ -48,7 +47,7 @@ contextualize(function (this: Mocha.Suite) {
 	this.timeout(120_000)
 
 	const fixture = (name: string, app: string) =>
-		writeFixture({ "main.ts": app }, fromHere("temp", "dataParts", name))
+		writeFixture({ "main.ts": app }, tempPath("dataParts", name))
 
 	it("bakes what's repeated once, however many levels reuse it", async () => {
 		const [shallow, deep] = await Promise.all(
@@ -172,6 +171,49 @@ for (const target of ["draft-07", "openapi-3.0"]) console.log(JSON.stringify(T.t
 		attest(run(js)).equals(runPlain(root))
 		// what no fallback reads is a part of the replays too
 		attest(js.split('"type": "number"').length).equals(2)
+	})
+
+	// a draft-07 or openapi-3.0 $ref holds no default beside it, and only the
+	// call's fallback says whether what it returns is one
+	it("replays a default beside a fallback's $ref as arktype writes it", async () => {
+		const root = fixture(
+			"refDefault",
+			`import { type } from "arktype"
+const isShort = (s: string) => s.length < 9
+const Short = type("string").narrow(isShort)
+const Prop = type({ s: Short.default("a") })
+const Element = type(["string", [Short, "=", "a"]])
+const Big = type({ n: type("bigint").default(1n) })
+const holder = globalThis as any
+holder.Lost = [Prop, Element, Big]
+const fallback = {
+	predicate: () => ({ $ref: "#/components/schemas/Short" }),
+	domain: () => ({ $ref: "#/components/schemas/BigInt" }),
+	defaultValue: () => "1",
+	default: ctx => ctx.base
+}
+for (const target of ["draft-07", "openapi-3.0", "draft-2020-12"])
+	for (const T of holder.Lost) console.log(JSON.stringify(T.toJsonSchema({ target, fallback })))
+`
+		)
+		const js = await bundle(root)
+		const written = run(js)
+		attest(written).equals(runPlain(root))
+		attest(written.trim().split("\n")).snap([
+			'{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"s":{"allOf":[{"$ref":"#/components/schemas/Short"}],"default":"a"}}}',
+			'{"$schema":"http://json-schema.org/draft-07/schema#","type":"array","minItems":1,"items":[{"type":"string"},{"allOf":[{"$ref":"#/components/schemas/Short"}],"default":"a"}],"additionalItems":false}',
+			'{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"n":{"allOf":[{"$ref":"#/components/schemas/BigInt"}],"default":"1"}}}',
+			'{"type":"object","properties":{"s":{"allOf":[{"$ref":"#/components/schemas/Short"}],"default":"a"}}}',
+			'{"type":"array","items":{},"maxItems":2,"minItems":1}',
+			'{"type":"object","properties":{"n":{"allOf":[{"$ref":"#/components/schemas/BigInt"}],"default":"1"}}}',
+			'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"s":{"$ref":"#/components/schemas/Short","default":"a"}}}',
+			'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"array","minItems":1,"prefixItems":[{"type":"string"},{"$ref":"#/components/schemas/Short","default":"a"}],"items":false}',
+			'{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"n":{"$ref":"#/components/schemas/BigInt","default":"1"}}}'
+		])
+		// the replay asks the writer with what each fallback returned: the
+		// schema's and, for the bigint, its default value's
+		attest(js.includes('writeDefaultJsonSchema(h0, "a")')).equals(true)
+		attest(js.includes("writeDefaultJsonSchema(h0, h1)")).equals(true)
 	})
 
 	it("bakes nothing of a target no read needs", async () => {

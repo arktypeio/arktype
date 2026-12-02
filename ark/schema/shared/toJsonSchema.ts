@@ -11,41 +11,18 @@ import {
 } from "@ark/util"
 import type { Predicate } from "../predicate.ts"
 import { defaultValueSerializer, type ConstraintKind } from "./implement.ts"
-import type {
-	JsonSchema,
-	writeNullableJsonSchema,
-	writeUnionJsonSchema
+import {
+	ToJsonSchemaError,
+	type JsonSchema,
+	type writeDefaultJsonSchema,
+	type writeNullableJsonSchema,
+	type writeUnionJsonSchema
 } from "./jsonSchema.ts"
 import { namedReference, registeredReference } from "./registry.ts"
 import type {
 	StandardJSONSchemaV1,
 	StandardSchemaV1
 } from "./standardSchema.ts"
-
-class ToJsonSchemaError<
-	code extends ToJsonSchema.Code = ToJsonSchema.Code
-> extends Error {
-	readonly name = "ToJsonSchemaError"
-	readonly code: code
-	readonly context: ToJsonSchema.ContextByCode[code]
-
-	constructor(
-		code: code,
-		context: ToJsonSchema.ContextByCode[code],
-		path = "",
-		message = `Can't convert "${code}"${path && ` at ${path}`} to JSON Schema. Configure fallback.${code} to write it:\n${printable(context, { quoteKeys: false, indent: 4 })}`
-	) {
-		super(message)
-		this.code = code
-		this.context = context
-	}
-
-	hasCode<code extends ToJsonSchema.Code>(
-		code: code
-	): this is ToJsonSchemaError<code> {
-		return this.code === (code as never)
-	}
-}
 
 /** the Types from another copy of arktype, like 2.x, by the morph that validates with each */
 export const foreignTypesByMorph: WeakMap<Function, StandardSchemaV1> =
@@ -59,6 +36,7 @@ const defaultConfig: ToJsonSchema.Context = {
 	target: "draft-2020-12",
 	dialect: "https://json-schema.org/draft/2020-12/schema",
 	useRefs: false,
+	aliasDefs: false,
 	fallback: {
 		arrayObject: throwFallback,
 		arrayPostfix: throwFallback,
@@ -96,6 +74,14 @@ const appendAnnotation = <schema extends JsonSchema>(
 		value
 	])
 
+// a schema has one pattern, so each other is a schema of allOf
+const allOfPatterns = (
+	ctx: ToJsonSchema.PatternIntersectionContext
+): JsonSchema.String => {
+	const { allOf = [] } = ctx.base as { allOf?: readonly JsonSchema[] }
+	return { ...ctx.base, allOf: [...allOf, { pattern: ctx.pattern }] } as never
+}
+
 // writes what JSON Schema can't express as x-arktype-* keywords
 export const annotatingFallback: ToJsonSchema.HandlerByCode = {
 	arrayObject: ctx => annotate(ctx.base, "object", ctx.object),
@@ -105,7 +91,7 @@ export const annotatingFallback: ToJsonSchema.HandlerByCode = {
 		return items ? annotate(annotated, "items", items) : annotated
 	},
 	// written as the default itself
-	defaultValue: ctx => defaultValueSerializer(ctx.value) as never,
+	defaultValue: ctx => defaultValueSerializer(ctx.value),
 	defs: ctx => annotate(ctx.base, "defs", ctx.defs),
 	domain: ctx => annotate(ctx.base, "domain", ctx.domain),
 	indexKey: ctx =>
@@ -116,10 +102,7 @@ export const annotatingFallback: ToJsonSchema.HandlerByCode = {
 			rule: ctx.pattern,
 			flags: ctx.flags
 		}),
-	patternIntersection: ctx => {
-		const { allOf = [] } = ctx.base as { allOf?: readonly JsonSchema[] }
-		return { ...ctx.base, allOf: [...allOf, { pattern: ctx.pattern }] } as never
-	},
+	patternIntersection: ctx => allOfPatterns(ctx),
 	predicate: ctx =>
 		appendAnnotation(ctx.base, "predicates", namedReference(ctx.predicate)),
 	proto: ctx =>
@@ -151,7 +134,11 @@ export const annotatingFallback: ToJsonSchema.HandlerByCode = {
 			...(ctx.after && { "x-arktype-after": ctx.after.toISOString() })
 		}
 		return ctx.notEqual ?
-				appendAnnotation(base, "notEqual", ctx.notEqual.toISOString())
+				annotate(
+					base,
+					"notEqual",
+					ctx.notEqual.map(date => date.toISOString())
+				)
 			:	base
 	}
 }
@@ -167,8 +154,9 @@ const standardFallback: ToJsonSchema.HandlerByCode = {
 		(Array.isArray(items) ? { ...base, items } : base) as never,
 	arrayPrefix: keepBase,
 	defaultValue: () => undefined,
-	// a caller can move them to where the $refs point
-	defs: ({ base, defs }) => ({ ...base, definitions: defs }) as never,
+	// beside the $refs, which point to #/definitions/ here, so the schema
+	// resolves its own, and a caller can move them to components.schemas
+	defs: ({ base, defs }) => ({ ...base, definitions: defs }),
 	domain: keepBase,
 	// rejecting undeclared keys would reject those the index allows
 	indexKey: ({ base }) => {
@@ -177,7 +165,8 @@ const standardFallback: ToJsonSchema.HandlerByCode = {
 	},
 	morph: keepBase,
 	patternFlags: keepBase,
-	patternIntersection: keepBase,
+	// JSON Schema can require each pattern, so each is kept
+	patternIntersection: allOfPatterns,
 	predicate: keepBase,
 	proto: keepBase,
 	symbolKey: keepBase,
@@ -188,6 +177,7 @@ const standardFallback: ToJsonSchema.HandlerByCode = {
 export interface UnionJsonSchemaWriters {
 	union: typeof writeUnionJsonSchema
 	nullable: typeof writeNullableJsonSchema
+	default: typeof writeDefaultJsonSchema
 }
 
 // a build passes its own as an option keyed by this, to see which of a
@@ -222,6 +212,15 @@ export declare namespace ToJsonSchema {
 		base: base
 	}
 
+	// a default is a value, not a schema, so there's no base a handler could
+	// return as the default of the schema it is in, making it contain itself:
+	// ctx => ctx.base omits it
+	export interface DefaultValueContext {
+		code: "defaultValue"
+		base?: undefined
+		value: Unjsonifiable
+	}
+
 	export interface ArrayObjectContext
 		extends BaseContext<"arrayObject", JsonSchema.Array> {
 		object: JsonSchema.Object
@@ -237,11 +236,6 @@ export declare namespace ToJsonSchema {
 		elements: readonly JsonSchema[]
 		/** the elements after the prefix, if any */
 		items?: JsonSchema
-	}
-
-	export interface DefaultValueContext
-		extends BaseContext<"defaultValue", JsonSchema> {
-		value: Unjsonifiable
 	}
 
 	export interface DefsContext extends BaseContext<"defs", JsonSchema> {
@@ -316,7 +310,8 @@ export declare namespace ToJsonSchema {
 	export interface DateContext extends BaseContext<"date", JsonSchema> {
 		before?: Date
 		after?: Date
-		notEqual?: Date
+		/** each Date excluded with `!=` */
+		notEqual?: readonly Date[]
 	}
 
 	export interface ContextByCode {
@@ -348,7 +343,7 @@ export declare namespace ToJsonSchema {
 			arrayPostfix: (ctx: ArrayPostfixContext) => VariadicArraySchema
 			arrayPrefix: (ctx: ArrayPrefixContext) => JsonSchema.Array
 			// undefined omits the default
-			defaultValue: (ctx: DefaultValueContext) => JsonSchema | undefined
+			defaultValue: (ctx: DefaultValueContext) => Json | undefined
 			defs: (ctx: DefsContext) => JsonSchema
 			domain: (ctx: DomainContext) => JsonSchema
 			indexKey: (ctx: IndexKeyContext) => JsonSchema.Object
@@ -372,7 +367,10 @@ export declare namespace ToJsonSchema {
 		"pattern"
 	>
 
-	export type UniversalFallback = (ctx: FallbackContext) => JsonSchema
+	// undefined only omits a default, which no other code's result can be
+	export type UniversalFallback = (
+		ctx: FallbackContext
+	) => JsonSchema | undefined
 
 	export interface FallbackObject extends Partial<HandlerByCode> {
 		default?: UniversalFallback
@@ -382,7 +380,7 @@ export declare namespace ToJsonSchema {
 
 	export type Target = satisfy<
 		StandardJSONSchemaV1.Target,
-		"draft-2020-12" | "draft-07" | "openapi-3.0"
+		"draft-2020-12" | "draft-07" | "openapi-3.0" | "openapi-3.1"
 	>
 
 	export interface Options {
@@ -402,17 +400,61 @@ export declare namespace ToJsonSchema {
 		 *  - "draft-2020-12" -> "https://json-schema.org/draft/2020-12/schema"
 		 *  - "draft-07" -> "http://json-schema.org/draft-07/schema#"
 		 *  - "openapi-3.0" -> no $schema, for an OpenAPI 3.0 Schema Object
+		 *  - "openapi-3.1" -> no $schema, for an OpenAPI 3.1 Schema Object,
+		 *    which is draft-2020-12 with its $refs into #/components/schemas
 		 *
 		 * If `dialect` is also specified, `dialect` takes precedence.
 		 */
 		target?: Target
 		useRefs?: boolean
+		/**
+		 * Which aliases of the Type's scope are written once as definitions,
+		 * named by the alias, with a `$ref` wherever they're used. A cyclic
+		 * alias always is.
+		 *
+		 *  - `true`: every exported alias, and each of a submodule's, but one
+		 *    that resolves to a basis like `string` or `"a"`
+		 *  - a list of names, private ones included, for exactly those
+		 *
+		 * A part is matched by what it is, not where it came from, so a part
+		 * equal to an alias's resolution is a `$ref` to it too, and of aliases
+		 * that resolve to the same thing, the first is its name.
+		 *
+		 * @default false
+		 */
+		aliasDefs?: boolean | readonly string[]
+		/**
+		 * whether a union written as `oneOf`, since its object branches each
+		 * require a different string at one key, names that key with OpenAPI's
+		 * `discriminator`, and maps each value to a branch that's a `$ref`
+		 *
+		 * JSON Schema has no `discriminator` keyword, and a strict validator
+		 * like Ajv rejects it unless configured to read it
+		 *
+		 * @default true for "openapi-3.0" and "openapi-3.1", otherwise false
+		 */
+		discriminator?: boolean
+		/**
+		 * Which side of a morph, defaulted key, `"+": "delete"` object, or
+		 * `undefined`-allowing property to convert:
+		 *  - omitted (default): converts the Type as written (morphs and
+		 *    required `undefined` branches invoke `fallback`, defaults are
+		 *    written as `default`, and `"+": "delete"` omits `additionalProperties`)
+		 *  - `"in"`: the accepted JSON input (drops `undefined` union branches,
+		 *    converts morphs as their input, keeps defaults, allows keys
+		 *    `"+": "delete"` removes)
+		 *  - `"out"`: the serialized output (converts morphs as their output,
+		 *    applies defaults, writes `additionalProperties: false` for
+		 *    `"+": "delete"`, and drops `undefined` from object property/index
+		 *    values and `required`)
+		 */
+		io?: "in" | "out"
 		fallback?: FallbackOption
 	}
 
-	export interface Context extends Required<Options> {
+	export interface Context
+		extends Required<Omit<Options, "discriminator" | "io">>,
+			Pick<Options, "discriminator" | "io"> {
 		fallback: HandlerByCode
-		/** set by ~standard.jsonSchema.input to write a Type as it's accepted */
-		io?: "in"
 	}
 }

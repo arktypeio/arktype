@@ -3,7 +3,7 @@ import {
 	expressionOf,
 	printable,
 	throwInternalError
-} from "@ark/util"
+} from "arktype/util"
 import type { type } from "arktype"
 import * as assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
@@ -166,7 +166,7 @@ export const assertIs = (expected: unknown, actual: unknown): void => {
 }
 
 const unversionedAssertEquals: AssertFn = (expected, actual, ctx) => {
-	if (expected === actual) return
+	if (Object.is(expected, actual)) return
 
 	try {
 		if (
@@ -190,12 +190,7 @@ const unversionedAssertEquals: AssertFn = (expected, actual, ctx) => {
 					actual
 				)
 			}
-		} else if (
-			typeof expected === "object" ||
-			typeof expected === "function" ||
-			typeof actual === "function" ||
-			typeof actual === "function"
-		) {
+		} else if (isReference(expected) || isReference(actual)) {
 			throwUnequal(
 				"Assertion including at least one function or object was not between reference equal items",
 				expected,

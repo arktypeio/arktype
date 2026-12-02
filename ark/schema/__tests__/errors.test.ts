@@ -1,13 +1,26 @@
 import { attest, contextualize } from "@ark/attest"
 import {
 	ArkErrors,
+	firstIssue,
 	flatByPath,
-	flatProblemsByPath,
+	flatMessagesByPath,
+	lineOf,
+	messageIn,
 	rootSchema,
 	schemaScope,
+	writeInvalidLocaleObjectMessage,
 	type ArkError,
 	type Traversal
 } from "@ark/schema"
+import {
+	ArkErrors as LeanArkErrors,
+	lineOf as leanLineOf
+} from "@ark/schema/internal/shared/issuesLean.ts"
+import {
+	ArkErrors as StandaloneArkErrors,
+	labeledIssue,
+	lineOf as standaloneLineOf
+} from "@ark/schema/runtime"
 
 contextualize(() => {
 	it("shallow", () => {
@@ -73,8 +86,7 @@ contextualize(() => {
 			meta: {
 				description: "custom description",
 				actual: data => `custom actual ${data}`,
-				problem: ctx => `custom problem ${ctx.expected} ${ctx.actual}`,
-				message: ctx => `custom message ${ctx.problem}`
+				message: ctx => `custom message ${ctx.expected} ${ctx.actual}`
 			},
 			domain: "number"
 		})
@@ -82,8 +94,32 @@ contextualize(() => {
 		const out = customNumber("foo") as ArkErrors
 
 		attest(out.summary).snap(
-			"custom message custom problem custom description custom actual foo"
+			"custom message custom description custom actual foo"
 		)
+	})
+
+	it("a summary's line is a message after its path, a configured one after a colon", () => {
+		const o = rootSchema({
+			domain: "object",
+			required: [
+				{ key: "a", value: "number" },
+				{
+					key: "b",
+					value: { domain: "number", meta: { message: "Enter a number" } }
+				}
+			]
+		})
+		const out = o({ a: "", b: "" }) as ArkErrors
+		attest(out.summary).snap(`a must be a number
+b: Enter a number`)
+		attest(out.issues.map(e => e.message)).snap([
+			"must be a number",
+			"Enter a number"
+		])
+		attest(flatMessagesByPath(out)).snap({
+			a: ["must be a number"],
+			b: ["Enter a number"]
+		})
 	})
 
 	it("can configure errors by kind at a scope level", () => {
@@ -93,14 +129,13 @@ contextualize(() => {
 				domain: {
 					expected: inner => `custom expected ${inner.domain}`,
 					actual: data => `custom actual ${data}`,
-					problem: ctx => `custom problem ${ctx.expected} ${ctx.actual}`,
-					message: ctx => `custom message ${ctx.problem}`
+					message: ctx => `custom message ${ctx.expected} ${ctx.actual}`
 				}
 			}
 		).export()
 		const superSpecialString = types.superSpecialString
 		attest(superSpecialString(5)?.toString()).snap(
-			"custom message custom problem custom expected string custom actual 5"
+			"custom message custom expected string custom actual 5"
 		)
 	})
 
@@ -118,6 +153,17 @@ contextualize(() => {
 		attest(superSpecialNumber("five")?.toString()).snap(
 			"must be my special number"
 		)
+
+		const stringDesc = schemaScope(
+			{ even: { domain: "number", divisor: 2 } },
+			{
+				divisor: {
+					description: "an even number"
+				}
+			}
+		).export().even
+		attest(stringDesc.description).snap("an even number")
+		attest(stringDesc(3)?.toString()).snap("must be an even number")
 	})
 
 	it("reads supplied text through its slot", () => {
@@ -133,13 +179,9 @@ contextualize(() => {
 		attest(error.message).snap("must be a greeting")
 		attest(errors.toJSON()).snap([
 			{
-				data: "x",
+				code: "predicate",
 				path: [],
 				expected: "a greeting",
-				actual: "",
-				code: "predicate",
-				propString: "",
-				problem: "must be a greeting",
 				message: "must be a greeting"
 			}
 		])
@@ -158,7 +200,6 @@ contextualize(() => {
 			"propString",
 			"expected",
 			"actual",
-			"problem",
 			"message"
 		])
 		attest(`${issue}`).equals("[object Object]")
@@ -213,30 +254,16 @@ contextualize(() => {
 	it("serialization", () => {
 		attest(errors.toJSON()).snap([
 			{
-				data: 1,
-				path: ["n"],
 				code: "divisor",
-				description: "even",
-				meta: {},
-				rule: 2,
-				propString: "n",
+				path: ["n"],
 				expected: "even",
-				actual: "1",
-				problem: "must be even",
-				message: "n must be even"
+				message: "must be even"
 			},
 			{
-				data: 1,
-				path: ["n"],
 				code: "min",
-				description: "at least 2",
-				meta: {},
-				rule: 2,
-				propString: "n",
+				path: ["n"],
 				expected: "at least 2",
-				actual: "1",
-				problem: "must be at least 2",
-				message: "n must be at least 2"
+				message: "must be at least 2"
 			}
 		])
 	})
@@ -246,20 +273,25 @@ contextualize(() => {
 		if (!("issues" in result)) throw new Error("expected validation failure")
 
 		const messages = result.issues?.map(issue => issue.message)
-		// a consumer prefixes the path itself
+		// each is its error's message, so a consumer prefixes the path itself
+		attest(messages).equals(errors.issues.map(e => e.message))
 		attest(messages).snap(["must be even", "must be at least 2"])
 		attest(messages instanceof ArkErrors).equals(false)
+
+		// JSON.stringify on the Standard Schema failure strips data, actual, and
+		// non-JSON Type metadata, matching ArkErrors.toJSON()
+		attest(JSON.parse(JSON.stringify(result))).equals({
+			issues: JSON.parse(JSON.stringify(errors)),
+			message: errors.summary
+		})
 
 		const parsed = JSON.parse(
 			JSON.stringify({ issues: result.issues, messages })
 		) as { issues: unknown[]; messages: string[] }
 
-		attest(parsed.issues).equals(
-			(JSON.parse(JSON.stringify(errors)) as object[]).map((issue, i) => ({
-				...issue,
-				message: messages![i]
-			}))
-		)
+		// JSON.stringify(result.issues) strips data, actual, and internal fields,
+		// matching ArkErrors.toJSON() directly
+		attest(parsed.issues).equals(JSON.parse(JSON.stringify(errors)))
 		attest(parsed.messages).equals(messages!)
 	})
 
@@ -276,8 +308,7 @@ contextualize(() => {
 					propString: "n",
 					expected: "even",
 					actual: "1",
-					problem: "must be even",
-					message: "n must be even"
+					message: "must be even"
 				},
 				{
 					data: 1,
@@ -289,8 +320,7 @@ contextualize(() => {
 					propString: "n",
 					expected: "at least 2",
 					actual: "1",
-					problem: "must be at least 2",
-					message: "n must be at least 2"
+					message: "must be at least 2"
 				}
 			]
 		})
@@ -301,9 +331,124 @@ contextualize(() => {
 n must be at least 2`)
 	})
 
-	it("flatProblemsByPath", () => {
-		attest(flatProblemsByPath(errors)).snap({
+	it("flatMessagesByPath", () => {
+		attest(flatMessagesByPath(errors)).snap({
 			n: ["must be even", "must be at least 2"]
 		})
+	})
+
+	it("lineOf matches each line of summary", () => {
+		const root = rootSchema("string")
+		const rootOut = root(5) as ArkErrors
+		attest(lineOf(firstIssue(rootOut))).equals(rootOut.summary)
+		attest(lineOf(rootOut.issues[0])).snap("must be a string")
+
+		const sym = Symbol("k")
+		const nested = rootSchema({
+			domain: "object",
+			required: [
+				{ key: "name", value: "string" },
+				{ key: "first-name", value: "string" },
+				{ key: sym, value: "string" },
+				{
+					key: "custom",
+					value: { domain: "string", meta: { message: "Enter a value" } }
+				},
+				{
+					key: "labeled",
+					value: { domain: "number", meta: { label: "Amount" } }
+				},
+				{
+					key: "nested",
+					value: {
+						domain: "object",
+						required: [
+							{
+								key: "price",
+								value: { domain: "number", meta: { label: "Unit price" } }
+							}
+						]
+					}
+				},
+				{
+					key: "items",
+					value: {
+						proto: Array,
+						sequence: {
+							domain: "object",
+							required: [{ key: "id", value: "number" }]
+						}
+					}
+				}
+			]
+		})
+		const out = nested({
+			"first-name": 1,
+			[sym]: 2,
+			custom: 3,
+			labeled: "x",
+			nested: { price: "y" },
+			items: [{ id: "z" }]
+		}) as ArkErrors
+		attest(out.issues.map(lineOf).join("\n")).equals(out.summary)
+		attest(out.issues.map(lineOf)).snap([
+			"custom: Enter a value",
+			'["first-name"] must be a string',
+			"items[0].id must be a number",
+			"Amount must be a number",
+			"name must be a string (was missing)",
+			"nested: Unit price must be a number",
+			"[Symbol(k)] must be a string"
+		])
+	})
+
+	it("throws ParseError when a non-object locale is passed to summaryIn or messageIn", () => {
+		const out = rootSchema({
+			domain: "object",
+			required: [{ key: "a", value: "string" }]
+		})({ a: 1 }) as ArkErrors
+		const first = out.issues[0]
+
+		for (const bad of ["de", ["de"], null, 42]) {
+			const expected = writeInvalidLocaleObjectMessage(bad)
+			attest(() => out.summaryIn(bad as never)).throws(expected)
+			attest(() => messageIn(first, bad as never)).throws(expected)
+		}
+		attest(() => messageIn(first, undefined as never)).throws(
+			writeInvalidLocaleObjectMessage(undefined)
+		)
+	})
+
+	it("keeps leaf path on live standalone custom messages containing default text and preserves label notes when re-nested", () => {
+		for (const [ErrorsClass, lineFn] of [
+			[StandaloneArkErrors, standaloneLineOf],
+			[LeanArkErrors, leanLineOf]
+		] as const) {
+			const e = new ErrorsClass()
+			e._p = ["user", "name"]
+			e._e(123, "domain", "a string", "The value must be a string")
+			attest(e.summary).snap("user.name: The value must be a string")
+			attest(lineFn(e.issues[0])).snap("user.name: The value must be a string")
+		}
+
+		const labeled = new StandaloneArkErrors()
+		labeled._p = ["price"]
+		labeled._e(-1, "min", "positive", "Unit price must be positive")
+		labeledIssue(labeled._[0], "Unit price")
+		const mid = rootSchema({
+			domain: "object",
+			required: {
+				key: "item",
+				value: { in: {}, morphs: () => labeled }
+			}
+		})({ item: -1 }) as ArkErrors
+		const outer = rootSchema({
+			domain: "object",
+			required: {
+				key: "order",
+				value: { in: {}, morphs: () => mid }
+			}
+		})({ order: {} }) as ArkErrors
+		attest(outer.summary).snap("order.item: Unit price must be positive")
 	})
 })

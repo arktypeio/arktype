@@ -39,10 +39,40 @@ export const readsOnlyData: WeakSet<Function> = new WeakSet()
 // callbacks a build read and found reach their ctx only to return what it reports
 export const returnsReports: WeakSet<Function> = new WeakSet()
 
+// those of them a build read as `(data, ctx) => test || ctx.reject({ message })`,
+// the test reading no ctx: all its ctx is asked is to reject with that message
+export const testsOrRejects: WeakSet<Function> = new WeakSet()
+
+/** the keys a callback passes its ctx's reject() or error() that a standalone validator's error leaves out */
+export interface DroppedReportKeys {
+	methods: string[]
+	keys: string[]
+}
+
+// callbacks a build read and found pass their ctx's reject() or error() a key
+// a standalone validator's error leaves out, which arktype's error keeps
+export const dropsReportKeys: WeakMap<Function, DroppedReportKeys> =
+	new WeakMap()
+
 export const functionNameOf = (fn: Function): string => fn.name
 
-export const constructorNameOf = (o: object): string | undefined =>
-	(o.constructor as Function | undefined)?.name
+export const constructorNameOf = (
+	o: object,
+	opts?: SerializationOptions
+): string | undefined => {
+	if (opts?.onAccessor) {
+		if (typeof o === "function")
+			return (o.constructor as Function | undefined)?.name
+		const proto = Object.getPrototypeOf(o)
+		if (proto === Object.prototype) return "Object"
+		if (proto === Array.prototype) return "Array"
+		if (proto === null) return undefined
+		const ownDesc = Object.getOwnPropertyDescriptor(o, "constructor")
+		if (ownDesc && !("value" in ownDesc))
+			return (proto.constructor as Function | undefined)?.name
+	}
+	return (o.constructor as Function | undefined)?.name
+}
 
 export const expressionOf = (o: object): string | undefined =>
 	"expression" in o && typeof o.expression === "string" ?

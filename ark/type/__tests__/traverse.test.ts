@@ -1,14 +1,16 @@
 import { attest, contextualize } from "@ark/attest"
 import { ArkErrors, en, TraversalError } from "@ark/schema"
+import { ArkErrors as RuntimeErrors } from "@ark/schema/runtime"
 import { flatMorph, throwError } from "@ark/util"
 import {
 	byAncestorPath,
 	byPath,
 	firstIssue,
 	flatByPath,
-	flatProblemsByPath,
+	flatMessagesByPath,
 	scope,
 	type,
+	type ArkError,
 	type ArkErrorCode,
 	type Type
 } from "arktype"
@@ -56,13 +58,13 @@ contextualize(() => {
 		)
 	})
 
-	it("customized built-in problem", () => {
+	it("customized built-in message", () => {
 		const types = scope(
 			{ isEven: "number%2" },
 			{
 				divisor: {
 					expected: ctx => `% ${ctx.rule} !== 0`,
-					problem: ctx => `${ctx.actual} ${ctx.expected}`
+					message: ctx => `${ctx.actual} ${ctx.expected}`
 				}
 			}
 		).export()
@@ -81,7 +83,7 @@ contextualize(() => {
 		const T = type(["string", "number", "string", "string[]"])
 		const data: typeof T.infer = ["foo", 5, "boo", []]
 		attest(T(data)).equals(data)
-		attest(T(["hello"]).toString()).snap("must be exactly length 4")
+		attest(T(["hello"]).toString()).snap("must be exactly 4 items")
 	})
 
 	it("branches", () => {
@@ -285,7 +287,7 @@ a must be y`)
 		const out = T({ a: "y" }) as ArkErrors
 
 		attest(out.summary).snap("a must be x")
-		attest(out.toLocaleString(en)).equals(out.summary)
+		attest(out.summaryIn(en)).equals(out.summary)
 	})
 
 	it("an error a morph adds and returns is listed once", () => {
@@ -314,6 +316,21 @@ a must be q`)
 		attest(out.toString()).snap(`a must be not ok
 b must be a number`)
 		attest((out as ArkErrors).count).equals(2)
+	})
+
+	it("errors a morph returns keep a custom message's colon at its key", () => {
+		const Inner = type({
+			email: type("string.email").configure({ message: "Enter a valid email" }),
+			age: type("number").narrow(
+				(n, ctx) => n >= 0 || ctx.reject({ message: "Enter your age" })
+			),
+			name: "string"
+		})
+		const Outer = type({ user: type("object").pipe(o => Inner(o)) })
+		attest(Outer({ user: { email: "x", age: -1, name: 1 } }).toString())
+			.snap(`user.email: Enter a valid email
+user.age: Enter your age
+user.name must be a string`)
 	})
 
 	it("byAncestorPath is the same whenever it's read", () => {
@@ -388,7 +405,7 @@ b must be a number`)
 
 		attest(out.count).equals(46)
 		attest(out.issues.length).equals(46)
-		attest(out.issues.slice(40).map(e => e.message)).snap([
+		attest(out.summary.split("\n").slice(40)).snap([
 			"k[3] must be q",
 			"k[39] must be r",
 			"[Symbol(alike)] must be s",
@@ -397,26 +414,74 @@ b must be a number`)
 			"[Symbol(alike)] must be v"
 		])
 		// distinct symbols print alike, so their errors share a path string
-		attest(flatProblemsByPath(out)["[Symbol(alike)]"]).snap([
+		attest(flatMessagesByPath(out)["[Symbol(alike)]"]).snap([
 			"must be s",
 			"must be t",
 			"must be v"
 		])
-		attest(flatProblemsByPath(out)["k[3]"]).snap(["must be p3", "must be q"])
+		attest(flatMessagesByPath(out)["k[3]"]).snap(["must be p3", "must be q"])
 	})
 
 	it("flattens errors by path into plain objects", () => {
 		const out = type({ ["__proto__"]: "string", a: "string" })(
 			JSON.parse('{ "__proto__": 1, "a": 2 }')
 		) as ArkErrors
-		const problems = flatProblemsByPath(out)
-		attest(Object.getPrototypeOf(problems)).is(Object.prototype)
+		const messages = flatMessagesByPath(out)
+		attest(Object.getPrototypeOf(messages)).is(Object.prototype)
 		attest(Object.getPrototypeOf(flatByPath(out))).is(Object.prototype)
-		attest(Object.entries(problems)).snap([
+		attest(Object.entries(messages)).snap([
 			["__proto__", ["must be a string"]],
 			["a", ["must be a string"]]
 		])
 		attest(Object.keys(flatByPath(out))).equals(["__proto__", "a"])
+	})
+
+	it("groups errors by path into plain objects, a path __proto__ defined", () => {
+		const out = type({ ["__proto__"]: "string", a: { b: "string" } })(
+			JSON.parse('{ "__proto__": 1, "a": { "b": 2 } }')
+		) as ArkErrors
+		const first = byPath(out)
+		const ancestors = byAncestorPath(out)
+		attest(Object.getPrototypeOf(first)).is(Object.prototype)
+		attest(Object.getPrototypeOf(ancestors)).is(Object.prototype)
+		attest(Object.keys(first)).equals(["__proto__", "a.b"])
+		attest(Object.keys(ancestors)).equals(["", "__proto__", "a", "a.b"])
+		attest(first.__proto__).is(out.issues[0])
+	})
+
+	it("groups a standalone validator's issues by their path", () => {
+		const errors = new RuntimeErrors()
+		errors._p.push("a", 0)
+		errors._e(1, "domain", "a string")
+		errors._e(2, "domain", "a number")
+		errors._p.length = 0
+		errors._e({}, "predicate")
+		const read = errors as never as ArkErrors
+		attest(Object.keys(byPath(read))).equals(["a[0]", ""])
+		attest(byPath(read)["a[0]"] === (errors.issues[0] as {})).equals(true)
+		attest(flatMessagesByPath(read)).snap({
+			"a[0]": ["must be a string", "must be a number"],
+			"": ["is invalid"]
+		})
+		attest(Object.keys(flatByPath(read))).equals(["a[0]", ""])
+		attest(Object.keys(byAncestorPath(read))).equals(["", "a", "a[0]"])
+	})
+
+	it("flatMessagesByPath holds each message without its path", () => {
+		const T = type({
+			email: type("string.email").configure({ message: "Enter a valid email" }),
+			age: "number.integer >= 0",
+			tags: "string[]"
+		})
+		const out = T({ email: "x", age: -0.5, tags: [1] }) as ArkErrors
+		attest(flatMessagesByPath(out)).snap({
+			email: ["Enter a valid email"],
+			age: ["must be an integer", "must be non-negative"],
+			"tags[0]": ["must be a string"]
+		})
+		attest(flatMessagesByPath(type("string")(5) as ArkErrors)).snap({
+			"": ["must be a string"]
+		})
 	})
 
 	// https://github.com/arktypeio/arktype/issues/1149
@@ -541,23 +606,108 @@ d must be a number`)
 		attest(path).snap(["stringKey", "Symbol(ctxPathExampleSymbol)", 1])
 	})
 
-	it("serializes an error's own keys, where toJSON() prints a symbol key", () => {
-		const tag = Symbol("tag")
+	it("serializes an error's own keys, where issues and toJSON() print symbol keys", () => {
+		const tag = Symbol("my tag")
 		const out = type({ [tag]: "string" })({ [tag]: 1 }) as ArkErrors
-		attest(JSON.parse(JSON.stringify(out.issues))[0].path).equals([null])
-		attest(out.toJSON()[0]).snap({
-			data: 1,
-			path: ["Symbol(tag)"],
+		attest(JSON.parse(JSON.stringify(out.issues[0])).path).equals([null])
+		const expected = {
 			code: "domain",
-			description: "a string",
-			meta: {},
-			domain: "string",
-			propString: "[Symbol(tag)]",
+			path: ["Symbol(my tag)"],
 			expected: "a string",
-			actual: "a number",
-			problem: "must be a string",
-			message: "[Symbol(tag)] must be a string"
+			message: "must be a string"
+		}
+		attest(out.toJSON()[0]).snap(expected)
+		attest(JSON.parse(JSON.stringify(out.issues))[0]).equals(expected)
+	})
+
+	it("serializes errors without their data", () => {
+		const out = type({ password: "string >= 8", token: "string.uuid" })({
+			password: "hunter2",
+			token: "secret-token"
+		}) as ArkErrors
+		// a pattern's actual is its data, printed
+		attest(out.issues[1].actual).snap('"secret-token"')
+		const json = JSON.stringify(out)
+		attest(json.includes("hunter2") || json.includes("secret")).equals(false)
+		attest(JSON.stringify(out.issues)).equals(json)
+		attest(out.toJSON()).snap([
+			{
+				code: "minLength",
+				path: ["password"],
+				expected: "at least 8 characters",
+				message: "must be at least 8 characters"
+			},
+			{
+				code: "pattern",
+				path: ["token"],
+				expected: "a UUID",
+				message: "must be a UUID"
+			}
+		])
+	})
+
+	it("serializes errors whose data or Type holds what JSON can't", () => {
+		const cyclic: Record<string, unknown> = {}
+		cyclic.self = cyclic
+		const T = type({
+			a: "number",
+			b: type("1n").configure({ fallback: 1n } as never),
+			c: type.instanceOf(Date)
 		})
+		const out = T({ a: cyclic, b: 2n, c: cyclic }) as ArkErrors
+		attest(JSON.stringify(out.issues)).equals(JSON.stringify(out))
+		attest(JSON.parse(JSON.stringify(out))).snap([
+			{
+				code: "domain",
+				path: ["a"],
+				expected: "a number",
+				message: "must be a number"
+			},
+			{
+				code: "unit",
+				path: ["b"],
+				expected: "1n",
+				message: "must be 1n"
+			},
+			{
+				code: "proto",
+				path: ["c"],
+				expected: "a Date",
+				message: "must be a Date"
+			}
+		])
+	})
+
+	it("serializes a union's errors without their data", () => {
+		const out = type({ a: "string" }).or({ b: "bigint" })({
+			a: 1n,
+			b: 1
+		}) as ArkErrors
+		const json = JSON.stringify(out)
+		attest(json.includes('"data"')).equals(false)
+		attest(JSON.stringify(out.issues)).equals(json)
+		attest(JSON.parse(json)).snap([
+			{
+				code: "union",
+				path: [],
+				expected: "a must be a string or b must be a bigint",
+				message: "a must be a string or b must be a bigint",
+				errors: [
+					{
+						code: "domain",
+						path: ["a"],
+						expected: "a string",
+						message: "must be a string"
+					},
+					{
+						code: "domain",
+						path: ["b"],
+						expected: "a bigint",
+						message: "must be a bigint"
+					}
+				]
+			}
+		])
 	})
 
 	it("issues found once read", () => {
@@ -576,11 +726,24 @@ d must be a number`)
 			a: 0,
 			b: "b"
 		}) as ArkErrors
-		attest(firstIssue(out).message).snap("a must be a string")
+		attest(firstIssue(out).message).snap("must be a string")
 		attest(out._[1].message as string | undefined).equals(undefined)
 		attest(out.issues[0]).equals(firstIssue(out))
 		attest(out.summary).snap(`a must be a string
 b must be a number`)
+	})
+
+	it("writes a first issue's actual again once it's cleared", () => {
+		const out = type({ a: "string" }).pipe(o => o)({ a: 0 }) as ArkErrors
+		const first = firstIssue(out)
+		attest(first.actual).snap("a number")
+		first.actual = undefined as never
+		// written once, so reading the rest doesn't write it again
+		attest(out.issues[0]).is(first)
+		attest(first.actual === undefined).equals(true)
+		// as errors "first" resets errors a callback read, once it drops the rest
+		out._init(out._config)
+		attest([out.summary, first.actual]).snap(["a must be a string", "a number"])
 	})
 
 	it("firstIssue intersects the errors at its path", () => {
@@ -588,7 +751,7 @@ b must be a number`)
 			a: "abc",
 			b: "b"
 		}) as ArkErrors
-		attest(firstIssue(out).message).snap("a must be matched by ^x")
+		attest(firstIssue(out).message).snap("must be matched by ^x")
 		attest(firstIssue(out)).equals(out.issues[0])
 	})
 
@@ -601,7 +764,7 @@ b must be a number`)
 			a: -1,
 			c: "x"
 		}) as ArkErrors
-		attest(firstIssue(out).message).snap("a must be positive")
+		attest(firstIssue(out).message).snap("must be positive")
 		attest(out._.map(e => e.path.join("."))).equals(["a", "c", "a", "c"])
 		attest(firstIssue(out)).equals(out.issues[0])
 	})
@@ -615,23 +778,88 @@ b must be a number`)
 		attest(firstIssue(out)).is(out.issues[0])
 	})
 
-	it("inspected errors print their issues", () => {
+	it("firstIssue found alone is issues[0] once the rest are found", () => {
+		const out = type({ a: "string", b: "number" })({
+			a: 0,
+			b: "b"
+		}) as ArkErrors
+		const first = firstIssue(out)
+		attest(out.issues[0]).is(first)
+		attest(firstIssue(out)).is(first)
+		attest(out.summary).snap(`a must be a string
+b must be a number`)
+	})
+
+	it("a union's whole paths after firstIssue", () => {
+		const Member = type({ a: "string" }).or({ b: "number" })
+		const data = { user: { a: 1, b: "x" }, c: 1 }
+		// found as they validate, as a narrow calls user code, and once read
+		for (const T of [
+			type({ user: Member, c: "string" }).narrow(() => true),
+			type({ user: Member, c: "string" })
+		]) {
+			const out = T(data) as ArkErrors
+			attest(firstIssue(out).message).snap(
+				"a must be a string or b must be a number"
+			)
+			attest(out.summary)
+				.snap(`user.a must be a string or user.b must be a number
+c must be a string`)
+		}
+	})
+
+	it("errors list only the keys a standalone validator's have", () => {
+		const out = type({ a: "string", b: "number" })({ a: 0, b: 0 }) as ArkErrors
+		const keysOf = (o: object) => {
+			const keys: string[] = []
+			for (const k in o) keys.push(k)
+			return keys
+		}
+		// unread, none: neither the node nor the data finding their issues
+		attest(keysOf(out)).equals([])
+		firstIssue(out)
+		attest(keysOf(out)).equals([])
+		void out.summary
+		attest(keysOf(out)).equals([])
+		// found as they validate, the issues and the path they're found at
+		attest(keysOf(type("string").pipe(s => s)(0) as ArkErrors)).equals([
+			"_",
+			"_p"
+		])
+	})
+
+	it("errors iterate their issues", () => {
+		const out = type({ a: "string", b: "number" })({ a: 0, b: "b" })
+		if (!(out instanceof type.errors)) throw new Error("expected errors")
+		const spread = [...out]
+		attest<ArkError[]>(spread).equals([...out.issues])
+		const paths: string[] = []
+		for (const error of out) paths.push(error.propString)
+		attest(paths).equals(["a", "b"])
+		attest(Array.from(out)[1]).is(out.issues[1])
+	})
+
+	it("inspected errors print their name, summary and issues", () => {
 		const out = type({ a: "string" })({ a: 1 })
-		attest(inspect(out)).snap(`[
-  {
-    data: 1,
-    path: [ 'a' ],
-    code: 'domain',
-    description: 'a string',
-    meta: {},
-    domain: 'string',
-    propString: 'a',
-    expected: 'a string',
-    actual: 'a number',
-    problem: 'must be a string',
-    message: 'a must be a string'
-  }
-]`)
+		attest(inspect(out)).snap(`ArkErrors {
+  summary: 'a must be a string',
+  issues: [
+    {
+      data: 1,
+      path: [ 'a' ],
+      code: 'domain',
+      description: 'a string',
+      meta: {},
+      domain: 'string',
+      propString: 'a',
+      expected: 'a string',
+      actual: 'a number',
+      message: 'must be a string'
+    }
+  ]
+}`)
+		// past the depth printed, they're named as a class instance is
+		attest(inspect([out], { depth: 0 })).snap("[ [ArkErrors] ]")
 	})
 
 	it("issues of data made valid before they're read", () => {
@@ -640,13 +868,9 @@ b must be a number`)
 		data.a = "a"
 		attest(out.toJSON()).snap([
 			{
-				data: { a: "a" },
+				code: "predicate",
 				path: [],
 				expected: "valid",
-				problem: "is invalid",
-				code: "predicate",
-				propString: "",
-				actual: "an object",
 				message: "is invalid"
 			}
 		])

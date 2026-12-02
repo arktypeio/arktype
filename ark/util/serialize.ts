@@ -9,9 +9,9 @@ import {
 	ownEntriesOf,
 	toJsonMethodOf
 } from "./facts.ts"
-import { isArray, objectKindOf } from "./objectKinds.ts"
+import { isArray, isValidDate, objectKindOf } from "./objectKinds.ts"
 import { serializePrimitive, type SerializablePrimitive } from "./primitive.ts"
-import type { dict } from "./records.ts"
+import { defineValue, type dict } from "./records.ts"
 
 export type SerializationOptions = {
 	onCycle?: (value: object) => string
@@ -77,19 +77,19 @@ export const printable = (data: unknown, opts?: PrintableOptions): string => {
 	switch (domainOf(data)) {
 		case "object":
 			const o = data as dict
-			const ctorName = constructorNameOf(o) ?? "Object"
 			const serializationOpts =
 				opts?.ownDataOnly ? ownDataPrintableOpts : printableOpts
+			const ctorName = constructorNameOf(o, serializationOpts) ?? "Object"
 			return (
 				ctorName === "Object" || ctorName === "Array" ?
 					opts?.quoteKeys === false ?
-						stringifyUnquoted(o, opts?.indent ?? 0, "", serializationOpts)
+						stringifyUnquoted(o, opts?.indent ?? 0, "", serializationOpts, [])
 					:	JSON.stringify(
 							_serialize(o, serializationOpts, []),
 							null,
 							opts?.indent
 						).replace(quotedMarkedValue, "$1")
-				:	stringifyUnquoted(o, opts?.indent ?? 0, "", serializationOpts)
+				:	stringifyUnquoted(o, opts?.indent ?? 0, "", serializationOpts, [])
 			)
 		case "symbol":
 			return printableOpts.onSymbol(data as symbol)
@@ -111,24 +111,28 @@ const stringifyUnquoted = (
 	value: unknown,
 	indent: number,
 	currentIndent: string,
-	opts: SerializationOptions
+	opts: SerializationOptions,
+	seen: unknown[]
 ): string => {
 	if (typeof value === "function") return printableOpts.onFunction(value)
 	if (typeof value === "symbol") return printableOpts.onSymbol(value)
 	if (typeof value !== "object" || value === null)
 		return serializePrimitive(value as never)
+	if (seen.includes(value))
+		return (opts.onCycle ?? printableOpts.onCycle)(value)
 
 	const nextIndent = currentIndent + " ".repeat(indent)
+	const nextSeen = [...seen, value]
 
 	if (isArray(value)) {
 		if (value.length === 0) return "[]"
 		const items = value
-			.map(item => stringifyUnquoted(item, indent, nextIndent, opts))
-			.join(",\n" + nextIndent)
+			.map(item => stringifyUnquoted(item, indent, nextIndent, opts, nextSeen))
+			.join(indent ? ",\n" + nextIndent : ", ")
 		return indent ? `[\n${nextIndent}${items}\n${currentIndent}]` : `[${items}]`
 	}
 
-	const ctorName = constructorNameOf(value) ?? "Object"
+	const ctorName = constructorNameOf(value, opts) ?? "Object"
 
 	if (ctorName === "Object") {
 		const keyValues = ownEntriesOf(value, opts).map(([key, val]) => {
@@ -136,7 +140,13 @@ const stringifyUnquoted = (
 				typeof key === "symbol" ? printableOpts.onSymbol(key)
 				: isDotAccessible(key) ? key
 				: JSON.stringify(key)
-			const stringifiedValue = stringifyUnquoted(val, indent, nextIndent, opts)
+			const stringifiedValue = stringifyUnquoted(
+				val,
+				indent,
+				nextIndent,
+				opts,
+				nextSeen
+			)
 			return `${nextIndent}${stringifiedKey}: ${stringifiedValue}`
 		})
 
@@ -185,9 +195,10 @@ const _serialize = (
 			const toJson =
 				!opts.onAccessor || isDate(o) ? toJsonMethodOf(o) : undefined
 			if (toJson) return Reflect.apply(toJson, o, [])
-			if (typeof o === "function") return printableOpts.onFunction(o)
+			if (typeof o === "function")
+				return opts.onFunction?.(o) ?? printableOpts.onFunction(o)
 
-			if (seen.includes(o)) return "(cycle)"
+			if (seen.includes(o)) return opts.onCycle?.(o) ?? "(cycle)"
 
 			const nextSeen = [...seen, o]
 			if (isArray(o)) return o.map(item => _serialize(item, opts, nextSeen))
@@ -196,15 +207,18 @@ const _serialize = (
 
 			const result: Record<string, unknown> = {}
 			for (const [k, v] of ownEntriesOf(o, opts)) {
-				result[
+				const key =
 					typeof k === "symbol" ? (opts.onSymbol?.(k) ?? k.toString()) : k
-				] = _serialize(v, opts, nextSeen)
+				defineValue(result, key, _serialize(v, opts, nextSeen))
 			}
 
 			return result
 		}
 		case "symbol":
-			return printableOpts.onSymbol(data as symbol)
+			return (
+				opts.onSymbol?.(data as symbol) ??
+				printableOpts.onSymbol(data as symbol)
+			)
 		case "bigint":
 			return opts.onBigInt?.(data as bigint) ?? `${data}n`
 		case "undefined":
@@ -220,6 +234,8 @@ const _serialize = (
  * Converts a Date instance to a human-readable description relative to its precision
  */
 export const describeCollapsibleDate = (date: Date): string => {
+	if (!isValidDate(date)) return "Invalid Date"
+
 	const year = date.getUTCFullYear()
 	const month = date.getUTCMonth()
 	const dayOfMonth = date.getUTCDate()

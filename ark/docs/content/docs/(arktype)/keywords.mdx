@@ -11,9 +11,9 @@ TypeScript's built-in types are keywords, except `any` and `void`, which don't m
 	<SyntaxTab string>
 
 ```ts
-const Keywords = type({
-	string: "string",
-	date: "Date"
+const Post = type({
+	title: "string",
+	publishedAt: "Date"
 })
 ```
 
@@ -22,9 +22,9 @@ const Keywords = type({
     <SyntaxTab fluent>
 
 ```ts
-const Keywords = type({
-	string: type.string,
-	date: type.Date
+const Post = type({
+	title: type.string,
+	publishedAt: type.Date
 })
 ```
 
@@ -68,6 +68,23 @@ A keyword with subtypes, like `string.date`, is a module. Its `.root` is the key
     </SyntaxTab>
 
 </SyntaxTabs>
+
+A keyword accepts everything its standard does, which is often more than a form wants. `string.url` accepts anything `URL.canParse` does, like `mailto:` or `javascript:`, so a form asking for a website wants `string.url.http`. Restrict a keyword further with a constraint rather than a `.narrow()`:
+
+```ts
+const Profile = type({
+	website: "string.url.http",
+	// string.semver accepts prerelease and build tags, like 1.2.3-beta.1
+	version: type("string.semver").matching(
+		/^[\d.]+$/,
+		"Enter a version like 1.2.3"
+	)
+})
+
+// ArkErrors: website must be an HTTP or HTTPS URL
+//            version: Enter a version like 1.2.3
+Profile({ website: "javascript:alert(1)", version: "1.2.3-beta.1" })
+```
 
 ## All keywords [#all-keywords]
 

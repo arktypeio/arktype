@@ -19,6 +19,7 @@ import {
 	type TraversalKind,
 	type UnionNode
 } from "@ark/schema"
+import type { UnionSite } from "@ark/schema/internal"
 import { throwInternalError } from "@ark/util"
 import { failsAtPath, FirstIssues } from "../runtime.ts"
 import { combines, writeCombinator } from "./combinators.ts"
@@ -54,10 +55,103 @@ const domainChecks = new Map<string, string>([
 	]
 ])
 
+// each site written from literals, by the call written for it: what builds
+// it and the literals it's passed, which a failure passes its ctx in place
+// of the site
+const inlineSites = new Map<string, [writer: string, args: string]>()
+
+const inlined = (written: string): string => {
+	if (!inlineSites.has(written)) {
+		const open = written.indexOf("(")
+		inlineSites.set(written, [
+			written.slice("runtime.".length, open),
+			written.slice(open + 1, -1)
+		])
+	}
+	return written
+}
+
 class StandaloneCompiler extends TraversalCompiler {
 	override readonly reportsFirst: boolean = false
+	// a validator's errors read the value they apply at a key: passed, it's
+	// `, data.key` at every key of every validator a bundle holds
+	override readonly readsApplied = true
 	// named for its content as compiled, before the size forms that follow from it
 	readonly naming: boolean = this.link.unit === undefined
+
+	// A site written from literals fails as them: its code, what it expects
+	// and its message, passed to the ctx where it fails, so a bundle holds no
+	// function building a site and none is built at a failure. At a key, a
+	// key's site is entered by the runtime's failsKey, which a bundler drops
+	// from a program failing at none, where every bundle holds its errors' _e.
+	// A site held as an object, as one whose text a function writes is, fails
+	// through the runtime
+	override failsSite(site: string, data: string, key?: string): string {
+		const keyed = key === undefined ? undefined : this.keyFailureOf(site)
+		if (keyed !== undefined)
+			return `runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
+		const failure = this.failureOf(site)
+		if (failure === undefined) {
+			return key === undefined ?
+					`runtime.failsSite(ctx, ${site}, ${data})`
+				:	`runtime.failsKeySite(ctx, ${site}, ${data}, ${key})`
+		}
+		// a context has nothing a missing key fails, so its key is only entered
+		return key === undefined ?
+				`ctx._e(${data}, ${failure})`
+			:	`ctx._k((data, ctx) => !ctx._e(data, ${failure}), ${data}, ${key})`
+	}
+
+	// what a ctx is passed after data for a site written from literals that's
+	// a context: its code, what it expects and its message, and what notes on
+	// its issue a message configured for its code
+	protected failureOf(site: string): string | undefined {
+		const inline = inlineSites.get(site)
+		return (
+			inline?.[0] === "siteOf" ? inline[1]
+			: inline?.[0] === "codeSiteOf" ? `${inline[1]}, runtime.codedIssue`
+			: undefined
+		)
+	}
+
+	// what failsKey is passed after the key for a key's site written from
+	// literals: its value's code and what it expects, then what the missing
+	// key does where that's something else. A site of only what a missing key
+	// expects is failed where data lacks the key, which failsKey fails as
+	// required with what it's passed
+	protected keyFailureOf(site: string): string | undefined {
+		const inline = inlineSites.get(site)
+		return (
+			inline?.[0] === "keySiteOf" ? inline[1]
+			: inline?.[0] === "requiredSiteOf" ? `"required", ${inline[1]}`
+			: undefined
+		)
+	}
+
+	// a validator's ctx enters a key by a name of its own
+	override failsIn(args: string): string {
+		return `ctx._k(${args})`
+	}
+
+	override failsEither(
+		condition: string,
+		site: string,
+		otherwise: string,
+		data: string,
+		key: string
+	): string {
+		return `(${condition} ? ${this.failsSite(site, data, key)} : ${this.failsSite(otherwise, data, key)})`
+	}
+
+	// what a missing key says, as _k takes it after the key: what it expects
+	// where its site is written from that alone
+	override applied(key: string, value: string, missing?: string): string {
+		if (missing === undefined) return key
+		const inline = inlineSites.get(missing)
+		return inline?.[0] === "requiredSiteOf" ?
+				`${key}, ${inline[1]}`
+			:	`${key}, ...runtime.missingTextOf(${missing}.m)`
+	}
 
 	unifies(node: BaseNode): boolean {
 		return unifies(node)
@@ -131,13 +225,14 @@ class StandaloneCompiler extends TraversalCompiler {
 	// a site of literals, or a key's, is built where it fails and stays a ref the unit keys
 	siteRef(site: object): string {
 		const ref = this.ref(site)
-		if (isInlineSite(site)) return writeSiteOf(site, JSON.stringify)
+		if (isInlineSite(site)) return inlined(writeSiteOf(site, JSON.stringify))
 		const { v: value } = site as { v?: object }
 		const missing = missingDescriptionOf(site)
 		if (missing === undefined) return ref
-		if (!value) return `runtime.requiredSiteOf(${JSON.stringify(missing)})`
+		if (!value)
+			return inlined(`runtime.requiredSiteOf(${JSON.stringify(missing)})`)
 		return isInlineSite(value) && isDescribed(value) ?
-				writeSiteOf(value, JSON.stringify, "keySiteOf", missing)
+				inlined(writeSiteOf(value, JSON.stringify, "keySiteOf", missing))
 			:	ref
 	}
 
@@ -149,7 +244,8 @@ class StandaloneCompiler extends TraversalCompiler {
 	// a union no branch allows reports what each branch's first issue expected,
 	// unless it can only be what its description lists
 	override unionFails(node: UnionNode): string {
-		if (expectsItsBases(node)) return `!${this.error(node)}`
+		if (expectsItsBases(node))
+			return `!${this.failsSite(this.siteRef(issueSiteOf(basesSiteOf(node))), "data")}`
 		return this.branchesFail(
 			node,
 			node.branches.map(branch => this.traversal(branch, "Apply"))
@@ -179,9 +275,13 @@ class StandaloneCompiler extends TraversalCompiler {
 		const path = node.missPath
 		const site = this.siteRef(issueSite(discriminantContextOf(node)))
 		// a key below data is read as a key site reads it
-		return path.length > 1 ?
+		return (
+			path.length > 1 ?
 				`!${this.ref(failsAtPath)}(ctx, ${site}, data, [${path.map(k => this.serialize(k)).join(", ")}])`
-			:	`!${this.fails("failsAt", path.length ? `${site}, data, ${this.serialize(path[0])}` : `${site}, data`)}`
+			: path.length ?
+				`!${this.failsSite(site, "data", this.serialize(path[0]))}`
+			:	`!${this.failsSite(site, "data")}`
+		)
 	}
 
 	private ifReadable(
@@ -238,7 +338,7 @@ class StandaloneCompiler extends TraversalCompiler {
 					:	basis.domain === "object"
 				)
 			) ?
-				`!${this.fails("failsAt", `${this.siteRef(bases.site)}, data`)}`
+				`!${this.failsSite(this.siteRef(bases.site), "data")}`
 			:	this.unionFails(node)
 	}
 
@@ -251,14 +351,20 @@ class StandaloneCompiler extends TraversalCompiler {
 				meta: node.meta
 			})
 		)
-		return this.fails("failsAt", `${this.siteRef(site)}, data, k`)
+		return this.failsSite(this.siteRef(site), "data", "k")
 	}
 
 	// a rejected union value reports the union's issue at its key, not its Apply
 	override failingSiteOf(prop: BaseNode): string | undefined {
 		const { value, errorCtx } = prop as nodeOfKind<"required">
 		if (reportsItself(value) && expectsItsBases(value))
-			return this.siteRef(unionKeySiteOf(value.failSite, errorCtx))
+			return this.siteRef(unionKeySiteOf(basesSiteOf(value), errorCtx))
+		// as does a union of units, like a boolean, which only misses
+		if (onlyMisses(value)) {
+			return this.siteRef(
+				issueSiteOf({ v: discriminantTextOf(value), m: errorCtx } as never)
+			)
+		}
 	}
 
 	// unless its issue reads its branches'
@@ -277,12 +383,34 @@ const isDecidedByKeywords = (node: BaseNode): boolean =>
 		reference => !reference.is("predicate") || isKeyword(reference.predicate)
 	)
 
+const discriminantTexts = new WeakMap<UnionNode, TextContext>()
+
+// one for each union, as a site is found by its context
+const discriminantTextOf = (node: UnionNode): TextContext => {
+	let text = discriminantTexts.get(node)
+	if (!text) {
+		text = {
+			code: "discriminant",
+			description: node.discDesc,
+			meta: node.discMeta
+		}
+		discriminantTexts.set(node, text)
+	}
+	return text
+}
+
 export const discriminantContextOf = (node: UnionNode): IssueContext =>
-	issueContextOf({
-		code: "discriminant",
-		description: node.discDesc,
-		meta: node.discMeta
-	})
+	issueContextOf(discriminantTextOf(node))
+
+// a union told apart by its own value whose every case is a unit: its Apply
+// reports only that no case matched, as one issue where it's read
+const onlyMisses = (value: BaseNode): value is UnionNode =>
+	value.is("union") &&
+	!!value.discriminant &&
+	value.discriminant.path.length === 0 &&
+	!value.missLists &&
+	!value.hasAlias &&
+	Object.values(value.discriminant.cases).every(c => c === true)
 
 // arktype writes a union's text from its branches' first issues unless it's
 // written its own
@@ -329,6 +457,34 @@ const expectsItsBases = (node: UnionNode): boolean => {
 	return describeBranches(expected) === node.description
 }
 
+// the label each base's issue names its value by, if they agree, which
+// arktype's union of them names its value by: see labelOf
+const labelSharedBy = (bases: readonly IssueContext[]): string | undefined => {
+	const label = bases[0]?.label
+	return bases.every(base => base.label === label) ? label : undefined
+}
+
+// a union's site, naming its value by the label its bases share
+type BasesSite = UnionSite & Pick<TextContext, "label">
+
+const basesSites = new WeakMap<UnionNode, BasesSite>()
+
+// the site of a union whose issue is written from what its bases are: its
+// own, naming its value as its bases do
+const basesSiteOf = (node: UnionNode): BasesSite => {
+	let site = basesSites.get(node)
+	if (!site) {
+		const label = labelSharedBy(
+			node.branches.map(branch =>
+				issueContextOf((branch.failSite as { v: TextContext }).v)
+			)
+		)
+		site = label === undefined ? node.failSite : { ...node.failSite, label }
+		basesSites.set(node, site)
+	}
+	return site
+}
+
 const reportsItself = (value: BaseNode): value is UnionNode =>
 	value.is("union") && !value.discriminant && !value.hasAlias
 
@@ -358,6 +514,7 @@ const findBases = (node: UnionNode): Bases | null => {
 	if (node.meta.description !== undefined && node.meta.keyword === undefined)
 		return null
 	const nodes: nodeOfKind<"domain" | "proto" | "unit">[] = []
+	const contexts: IssueContext[] = []
 	const expected: string[] = []
 	const addExpected = (description: string) => {
 		if (!expected.includes(description)) expected.push(description)
@@ -406,6 +563,7 @@ const findBases = (node: UnionNode): Bases | null => {
 		// an expected written from data can't be known here
 		if (context.written && context.written.keeps & 1) return false
 		if (!nodes.includes(basis)) nodes.push(basis)
+		contexts.push(context)
 		if (describes) addExpected(context.description!)
 		return true
 	}
@@ -421,13 +579,13 @@ const findBases = (node: UnionNode): Bases | null => {
 	}
 	for (const branch of node.branches)
 		if (!collect(branch, { describes: !defaultCase })) return null
-	return {
-		nodes,
-		site: issueSiteOf({
-			meta: node.meta,
-			description: describeBranches(expected)
-		})
+	const site: BasesSite = {
+		meta: node.meta,
+		description: describeBranches(expected)
 	}
+	const label = labelSharedBy(contexts)
+	if (label !== undefined) site.label = label
+	return { nodes, site: issueSiteOf(site) }
 }
 
 export const refNameOf = (unit: string, i: number): string => `${unit}R${i}`
@@ -497,9 +655,23 @@ class UnifiedCompiler extends StandaloneCompiler {
 	override failingSiteOf(): undefined {}
 	override failingApplyOf(): undefined {}
 
-	// read where it fails, as a site is, so a unit needn't receive it
-	override fails(method: "failsAt" | "failsIn", args: string): string {
-		return `runtime.${method}(ctx, ${args})`
+	// read where it fails, as a site is, so a unit needn't receive it. Each
+	// stops where it's passed no ctx, as failsAtKey does at a key
+	override failsSite(site: string, data: string, key?: string): string {
+		if (key === undefined) {
+			const failure = this.failureOf(site)
+			return failure === undefined ?
+					`runtime.failsAt(ctx, ${site}, ${data})`
+				:	`runtime.failsWith(ctx, ${data}, ${failure})`
+		}
+		const keyed = this.keyFailureOf(site)
+		return keyed === undefined ?
+				`runtime.failsAtKey(ctx, ${site}, ${data}, ${key})`
+			:	`runtime.failsKeyWith(ctx, ${data}, ${key}, ${keyed})`
+	}
+
+	override failsIn(args: string): string {
+		return `runtime.failsIn(ctx, ${args})`
 	}
 }
 

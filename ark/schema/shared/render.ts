@@ -1,40 +1,44 @@
-import { omit, stringifyPath, throwError } from "@ark/util"
+import { omit, stringifyPath, throwError, throwParseError } from "@ark/util"
 import type { ResolvedConfig } from "../config.ts"
 import {
+	configuredMessageOf,
 	defaultConfig,
+	labelMessage,
 	registerLocaleRenderer,
 	suppliedText,
 	unrenderedLocaleMessage,
 	unwrittenError,
 	writeActual,
+	writeInvalidLocaleObjectMessage,
 	writeText,
 	type ArkError
 } from "./errors.ts"
+import { describeActual } from "./enWriters.ts"
 import { keywordWriterOf, writeKeywordExpected, type Locale } from "./locale.ts"
 import { $ark } from "./registry.ts"
 
-type LocaleSelector = () => Locale | undefined
+type LocaleSelector = () => Locale<string> | undefined
 
-type ErrorSlot = "expected" | "actual" | "problem" | "message"
+type ErrorSlot = "expected" | "actual" | "message"
 
 type SlotConfig = string | ((...args: never[]) => string)
 
 /** defaultConfig's locale */
-let defaultLocale: Locale.Complete
+let defaultLocale: Locale.Resolved
 
 let selector: LocaleSelector | undefined
 
-let configured: Locale
+let configured: Locale.Resolved
 
 /**
  * sets the locale errors are written in from the one configure was last
  * passed, returning it if it isn't a function
  */
 const configureLocale = (
-	locale: Locale | LocaleSelector | undefined,
+	locale: Locale<string> | LocaleSelector | undefined,
 	base: ResolvedConfig
-): Locale => {
-	defaultLocale = base.locale as Locale.Complete
+): Locale.Resolved => {
+	defaultLocale = base.locale
 	if (typeof locale === "function") {
 		selector = locale
 		configured = defaultLocale
@@ -49,7 +53,7 @@ const configureLocale = (
 const isStandalone = (config: ResolvedConfig): boolean =>
 	!("cite" in config.locale)
 
-const select = (config: ResolvedConfig): Locale => {
+const select = (config: ResolvedConfig): Locale.Resolved => {
 	if (isStandalone(config)) return config.locale
 	if (selector === undefined) return configured
 	try {
@@ -61,7 +65,11 @@ const select = (config: ResolvedConfig): Locale => {
 	}
 }
 
-const write = (error: ArkError, config: ResolvedConfig, locale: Locale) => {
+const write = (
+	error: ArkError,
+	config: ResolvedConfig,
+	locale: Locale.Resolved
+) => {
 	if (isStandalone(config)) {
 		if (locale !== config.locale) throwError(unrenderedLocaleMessage)
 		return writeText(error, config, locale)
@@ -79,8 +87,14 @@ const write = (error: ArkError, config: ResolvedConfig, locale: Locale) => {
 			:	writeSlot(error, "expected", expected, locale)
 	}
 	error.actual ??= render(error, "actual", expected, cited, config, locale)
-	error.problem ??= render(error, "problem", expected, cited, config, locale)
-	error.message ??= render(error, "message", expected, cited, config, locale)
+	if (error.message === undefined || error.message === null) {
+		error.message = render(error, "message", expected, cited, config, locale)
+		// the locale's own message names a labeled value, as en's does
+		if (
+			configOf(error, "message", config) === defaultConfig[error.code].message
+		)
+			labelMessage(error, locale)
+	}
 }
 
 const render = (
@@ -89,15 +103,19 @@ const render = (
 	expected: SlotConfig,
 	cited: string | undefined,
 	config: ResolvedConfig,
-	locale: Locale
+	locale: Locale.Resolved
 ): string => {
 	const slotConfig = configOf(error, slot, config)
+	const isDefault = slotConfig === defaultConfig[error.code][slot]
+	// a locale's own actual describes the data as en's does, so its messages
+	// can leave it out through printedActualOf. A missing key's isn't, since
+	// its message says it was missing
+	if (isDefault && slot === "actual" && error.code !== "required")
+		describeActual(error)
 	return writeSlot(
 		error,
 		slot,
-		slotConfig === defaultConfig[error.code][slot] ?
-			localeWriter(error, slot, expected, cited, locale)
-		:	slotConfig,
+		isDefault ? localeWriter(error, slot, expected, cited, locale) : slotConfig,
 		locale
 	)
 }
@@ -107,7 +125,7 @@ const configOf = (
 	slot: ErrorSlot,
 	config: ResolvedConfig
 ): SlotConfig =>
-	error.meta?.[slot] ??
+	(slot === "message" ? configuredMessageOf(error) : error.meta?.[slot]) ??
 	config[error.code][slot] ??
 	defaultConfig[error.code][slot]
 
@@ -124,7 +142,7 @@ const writeSlot = (
 	error: ArkError,
 	slot: ErrorSlot,
 	config: SlotConfig,
-	locale: Locale
+	locale: Locale.Resolved
 ): string =>
 	typeof config === "string" ?
 		slot === "expected" ?
@@ -138,23 +156,28 @@ const localeWriter = (
 	slot: Exclude<ErrorSlot, "expected">,
 	expected: SlotConfig,
 	cited: string | undefined,
-	locale: Locale
+	locale: Locale.Resolved
 ): SlotConfig => {
 	if (cited !== undefined) {
 		const keywordWriter = keywordWriterOf(error, locale, slot)
 		if (keywordWriter !== undefined) return keywordWriter
 	}
-	const writer = locale[error.code][slot]
+	const writer = locale[error.code]?.[slot]
 	if (writer === undefined) return locale[slot]
-	// union and intersection frame their children's text, unless they cite their own description
-	if (error.code === "union" || error.code === "intersection")
-		return cited === undefined || slot === "actual" ? writer : locale[slot]
-	// a code's own problem frames its locale's expected, not a keyword's phrase or authored text
-	if (slot !== "problem") return writer
+	// a union frames its children's text, unless it cites its own description
+	// or what it's configured to expect, which is written after `must be` and
+	// its path as any error's is
+	if (error.code === "union") {
+		const framesErrors =
+			cited === undefined && error.meta?.expected === undefined
+		return framesErrors || slot === "actual" ? writer : locale[slot]
+	}
+	// a code's own message frames its locale's expected, not a keyword's phrase or authored text
+	if (slot !== "message") return writer
 	return (
 			cited !== undefined || expected !== defaultConfig[error.code].expected
 		) ?
-			locale.problem
+			locale.message
 		:	writer
 }
 
@@ -162,11 +185,11 @@ const localeExpected = (
 	error: ArkError,
 	cited: string | undefined,
 	config: ResolvedConfig,
-	locale: Locale
+	locale: Locale.Resolved
 ): string => {
 	if (cited !== undefined)
 		return writeKeywordExpected(error as never, locale) ?? locale.cite(cited)
-	const expected = locale[error.code].expected
+	const expected = locale[error.code]?.expected
 	if (expected !== undefined) return writeExpected(error, expected, locale)
 	// written whole in en, never as en's frame around the locale's text
 	const inEn = unwrittenError(error)
@@ -181,10 +204,8 @@ const writeInEn = (
 	last: "expected" | "actual"
 ): void => {
 	// a union's expected reads its children's actual
-	if (error.code === "union" || error.code === "intersection") {
-		for (const e of error.errors)
-			writeInEn(e, config, error.code === "union" ? "actual" : "expected")
-	}
+	if (error.code === "union")
+		for (const e of error.errors) writeInEn(e, config, "actual")
 	error.propString ??= stringifyPath(error.path)
 	const expected = configOf(error, "expected", config)
 	error.expected ??= writeExpected(error, expected as never, defaultLocale)
@@ -198,8 +219,8 @@ const writeInEn = (
 
 const writeExpected = (
 	error: ArkError,
-	expected: string | ((error: never, locale: Locale) => string),
-	locale: Locale
+	expected: string | ((error: never, locale: Locale.Resolved) => string),
+	locale: Locale.Resolved
 ): string =>
 	typeof expected === "string" ? expected : expected(error as never, locale)
 
@@ -214,15 +235,20 @@ const isDefaultDescription = (
 		meta.description === undefined &&
 		meta.keyword === undefined &&
 		description ===
-			writeExpected(error, defaultLocale[error.code].expected, defaultLocale)
+			// en has a fragment for every code
+			writeExpected(error, defaultLocale[error.code]!.expected!, defaultLocale)
 	)
 }
 
-const normalizedLocales = new WeakMap<object, Locale>()
+const normalizedLocales = new WeakMap<object, Locale.Resolved>()
 
-/** a locale completed from en, which an older one may lack entries of */
-export const normalizeLocale = (locale: Locale): Locale => {
-	const en = defaultLocale
+/** a locale completed from en where it lacks a part */
+export const normalizeLocale = (locale: Locale<string>): Locale.Resolved => {
+	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
+		throwParseError(writeInvalidLocaleObjectMessage(locale))
+	// en, once arktype's config has resolved, or before then as it will be,
+	// so a locale is never kept as complete before there's en to complete it
+	const en = (defaultLocale ??= $ark.defaultConfig.locale)
 	if (locale === en) return en
 	let normalized = normalizedLocales.get(locale)
 	if (normalized === undefined) {
@@ -232,13 +258,16 @@ export const normalizeLocale = (locale: Locale): Locale => {
 	return normalized
 }
 
-const completeFrom = (en: Locale, locale: Locale): Locale => {
+const completeFrom = (
+	en: Locale.Resolved,
+	locale: Locale<string>
+): Locale.Resolved => {
 	let completed: Record<string, unknown> | undefined
 	const fill = (k: string, entry: unknown) => {
 		completed ??= { ...locale }
 		completed[k] = entry
 	}
-	let k: keyof Locale
+	let k: keyof Locale.Resolved
 	for (k in en) {
 		const entry = locale[k] as Record<string, unknown> | undefined
 		if (entry === undefined) {
@@ -257,7 +286,7 @@ const completeFrom = (en: Locale, locale: Locale): Locale => {
 		)
 			fill(k, { ...en.nouns, ...entry })
 	}
-	return (completed as Locale | undefined) ?? locale
+	return (completed ?? locale) as Locale.Resolved
 }
 
 registerLocaleRenderer({
@@ -266,7 +295,8 @@ registerLocaleRenderer({
 	},
 	configure: configureLocale,
 	select,
-	write
+	write,
+	normalize: normalizeLocale
 })
 
 // arktype may resolve its config before this module loads

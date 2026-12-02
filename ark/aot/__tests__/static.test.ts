@@ -5,6 +5,7 @@ import {
 	analyze,
 	diagnosticsOf,
 	memoryHost,
+	normalized,
 	precompile,
 	programStatusesOf,
 	statusesOf
@@ -13,6 +14,14 @@ import {
 // a diagnostic without its hint, where the reason is the behavior
 const unhinted = (...args: Parameters<typeof diagnosticsOf>) =>
 	diagnosticsOf(...args).map(d => d.slice(0, d.lastIndexOf("\n")))
+
+// main.tsx's diagnostics without their hints where a build drops `expression`,
+// so converting what may be a Type to a string is refused
+const unhintedTsx = (files: Record<string, string>) =>
+	new Precompiler(memoryHost(files), { members: { expression: false } })
+		.analyzeSites(files["/main.tsx"], "/main.tsx")
+		.diagnostics.map(renderDiagnostic)
+		.map(d => d.slice(0, d.lastIndexOf("\n")))
 
 // a read of a member no setting decides is baked where the build sees it, so
 // one a setting drops shows where the build sees a Type flow
@@ -45,6 +54,154 @@ export const Element = type.instanceOf(HTMLElement)`)
 				"3:23 accepted { body: ReadableStream, query: URLSearchParams, signal: AbortSignal }",
 				"4:23 accepted WebSocket",
 				"5:24 rejected\n  `HTMLElement` is a global the build does not read"
+			])
+		})
+
+		it("user class instanceOf in unit unions and exclusions", () => {
+			attest(
+				statusesOf(`import { type } from "arktype"
+class Local { x = 1 }
+class Sub extends Local {}
+class Custom { static [Symbol.hasInstance](x: unknown) { return x === null } }
+class SubCustom extends Custom {}
+class WithBlock { static { (this as any)[Symbol.hasInstance] = () => true } }
+export const A = type.instanceOf(Local).or("null")
+export const B = type.instanceOf(Local).or("undefined")
+export const C = type.instanceOf(Local).or("1 | 2")
+export const D = type.instanceOf(Local).or(type.unit(true))
+export const E = type([type.instanceOf(Local), "|", "null"])
+export const F = type.or(type.instanceOf(Local), "null")
+export const G = type.instanceOf(Local).or("null").exclude("null")
+export const H = type({ "k?": type.instanceOf(Local).or("undefined") })
+export const I = type.instanceOf(Sub).or("null")
+export const J = type.instanceOf(Custom).or("null")
+export const K = type.instanceOf(SubCustom).or("null")
+export const L = type.instanceOf(WithBlock).or("null")`)
+			).snap([
+				"7:18 accepted Local$hole_1h8zvuv1se1bai | null",
+				"8:18 accepted Local$hole_1h8zvuv1se1bai | undefined",
+				"9:18 accepted Local$hole_1h8zvuv1se1bai | 1 | 2",
+				"10:18 accepted Local$hole_1h8zvuv1se1bai | true",
+				"11:18 accepted Local$hole_1h8zvuv1se1bai | null",
+				"12:18 accepted Local$hole_1h8zvuv1se1bai | null",
+				"13:18 accepted Local$hole_1h8zvuv1se1bai",
+				"14:18 accepted { k?: Local$hole_1h8zvuv1se1bai | undefined }",
+				"15:18 accepted Sub$hole_awirc51ega8d9 | null",
+				"16:18 rejected\n  arktype reads `class Custom { static [Symbol.hasInstance](x: unknown) { re…` while defining the type, so it must be static",
+				"17:18 rejected\n  arktype reads `class Custom { static [Symbol.hasInstance](x: unknown) { re…` while defining the type, so it must be static",
+				"18:18 rejected\n  arktype reads `class WithBlock { static { (this as any)[Symbol.hasInstance…` while defining the type, so it must be static"
+			])
+		})
+
+		it("JSON imports, default, named, namespace, re-exported, and with BOM", () => {
+			const files = {
+				"/data.json": `{"values":["a","b"],"kind":"string"}`,
+				"/bom.json": `\uFEFF{"kind":"number"}`,
+				"/reexport.ts": `export { kind } from "./data.json"\nexport * from "./bom.json"\n`
+			}
+			const source = `import { type } from "arktype"
+import data from "./data.json" with { type: "json" }
+import { kind, values, missing } from "./data.json"
+import * as ns from "./data.json"
+import { default as whole } from "./data.json"
+import { kind as reKind } from "./reexport.ts"
+import { kind as bomKind } from "./bom.json"
+export const A = type.enumerated(...data.values)
+export const B = type({ k: data.kind })
+export const C = type({ k: kind })
+export const D = type.enumerated(...values)
+export const E = type({ k: ns.kind })
+export const F = type({ k: whole.kind })
+export const G = type({ k: reKind })
+export const H = type({ k: bomKind })
+export const I = type({ k: missing })`
+			attest(statusesOf(source, files)).snap([
+				'8:18 accepted "a" | "b"',
+				"9:18 accepted { k: string }",
+				"10:18 accepted { k: string }",
+				'11:18 accepted "a" | "b"',
+				"12:18 accepted { k: string }",
+				"13:18 accepted { k: string }",
+				"14:18 accepted { k: string }",
+				"15:18 accepted { k: number }",
+				"16:18 rejected\n  `missing` is an import the build cannot follow\n  /data.json has no export `missing`"
+			])
+			// full precompile (including rootOf/originOf/isOffHolder/inputExpressionOf)
+			const ok = `import { type } from "arktype"
+import data from "./data.json" with { type: "json" }
+import { kind, values } from "./data.json"
+export const A = type.enumerated(...data.values)
+export const B = type({ k: kind })
+export const C = type.enumerated(...values)`
+			const typed = precompile(ok, files, { creationChecks: "types" })
+			attest(typed.diagnostics).equals([])
+			attest(normalized(typed.code)).snap(`import "arktype"
+import { #0 as $ark#0 } from "~arktype/#1"
+import { #2 as $ark#2 } from "~arktype/#1"
+import { #3 as $ark#3 } from "~arktype/#1"
+import data from "./data.json" with { type: "json" }
+import { kind, values } from "./data.json"
+export const A = $ark#0(data)
+export const B = $ark#2(kind)
+export const C = $ark#3(values)`)
+			const unchecked = precompile(ok, files, { creationChecks: "none" })
+			attest(unchecked.diagnostics).equals([])
+			attest(normalized(unchecked.code)).snap(`import "arktype"
+import { #0 as $ark#0 } from "~arktype/#1"
+import { #2 as $ark#2 } from "~arktype/#1"
+import { #3 as $ark#3 } from "~arktype/#1"
+import $arkfixConfig from "~arktype/#4"
+import data from "./data.json" with { type: "json" }
+import { kind, values } from "./data.json"
+$arkfixConfig()
+export const A = /* @__PURE__ */ $ark#0(data)
+export const B = /* @__PURE__ */ $ark#2(kind)
+export const C = /* @__PURE__ */ $ark#3(values)`)
+		})
+
+		it("fromJsonSchema", () => {
+			const ok = `import { fromJsonSchema } from "arktype"
+export const Name = fromJsonSchema({ type: "string", minLength: 1 })
+export const User = fromJsonSchema({
+	type: "object",
+	properties: { name: { type: "string" }, age: { type: "integer", minimum: 0 } },
+	required: ["name"]
+})
+export const ConstObj = fromJsonSchema({ const: { a: 1 } })
+export const EnumObj = fromJsonSchema({ enum: [{ a: 1 }, { a: 2 }] })
+// @ark-runtime
+export const Island = fromJsonSchema({ type: "array", uniqueItems: true })`
+			attest(statusesOf(ok)).snap([
+				"2:21 accepted string >= 1",
+				"3:21 accepted { name: string, age?: number % 1 >= 0 } & isNonArray",
+				"8:25 accepted { a: 1, + (undeclared): reject } & isNonArray & hasOwnKeys",
+				"9:24 accepted { a: 1 | 2, + (undeclared): reject } & isNonArray & hasOwnKeys",
+				"11:23 island"
+			])
+			attest(precompile(ok).diagnostics).equals([])
+
+			const unsupported = `import { fromJsonSchema } from "arktype"
+export const Unique = fromJsonSchema({ type: "array", uniqueItems: true })
+export const NotNull = fromJsonSchema({ not: { type: "null" } })
+export const HasNum = fromJsonSchema({ type: "array", contains: { type: "number" } })
+export const Cond = fromJsonSchema({ if: { type: "number" }, then: { minimum: 0 } })
+export const Tenths = fromJsonSchema({ type: "number", multipleOf: 0.1 })`
+			attest(precompile(unsupported).diagnostics.map(renderDiagnostic)).snap([
+				`/main.ts:2:23  fromJsonSchema({ type: "array", uniqueItems: true }) can't be precompiled yet
+  fromJsonSchema's \`uniqueItems\` keyword can't be precompiled to a standalone validator
+  Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`,
+				`/main.ts:3:24  fromJsonSchema({ not: { type: "null" } }) can't be precompiled yet
+  fromJsonSchema's \`not\` keyword can't be precompiled to a standalone validator
+  Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`,
+				`/main.ts:4:23  fromJsonSchema({ type: "array", contains: { type: "number" … can't be precompiled yet
+  fromJsonSchema's \`contains\` keyword can't be precompiled to a standalone validator
+  Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`,
+				`/main.ts:5:21  fromJsonSchema({ if: { type: "number" }, then: { minimum: 0… can't be precompiled yet
+  fromJsonSchema's \`if\`/\`then\` keyword can't be precompiled to a standalone validator
+  Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`,
+				`/main.ts:6:23  fromJsonSchema({ type: "number", multipleOf: 0.1 }) can't be precompiled yet
+  fromJsonSchema's \`multipleOf\` keyword can't be precompiled to a standalone validator
+  Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`
 			])
 		})
 
@@ -103,6 +260,70 @@ const S = type({ [tag]: "string" })`)
 				"32:11 accepted Date >= d'1970-01-01T00:00:00.000Z'",
 				"33:11 accepted /^a/i",
 				"34:11 accepted { Symbol(tag): string }"
+			])
+		})
+
+		it("what tsc writes for a CommonJS module's exports", () => {
+			// as a workspace package's built entry, read as the declarations
+			// it was written from
+			const files = {
+				"/lib/index.js": `"use strict";
+var __exportStar = (this && this.__exportStar) || function(m, exports) {
+    for (var p in m) if (p !== "default" && !Object.prototype.hasOwnProperty.call(exports, p)) exports[p] = m[p];
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.limit = exports.exists = exports.enums = void 0;
+exports.exists = exists;
+exports.enums = __importStar(require("./enums.js"));
+__exportStar(require("./plans.js"), exports);
+const limits_1 = require("./limits.js");
+Object.defineProperty(exports, "max", { enumerable: true, get: function () { return limits_1.max; } });
+exports.limit = 5;
+function exists(val) {
+    return val !== undefined && val !== null;
+}
+var Color;
+(function (Color) {
+    Color["Red"] = "red";
+})(Color || (exports.Color = Color = {}));
+exports.twice = 1;
+exports.twice = 2;
+`,
+				"/lib/enums.js": `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.Role = void 0;
+exports.Role = { Enum: { admin: "admin", member: "member" } };
+`,
+				"/lib/plans.js": `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.plans = void 0;
+exports.plans = ["free", "pro"];
+`,
+				"/lib/limits.js": `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.max = void 0;
+exports.max = 10;
+`
+			}
+			attest(
+				statusesOf(
+					`import { type } from "arktype"
+import { Color, enums, exists, limit, max, plans, twice } from "./lib/index.js"
+const A = type.enumerated(...Object.values(enums.Role.Enum))
+const B = type.enumerated(...plans)
+const C = type(\`\${limit} <= string <= \${max}\`)
+const D = type("string | undefined").narrow(s => exists(s))
+const E = type.enumerated(...Object.values(Color))
+const F = type(\`string <= \${twice}\`)`,
+					files
+				)
+			).snap([
+				'3:11 accepted "admin" | "member"',
+				'4:11 accepted "free" | "pro"',
+				"5:11 accepted 5 <= string <= 10",
+				"6:11 accepted string & fn$hole_hgu1b30q64q3u",
+				"7:11 rejected\n  `Color` is an import the build cannot follow\n  /lib/index.js is CommonJS, which the build reads only where it sets `exports.Color` once, to a value, as tsc writes `export const Color = ...`",
+				"8:11 rejected\n  `twice` is an import the build cannot follow\n  /lib/index.js is CommonJS, which the build reads only where it sets `exports.twice` once, to a value, as tsc writes `export const twice = ...`"
 			])
 		})
 
@@ -432,8 +653,7 @@ export const createClient = (token: string) => connect({ url: env.API_URL, token
 			).snap([
 				"3:14 accepted { name: string }",
 				"4:15 accepted",
-				"5:13 accepted",
-				"23:29 accepted"
+				"5:13 accepted"
 			])
 		})
 
@@ -599,6 +819,20 @@ export const addOption = ([key, value]: [name: string, JSONSchema7?]) => [
 			).equals([])
 		})
 
+		it("reads off an element of a readonly array annotation", () => {
+			attest(
+				diagnosticsOf(`import { type ArkError, type Type, type } from "arktype"
+export function messagesOf(base: Type, data: unknown) {
+	const out = base(data)
+	if (!(out instanceof type.errors)) return []
+	const issues: readonly ArkError[] = out.issues
+	const messages: string[] = []
+	for (const issue of issues) messages.push(issue.message)
+	return [...messages, issues[0].path]
+}`)
+			).equals([])
+		})
+
 		it("reads off an annotated interface with a function member", () => {
 			attest(
 				diagnosticsOf(
@@ -725,6 +959,225 @@ export const db = {} as Db`
 					}
 				)
 			).equals([])
+		})
+
+		it("narrows out Types where typeof or Array.isArray proves a value isn't a function", () => {
+			attest(
+				unhinted(`import { type } from "arktype"
+export const T = type("string")
+export const messagesOf = (errors: unknown[]): string[] => {
+	const messages: string[] = []
+	for (const issue of errors) {
+		if (
+			issue &&
+			typeof issue === "object" &&
+			"message" in issue &&
+			typeof issue.message === "string"
+		) {
+			messages.push(issue.message)
+		}
+	}
+	return messages
+}
+export const labelOf = (raw: unknown) => {
+	if (!raw || typeof raw !== "object") return
+	return raw.label
+}
+export const nonFnLabel = (raw: unknown) => {
+	if (typeof raw === "function") return
+	return raw.label
+}
+export const arrayLabel = (raw: unknown) => {
+	let out
+	if (Array.isArray(raw)) out = raw.label
+	return out
+}
+export const stillFn = (raw: unknown) => {
+	let out
+	if (typeof raw === "function") out = raw.label
+	return out
+}
+export const notString = (raw: unknown) => {
+	let out
+	if (typeof raw !== "string") out = raw.label
+	return out
+}
+export const reassigned = (raw: unknown) => {
+	let x = raw
+	if (typeof x === "object") {
+		x = T
+		return x.label
+	}
+}`)
+			).snap([
+				"/main.ts:32:39  raw.label reads label, which a standalone validator lacks\n  `raw` is a parameter of stillFn, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:37:37  raw.label reads label, which a standalone validator lacks\n  `raw` is a parameter of notString, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:44:10  x.label reads label, which a standalone validator lacks\n  the build can't tell where `x` comes from, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
+		})
+
+		it("reads generic type arguments, method signatures, conditional types and interface extends", () => {
+			attest(
+				unhinted(
+					`import { type, type Type } from "arktype"
+import type { Box } from "./box.ts"
+export const T = type("string")
+interface Item {
+	reset(): void
+	label: string
+}
+interface Holder {
+	schema(): Type
+	label: string
+}
+interface Base {
+	schema: Type
+}
+interface Sub extends Base {
+	name: string
+}
+interface Config {
+	acceptHeaders: readonly { label: string }[]
+	schemas: readonly Type[]
+}
+type Header = Config["acceptHeaders"][number]
+type SchemaItem = Config["schemas"][number]
+type Enabled<flag> = flag extends true ? { label: string } : never
+type MaybeType<flag> = flag extends true ? Type : { label: string }
+type Inferred<x> = x extends Promise<infer u> ? u : never
+export const ok = (
+	a: Box<{ label: string }>,
+	b: Item,
+	h: Header,
+	e: Enabled<true>
+) => [a.item.label, b.label, h.label, e.label]
+export const badType = (a: Box<Type>) => a.item.label
+export const badUnknown = (a: Box<unknown>) => a.item.label
+export const badMethod = (h: Holder) => h.schema().or("null")
+export const badExtends = (s: Sub) => s.schema.or("null")
+export const badIndexed = (s: SchemaItem) => {
+	let out = s.label
+	return out
+}
+export const badCond = (m: MaybeType<boolean>) => {
+	let out = m.label
+	return out
+}
+export const badInfer = (i: Inferred<Promise<unknown>>) => {
+	let out
+	if (i) out = i.label
+	return out
+}`,
+					{
+						"/box.ts": `export type Box<T> = { item: T; reset(): void }`
+					}
+				)
+			).snap([
+				"/main.ts:33:42  a.item.label reads label, which a standalone validator lacks\n  the build can't tell where `a.item` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:34:48  a.item.label reads label, which a standalone validator lacks\n  the build can't tell where `a.item` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:35:41  h.schema().or reads or, which a standalone validator lacks\n  the build can't tell where `h.schema()` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:36:39  s.schema.or reads or, which a standalone validator lacks\n  the build can't tell where `s.schema` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:38:12  s.label reads label, which a standalone validator lacks\n  `s` is a parameter of badIndexed, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:42:12  m.label reads label, which a standalone validator lacks\n  `m` is a parameter of badCond, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:47:15  i.label reads label, which a standalone validator lacks\n  `i` is a parameter of badInfer, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
+		})
+
+		it("reads JSX component callback props from the component's prop types", () => {
+			attest(
+				unhintedTsx({
+					"/select.tsx": `import type { PropsWithChildren, ReactNode } from "react"
+export type ItemWithCallbacks<T> = {
+	item: T
+	callbacks: { onClick: (item: T) => void }
+}
+type RootProps<T> =
+	| { items: T[]; getSearchFields: (item: T) => string[] }
+	| { items?: never; getSearchFields?: never }
+const Root = <T,>(props: PropsWithChildren<RootProps<T>>) => null
+const EachItem = <T,>(props: { children: (row: ItemWithCallbacks<T>) => ReactNode }) => null
+export const SearchableSelect = { Root, EachItem }
+type BaseItem = { value: string; label: string }
+const SingleValue = <T extends BaseItem>(props: {
+	children?: (item: T | null) => ReactNode
+}) => null
+export const Select = { SingleValue }`,
+					"/main.tsx": `import { type } from "arktype"
+import { SearchableSelect, Select } from "./select.tsx"
+export const User = type({ name: "string" })
+const OPTIONS = [{ value: "a", label: "A" }]
+export const Ok = () => {
+	const localOptions = [{ value: "b", label: "B" }]
+	return (
+		<div>
+			<SearchableSelect.Root
+				items={OPTIONS}
+				getSearchFields={item => [item.label]}
+			>
+				<SearchableSelect.EachItem<{ value: string; label: string }>>
+					{({ item }) => <span>{item.label}</span>}
+				</SearchableSelect.EachItem>
+				<SearchableSelect.EachItem<(typeof localOptions)[number]>>
+					{({ item }) => <span>{item.label}</span>}
+				</SearchableSelect.EachItem>
+			</SearchableSelect.Root>
+			<Select.SingleValue>{item => item?.label ?? "None"}</Select.SingleValue>
+		</div>
+	)
+}
+export const Bad = (extra: any) => {
+	const LocalUser = type({ name: "string" })
+	return (
+		<div>
+			<SearchableSelect.Root
+				items={[User]}
+				getSearchFields={item => [item.label("x")]}
+			/>
+			<SearchableSelect.Root
+				{...extra}
+				items={OPTIONS}
+				getSearchFields={item => [item.label]}
+			/>
+			<SearchableSelect.EachItem<typeof LocalUser>>
+				{({ item }) => item.label("x")}
+			</SearchableSelect.EachItem>
+		</div>
+	)
+}`
+				})
+			).snap([
+				"/main.tsx:30:31  item.label reads label, which a standalone validator lacks\n  the build can't tell where `item` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.tsx:35:31  item.label reads label, which a standalone validator lacks\n  the build can't tell where `item` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.tsx:38:20  item.label reads label, which a standalone validator lacks\n  the build can't tell where `item` comes from, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
+		})
+
+		it("memoizes recursive generic types and bounds type-argument recursion", () => {
+			attest(
+				unhinted(`import { type, type Type } from "arktype"
+export const User = type({ name: "string" })
+type Box<T> = { value: T }
+type Branch<A, B> = A extends string ? Box<A> | Box<B> : Box<B> & { label: string }
+type Deep = Branch<Branch<Branch<Branch<string, number>, boolean>, string>, number>
+interface Tree<T> extends Box<T> {
+	children: Tree<T>[]
+	label: string
+}
+type SelfRec<T> = SelfRec<Box<T>>
+type MutualA<T> = MutualB<Box<T>>
+type MutualB<T> = MutualA<Box<T>>
+type DeepWrap = Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Box<Type>>>>>>>>>>>>>>>>>>>>>>>>>
+export const ok = (d: Deep, t: Tree<string>, s: SelfRec<string>, m: MutualA<string>) => {
+	let out = [d.label, t.label, s, m]
+	return out
+}
+export const bad = (w: DeepWrap) => {
+	let out = w.label
+	return out
+}`)
+			).snap([
+				"/main.ts:19:12  w.label reads label, which a standalone validator lacks\n  `w` is a parameter of bad, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
 		})
 	})
 
@@ -893,7 +1346,7 @@ const text = (max: number) => {
 }
 export const Name = text(5)`)
 			).snap([
-				"/main.ts:6:21  text(5) cannot be precompiled\n  `Date.now` is not one of the build's pure built-ins\n  Replace `Date.now()` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime."
+				"/main.ts:6:21  text(5) cannot be precompiled\n  `Date.now` is not one of the build's pure built-ins\n  Replace `Date.now()` with a value the build can read, like a literal or a const holding one, or build with runtime: \"arktype\", so arktype defines it at runtime. A // @ark-runtime island can't define this one alone, as what it composes is precompiled."
 			])
 		})
 
@@ -937,7 +1390,174 @@ const text = (max: number) => {
 }
 export const User = type({ name: text(50) })`).diagnostics.map(renderDiagnostic)
 			).snap([
-				"/main.ts:6:21  type({ name: text(50) }) cannot be precompiled\n  `text(50)` (/main.ts:6:34) is not static, so the site holds it as a Standard Schema, which a standalone validator can't receive yet\n  `text(50)` calls a function the build does not interpret\n  `text` (/main.ts:2:14) is not a static helper: it runs `if (max > 1000) throw new Error(\"too long\")` (/main.ts:3:2), where a static helper declares only consts before one `return`\n  Write text as one expression, or as consts and one `return`, so the build precompiles each call with the values it's passed."
+				"/main.ts:6:21  type({ name: text(50) }) cannot be precompiled\n  `text(50)` (/main.ts:6:34) is not static, so the site holds it as a Standard Schema, which a standalone validator can't receive yet\n  `text(50)` calls a function the build does not interpret\n  `text` (/main.ts:2:14) is not a static helper: it runs `throw new Error(\"too long\")` (/main.ts:3:18), where a static helper holds only consts, `if`s that return and a final `return`\n  Write text as one expression, or as consts, `if`s that return and a final `return`, so the build precompiles each call with the values it's passed."
+			])
+		})
+
+		it("a body returning from ifs", () => {
+			// each call evaluates only the branch its arguments take
+			attest(
+				statusesOf(`import { type } from "arktype"
+const text = (max: number) => {
+	const doubled = max * 2
+	if (max > 1000) return type("string")
+	if (max > 100) {
+		return type(\`string <= \${doubled}\`)
+	} else if (max > 10) return type("string <= 20")
+	return type(\`string <= \${max}\`)
+}
+const A = text(5000)
+const B = text(500)
+const C = text(50)
+const D = text(5)`)
+			).snap([
+				"4:25 accepted string",
+				"7:30 accepted string <= 20",
+				"10:11 accepted string",
+				"11:11 accepted string <= 1000",
+				"12:11 accepted string <= 20",
+				"13:11 accepted string <= 5"
+			])
+		})
+
+		it("an if whose branches all return ends a body", () => {
+			attest(
+				statusesOf(`import { type } from "arktype"
+const text = (max: number) => {
+	if (max > 10) return type(\`string <= \${max}\`)
+	else return type("string <= 10")
+}
+const A = text(50)
+const B = text(5)`)
+			).snap([
+				"4:14 accepted string <= 10",
+				"6:11 accepted string <= 50",
+				"7:11 accepted string <= 10"
+			])
+		})
+
+		it("a body an if can leave without returning", () => {
+			attest(
+				unhinted(`import { type } from "arktype"
+const text = (max: number) => {
+	if (max > 10) return type(\`string <= \${max}\`)
+}
+const late = (max: number) => {
+	if (max > 10) return type("string")
+	const doubled = max * 2
+	return type(\`string <= \${doubled}\`)
+}
+export const User = type({ name: text(50), bio: late(5) })`)
+			).snap([
+				"/main.ts:10:34  `text(50)` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `text(50)` calls a function the build does not interpret\n  `text` (/main.ts:2:14) is not a static helper: it ends with `if (max > 10) return type(`string <= ${max}`)` (/main.ts:3:2), where a static helper holds only consts, `if`s that return and a final `return`",
+				"/main.ts:10:49  `late(5)` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `late(5)` calls a function the build does not interpret\n  `late` (/main.ts:5:14) is not a static helper: it runs `const doubled = max * 2` (/main.ts:7:2), where a static helper holds only consts, `if`s that return and a final `return`"
+			])
+		})
+
+		it("a Type a parameter holds in a definition", () => {
+			// each call is precompiled with the Type it passes, as one reading
+			// a parameter's value is
+			attest(
+				statusesOf(`import { type, type Type } from "arktype"
+const Address = type({ line1: "string" })
+const wrap = (item: Type<{ line1: string }>) => type({ data: item })
+const page = (item: Type<{ line1: string }>) => type({ items: item.array(), total: "number" })
+const A = wrap(Address)
+const B = page(Address)
+const C = wrap(Address.or("null"))`)
+			).snap([
+				"2:17 accepted { line1: string }",
+				"5:11 accepted { data: { line1: string } }",
+				"6:11 accepted { items: { line1: string }[], total: number }",
+				"7:11 accepted { data: { line1: string } | null }"
+			])
+		})
+
+		it("a parameter only a function the call creates reads", () => {
+			// the function reads it as it validates, so the definition is static
+			// and the site receives the function from the call, which runs
+			const source = `import { type } from "arktype"
+const Address = type({ line1: "string" })
+const unlessSaved = (saved: string | undefined) =>
+	Address.narrow(a => a.line1 === saved || a.line1.length > 0)
+const account = (address: typeof Address) => type({ address, owner: "string" })
+export const edit = (saved: string | undefined) => account(unlessSaved(saved))
+export const editOrNone = (saved: string | undefined) => unlessSaved(saved).or("undefined")`
+			attest(statusesOf(source)).snap([
+				"2:17 accepted { line1: string }",
+				"4:2 accepted { line1: string } & fn$hole_hgu1b30q64q3u",
+				"6:52 accepted { address: { line1: string } & fn$hole_hgu1b30q64q3u, owner: string }",
+				"7:58 accepted { line1: string } & fn$hole_hgu1b30q64q3u | undefined"
+			])
+			attest(diagnosticsOf(source)).equals([])
+		})
+
+		it("a Type declare<X>() defines, whose narrow reads a parameter", () => {
+			// as a call to a parser read off `declare<X>()` returns a Type, what
+			// reads one it returns is followed as one reading `Address.narrow(...)`
+			const address = `import { type } from "arktype"
+const Address = type({ line1: "string" })
+const isLine = (a: typeof Address.infer) => a.line1.length > 0
+export const Line = type.declare<{ line1: string }>().type(Address.narrow(isLine))
+export const unlessSaved = (saved: string | undefined) =>
+	type.declare<{ line1: string }>().type(Address.narrow(a => a.line1 === saved || isLine(a)))`
+			const source = `import { scope, type } from "arktype"
+import { Line, unlessSaved } from "./address.ts"
+export const Account = type.declare<{ address: { line1: string } | undefined }>().type({ address: Line.or(type.undefined) })
+export const edit = (saved: string | undefined) => {
+	const address = unlessSaved(saved).or(type.undefined)
+	return Account.merge({ address })
+}
+const $ = scope({ line: "string" })
+const lineFor = (saved: string) => $.declare<{ line1: string }>().type({ line1: "line" }).narrow(a => a.line1 !== saved)
+export const editLine = (saved: string) => lineFor(saved).or(type.undefined)
+const issuesOf = (schema: type.Any, data: unknown) => {
+	const result = schema["~standard"].validate(data)
+	return result instanceof Promise ? [] : (result.issues ?? []).map(issue => issue.path ?? [])
+}
+console.log(issuesOf(unlessSaved(undefined), {}))`
+			attest(statusesOf(source, { "/address.ts": address })).snap([
+				"3:24 accepted { address: { line1: string } & isLine$hole_1hftpaj18xlch1 | undefined }",
+				"5:18 accepted { line1: string } & fn$hole_1nkatgu1qvz07u | undefined",
+				"6:9 accepted { address: { line1: string } & fn$hole_1nkatgu1qvz07u | undefined }",
+				"8:11 accepted",
+				"9:36 accepted { line1: string } & fn$hole_hgu1b30q64q3u",
+				"10:44 accepted { line1: string } & fn$hole_hgu1b30q64q3u | undefined"
+			])
+			attest(diagnosticsOf(source, { "/address.ts": address })).equals([])
+		})
+
+		it("a tuple expression spread as declare<X>().type's arguments", () => {
+			const source = `import { scope, type } from "arktype"
+const A = type({ kind: "'a'" })
+const B = type({ kind: "'b'" })
+export const Letter = type.declare<"a" | "b" | "c">().type("===", "a", "b", "c")
+export const Kind = type.declare<{ kind: "a" } | { kind: "b" }>().type(A, "|", B)
+export const Narrow = type.declare<string, { assignable: true }>().type("'a'", "|", "'b'")
+const $ = scope({ letter: "'a' | 'b'" })
+export const Scoped = $.declare<"a" | "b" | "c">().type("letter", "|", "'c'")`
+			attest(statusesOf(source)).snap([
+				'2:11 accepted { kind: "a" }',
+				'3:11 accepted { kind: "b" }',
+				'4:23 accepted "a" | "b" | "c"',
+				'5:21 accepted { kind: "a" | "b" }',
+				'6:23 accepted "a" | "b"',
+				"7:11 accepted",
+				'8:23 accepted "a" | "b" | "c"'
+			])
+			attest(diagnosticsOf(source)).equals([])
+		})
+
+		it("what a call returns, composed", () => {
+			attest(
+				statusesOf(`import { type } from "arktype"
+const base = () => type("string")
+const A = base().or("number")
+const B = base().array()`)
+			).snap([
+				"2:20 accepted string",
+				"3:11 accepted number | string",
+				"4:11 accepted string[]"
 			])
 		})
 	})
@@ -1057,7 +1677,7 @@ export function make(jitless: boolean) {
 			).snap([
 				"/main.ts:3:34  `makeField` is read outside a call the build precompiles\n  type(`string <= ${limit}`) (/main.ts:2:38) reads `limit`, a parameter of makeField, so the build precompiles it at each call to makeField\n  Call makeField directly, with arguments the build can read, like literals and consts, so it precompiles each call.",
 				"/main.ts:5:12  scope({}, { jitless }) cannot be precompiled\n  `jitless` is passed as a value rather than a definition, so it must be static\n  `jitless` is a parameter of make (/main.ts:4:22); its value is known only at runtime\n  Write the definition where make is called, with the value it passes for `jitless`, so the build precompiles each call.",
-				'/main.ts:6:12  $.type("string") cannot be precompiled\n  `$` is the Scope at /main.ts:5:12, which the build refuses\n  Standalone builds construct every Type at build time. Make it static, or put // @ark-runtime on the line before it, so arktype defines it at runtime.'
+				'/main.ts:6:12  $.type("string") cannot be precompiled\n  `$` is the Scope at /main.ts:5:12, which the build refuses\n  Fix the definition it composes, as that one\'s report says, and the build precompiles this one with it.'
 			])
 		})
 
@@ -1083,7 +1703,7 @@ const E = T.json`,
 					}
 				)
 			).snap([
-				"9:11 rejected\n  `load()` calls a function the build does not interpret\n  `load` (/main.ts:4:14) is not a static helper: it runs `let def = 5` (/main.ts:5:2), where a static helper declares only consts before one `return`",
+				"9:11 rejected\n  `load()` calls a function the build does not interpret\n  `load` (/main.ts:4:14) is not a static helper: it runs `let def = 5` (/main.ts:5:2), where a static helper holds only consts, `if`s that return and a final `return`",
 				"10:11 rejected\n  `lodash` is a package the build does not read",
 				"11:11 rejected\n  `limits.max` is a function reached through a property rather than a binding",
 				"12:11 rejected\n  the site reads `limits` (/limits.ts:1:7), which its module cannot import, so the site cannot compare it at creation",
@@ -1106,11 +1726,9 @@ const A = type({ name: z.string() })`
 					.analyze(source, "/main.ts")
 					.diagnostics.map(d => renderDiagnostic(d).split("\n")[0])
 			).snap([
-				"/main.ts:4:18  type({ value: schema }) can't be precompiled yet",
 				"/main.ts:7:11  type({ name: z.string() }) can't be precompiled yet"
 			])
 			attest(diagnosticsOf(source)).snap([
-				'/main.ts:4:32  `schema` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `schema` is a parameter of wrap (/main.ts:3:22); its value is known only at runtime\n  A Standard Schema other than a Type, like a Zod schema, needs no change. If it\'s a Type, make wrap a Generic, which the build precompiles where it\'s called: `const wrap = type("<t>", { value: "t" })`.',
 				"/main.ts:7:24  `z.string()` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `zod` is a package the build does not read\n  A Standard Schema other than a Type, like a Zod schema, needs no change. If it's a Type, make it static so the build precompiles it with the site."
 			])
 		})
@@ -1352,8 +1970,10 @@ export const T5 = type({ x: H5.a })`
 				"9:19 rejected\n  `H2` is imported from /containers.ts\n  `H2` is written at /mutate.ts:10:1, so its value at the site is not known",
 				"10:19 rejected\n  `H3` is imported from /containers.ts\n  `H3` is written at /mutate.ts:11:1, so its value at the site is not known",
 				"11:19 rejected\n  the default export of /containers.ts is written at /mutate.ts:12:1, so its value at the site is not known",
-				"12:19 rejected\n  `L` is imported from /loose.ts\n  `L` is exported by /loose.ts, which /main.ts:6:28 loads with import(), so code the build doesn't follow may write it",
-				"13:19 rejected\n  `H4` is imported from /containers.ts\n  `H4` is exported by /reexport.ts, which /main.ts:6:50 loads with import(), so code the build doesn't follow may write it",
+				// what an import() loads may be written by code the build doesn't
+				// follow, which the site's factory checks for as it's created
+				"12:19 accepted { x: string }",
+				"13:19 accepted { x: string }",
 				"14:19 accepted { x: string }"
 			])
 			// a module read alone can't see them
@@ -1926,7 +2546,6 @@ console.log(Object.keys(T), String(T), JSON.stringify(T))`,
 				)
 			).snap([
 				"/main.ts:8:9  [k]: I reflects on a Type, whose properties a standalone validator doesn't share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read",
-				"/main.ts:15:18  g().or reads or, which a standalone validator lacks\n  `g()` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read",
 				"/main.ts:16:18  D.User.or reads or, which a standalone validator lacks\n  `D.User` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read",
 				'/main.ts:17:18  registry.get("admin").or reads or, which a standalone validator lacks\n  the build can\'t tell where `registry.get("admin")` comes from, so it may be a Type, which the standalone runtime replaces with a validator',
 				"/main.ts:18:37  t.toJsonSchema reads toJsonSchema, which a standalone validator lacks\n  the build can't tell where `t` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
@@ -1954,6 +2573,70 @@ console.log(Object.keys(typeof d === "string" ? Parsed : Name), Object.keys(d ||
 				'/main.ts:10:13  Object.keys(typeof d === "string" ? Parsed : Name) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `typeof d === "string" ? Parsed : Name` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read',
 				"/main.ts:10:65  Object.keys(d || Name) reflects on a Type, whose properties a standalone validator doesn't share\n  the build can't tell where `d || Name` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
 				"/main.ts:10:89  Object.keys(d ?? Name) reflects on a Type, whose properties a standalone validator doesn't share\n  the build can't tell where `d ?? Name` comes from, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
+		})
+
+		it("a member of a namespace another namespace re-exports", () => {
+			attest(
+				unhintedTsx({
+					"/common.ts": `export * as Caches from "./stores/index.ts"`,
+					"/stores/index.ts": `export * as Entities from "./rollup.ts"`,
+					"/stores/rollup.ts": `export * as Report from "./report.ts"
+export * as Schemas from "./schemas.ts"`,
+					"/stores/schemas.ts": `import { type } from "arktype"
+export const User = type({ name: "string" })`,
+					"/stores/report.ts": `type Report = { id: string; destinationId?: string; fallbackId?: string; documents: { id: string }[] }
+declare const reports: Record<string, Report>
+export const useReport = (id: string): Report | undefined => reports[id]`,
+					"/main.tsx": `import { Caches } from "./common.ts"
+export const Panel = ({ id }: { id: string }) => {
+	const report = Caches.Entities.Report.useReport(id)
+	const documents = report?.documents ?? []
+	const key = report?.destinationId ? "custom" : report?.fallbackId || "none"
+	return (
+		<div key={\`\${report?.id}-\${key}\`}>
+			{documents.map((doc, index) => <p key={doc.id}>{\`Receipt \${index + 1}\`}</p>)}
+		</div>
+	)
+}
+export const label = \`\${Caches.Entities.Schemas.User}\`
+export const named = String(Caches["Entities"].Schemas.User)`
+				})
+			).snap([
+				"/main.tsx:12:22  `${Caches.Entities.Schemas.User}` reads expression, which a standalone validator lacks\n  `Caches.Entities.Schemas.User` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read",
+				'/main.tsx:13:22  String(Caches["Entities"].Schemas.User) reads expression, which a standalone validator lacks\n  `Caches["Entities"].Schemas.User` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read'
+			])
+		})
+
+		it("what a function returns off an object a factory made", () => {
+			attest(
+				unhintedTsx({
+					"/provider.ts": `import { createContext, useContext } from "react"
+import { type } from "arktype"
+type State<t> = { state?: t }
+const Fallback = type("string")
+export const createStateProvider = () => {
+	const Context = createContext(undefined)
+	const useState = <t>() => useContext(Context) as State<t>
+	const useSchema = <t>() => (useContext(Context) as State<t>) ?? Fallback
+	return { useState, useSchema }
+}`,
+					"/main.tsx": `import { type } from "arktype"
+import { createStateProvider } from "./provider.ts"
+export const Contact = type({ name: "string" })
+const Provider = createStateProvider()
+export const Page = ({ contactId }: { contactId: string }) => {
+	const contact = Provider.useState<typeof Contact.infer>().state
+	const onClick = () => {
+		if (!contactId || !contact?.name) return
+		toast(\`Unarchived \${contact.name}\`)
+	}
+	return <button onClick={onClick} title={\`\${Provider.useSchema()}\`} />
+}
+declare const toast: (title: string) => void`
+				})
+			).snap([
+				"/main.tsx:11:42  `${Provider.useSchema()}` reads expression, which a standalone validator lacks\n  the build can't tell where `Provider.useSchema()` comes from, so it may be a Type, which the standalone runtime replaces with a validator"
 			])
 		})
 
@@ -2025,8 +2708,6 @@ export const unwrapped = (all: Type[]) => all.map(T => T.or("null"))`)
 				'/main.ts:3:49  T.and reads and, which a standalone validator lacks\n  `T` is a parameter of withId, so it may be a Type, which the standalone runtime replaces with a validator\n  Make withId a Generic, which the build precompiles where it\'s called: `const withId = type("<t>", ["t", "&", Id])`.',
 				'/main.ts:4:37  T.array reads array, which a standalone validator lacks\n  `T` is a parameter of listOf, so it may be a Type, which the standalone runtime replaces with a validator\n  Make listOf a Generic, which the build precompiles where it\'s called: `const listOf = type("<t>", "t[]")`. If `T` isn\'t a Type, annotate it with its type.',
 				'/main.ts:5:48  T.pipe reads pipe, which a standalone validator lacks\n  `T` is a parameter of piped, so it may be a Type, which the standalone runtime replaces with a validator\n  Make piped a Generic, which the build precompiles where it\'s called: `const piped = type("<t>", def)`, with "t" in def where it reads `T`.',
-				'/main.ts:6:55  `T` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `T` is a parameter of boxed (/main.ts:6:26); its value is known only at runtime\n  A Standard Schema other than a Type, like a Zod schema, needs no change. If it\'s a Type, make boxed a Generic, which the build precompiles where it\'s called: `const boxed = type("<t>", { value: "t", all: ["t", "[]"] })`.',
-				'/main.ts:6:64  `T` is not static, so the site accepts it only as a Standard Schema that is not a Type\n  `T` is a parameter of boxed (/main.ts:6:26); its value is known only at runtime\n  A Standard Schema other than a Type, like a Zod schema, needs no change. If it\'s a Type, make boxed a Generic, which the build precompiles where it\'s called: `const boxed = type("<t>", { value: "t", all: ["t", "[]"] })`.',
 				"/main.ts:7:56  T.or reads or, which a standalone validator lacks\n  the build can't tell where `T` comes from, so it may be a Type, which the standalone runtime replaces with a validator\n  If it isn't a Type, annotate it with its type. If it is, build with runtime: \"arktype\"."
 			])
 		})
@@ -2077,22 +2758,39 @@ export const User = type({ plan: Plan, "nickname": Nickname })`).diagnostics.map
 
 		it("functions of errors arktype/runtime doesn't export", () => {
 			attest(
-				diagnosticsOf(`import { type, flatProblemsByPath, type ArkErrors } from "arktype"
+				diagnosticsOf(`import { type, type ArkErrors } from "arktype"
+import * as ark from "arktype"
+export const translated = (out: ArkErrors) => out.issues.map(issue => ark.messageIn(issue, {} as never))
+export const translators = [ark.messageIn]`)
+			).snap([
+				'/main.ts:3:71  ark.messageIn(issue, {} as never) calls messageIn, which arktype/runtime doesn\'t export\n  Read `issue.message`, which a standalone validator writes in English, or build with runtime: "arktype" to write it in a locale.',
+				"/main.ts:4:29  `ark.messageIn` is arktype's, which arktype/runtime doesn't export\n  Read `issue.message`, which a standalone validator writes in English, or build with runtime: \"arktype\" to write it in a locale."
+			])
+		})
+
+		it("functions of errors arktype/runtime exports", () => {
+			attest(
+				diagnosticsOf(`import { type, flatMessagesByPath, lineOf, type ArkErrors } from "arktype"
 import * as ark from "arktype"
 const User = type({ name: "string" })
-export const report = (errors: ArkErrors) => flatProblemsByPath(errors)
+export const report = (errors: ArkErrors) => [flatMessagesByPath(errors), errors.issues.map(lineOf)]
 export const check = (data: unknown) => {
 	const out = User(data)
 	return out instanceof type.errors ? ark.byPath(out) : out
 }
-export const readers = [ark.flatByPath]
-export const translated = (out: ArkErrors) => out.issues.map(issue => ark.messageIn(issue, {} as never))`)
-			).snap([
-				'/main.ts:4:46  flatProblemsByPath(errors) calls flatProblemsByPath, which arktype/runtime doesn\'t export\n  Read `errors.issues`, each with its path and message, as in `for (const { path, message } of errors.issues)`, or build with runtime: "arktype".',
-				'/main.ts:7:38  ark.byPath(out) calls byPath, which arktype/runtime doesn\'t export\n  Write it as `Object.fromEntries(out.issues.map(issue => [issue.path.join("."), issue]))`, whose keys join each path with ".", where arktype writes an index as [0], or build with runtime: "arktype".',
-				'/main.ts:9:25  `ark.flatByPath` is arktype\'s, which arktype/runtime doesn\'t export\n  Write it as `Object.groupBy(errors.issues, issue => issue.path.join("."))`, whose keys join each path with ".", where arktype writes an index as [0], or build with runtime: "arktype".',
-				'/main.ts:10:71  ark.messageIn(issue, {} as never) calls messageIn, which arktype/runtime doesn\'t export\n  Read `issue.message`, which a standalone validator writes in English, or build with runtime: "arktype" to write it in a locale.'
-			])
+export const readers = [ark.flatByPath, ark.byAncestorPath, ark.lineOf]`)
+			).equals([])
+		})
+
+		it("regex called with a pattern known only at runtime", () => {
+			attest(
+				diagnosticsOf(`import { regex } from "arktype"
+import { regex as fromArkregex } from "arkregex"
+import * as ark from "arktype/regex"
+export const matcherOf = (source: string) => regex(source, "i")
+export const exact = (source: string) => fromArkregex(\`^\${source}$\`)
+export const makers = [ark.regex, regex.as]`)
+			).equals([])
 		})
 
 		it("a value only known at runtime, named in the fix", () => {
@@ -2464,6 +3162,7 @@ console.log(jsonOf(T), "json" in T, JSON.stringify(T), T.toJSON, \`\${T}\`)`
 				).map(diagnostic => diagnostic.split("\n")[0])
 			).snap([
 				"/main.ts:3:33  t.json reads json, which a standalone validator lacks",
+				'/main.ts:4:24  "json" in T reads json, which a standalone validator lacks',
 				"/main.ts:4:66  `${T}` reads expression, which a standalone validator lacks"
 			])
 		})
@@ -2780,26 +3479,26 @@ export const holder = { s: scope({ g: "string" }) }`)
 
 		it("packages reading arktype's nodes", () => {
 			attest(
-				diagnosticsOf(`import { discriminate } from "arksets"
-import { ArkErrors, hasArkKind, Traversal } from "@ark/schema"
+				diagnosticsOf(`import { arkToArbitrary } from "@ark/fast-check"
+import { ArkErrors, hasArkKind, Traversal } from "arktype/schema"
 import { type } from "arktype"
 const T = type({ a: "0" }).or({ a: "1" })
 const check = (f: () => void) => f()
-check(() => console.log(discriminate(T as never), hasArkKind(T, "root")))
+check(() => console.log(arkToArbitrary(T as never), hasArkKind(T, "root")))
 console.log(T({}) instanceof ArkErrors, Traversal.name)
 // @ark-runtime
-const D = discriminate(type({ a: "0" }).or({ a: "1" }).internal as never)`)
+const D = arkToArbitrary(type({ a: "0" }).or({ a: "1" }).internal as never)`)
 			).snap([
-				'/main.ts:6:25  `discriminate` is used outside a runtime island\n  arksets reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
-				'/main.ts:6:51  `hasArkKind` is used outside a runtime island\n  @ark/schema reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
-				"/main.ts:7:30  `ArkErrors` is @ark/schema's, not the standalone runtime's\n  what a standalone validator creates isn't an instance of @ark/schema's ArkErrors\n  Import ArkErrors from arktype, which a standalone build resolves to its runtime, or read type.errors."
+				'/main.ts:6:25  `arkToArbitrary` is used outside a runtime island\n  @ark/fast-check reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
+				'/main.ts:6:53  `hasArkKind` is used outside a runtime island\n  arktype/schema reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
+				"/main.ts:7:30  `ArkErrors` is arktype/schema's, not the standalone runtime's\n  what a standalone validator creates isn't an instance of arktype/schema's ArkErrors\n  Import ArkErrors from arktype, which a standalone build resolves to its runtime, or read type.errors."
 			])
 		})
 
-		it("@ark/schema or islands without error detail", () => {
+		it("arktype/schema or islands without error detail", () => {
 			attest(
 				diagnosticsOf(
-					`import { Traversal } from "@ark/schema"
+					`import { Traversal } from "arktype/schema"
 import { type } from "arktype"
 console.log(Traversal.name)
 // @ark-runtime
@@ -2808,7 +3507,7 @@ const T = type("string")`,
 					{ errors: "none" }
 				)
 			).snap([
-				"/main.ts:3:13  `Traversal` is @ark/schema's, not the standalone runtime's\n  what a standalone validator creates isn't an instance of @ark/schema's Traversal\n  Import Traversal from arktype, which a standalone build resolves to its runtime.",
+				"/main.ts:3:13  `Traversal` is arktype/schema's, not the standalone runtime's\n  what a standalone validator creates isn't an instance of arktype/schema's Traversal\n  Import Traversal from arktype, which a standalone build resolves to its runtime.",
 				'/main.ts:5:1  a runtime island returns arktype\'s errors, which aren\'t instances of type.errors under errors: "none"\n  a build whose errors say only that data is invalid gives its validators a runtime of their own\n  Precompile the definition, or build without errors: "none".'
 			])
 		})
@@ -2834,7 +3533,7 @@ import { type } from "arktype"
 const T = type("string")
 console.log(T.assert, de.tag)
 // @ark-runtime
-const D = type("string")(1).toLocaleString(de)`)
+const D = type("string")(1).summaryIn(de)`)
 			).snap([
 				"/main.ts:4:23  `de` is used outside a runtime island\n  arktype/locales/de writes arktype's errors in a locale, which needs the description writers of arktype's nodes, so a standalone validator writes its errors only in en\n  Write errors in a locale in a definition marked // @ark-runtime, or build with runtime: \"arktype\"."
 			])
@@ -3085,5 +3784,205 @@ const A = type(read({}))`)
 		).snap([
 			"3:11 rejected\n  `o.a.b` reads a property of undefined, which throws"
 		])
+	})
+
+	describe("fromJsonSchema and non-reflecting Object methods", () => {
+		it("classifies fromJsonSchema as Type-returning", () => {
+			const source = `import { fromJsonSchema, type } from "arktype"
+export const Tags = fromJsonSchema({
+	type: "array",
+	items: { type: "string" }
+})
+export const upperTags = (input: unknown) => {
+	const out = Tags(input)
+	if (out instanceof type.errors) return []
+	return out.map(s => s.toUpperCase())
+}
+export const issueMessages = (input: unknown) => {
+	const res = Tags["~standard"].validate(input)
+	if ("issues" in res && res.issues) return res.issues.map(i => i.message)
+	return []
+}
+export const inputSchema = () =>
+	Tags["~standard"].jsonSchema.input({ target: "draft-2020-12" })
+export const jsonSchema = () => Tags.toJsonSchema()`
+			attest(statusesOf(source)).snap([
+				"2:21 accepted string[]",
+				"18:33 accepted"
+			])
+			attest(diagnosticsOf(source)).equals([])
+		})
+
+		it("allows Object.freeze/seal/preventExtensions and extensibility checks on Types while still refusing reflection", () => {
+			const okSource = `import { type } from "arktype"
+export const FrozenA = Object.freeze(type({ a: "string" }))
+const T = type({ b: "number" })
+export const FrozenB = Object.freeze(T)
+export const Sealed = Object.seal(T)
+export const NonExt = Object.preventExtensions(T)
+export const check = (input: unknown) => {
+	const out = FrozenA(input)
+	if (out instanceof type.errors) return out.issues.map(i => i.message)
+	return [
+		out.a,
+		FrozenB.allows(input),
+		Sealed.allows(input),
+		NonExt.allows(input),
+		Object.isFrozen(T),
+		Object.isSealed(T),
+		Object.isExtensible(T),
+		Object.is(FrozenB, T)
+	]
+}`
+			attest(statusesOf(okSource)).snap([
+				"2:38 accepted { a: string }",
+				"3:11 accepted { b: number }"
+			])
+			attest(diagnosticsOf(okSource)).equals([])
+
+			const badSource = `import { type } from "arktype"
+const T = type({ a: "string" })
+export const a = Object.keys(T)
+export const b = Object.entries(T)
+export const c = Object.values(T)
+export const d = Object.assign({}, T)
+export const e = Object.getOwnPropertyNames(T)
+export const f = Object.getOwnPropertyDescriptors(T)
+export const g = Object.defineProperty(T, "x", { value: 1 })`
+			attest(diagnosticsOf(badSource)).snap([
+				'/main.ts:3:18  Object.keys(T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:4:18  Object.entries(T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:5:18  Object.values(T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:6:18  Object.assign({}, T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:7:18  Object.getOwnPropertyNames(T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:8:18  Object.getOwnPropertyDescriptors(T) reflects on a Type, whose properties a standalone validator doesn\'t share\n  `T` is a Type, which the standalone runtime replaces with a validator, and no precompiled site covers the read\n  Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".',
+				'/main.ts:9:18  Object.defineProperty(T, "x", { value: 1 }) writes to an arktype value, which throws at runtime\n  `T` is an arktype value, which the standalone runtime freezes with what it holds\n  Keep what you attach in an object of your own, or build with runtime: "arktype".'
+			])
+		})
+	})
+
+	describe("runtime holes in settled sites", () => {
+		it("preserves runtime imports and rewrites type.errors and regex inside callbacks", () => {
+			const withArkErrors =
+				precompile(`import { type, ArkErrors } from "arktype"
+const Inner = type("number > 0")
+export const A = type("unknown").pipe((v, ctx) => {
+	const out = Inner(v)
+	return out instanceof ArkErrors ? ctx.error("bad") : out
+})`)
+			attest(withArkErrors.diagnostics).equals([])
+			attest(
+				withArkErrors.code.includes('import { ArkErrors } from "arktype"')
+			).is(true)
+
+			const withTypeErrors = precompile(`import { type } from "arktype"
+const Inner = type("number > 0")
+export const B = type("unknown").pipe((v, ctx) => {
+	const out = Inner(v)
+	return out instanceof type.errors ? ctx.error("bad") : out
+})`)
+			attest(withTypeErrors.diagnostics).equals([])
+			attest(withTypeErrors.code.includes("instanceof $arkArkErrors")).is(true)
+			attest(withTypeErrors.code.includes("instanceof type.errors")).is(false)
+
+			const withRegex = precompile(`import { type } from "arktype"
+import { regex } from "arkregex"
+export const Check = type("string").narrow(s => regex("^[a-z]+$").test(s))`)
+			attest(withRegex.diagnostics).equals([])
+			attest(withRegex.code.includes('new RegExp("^[a-z]+$")')).is(true)
+			attest(withRegex.code.includes('regex("^[a-z]+$")')).is(false)
+		})
+
+		it("diagnoses stray imports, unavailable reads, and reflections inside callbacks while folding nested sites", () => {
+			const strayScope = precompile(`import { type, scope } from "arktype"
+export const Check = type("string").narrow(() => Boolean(scope))`)
+			attest(strayScope.diagnostics.map(d => d.message)).snap([
+				"`scope` is arktype's, which arktype/runtime doesn't export, so a standalone build can't load this module"
+			])
+
+			const badReads = diagnosticsOf(`import { type } from "arktype"
+const Other = type("string")
+export const A = type("unknown").narrow(x => Other.tAllows(x))
+export const B = type("unknown").narrow(x => Boolean((Other as any)[x as string]))`)
+			attest(badReads.length).equals(2)
+			attest(badReads[0].includes("Other.tAllows reads tAllows")).is(true)
+			attest(badReads[1].includes("reflects on a Type")).is(true)
+
+			const nested = precompile(`import { type } from "arktype"
+const Other = type("string")
+export const Check = type("unknown").narrow(x => Other.or("number").allows(x))`)
+			attest(nested.diagnostics).equals([])
+			attest(nested.code.includes("Other.or")).is(false)
+		})
+
+		it("diagnoses .internal.tApply / .internal.tAllows, `in` checks on unavailable members, and Generic/Scope union .internal / .$", () => {
+			const internalTraversals = diagnosticsOf(`import { type } from "arktype"
+const Other = type("string")
+const node = Other.internal
+export const A = type("unknown").narrow((s, ctx) => {
+	Other.internal.tApply(s, ctx)
+	return true
+})
+export const B = type("unknown").narrow((s, ctx) => Other.internal.tAllows(s, ctx))
+export const applyDirect = (s: unknown, ctx: any) => Other.internal.tApply(s, ctx)
+export const allowsDirect = (s: unknown, ctx: any) => Other.internal.tAllows(s, ctx)
+export const viaLocal = (s: unknown, ctx: any) => node.tApply(s, ctx)
+export const okAllows = (s: unknown) => Other.internal.allows(s)`)
+			attest(internalTraversals.map(d => d.split("\n")[0])).snap([
+				"/main.ts:5:2  Other.internal.tApply reads tApply, which a standalone validator lacks",
+				"/main.ts:8:53  Other.internal.tAllows reads tAllows, which a standalone validator lacks",
+				"/main.ts:9:54  Other.internal.tApply reads tApply, which a standalone validator lacks",
+				"/main.ts:10:55  Other.internal.tAllows reads tAllows, which a standalone validator lacks",
+				"/main.ts:11:51  node.tApply reads tApply, which a standalone validator lacks"
+			])
+
+			const inChecks = diagnosticsOf(`import { type } from "arktype"
+const T = type("string")
+export const a = "or" in T
+export const b = "internal" in T
+export const c = "allows" in T
+export const d = "json" in T
+export const e = "toJsonSchema" in T`)
+			attest(inChecks.map(d => d.split("\n")[0])).snap([
+				'/main.ts:3:18  "or" in T reads or, which a standalone validator lacks',
+				'/main.ts:4:18  "internal" in T reads internal, which a standalone validator lacks'
+			])
+
+			const inDropped = diagnosticsOf(
+				`import { type } from "arktype"
+const T = type("string")
+export const a = "toJsonSchema" in T
+export const b = "assert" in T
+export const c = "traverse" in T`,
+				{},
+				{ members: { toJsonSchema: false, assert: false, methods: false } }
+			)
+			attest(inDropped.map(d => d.split("\n")[0])).snap([
+				'/main.ts:3:18  "toJsonSchema" in T reads toJsonSchema, which a standalone validator lacks',
+				'/main.ts:4:18  "assert" in T reads assert, which a standalone validator lacks',
+				'/main.ts:5:18  "traverse" in T reads traverse, which a standalone validator lacks'
+			])
+
+			const unionReads = diagnosticsOf(`import { scope, type } from "arktype"
+const G1 = type("<t>", "t")
+const G2 = type("<t>", "t[]")
+const S1 = scope({ a: "string" })
+const S2 = scope({ a: "number" })
+const T = type("string")
+export const gi = (flag: boolean) => (flag ? G1 : G2).internal
+export const g$ = (flag: boolean) => (flag ? G1 : G2).$
+export const si = (flag: boolean) => (flag ? S1 : S2).internal
+export const mixed = (flag: boolean) => (flag ? T : S1).internal`)
+			attest(
+				unionReads
+					.filter(d => !d.includes("is left to arktype"))
+					.map(d => d.split("\n").slice(0, 2).join("\n"))
+			).snap([
+				"/main.ts:7:38  (flag ? G1 : G2).internal can't be precompiled yet\n  `flag ? G1 : G2` may be a Generic, which a standalone build replaces with an object that lacks `internal`",
+				"/main.ts:8:38  (flag ? G1 : G2).$ can't be precompiled yet\n  `flag ? G1 : G2` may be a Generic, which a standalone build replaces with an object that lacks `$`",
+				"/main.ts:9:38  (flag ? S1 : S2).internal reads internal, which a standalone validator lacks\n  `flag ? S1 : S2` is read off what may be an arktype value, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:10:41  (flag ? T : S1).internal reads internal, which a standalone validator lacks\n  `flag ? T : S1` is read off what may be an arktype value, so it may be a Type, which the standalone runtime replaces with a validator"
+			])
+		})
 	})
 })

@@ -1,5 +1,5 @@
 import { attest, contextualize } from "@ark/attest"
-import { printable } from "@ark/util"
+import { hasOwn, printable, snapshot } from "@ark/util"
 
 contextualize(() => {
 	it("primitives", () => {
@@ -122,6 +122,7 @@ contextualize(() => {
 	it("date", () => {
 		const d = new Date("2023-10-03T14:30:15.123Z")
 		attest(printable(d)).snap("October 3, 2023, 2:30:15.123 PM UTC")
+		attest(printable(new Date(NaN))).snap("Invalid Date")
 	})
 
 	it("instance with expression", () => {
@@ -143,5 +144,74 @@ contextualize(() => {
 			toJSON: () => ({ b: 2 })
 		}
 		attest(printable(obj)).snap('{"b":2}')
+	})
+
+	it("preserves own __proto__ without polluting snapshot prototype", () => {
+		const input = JSON.parse('{"__proto__": {"polluted": 1}, "a": 2}')
+		attest(printable(input)).equals('{"__proto__":{"polluted":1},"a":2}')
+
+		const snap = snapshot(input) as Record<string, unknown>
+		attest(Object.getPrototypeOf(snap)).is(Object.prototype)
+		attest(hasOwn(snap, "__proto__")).equals(true)
+		attest("polluted" in snap).equals(false)
+		attest(Object.getOwnPropertyDescriptor(snap, "__proto__")?.value).equals({
+			polluted: 1
+		})
+	})
+
+	it("snapshot honors onFunction, onCycle, and onSymbol options", () => {
+		const symKey = Symbol("key")
+		const symVal = Symbol("val")
+		const namedFn = () => {}
+		const cyc: Record<PropertyKey, unknown> = {
+			fn: namedFn,
+			sym: symVal,
+			[symKey]: 1
+		}
+		cyc.self = cyc
+
+		const result = snapshot(cyc, {
+			onFunction: fn => `fn:${fn.name}`,
+			onCycle: () => "custom-cycle",
+			onSymbol: s => `sym:${s.description}`
+		})
+		attest(result).equals({
+			fn: "fn:namedFn",
+			sym: "sym:val",
+			self: "custom-cycle",
+			"sym:key": 1
+		} as never)
+	})
+
+	it("handles circular values with quoteKeys: false and constructor getters with ownDataOnly", () => {
+		const cyc: Record<string, unknown> = { a: 1 }
+		cyc.self = cyc
+		attest(printable(cyc, { quoteKeys: false })).snap("{a: 1, self: (cycle)}")
+		attest(printable([1, 2], { quoteKeys: false })).snap("[1, 2]")
+
+		const throwingCtor = Object.defineProperty({ a: 1 }, "constructor", {
+			get() {
+				throw new Error("ctor-boom")
+			},
+			enumerable: false
+		})
+		attest(printable(throwingCtor, { ownDataOnly: true })).snap('{"a":1}')
+
+		class Custom {}
+		const customThrowingCtor = Object.defineProperty(
+			new Custom(),
+			"constructor",
+			{
+				get() {
+					throw new Error("ctor-boom")
+				},
+				enumerable: false
+			}
+		)
+		attest(printable(customThrowingCtor, { ownDataOnly: true })).snap("Custom")
+
+		class SubArray extends Array {}
+		attest(printable(new SubArray(), { ownDataOnly: true })).snap("[]")
+		attest(printable(() => [], { ownDataOnly: true })).snap("Function(fn)")
 	})
 })

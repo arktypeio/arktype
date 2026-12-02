@@ -7,9 +7,9 @@ import {
 	type PrecompileOptions,
 	type ReadProgram
 } from "@ark/aot"
-import { hasArkKind } from "@ark/schema"
-import { errorWritersByCode } from "@ark/schema/internal"
-import { arkKindOf } from "@ark/util"
+import { hasArkKind } from "arktype/schema"
+import { errorWritersByCode } from "arktype/schema/internal"
+import { arkKindOf } from "arktype/util"
 import { isTypedFn, keyOf, type Foldable } from "arktype/internal/standalone.ts"
 import { bakedJsonSchemaOptionsMessage } from "arktype/runtime"
 import { bindingOfFunction, isArk } from "@ark/aot/internal/graph.ts"
@@ -532,6 +532,15 @@ const exclusions: [
 	[
 		"reads what an arktype module it doesn't import adds, which the build installs",
 		original => original.includes(" requires import ")
+	],
+	[
+		// e.g. `Inner.internal.tApply(data, ctx)` in a narrow, the one way a
+		// callback runs another Type's node on its own ctx. A build reads
+		// `.internal` as the validator, which has no traversal to call
+		"applies a node's own traversal in a callback, which a validator lacks",
+		(original, precompiled) =>
+			!original.includes("TypeError") &&
+			/TypeError: [^"]*\b(?:tApply|tTransform)\b/.test(precompiled)
 	]
 ]
 

@@ -3,12 +3,12 @@ import {
 	Disjoint,
 	defining,
 	isNode,
-	node,
-	rootSchema,
-	rootSchemaScope,
+	makeMorph,
+	schemaScope,
 	type BaseNode,
 	type BaseParseContext,
 	type BaseRoot,
+	type BaseScope,
 	type JsonSchema,
 	type NodeSchema,
 	type Predicate,
@@ -19,7 +19,9 @@ import {
 	flatMorph,
 	hashOf,
 	hasOwn,
+	hasOwnKeys,
 	isArray,
+	isNonArray,
 	printable,
 	throwParseError,
 	WeakCache,
@@ -29,12 +31,20 @@ import {
 // installs the engine, which reduces nodes as they're parsed
 import "./engine.ts"
 import { intersectNodesRoot } from "./intersections.ts"
-import { isNonArray } from "./toJsonSchema.ts"
+import { ownKeyPredicates, ownKeysPredicates } from "./toJsonSchema.ts"
 
 interface ReadContext {
 	document: unknown
-	// draft-07 and earlier ignore the keywords beside a $ref
-	ignoresRefSiblings: boolean
+	// draft-07 and earlier ignore the keywords beside a $ref, and have none of
+	// the 2019-09 keywords arksets can't read
+	dialectBefore2019: boolean
+	// 2019-09 and earlier don't define 2020-12's prefixItems or $dynamicRef
+	dialectBefore2020: boolean
+	// explicit 2020-12 removed draft-07's dependencies keyword
+	dialect2020: boolean
+	// draft-06 onward replaced draft-04's boolean exclusive bounds with numbers;
+	// unversioned schemas still allow booleans for OpenAPI 3.0 compatibility
+	numericExclusiveBounds: boolean
 	// draft-04 identifies a resource with `id`
 	idKey: "$id" | "id"
 	documentResource: Resource
@@ -44,66 +54,196 @@ interface ReadContext {
 	resourcesByUri: Record<string, Resource> | undefined
 	rootsByRef: Record<string, BaseRoot>
 	refsBeingRead: string[]
+	// refs entered since descending into a child value, mapped to ctx.inPredicate
+	// at entry, to reject shallow cycles through combinators/predicates
+	shallowRefPredDepth: Map<string, number>
+	shallowEdgesByRef: Record<string, { plain: Set<string>; pred: Set<string> }>
+	shallowBackEdgesByRef: Record<string, Set<string>>
+	currentRef: string | undefined
+	inPredicate: number
+	refInPredicate: number
+	// JS object stack within the current $ref frame, to reject circular objects
+	reading: Set<object>
+	depth: number
 	// a cyclic ref is named by its target, so it prints alike in any history
 	cyclesByRef: Record<string, BaseParseContext>
+	cycleNames: Set<string>
+}
+
+interface Dialect {
+	dialectBefore2019: boolean
+	dialectBefore2020: boolean
+	dialect2020: boolean
+	numericExclusiveBounds: boolean
+	idKey: "$id" | "id"
 }
 
 interface Resource {
 	schema: unknown
 	uri: string
+	dialect: Dialect
 }
+
+const dialectOf = ($schema: unknown, fallback?: Dialect): Dialect => {
+	if (typeof $schema !== "string" && fallback) return fallback
+	const s = String($schema)
+	const dialectBefore2019 = /draft-0[3-7]/.test(s)
+	return {
+		dialectBefore2019,
+		dialectBefore2020: dialectBefore2019 || /2019-09/.test(s),
+		dialect2020: /2020-12/.test(s),
+		numericExclusiveBounds: /draft-0[67]|2019-09|2020-12/.test(s),
+		idKey: /draft-0[34]/.test(s) ? "id" : "$id"
+	}
+}
+
+const setResource = (ctx: ReadContext, resource: Resource): void => {
+	ctx.resource = resource
+	ctx.dialectBefore2019 = resource.dialect.dialectBefore2019
+	ctx.dialectBefore2020 = resource.dialect.dialectBefore2020
+	ctx.dialect2020 = resource.dialect.dialect2020
+	ctx.numericExclusiveBounds = resource.dialect.numericExclusiveBounds
+	ctx.idKey = resource.dialect.idKey
+}
+
+// what a JSON Schema accepts can't depend on configure(). The scope pins the
+// option it can, and the nodes written here state the global-only ones
+// (onUndeclaredKey, numberAllowsNaN, numberAllowsInfinity) themselves: a scope
+// can't set those, and a node rebuilt in another scope, e.g. by an
+// intersection with an arktype Type, would otherwise take that scope's
+const jsonSchemaScope = /* @__PURE__ */ cached((): BaseScope => {
+	const $ = schemaScope(
+		{},
+		{ name: "jsonSchema", exactOptionalPropertyTypes: true }
+	)
+	$.export()
+	return $
+})
+
+const jsonSchemaRoot = (schema: RootSchema): BaseRoot =>
+	jsonSchemaScope().schema(schema)
+
+const jsonSchemaNode: BaseScope["node"] = (kind, schema, opts) =>
+	jsonSchemaScope().node(kind, schema, opts)
+
+// a number JSON Schema reads is finite, whatever configure() says
+const numberDomain = {
+	domain: "number",
+	numberAllowsNaN: false,
+	numberAllowsInfinity: false
+} as const
+
+// deep enough for real schemas (100-200+ levels) without risking a JS stack overflow
+const maxReadDepth = 512
+// a const or enum value nests a node per level, starting over at whatever depth
+// of schema holds it. Printing or serializing a Type recurses through each
+// node, and V8's default stack overflows its `.json` past about 175 levels of
+// arrays, so a budget of 1024 accepted values whose Type then threw a
+// RangeError for `.expression`, `.json` or its first uncompiled check. A
+// default or example is only checked for depth and cycles, on the same budget
+const maxValueDepth = 64
 
 export const readJsonSchema = (
 	schema: JsonSchema.Input,
 	document: JsonSchema.Input = schema
 ): BaseRoot => {
-	const $schema = String(isPlainObject(document) && (document as dict).$schema)
-	const documentResource = { schema: document, uri: documentUri }
+	const documentDialect = dialectOf(
+		isJsonSchemaObject(document) ? (document as dict).$schema : undefined
+	)
+	const documentResource: Resource = {
+		schema: document,
+		uri: documentUri,
+		dialect: documentDialect
+	}
 	const ctx: ReadContext = {
 		document,
-		ignoresRefSiblings: /draft-0[3-7]/.test($schema),
-		idKey: /draft-0[34]/.test($schema) ? "id" : "$id",
+		...documentDialect,
 		documentResource,
 		resource: documentResource,
 		resourcesByUri: undefined,
 		rootsByRef: {},
 		refsBeingRead: [],
-		cyclesByRef: {}
+		shallowRefPredDepth: new Map(),
+		shallowEdgesByRef: {},
+		shallowBackEdgesByRef: {},
+		currentRef: undefined,
+		inPredicate: 0,
+		refInPredicate: 0,
+		reading: new Set(),
+		depth: 0,
+		cyclesByRef: {},
+		cycleNames: new Set()
 	}
 	const id = idOf(document, ctx)
 	if (id !== undefined) documentResource.uri = resolveUri(id, documentUri, "#")
 	try {
-		return rootSchemaScope.fin(defining(() => read(schema, "#", ctx)))
+		const root = defining(() => read(schema, "#", ctx))
+		const finalized = jsonSchemaScope().fin(root)
+		// resolve cyclic refs that may only be reachable inside predicate closures
+		// (not/if/oneOf) so shallow resolution cycles throw at definition time
+		for (const ref in ctx.cyclesByRef) {
+			const resolved = ctx.rootsByRef[ref]
+			if (resolved?.hasAlias) jsonSchemaScope().fin(resolved, false)
+		}
+		return finalized
 	} finally {
 		for (const ref in ctx.cyclesByRef)
-			delete $ark.nodesById[ctx.cyclesByRef[ref].id]
+			$ark.nodesById.delete(ctx.cyclesByRef[ref].id)
 	}
 }
 
 const read = (schema: unknown, pointer: string, ctx: ReadContext): BaseRoot => {
 	if (typeof schema === "boolean")
 		return schema ? $ark.kw.unknown : $ark.kw.never
-	if (!isPlainObject(schema))
+	if (!isJsonSchemaObject(schema))
 		return throwParseError(writeInvalidJsonSchemaMessage(pointer, schema))
-	const o = schema as dict
-	for (const k in o) checkKeyword(o, k, pointer)
-	if (o.$ref !== undefined && ctx.ignoresRefSiblings)
-		return readRef(o.$ref as string, pointer, ctx)
+	if (ctx.depth >= maxReadDepth)
+		return throwParseError(writeMaxDepthMessage(pointer))
+	if (ctx.reading.has(schema))
+		return throwParseError(writeCircularSchemaMessage(pointer))
+	ctx.reading.add(schema)
+	ctx.depth++
 	const enclosing = ctx.resource
-	const id = schema === enclosing.schema ? undefined : idOf(o, ctx)
-	if (id !== undefined) {
-		ctx.resource = {
-			schema,
-			uri: resolveUri(id, enclosing.uri, `${pointer}/${ctx.idKey}`)
+	try {
+		const o = schema as dict
+		const id = schema === enclosing.schema ? undefined : idOf(o, ctx)
+		if (id !== undefined) {
+			const parsed = resolveUriParts(
+				id,
+				enclosing.uri,
+				`${pointer}/${ctx.idKey}`
+			)
+			const dialect = dialectOf(o.$schema, enclosing.dialect)
+			const isAnchorId =
+				dialect.dialectBefore2019 && isPlainAnchor(parsed.fragment)
+			setResource(ctx, {
+				schema:
+					isAnchorId ?
+						parsed.uri === enclosing.uri ?
+							enclosing.schema
+						:	((ctx.resourcesByUri ??= indexResources(ctx))[parsed.uri]
+								?.schema ?? schema)
+					:	schema,
+				uri: parsed.uri,
+				dialect
+			})
 		}
+		for (const k in o) checkKeyword(o, k, pointer, ctx)
+		if (o.$ref !== undefined && ctx.dialectBefore2019)
+			return readRef(o.$ref as string, pointer, ctx)
+		let result = $ark.kw.unknown
+		for (const readKeywords of keywordReaders) {
+			const constraint = readKeywords(o, pointer, ctx)
+			if (constraint) result = intersectRoots(result, constraint)
+		}
+		if (o.type === undefined && o.nullable === true)
+			result = unionOf([result, typeRoots().null])
+		return withAnnotations(result, o, pointer)
+	} finally {
+		setResource(ctx, enclosing)
+		ctx.depth--
+		ctx.reading.delete(schema)
 	}
-	let result = $ark.kw.unknown
-	for (const readKeywords of keywordReaders) {
-		const constraint = readKeywords(o, pointer, ctx)
-		if (constraint) result = intersectRoots(result, constraint)
-	}
-	ctx.resource = enclosing
-	return withAnnotations(result, o)
 }
 
 type KeywordReader = (
@@ -119,24 +259,228 @@ const readRef = (ref: string, pointer: string, ctx: ReadContext): BaseRoot => {
 		target.resource.uri === documentUri ?
 			`#${target.fragment}`
 		:	`${target.resource.uri}#${target.fragment}`
-	if (key in ctx.rootsByRef) return ctx.rootsByRef[key]
+	if (ctx.currentRef !== undefined) {
+		const edges = (ctx.shallowEdgesByRef[ctx.currentRef] ??= {
+			plain: new Set(),
+			pred: new Set()
+		})
+		if (ctx.inPredicate > ctx.refInPredicate) edges.pred.add(key)
+		else edges.plain.add(key)
+	}
+	if (hasOwn(ctx.rootsByRef, key)) {
+		if (hasShallowPredicateCycle(key, ctx))
+			return throwParseError(writeShallowCycleMessage(ref, pointer))
+		const targets = ctx.shallowBackEdgesByRef[key]
+		if (targets?.size) {
+			for (const active of ctx.shallowRefPredDepth.keys()) {
+				const activeTargets = (ctx.shallowBackEdgesByRef[active] ??= new Set())
+				for (const t of targets) activeTargets.add(t)
+			}
+		}
+		return ctx.rootsByRef[key]
+	}
 	// a ref within its own target is a cycle, resolved once that's read
 	if (ctx.refsBeingRead.includes(key)) {
-		ctx.cyclesByRef[key] ??= rootSchemaScope.openSynthetic(
-			`synthetic${hashOf(`${key}\n${printable(target.schema)}`)}`
+		const entryDepth = ctx.shallowRefPredDepth.get(key)
+		if (entryDepth !== undefined && ctx.inPredicate > entryDepth)
+			return throwParseError(writeShallowCycleMessage(ref, pointer))
+		for (const active of ctx.shallowRefPredDepth.keys())
+			(ctx.shallowBackEdgesByRef[active] ??= new Set()).add(key)
+		ctx.cyclesByRef[key] ??= jsonSchemaScope().openSynthetic(
+			cycleNameOf(target, key, ref, pointer, ctx)
 		)
-		return rootSchemaScope.lazilyResolve(
+		return jsonSchemaScope().lazilyResolve(
 			() => ctx.rootsByRef[key],
 			ctx.cyclesByRef[key].id
 		)
 	}
 	const enclosing = ctx.resource
-	ctx.resource = target.resource
+	const prevReading = ctx.reading
+	const prevRef = ctx.currentRef
+	const prevRefInPredicate = ctx.refInPredicate
+	setResource(ctx, target.resource)
+	ctx.reading = new Set()
+	ctx.currentRef = key
+	ctx.refInPredicate = ctx.inPredicate
 	ctx.refsBeingRead.push(key)
-	const root = read(target.schema, ref, ctx)
-	ctx.refsBeingRead.pop()
-	ctx.resource = enclosing
-	return (ctx.rootsByRef[key] = root)
+	ctx.shallowRefPredDepth.set(key, ctx.inPredicate)
+	try {
+		const root = read(target.schema, ref, ctx)
+		return (ctx.rootsByRef[key] = root)
+	} finally {
+		ctx.shallowRefPredDepth.delete(key)
+		ctx.refsBeingRead.pop()
+		ctx.refInPredicate = prevRefInPredicate
+		ctx.currentRef = prevRef
+		ctx.reading = prevReading
+		setResource(ctx, enclosing)
+	}
+}
+
+const reachesActiveShallowRef = (
+	startKey: string,
+	ctx: ReadContext
+): boolean => {
+	const initial = ctx.shallowBackEdgesByRef[startKey]
+	if (!initial?.size) return false
+	const seen = new Set<string>()
+	const stack = [...initial]
+	while (stack.length) {
+		const target = stack.pop()!
+		if (ctx.shallowRefPredDepth.has(target)) return true
+		if (seen.has(target)) continue
+		seen.add(target)
+		// follow targets that have since finished reading to catch transitive cycles
+		if (hasOwn(ctx.rootsByRef, target)) {
+			const next = ctx.shallowBackEdgesByRef[target]
+			if (next) for (const t of next) if (!seen.has(t)) stack.push(t)
+		}
+	}
+	return false
+}
+
+const hasShallowPredicateCycle = (
+	startKey: string,
+	ctx: ReadContext
+): boolean => {
+	if (
+		ctx.shallowRefPredDepth.size === 0 ||
+		!reachesActiveShallowRef(startKey, ctx) ||
+		!ctx.shallowEdgesByRef[startKey]
+	)
+		return false
+	const hitsCycle = (target: string, sawPred: boolean): boolean => {
+		const entryDepth = ctx.shallowRefPredDepth.get(target)
+		return entryDepth !== undefined && (sawPred || ctx.inPredicate > entryDepth)
+	}
+	const seenPlain = new Set<string>([startKey])
+	const seenPred = new Set<string>()
+	const queue: [ref: string, sawPred: boolean][] = [[startKey, false]]
+	while (queue.length) {
+		const [u, sawPred] = queue.shift()!
+		const edges = ctx.shallowEdgesByRef[u]
+		if (!edges) continue
+		for (const v of edges.pred) {
+			if (hitsCycle(v, true)) return true
+			if (!seenPred.has(v)) {
+				seenPred.add(v)
+				queue.push([v, true])
+			}
+		}
+		for (const v of edges.plain) {
+			if (hitsCycle(v, sawPred)) return true
+			if (sawPred) {
+				if (!seenPred.has(v)) {
+					seenPred.add(v)
+					queue.push([v, true])
+				}
+			} else if (!seenPlain.has(v)) {
+				seenPlain.add(v)
+				queue.push([v, false])
+			}
+		}
+	}
+	return false
+}
+
+const validCycleIdentifier = /^[$A-Z_a-z][\w$]*$/
+
+const reservedCycleNames = new Set([
+	"this",
+	"any",
+	"void",
+	"keyof",
+	"typeof",
+	"instanceof",
+	"isNonArray",
+	"hasOwnKeys"
+])
+
+const isReservedCycleName = (name: string): boolean => {
+	if (reservedCycleNames.has(name) || name in Object.prototype) return true
+	const $ = jsonSchemaScope()
+	return (
+		hasOwn($.res, name) ||
+		hasOwn($.ambient, name) ||
+		($ark.kw !== undefined && hasOwn($ark.kw, name))
+	)
+}
+
+const cycleDefNameOf = (
+	fragment: string,
+	ref: string,
+	pointer: string
+): string | undefined => {
+	if (!fragment.startsWith("/")) return
+	const segments = fragment.split("/").slice(1)
+	const len = segments.length
+	const inDefs =
+		(len >= 2 &&
+			(segments[len - 2] === "$defs" || segments[len - 2] === "definitions")) ||
+		(len >= 3 &&
+			segments[len - 3] === "components" &&
+			segments[len - 2] === "schemas")
+	if (!inDefs) return
+	const decoded = decodePointerSegment(
+		segments[len - 1],
+		ref,
+		`${pointer}/$ref`
+	)
+	return validCycleIdentifier.test(decoded) && !isReservedCycleName(decoded) ?
+			decoded
+		:	undefined
+}
+
+const cycleNameOf = (
+	target: RefTarget,
+	key: string,
+	ref: string,
+	pointer: string,
+	ctx: ReadContext
+): string => {
+	const candidate = cycleDefNameOf(target.fragment, ref, pointer)
+	if (candidate) {
+		let name = candidate
+		for (
+			let suffix = 2;
+			ctx.cycleNames.has(name) || isReservedCycleName(name);
+			suffix++
+		)
+			name = `${candidate}${suffix}`
+		ctx.cycleNames.add(name)
+		return name
+	}
+	const fallback = `synthetic${hashOf(`${key}\n${printable(target.schema)}`)}`
+	ctx.cycleNames.add(fallback)
+	return fallback
+}
+
+const withShallowPredicate = <t>(ctx: ReadContext, read: () => t): t => {
+	ctx.inPredicate++
+	try {
+		return read()
+	} finally {
+		ctx.inPredicate--
+	}
+}
+
+const withChildValue = <t>(ctx: ReadContext, read: () => t): t => {
+	const prevShallowRefPredDepth = ctx.shallowRefPredDepth
+	const prevRef = ctx.currentRef
+	const prevInPredicate = ctx.inPredicate
+	const prevRefInPredicate = ctx.refInPredicate
+	ctx.shallowRefPredDepth = new Map()
+	ctx.currentRef = undefined
+	ctx.inPredicate = 0
+	ctx.refInPredicate = 0
+	try {
+		return read()
+	} finally {
+		ctx.shallowRefPredDepth = prevShallowRefPredDepth
+		ctx.currentRef = prevRef
+		ctx.inPredicate = prevInPredicate
+		ctx.refInPredicate = prevRefInPredicate
+	}
 }
 
 interface RefTarget {
@@ -151,26 +495,37 @@ const resolveRef = (
 	pointer: string,
 	ctx: ReadContext
 ): RefTarget => {
+	const refPointer = `${pointer}/$ref`
 	if (ref === "#" || ref.startsWith("#/"))
-		return resolvePointer(ref, ref.slice(1), ctx.resource, ctx)
+		return resolvePointer(ref, ref.slice(1), ctx.resource, refPointer, ctx)
 	ctx.resourcesByUri ??= indexResources(ctx)
 	let uri: URL
 	try {
 		uri = new URL(ref, ctx.resource.uri)
 	} catch {
-		return throwParseError(writeUnresolvableRefMessage(ref))
+		return throwParseError(writeUnresolvableRefMessage(ref, refPointer))
 	}
 	const fragment = uri.hash.slice(1)
 	uri.hash = ""
 	const resource = ctx.resourcesByUri[uri.href]
+	if (isPlainAnchor(fragment)) {
+		const anchored = ctx.resourcesByUri[`${uri.href}#${fragment}`]
+		if (anchored) {
+			return {
+				schema: anchored.schema,
+				resource: resource ?? anchored,
+				fragment
+			}
+		}
+		return throwParseError(
+			resource ?
+				writeUnresolvableRefMessage(ref, refPointer)
+			:	writeUnsupportedRefMessage(ref, refPointer)
+		)
+	}
 	if (!resource)
-		return throwParseError(writeUnsupportedRefMessage(ref, `${pointer}/$ref`))
-	if (fragment === "" || fragment[0] === "/")
-		return resolvePointer(ref, fragment, resource, ctx)
-	const anchored = ctx.resourcesByUri[`${uri.href}#${fragment}`]
-	return anchored ?
-			{ schema: anchored.schema, resource, fragment }
-		:	throwParseError(writeUnresolvableRefMessage(ref))
+		return throwParseError(writeUnsupportedRefMessage(ref, refPointer))
+	return resolvePointer(ref, fragment, resource, refPointer, ctx)
 }
 
 // segments are percent-decoded, then unescaped (RFC 6901)
@@ -178,6 +533,7 @@ const resolvePointer = (
 	ref: string,
 	fragment: string,
 	from: Resource,
+	refPointer: string,
 	ctx: ReadContext
 ): RefTarget => {
 	let resource = from
@@ -186,43 +542,90 @@ const resolvePointer = (
 		.slice(1)
 		.reduce((target, segment) => {
 			if (target !== resource.schema) {
-				const id = idOf(target, ctx)
-				if (id !== undefined)
-					resource = { schema: target, uri: resolveUri(id, resource.uri, ref) }
+				const id = idOf(target, resource.dialect)
+				if (id !== undefined) {
+					const parsed = resolveUriParts(id, resource.uri, ref)
+					const dialect = dialectOf(
+						isJsonSchemaObject(target) ? (target as dict).$schema : undefined,
+						resource.dialect
+					)
+					const isAnchorId =
+						dialect.dialectBefore2019 && isPlainAnchor(parsed.fragment)
+					resource = {
+						schema:
+							isAnchorId ?
+								parsed.uri === resource.uri ?
+									resource.schema
+								:	((ctx.resourcesByUri ??= indexResources(ctx))[parsed.uri]
+										?.schema ?? target)
+							:	target,
+						uri: parsed.uri,
+						dialect
+					}
+				}
 			}
-			const key = decodeURIComponent(segment)
-				.replace(/~1/g, "/")
-				.replace(/~0/g, "~")
+			const key = decodePointerSegment(segment, ref, refPointer)
 			return (
 					typeof target === "object" && target !== null && hasOwn(target, key)
 				) ?
 					(target as dict)[key]
-				:	throwParseError(writeUnresolvableRefMessage(ref))
+				:	throwParseError(writeUnresolvableRefMessage(ref, refPointer))
 		}, from.schema)
 	return { schema: target, resource, fragment }
+}
+
+const decodePointerSegment = (
+	segment: string,
+	ref: string,
+	refPointer: string
+): string => {
+	let decoded: string
+	try {
+		decoded = decodeURIComponent(segment)
+	} catch {
+		// a malformed escape like %ZZ names no key
+		return throwParseError(writeUnresolvableRefMessage(ref, refPointer))
+	}
+	return decoded.replace(/~1/g, "/").replace(/~0/g, "~")
 }
 
 // the base URI of a document without an absolute $id
 const documentUri = "arksets:/document"
 
 // the $id that starts a new resource. One that's only a fragment is an anchor.
-const idOf = (schema: unknown, ctx: ReadContext): string | undefined => {
-	if (!isPlainObject(schema)) return
+const idOf = (schema: unknown, dialect: Dialect): string | undefined => {
+	if (!isJsonSchemaObject(schema)) return
 	const o = schema as dict
-	if (o.$ref !== undefined && ctx.ignoresRefSiblings) return
-	const id = o[ctx.idKey]
+	if (o.$ref !== undefined && dialect.dialectBefore2019) return
+	const id = o[dialect.idKey]
 	return typeof id === "string" && id[0] !== "#" ? id : undefined
 }
 
+type ParsedUri = {
+	uri: string
+	fragment: string
+}
+
+const isPlainAnchor = (fragment: string): boolean =>
+	fragment !== "" && fragment[0] !== "/"
+
 const resolveUri = (id: string, base: string, pointer: string): string =>
-	uriOf(id, base) ??
+	resolveUriParts(id, base, pointer).uri
+
+const resolveUriParts = (
+	id: string,
+	base: string,
+	pointer: string
+): ParsedUri =>
+	parseUri(id, base) ??
 	throwParseError(writeInvalidKeywordMessage(pointer, "a URI reference", id))
 
-const uriOf = (id: string, base: string): string | undefined => {
+const parseUri = (id: string, base: string): ParsedUri | undefined => {
 	try {
-		const uri = new URL(id, base)
-		uri.hash = ""
-		return uri.href
+		const parsed = new URL(id, base)
+		const fragment = parsed.hash.slice(1)
+		parsed.hash = ""
+		return { uri: parsed.href, fragment }
 	} catch {
 		return
 	}
@@ -234,58 +637,129 @@ const indexResources = (ctx: ReadContext): Record<string, Resource> => {
 		[ctx.documentResource.uri]: ctx.documentResource
 	}
 	const visited = new Set<unknown>()
-	const visit = (schema: unknown, enclosing: Resource): void => {
-		if (!isPlainObject(schema) || visited.has(schema)) return
+	const visit = (
+		schema: unknown,
+		enclosing: Resource,
+		pointer: string,
+		depth: number
+	): void => {
+		if (!isJsonSchemaObject(schema) || visited.has(schema)) return
+		if (depth >= maxReadDepth) throwParseError(writeMaxDepthMessage(pointer))
 		visited.add(schema)
 		const o = schema as dict
-		const id = schema === ctx.document ? undefined : idOf(o, ctx)
+		const id = schema === ctx.document ? undefined : idOf(o, enclosing.dialect)
 		// an invalid $id throws where it's read
-		const uri = id === undefined ? undefined : uriOf(id, enclosing.uri)
-		const resource = uri === undefined ? enclosing : { schema, uri }
-		if (uri !== undefined) resourcesByUri[uri] = resource
-		for (const anchor of anchorsOf(o, ctx)) {
+		const parsed = id === undefined ? undefined : parseUri(id, enclosing.uri)
+		const dialect =
+			parsed === undefined ?
+				enclosing.dialect
+			:	dialectOf(o.$schema, enclosing.dialect)
+		const isAnchorId =
+			parsed !== undefined &&
+			dialect.dialectBefore2019 &&
+			isPlainAnchor(parsed.fragment)
+		const baseResource = isAnchorId ? resourcesByUri[parsed.uri] : undefined
+		const resource: Resource =
+			parsed === undefined ? enclosing : (
+				{
+					schema:
+						baseResource?.schema ??
+						(isAnchorId && parsed.uri === enclosing.uri ?
+							enclosing.schema
+						:	schema),
+					uri: parsed.uri,
+					dialect
+				}
+			)
+		if (parsed !== undefined && !isAnchorId)
+			resourcesByUri[parsed.uri] = resource
+		for (const anchor of anchorsOf(
+			o,
+			resource.dialect,
+			schema === ctx.document ? documentUri : enclosing.uri
+		)) {
 			resourcesByUri[`${resource.uri}#${anchor}`] = {
 				schema,
-				uri: resource.uri
+				uri: resource.uri,
+				dialect: resource.dialect
 			}
 		}
+		// a keyword's value is checked only where it's read, so one here may be invalid
 		for (const k in o) {
-			const kind = keywordValueKinds[k]
-			if (kind === "schema") visit(o[k], resource)
-			else if (kind === "items" || kind === "schemas" || kind === "branches")
-				for (const v of isArray(o[k]) ? o[k] : [o[k]]) visit(v, resource)
-			else if (
-				kind === "schemasByKey" ||
-				kind === "dependencies" ||
-				k === "$defs" ||
-				k === "definitions"
+			if (
+				(resource.dialect.dialectBefore2019 && keywordsFrom2019.has(k)) ||
+				(resource.dialect.dialectBefore2020 && k === "prefixItems") ||
+				(resource.dialect.dialect2020 && k === "dependencies")
 			)
-				for (const v of Object.values(o[k] as dict)) visit(v, resource)
+				continue
+			const kind = keywordValueKinds[k]
+			const keyPointer = `${pointer}/${escapePointer(k)}`
+			if (kind === "schema") visit(o[k], resource, keyPointer, depth + 1)
+			else if (kind === "items" || kind === "schemas" || kind === "branches") {
+				if (isArray(o[k])) {
+					for (let i = 0; i < o[k].length; i++)
+						visit(o[k][i], resource, `${keyPointer}/${i}`, depth + 1)
+				} else visit(o[k], resource, keyPointer, depth + 1)
+			} else if (
+				(kind === "schemasByKey" || kind === "dependencies") &&
+				isJsonSchemaObject(o[k])
+			) {
+				for (const [subKey, v] of Object.entries(o[k])) {
+					visit(
+						v,
+						resource,
+						`${keyPointer}/${escapePointer(subKey)}`,
+						depth + 1
+					)
+				}
+			}
 		}
 		// an OpenAPI document's schemas
-		if (schema === ctx.document && isPlainObject(o.components)) {
+		if (schema === ctx.document && isJsonSchemaObject(o.components)) {
 			const { schemas } = o.components as dict
-			if (isPlainObject(schemas))
-				for (const v of Object.values(schemas)) visit(v, resource)
+			if (isJsonSchemaObject(schemas)) {
+				for (const [subKey, v] of Object.entries(schemas)) {
+					visit(
+						v,
+						resource,
+						`${pointer}/components/schemas/${escapePointer(subKey)}`,
+						depth + 1
+					)
+				}
+			}
 		}
 	}
-	visit(ctx.document, ctx.documentResource)
+	visit(ctx.document, ctx.documentResource, "#", 0)
 	return resourcesByUri
 }
 
-// before 2019-09, an anchor is an id that's only a fragment
-const anchorsOf = (o: dict, ctx: ReadContext): string[] => {
-	if (o.$ref !== undefined && ctx.ignoresRefSiblings) return []
-	const id = o[ctx.idKey]
-	return [
-		o.$anchor,
-		o.$dynamicAnchor,
-		typeof id === "string" && id[0] === "#" ? id.slice(1) : undefined
-	].filter((anchor): anchor is string => typeof anchor === "string" && !!anchor)
+// before 2019-09, an anchor is a fragment-only id or the fragment of a URI id
+const anchorsOf = (o: dict, dialect: Dialect, baseUri: string): string[] => {
+	if (o.$ref !== undefined && dialect.dialectBefore2019) return []
+	const id = o[dialect.idKey]
+	const idFragment =
+		typeof id === "string" && (id[0] === "#" || dialect.dialectBefore2019) ?
+			parseUri(id, baseUri)?.fragment
+		:	undefined
+	const idAnchor =
+		idFragment && isPlainAnchor(idFragment) ? idFragment : undefined
+	return [o.$anchor, o.$dynamicAnchor, idAnchor].filter(
+		(anchor): anchor is string => typeof anchor === "string" && !!anchor
+	)
+}
+
+// OpenAPI 3.0's nullable adds null to the type beside it, as ajv reads it: the
+// schema's other keywords still apply, so an enum or const without null, or
+// a subschema with a type of its own, still excludes it
+const typeNamesOf = (o: dict): array => {
+	const names = isArray(o.type) ? o.type : [o.type]
+	return o.nullable === true && !names.includes("null") ?
+			[...names, "null"]
+		:	names
 }
 
 const intersectRoots = (l: BaseRoot, r: BaseRoot): BaseRoot =>
-	intersectNodesRoot(l, r, rootSchemaScope).toNeverIfDisjoint()
+	intersectNodesRoot(l, r, jsonSchemaScope()).toNeverIfDisjoint()
 
 const keywordReaders: KeywordReader[] = [
 	(o, pointer, ctx) =>
@@ -294,40 +768,58 @@ const keywordReaders: KeywordReader[] = [
 		o.type === undefined ?
 			undefined
 		:	unionOf(
-				(isArray(o.type) ? o.type : [o.type]).map(
-					name => typeRoots()[name as JsonSchema.TypeName]
-				)
+				typeNamesOf(o).map(name => typeRoots()[name as JsonSchema.TypeName])
 			),
-	o => (o.const === undefined ? undefined : constRoot(o.const)),
-	o =>
-		o.enum === undefined ?
-			undefined
-		:	unionOf((o.enum as array).map(constRoot)),
+	(o, pointer) =>
+		o.const === undefined ? undefined : constRoot(o.const, `${pointer}/const`),
+	(o, pointer) => {
+		if (o.enum === undefined) return
+		const items = o.enum as array
+		const seen = new Set<object>([items])
+		return unionOf(
+			items.map((v, i) => constRoot(v, `${pointer}/enum/${i}`, 0, seen))
+		)
+	},
 	o => {
 		const constraints: RootSchema[] = []
-		if (o.minimum !== undefined) constraints.push({ min: o.minimum as number })
-		if (o.exclusiveMinimum !== undefined) {
+		if (o.minimum !== undefined) {
 			constraints.push({
-				min: { rule: o.exclusiveMinimum as number, exclusive: true }
+				min:
+					o.exclusiveMinimum === true ?
+						{ rule: o.minimum as number, exclusive: true }
+					:	(o.minimum as number)
 			})
 		}
-		if (o.maximum !== undefined) constraints.push({ max: o.maximum as number })
-		if (o.exclusiveMaximum !== undefined) {
+		if (typeof o.exclusiveMinimum === "number") {
 			constraints.push({
-				max: { rule: o.exclusiveMaximum as number, exclusive: true }
+				min: { rule: o.exclusiveMinimum, exclusive: true }
+			})
+		}
+		if (o.maximum !== undefined) {
+			constraints.push({
+				max:
+					o.exclusiveMaximum === true ?
+						{ rule: o.maximum as number, exclusive: true }
+					:	(o.maximum as number)
+			})
+		}
+		if (typeof o.exclusiveMaximum === "number") {
+			constraints.push({
+				max: { rule: o.exclusiveMaximum, exclusive: true }
 			})
 		}
 		if (o.multipleOf !== undefined) {
 			const divisor = o.multipleOf as number
 			constraints.push(
-				Number.isInteger(divisor) ?
+				Number.isSafeInteger(divisor) ?
 					{ divisor }
 				:	{
 						predicate: [
 							opaque(
 								["multipleOf", divisor],
 								`a multiple of ${divisor}`,
-								(data: number) => Number.isInteger(data / divisor)
+								isDecimalMultipleOf(divisor),
+								"`multipleOf` keyword"
 							)
 						]
 					}
@@ -364,40 +856,69 @@ const keywordReaders: KeywordReader[] = [
 	(o, pointer, ctx) =>
 		o.anyOf === undefined ?
 			undefined
-		:	unionOf(readEach(o.anyOf as array, `${pointer}/anyOf`, ctx)),
+		:	unionOf(
+				withShallowPredicate(ctx, () =>
+					readEach(o.anyOf as array, `${pointer}/anyOf`, ctx)
+				)
+			),
 	(o, pointer, ctx) => {
 		if (o.oneOf === undefined) return
-		const branches = readEach(o.oneOf as array, `${pointer}/oneOf`, ctx)
+		const branches = withShallowPredicate(ctx, () =>
+			readEach(o.oneOf as array, `${pointer}/oneOf`, ctx)
+		)
 		return branchesAreDisjoint(branches) ?
 				unionOf(branches)
 			:	opaqueRoot(
 					["oneOf", idsOf(branches)],
-					`exactly one of ${branches.map(branch => branch.description).join(", ")}`,
-					data => branches.filter(branch => branch.allows(data)).length === 1
+					`exactly one of ${branches.map(expectedOf).join(", ")}`,
+					data => branches.filter(branch => branch.allows(data)).length === 1,
+					"`oneOf` keyword"
 				)
 	},
 	(o, pointer, ctx) => {
 		if (o.not === undefined) return
-		const negated = read(o.not, `${pointer}/not`, ctx)
+		const negated = withShallowPredicate(ctx, () =>
+			read(o.not, `${pointer}/not`, ctx)
+		)
+		// { not: {} } is how never is written, so it's read back as never
+		if (negated.isUnknown()) return $ark.kw.never
 		return opaqueRoot(
 			["not", negated.id],
-			`other than ${negated.description}`,
-			data => !negated.allows(data)
+			`other than ${expectedOf(negated)}`,
+			data => !negated.allows(data),
+			"`not` keyword"
 		)
 	},
 	(o, pointer, ctx) => {
-		if (o.if === undefined || (o.then === undefined && o.else === undefined))
+		if (o.if === undefined || (o.then === undefined && o.else === undefined)) {
+			withChildValue(ctx, () => {
+				if (o.if !== undefined) read(o.if, `${pointer}/if`, ctx)
+				if (o.then !== undefined) read(o.then, `${pointer}/then`, ctx)
+				if (o.else !== undefined) read(o.else, `${pointer}/else`, ctx)
+			})
 			return
-		const condition = read(o.if, `${pointer}/if`, ctx)
-		const consequent = read(o.then ?? true, `${pointer}/then`, ctx)
-		const alternative = read(o.else ?? true, `${pointer}/else`, ctx)
+		}
+		const [condition, consequent, alternative] = withShallowPredicate(
+			ctx,
+			() => [
+				read(o.if, `${pointer}/if`, ctx),
+				read(o.then ?? true, `${pointer}/then`, ctx),
+				read(o.else ?? true, `${pointer}/else`, ctx)
+			]
+		)
+		const ifFeature =
+			o.then !== undefined && o.else !== undefined ?
+				"`if`/`then`/`else` keyword"
+			: o.then !== undefined ? "`if`/`then` keyword"
+			: "`if`/`else` keyword"
 		return opaqueRoot(
 			["if", idsOf([condition, consequent, alternative])],
-			`${consequent.description} if ${condition.description}, else ${alternative.description}`,
+			`${expectedOf(consequent)} if ${expectedOf(condition)}, else ${expectedOf(alternative)}`,
 			data =>
 				condition.allows(data) ?
 					consequent.allows(data)
-				:	alternative.allows(data)
+				:	alternative.allows(data),
+			ifFeature
 		)
 	}
 ]
@@ -408,15 +929,33 @@ const readArray = (
 	ctx: ReadContext
 ): RootSchema[] => {
 	const constraints: RootSchema[] = []
-	// draft-07 lists a tuple's elements as items, followed by additionalItems
+	if (
+		o.prefixItems !== undefined &&
+		isArray(o.items) &&
+		!ctx.dialectBefore2020
+	) {
+		return throwParseError(
+			writeInvalidKeywordMessage(
+				`${pointer}/items`,
+				"a schema beside prefixItems",
+				o.items
+			)
+		)
+	}
+	// draft-07 and 2019-09 list a tuple's elements as items, followed by
+	// additionalItems, and ignore 2020-12's prefixItems
 	const elementsKey = isArray(o.items) ? "items" : "prefixItems"
 	const restKey = elementsKey === "items" ? "additionalItems" : "items"
-	const elements = readEach(
-		(o[elementsKey] ?? []) as array,
-		`${pointer}/${elementsKey}`,
-		ctx
-	)
-	const rest = read(o[restKey] ?? true, `${pointer}/${restKey}`, ctx)
+	const [elements, rest] = withChildValue(ctx, () => [
+		elementsKey === "prefixItems" && ctx.dialectBefore2020 ?
+			[]
+		:	readEach(
+				(o[elementsKey] ?? []) as array,
+				`${pointer}/${elementsKey}`,
+				ctx
+			),
+		read(o[restKey] ?? true, `${pointer}/${restKey}`, ctx)
+	])
 	if (elements.length === 0 && rest.isNever())
 		constraints.push({ exactLength: 0 })
 	else if (elements.length || !rest.isUnknown()) {
@@ -434,32 +973,42 @@ const readArray = (
 	if (o.uniqueItems === true) {
 		constraints.push({
 			predicate: [
-				opaque(["uniqueItems"], "an array of unique items", (data: array) =>
-					data.every((item, i) =>
-						data.slice(i + 1).every(other => !jsonEquals(item, other))
-					)
+				opaque(
+					["uniqueItems"],
+					"an array of unique items",
+					hasUniqueItems,
+					"`uniqueItems` keyword"
 				)
 			]
 		})
 	}
+	const min = (ctx.dialectBefore2019 ? 1 : (o.minContains ?? 1)) as number
+	const max = (
+		ctx.dialectBefore2019 ?
+			Number.POSITIVE_INFINITY
+		:	(o.maxContains ?? Number.POSITIVE_INFINITY)) as number
 	if (o.contains !== undefined) {
-		const contained = read(o.contains, `${pointer}/contains`, ctx)
-		const min = (o.minContains ?? 1) as number
-		const max = (o.maxContains ?? Number.POSITIVE_INFINITY) as number
-		constraints.push({
-			predicate: [
-				opaque(
-					["contains", contained.id, min, max],
-					min === 1 && max === Number.POSITIVE_INFINITY ?
-						`an array containing ${contained.description}`
-					:	`an array with ${describeCount(min, max, "item that is", "items that are")} ${contained.description}`,
-					(data: array) => {
-						const count = data.filter(item => contained.allows(item)).length
-						return count >= min && count <= max
-					}
-				)
-			]
-		})
+		const contained = withChildValue(ctx, () =>
+			read(o.contains, `${pointer}/contains`, ctx)
+		)
+		// any array has at least 0 items that are anything, so that relates as Array
+		if (min !== 0 || max !== Number.POSITIVE_INFINITY) {
+			constraints.push({
+				predicate: [
+					opaque(
+						["contains", contained.id, min, max],
+						min === 1 && max === Number.POSITIVE_INFINITY ?
+							`an array containing ${expectedOf(contained)}`
+						:	`an array with ${describeCount(min, max, "item that is", "items that are")} ${expectedOf(contained)}`,
+						(data: array) => {
+							const count = data.filter(item => contained.allows(item)).length
+							return count >= min && count <= max
+						},
+						"`contains` keyword"
+					)
+				]
+			})
+		}
 	}
 	return constraints
 }
@@ -471,10 +1020,8 @@ const readObject = (
 ): RootSchema[] => {
 	const properties = (o.properties ?? {}) as dict
 	const patternProperties = (o.patternProperties ?? {}) as dict
-	const additional = read(
-		o.additionalProperties ?? true,
-		`${pointer}/additionalProperties`,
-		ctx
+	const additional = withChildValue(ctx, () =>
+		read(o.additionalProperties ?? true, `${pointer}/additionalProperties`, ctx)
 	)
 	const patterns = Object.keys(patternProperties).map(source => {
 		const patternPointer = `${pointer}/patternProperties/${escapePointer(source)}`
@@ -482,7 +1029,9 @@ const readObject = (
 		return {
 			schema,
 			matcher: new RegExp(schema.rule, schema.flags),
-			value: read(patternProperties[source], patternPointer, ctx)
+			value: withChildValue(ctx, () =>
+				read(patternProperties[source], patternPointer, ctx)
+			)
 		}
 	})
 	const isDeclared = (k: string) =>
@@ -496,32 +1045,44 @@ const readObject = (
 			value: p.value
 		})) as unknown[],
 		predicate: [] as unknown[],
-		undeclared: undefined as "reject" | undefined,
+		// stated, so configure({ onUndeclaredKey }) can't change it
+		undeclared: (additional.isNever() ? "reject" : "ignore") as
+			| "reject"
+			| "ignore",
 		// as properties lists them
 		order: [] as string[]
 	}
 	for (const key of new Set([...Object.keys(properties), ...required])) {
-		structure.order.push(key)
 		// a declared key meets every pattern it matches, else additionalProperties
 		const value = patterns
 			.filter(p => p.matcher.test(key))
 			.reduce(
 				(result, p) => intersectRoots(result, p.value),
 				hasOwn(properties, key) ?
-					read(
-						properties[key],
-						`${pointer}/properties/${escapePointer(key)}`,
-						ctx
+					withChildValue(ctx, () =>
+						read(
+							properties[key],
+							`${pointer}/properties/${escapePointer(key)}`,
+							ctx
+						)
 					)
 				: isDeclared(key) ? $ark.kw.unknown
 				: additional
 			)
-		if (!required.includes(key)) structure.optional.push({ key, value })
-		else if (value.isNever()) return [$ark.kw.never]
-		else structure.required.push({ key, value })
+		const isRequired = required.includes(key)
+		if (isRequired && value.isNever()) return [$ark.kw.never]
+		// a JSON object's properties are its own, but a prop finds a key like
+		// toString on Object.prototype. An index signature reads only own keys,
+		// and a required one is also checked to be own
+		if (key in Object.prototype) {
+			addPrototypeKeyConstraint(structure, key, value, isRequired)
+			continue
+		}
+		structure.order.push(key)
+		if (isRequired) structure.required.push({ key, value })
+		else structure.optional.push({ key, value })
 	}
-	if (additional.isNever()) structure.undeclared = "reject"
-	else if (!additional.isUnknown()) {
+	if (!additional.isNever() && !additional.isUnknown()) {
 		if (Object.keys(properties).length === 0 && patterns.length === 0)
 			structure.index.push({ signature: "string", value: additional })
 		else {
@@ -533,11 +1094,12 @@ const readObject = (
 						Object.keys(properties),
 						patterns.map(p => p.schema)
 					],
-					`an object whose other properties are ${additional.description}`,
+					`an object whose other properties are ${expectedOf(additional)}`,
 					(data: dict) =>
 						Object.keys(data).every(
 							k => isDeclared(k) || additional.allows(data[k])
-						)
+						),
+					"`additionalProperties` keyword"
 				)
 			)
 		}
@@ -548,13 +1110,14 @@ const readObject = (
 				structure.optional.length ||
 				structure.index.length ||
 				structure.predicate.length ||
-				structure.undeclared
+				structure.undeclared === "reject"
 		) ?
 			[structure as never]
 		:	[]
 }
 
-// the keywords constraining an object's keys as a whole
+// the keywords constraining an object's keys as a whole. One every object
+// meets adds no predicate, which would keep it from relating to one without
 const readKeyPredicates = (
 	o: dict,
 	pointer: string,
@@ -562,18 +1125,28 @@ const readKeyPredicates = (
 ): NodeSchema<"predicate">[] => {
 	const predicates: NodeSchema<"predicate">[] = []
 	if (o.propertyNames !== undefined) {
-		const names = read(o.propertyNames, `${pointer}/propertyNames`, ctx)
-		predicates.push(
-			opaque(
-				["propertyNames", names.id],
-				`an object whose keys are ${names.description}`,
-				(data: dict) => Object.keys(data).every(k => names.allows(k))
-			)
+		const names = withChildValue(ctx, () =>
+			read(o.propertyNames, `${pointer}/propertyNames`, ctx)
 		)
+		if (!$ark.kw.string.extends(names)) {
+			predicates.push(
+				opaque(
+					["propertyNames", names.id],
+					`an object whose keys are ${expectedOf(names)}`,
+					(data: dict) => Object.keys(data).every(k => names.allows(k)),
+					"`propertyNames` keyword"
+				)
+			)
+		}
 	}
-	if (o.minProperties !== undefined || o.maxProperties !== undefined) {
-		const min = (o.minProperties ?? 0) as number
-		const max = (o.maxProperties ?? Number.POSITIVE_INFINITY) as number
+	const min = (o.minProperties ?? 0) as number
+	const max = (o.maxProperties ?? Number.POSITIVE_INFINITY) as number
+	if (min !== 0 || max !== Number.POSITIVE_INFINITY) {
+		const countFeature =
+			min !== 0 && max !== Number.POSITIVE_INFINITY ?
+				"`minProperties`/`maxProperties` keyword"
+			: min !== 0 ? "`minProperties` keyword"
+			: "`maxProperties` keyword"
 		predicates.push(
 			opaque(
 				["properties", min, max],
@@ -581,39 +1154,42 @@ const readKeyPredicates = (
 				(data: dict) => {
 					const count = Object.keys(data).length
 					return count >= min && count <= max
-				}
+				},
+				countFeature
 			)
 		)
 	}
-	for (const keyword of [
-		"dependencies",
-		"dependentRequired",
-		"dependentSchemas"
-	] as const) {
+	const dependencyKeywords =
+		ctx.dialectBefore2019 ? (["dependencies"] as const)
+		: ctx.dialect2020 ? (["dependentRequired", "dependentSchemas"] as const)
+		: (["dependencies", "dependentRequired", "dependentSchemas"] as const)
+	for (const keyword of dependencyKeywords) {
 		const dependencies = o[keyword] as dict
 		for (const key in dependencies) {
 			const dependency = dependencies[key]
 			if (isArray(dependency)) {
+				if (dependency.length === 0) continue
 				predicates.push(
 					opaque(
 						["dependentRequired", key, dependency],
 						`an object with ${dependency.join(", ")} if it has ${key}`,
 						(data: dict) =>
 							!hasOwn(data, key) ||
-							dependency.every(k => hasOwn(data, k as string))
+							dependency.every(k => hasOwn(data, k as string)),
+						`\`${keyword}\` keyword`
 					)
 				)
 			} else {
-				const dependent = read(
-					dependency,
-					`${pointer}/${keyword}/${escapePointer(key)}`,
-					ctx
+				const dependent = withShallowPredicate(ctx, () =>
+					read(dependency, `${pointer}/${keyword}/${escapePointer(key)}`, ctx)
 				)
+				if (dependent.isUnknown()) continue
 				predicates.push(
 					opaque(
 						["dependentSchemas", key, dependent.id],
-						`${dependent.description} if it has ${key}`,
-						(data: dict) => !hasOwn(data, key) || dependent.allows(data)
+						`${expectedOf(dependent)} if it has ${key}`,
+						(data: dict) => !hasOwn(data, key) || dependent.allows(data),
+						`\`${keyword}\` keyword`
 					)
 				)
 			}
@@ -635,7 +1211,7 @@ const constrainOwnType = (
 				(result, constraint) =>
 					intersectRoots(
 						result,
-						rootSchema(
+						jsonSchemaRoot(
 							isNode(constraint) ? constraint : (
 								{ ...basisOf[type], ...(constraint as object) }
 							)
@@ -647,7 +1223,7 @@ const constrainOwnType = (
 		])
 
 const basisOf = {
-	number: { domain: "number" },
+	number: { domain: numberDomain },
 	string: { domain: "string" },
 	array: { proto: Array },
 	object: { domain: "object" }
@@ -657,9 +1233,9 @@ const basisOf = {
 const notArray = /* @__PURE__ */ cached(() => {
 	// installs the rule only once a node can carry it
 	$ark.sets!.disjointOf = disjointFromArray
-	return node("predicate", {
+	return jsonSchemaNode("predicate", {
 		predicate: isNonArray,
-		meta: { description: "not an array" }
+		meta: { description: "not an array or function" }
 	})
 })
 
@@ -676,24 +1252,20 @@ const disjointFromArray = (node: BaseNode): Disjoint | undefined => {
 const typeRoots = /* @__PURE__ */ cached(
 	(): Record<JsonSchema.TypeName, BaseRoot> => ({
 		string: $ark.kw.string,
-		number: $ark.kw.number,
-		integer: $ark.kw.integer,
+		number: jsonSchemaRoot(numberDomain),
+		integer: jsonSchemaRoot({ domain: numberDomain, divisor: 1 }),
 		boolean: $ark.kw.boolean,
 		null: $ark.kw.null,
 		array: $ark.kw.Array,
-		object: rootSchema({ domain: "object", predicate: [notArray()] })
+		object: jsonSchemaRoot({ domain: "object", predicate: [notArray()] })
 	})
 )
 
 const otherThan = (...branches: BaseRoot[]) =>
-	unionOf([
-		...branches,
-		rootSchema(["bigint", "symbol", { unit: undefined }]),
-		typeRoots().boolean,
-		typeRoots().null
-	])
+	unionOf([...branches, typeRoots().boolean, typeRoots().null])
 
-// a type's keywords constrain only that type, e.g. { minimum: 5 } allows "foo"
+// a type's keywords constrain only that type, leaving the other JSON domains
+// unconstrained (e.g. { minimum: 5 } allows "foo" but not undefined)
 const unconstrainedBy = /* @__PURE__ */ cached(
 	(): Record<ConstrainedType, BaseRoot> => {
 		const { number, string, array, object } = typeRoots()
@@ -706,37 +1278,180 @@ const unconstrainedBy = /* @__PURE__ */ cached(
 	}
 )
 
-const constRoot = (value: unknown): BaseRoot =>
-	isArray(value) ?
-		rootSchema(
-			value.length === 0 ?
-				{ proto: Array, exactLength: 0 }
-			:	{ proto: Array, sequence: { prefix: value.map(constRoot) } }
+type PrototypeKeyTarget = {
+	index: unknown[]
+	predicate: unknown[]
+}
+
+const addPrototypeKeyConstraint = (
+	target: PrototypeKeyTarget,
+	key: string,
+	value: BaseRoot,
+	isRequired: boolean
+): void => {
+	target.index.push({
+		signature: {
+			domain: "string",
+			pattern: [{ rule: `^${escapeRegex(key)}$` }]
+		},
+		value
+	})
+	if (isRequired) {
+		const pred = opaque(
+			["ownKey", key],
+			`an object with its own ${key}`,
+			(data: dict) => hasOwn(data, key),
+			`\`Object.prototype\` key \`${key}\``
 		)
-	: isPlainObject(value) ?
-		rootSchema({
-			domain: "object",
-			predicate: [notArray()],
-			required: Object.entries(value).map(([key, v]) => ({
-				key,
-				value: constRoot(v)
-			})),
-			undeclared: "reject"
+		ownKeyPredicates.set(pred.predicate, key)
+		target.predicate.push(pred)
+	}
+}
+
+const decimalParts = (n: number): [coeff: bigint, exp: number] => {
+	const s = `${n}`
+	const eIndex = s.indexOf("e")
+	const mantissa = eIndex === -1 ? s : s.slice(0, eIndex)
+	let exp = eIndex === -1 ? 0 : Number(s.slice(eIndex + 1))
+	const dot = mantissa.indexOf(".")
+	if (dot !== -1) {
+		exp -= mantissa.length - dot - 1
+		return [BigInt(mantissa.slice(0, dot) + mantissa.slice(dot + 1)), exp]
+	}
+	return [BigInt(mantissa), exp]
+}
+
+// exact decimal divisibility so 0.3 / 0.1 and 1e308 / 0.5 behave without float drift
+const isDecimalMultipleOf = (divisor: number): ((data: number) => boolean) => {
+	const [sCoeff, sExp] = decimalParts(divisor)
+	return (data: number) => {
+		if (data === 0) return true
+		if (!Number.isFinite(data)) return false
+		const [dCoeff, dExp] = decimalParts(data)
+		const expDiff = dExp - sExp
+		if (expDiff >= 0) {
+			if (sCoeff === 1n) return true
+			return (dCoeff * 10n ** BigInt(expDiff)) % sCoeff === 0n
+		}
+		// Number.prototype.toString produces at most 21 significant digits
+		if (expDiff < -21) return false
+		return dCoeff % (sCoeff * 10n ** BigInt(-expDiff)) === 0n
+	}
+}
+
+type RequiredPropEntry = {
+	key: string
+	value: BaseRoot
+}
+
+const constObjectRoot = (
+	value: object,
+	pointer: string,
+	depth: number,
+	seen: Set<object>
+): BaseRoot => {
+	const required: RequiredPropEntry[] = []
+	const index: unknown[] = []
+	const predicate: unknown[] = [notArray()]
+	const ownKeys: string[] = []
+	for (const [key, v] of Object.entries(value)) {
+		const propValue = constRoot(
+			v,
+			`${pointer}/${escapePointer(key)}`,
+			depth,
+			seen
+		)
+		if (key in Object.prototype)
+			addPrototypeKeyConstraint({ index, predicate }, key, propValue, true)
+		else {
+			required.push({ key, value: propValue })
+			ownKeys.push(key)
+		}
+	}
+	if (ownKeys.length) {
+		const sortedKeys = ownKeys.length > 1 ? [...ownKeys].sort() : ownKeys
+		const cacheKey = JSON.stringify(["ownKeys", sortedKeys])
+		const predicateFn =
+			predicatesByKey.get(cacheKey) ??
+			predicatesByKey.set(
+				cacheKey,
+				makeMorph(hasOwnKeys as never, sortedKeys) as unknown as Predicate
+			)
+		ownKeysPredicates.add(predicateFn)
+		predicate.push({
+			predicate: predicateFn,
+			meta: {
+				description:
+					sortedKeys.length === 1 ?
+						`an object with its own ${sortedKeys[0]}`
+					:	`an object with its own ${sortedKeys.join(", ")}`
+			}
 		})
-	:	rootSchema({ unit: value })
+	}
+	return jsonSchemaRoot({
+		domain: "object",
+		predicate,
+		required,
+		...(index.length && { index }),
+		undeclared: "reject"
+	} as never)
+}
+
+const constRoot = (
+	value: unknown,
+	pointer: string,
+	depth = 0,
+	seen: Set<object> = new Set()
+): BaseRoot => {
+	const isArr = isArray(value)
+	if (!isArr && !isJsonSchemaObject(value))
+		return jsonSchemaRoot({ unit: value })
+	if (depth >= maxValueDepth)
+		return throwParseError(writeMaxDepthMessage(pointer, maxValueDepth))
+	if (seen.has(value))
+		return throwParseError(writeCircularSchemaMessage(pointer))
+	seen.add(value)
+	try {
+		return isArr ?
+				jsonSchemaRoot(
+					value.length === 0 ?
+						{ proto: Array, exactLength: 0 }
+					:	{
+							proto: Array,
+							sequence: {
+								prefix: value.map((v, i) =>
+									constRoot(v, `${pointer}/${i}`, depth + 1, seen)
+								)
+							}
+						}
+				)
+			:	constObjectRoot(value, pointer, depth + 1, seen)
+	} finally {
+		seen.delete(value)
+	}
+}
 
 // one predicate per keyword and subschemas, so equal reads relate
 const predicatesByKey = /* @__PURE__ */ new WeakCache<Predicate>()
 
+// human-readable JSON Schema feature for each opaque predicate, for AOT diagnostics
+export const jsonSchemaPredicateKeywords = /* @__PURE__ */ new WeakMap<
+	Function,
+	string
+>()
+
 const opaque = (
 	key: unknown[],
 	description: string,
-	predicate: Predicate<any>
-): NodeSchema<"predicate"> => {
+	predicate: Predicate<any>,
+	feature = `\`${String(key[0])}\` keyword`
+): { predicate: Predicate<any>; meta: { description: string } } => {
 	const cacheKey = JSON.stringify(key)
+	const existing = predicatesByKey.get(cacheKey)
+	if (existing) return { predicate: existing, meta: { description } }
+	jsonSchemaPredicateKeywords.set(predicate, feature)
 	return {
-		predicate:
-			predicatesByKey.get(cacheKey) ?? predicatesByKey.set(cacheKey, predicate),
+		predicate: predicatesByKey.set(cacheKey, predicate),
 		meta: { description }
 	}
 }
@@ -744,8 +1459,10 @@ const opaque = (
 const opaqueRoot = (
 	key: unknown[],
 	description: string,
-	predicate: Predicate
-): BaseRoot => rootSchema({ predicate: [opaque(key, description, predicate)] })
+	predicate: Predicate,
+	feature?: string
+): BaseRoot =>
+	jsonSchemaRoot({ predicate: [opaque(key, description, predicate, feature)] })
 
 const idsOf = (roots: readonly BaseRoot[]) => roots.map(root => root.id)
 
@@ -769,22 +1486,70 @@ const readEach = (schemas: array, pointer: string, ctx: ReadContext) =>
 	schemas.map((schema, i) => read(schema, `${pointer}/${i}`, ctx))
 
 const unionOf = (roots: readonly BaseRoot[]): BaseRoot =>
-	node("union", { branches: roots.flatMap(root => root.branches) })
+	jsonSchemaNode("union", { branches: roots.flatMap(root => root.branches) })
 
 const branchesAreDisjoint = (branches: BaseRoot[]) =>
 	branches.every((l, i) =>
 		branches
 			.slice(i + 1)
-			.every(r => intersectNodesRoot(l, r, rootSchemaScope) instanceof Disjoint)
+			.every(
+				r => intersectNodesRoot(l, r, jsonSchemaScope()) instanceof Disjoint
+			)
 	)
 
-const withAnnotations = (root: BaseRoot, o: dict): BaseRoot => {
-	const meta = flatMorph(annotationKeys, (i, k) =>
+const expectedOf = (root: BaseRoot): string =>
+	typeof root.meta.expected === "string" ? root.meta.expected : root.description
+
+const checkAnnotationValue = (
+	value: unknown,
+	pointer: string,
+	depth = 0,
+	seen: Set<object> = new Set()
+): void => {
+	if (typeof value !== "object" || value === null) return
+	if (depth >= maxValueDepth)
+		throwParseError(writeMaxDepthMessage(pointer, maxValueDepth))
+	if (seen.has(value)) throwParseError(writeCircularSchemaMessage(pointer))
+	seen.add(value)
+	try {
+		if (isArray(value)) {
+			for (let i = 0; i < value.length; i++) {
+				if (i in value)
+					checkAnnotationValue(value[i], `${pointer}/${i}`, depth + 1, seen)
+			}
+		} else {
+			for (const [key, v] of Object.entries(value)) {
+				checkAnnotationValue(
+					v,
+					`${pointer}/${escapePointer(key)}`,
+					depth + 1,
+					seen
+				)
+			}
+		}
+	} finally {
+		seen.delete(value)
+	}
+}
+
+const withAnnotations = (
+	root: BaseRoot,
+	o: dict,
+	pointer: string
+): BaseRoot => {
+	if (o.default !== undefined)
+		checkAnnotationValue(o.default, `${pointer}/default`)
+	if (o.examples !== undefined)
+		checkAnnotationValue(o.examples, `${pointer}/examples`)
+	const meta: dict = flatMorph(annotationKeys, (i, k) =>
 		o[k] === undefined ? [] : [k, o[k]]
 	)
-	return Object.keys(meta).length === 0 || root.is("alias") ?
-			root
-		:	root.configure(meta as never, "self")
+	if (Object.keys(meta).length === 0 || root.is("alias")) return root
+	// a JSON Schema description is documentation, not an error expectation;
+	// keep the structural description as `expected` so errors still name the
+	// expected type while `.description` and `toJsonSchema()` preserve it
+	if (typeof meta.description === "string") meta.expected = expectedOf(root)
+	return root.configure(meta as never, "self")
 }
 
 const annotationKeys = [
@@ -825,25 +1590,128 @@ const patternSchemaOf = (source: string, pointer: string) => {
 	return flags ? { rule: source, flags } : { rule: source }
 }
 
-const jsonEquals = (l: unknown, r: unknown): boolean => {
-	if (l === r) return true
-	if (typeof l !== "object" || typeof r !== "object" || !l || !r) return false
-	if (isArray(l) || isArray(r)) {
-		return (
-			isArray(l) &&
-			isArray(r) &&
-			l.length === r.length &&
-			l.every((v, i) => jsonEquals(v, r[i]))
-		)
-	}
-	const lKeys = Object.keys(l)
-	return (
-		lKeys.length === Object.keys(r).length &&
-		lKeys.every(k => hasOwn(r, k) && jsonEquals((l as dict)[k], (r as dict)[k]))
-	)
+type KeyBudget = {
+	remaining: number
 }
 
-export const isPlainObject = (value: unknown): value is object => {
+const canonicalJsonKey = (
+	value: unknown,
+	seen: Set<object>,
+	budget: KeyBudget
+): string => {
+	if (value === null) return "null"
+	switch (typeof value) {
+		case "string":
+			return JSON.stringify(value)
+		case "number":
+			return `${value}`
+		case "boolean":
+			return value ? "true" : "false"
+		case "bigint":
+			return `${value}n`
+		case "undefined":
+			return "undefined"
+		case "object": {
+			if (budget.remaining <= 0) return "..."
+			if (seen.has(value)) return "@"
+			budget.remaining--
+			seen.add(value)
+			try {
+				if (isArray(value)) {
+					const parts: string[] = []
+					for (let i = 0; i < value.length; i++) {
+						if (budget.remaining <= 0) {
+							parts.push(`...(${value.length})`)
+							break
+						}
+						budget.remaining--
+						parts.push(canonicalJsonKey(value[i], seen, budget))
+					}
+					return `[${parts.join(",")}]`
+				}
+				const keys = Object.keys(value).sort()
+				const parts: string[] = []
+				for (let i = 0; i < keys.length; i++) {
+					if (budget.remaining <= 0) {
+						parts.push(`...(${keys.length})`)
+						break
+					}
+					budget.remaining--
+					const k = keys[i]
+					parts.push(
+						`${JSON.stringify(k)}:${canonicalJsonKey((value as dict)[k], seen, budget)}`
+					)
+				}
+				return `{${parts.join(",")}}`
+			} finally {
+				seen.delete(value)
+			}
+		}
+		default:
+			return "?"
+	}
+}
+
+// O(n) expected: primitives go through a Set (SameValueZero treats -0 and 0
+// as equal per JSON Schema; NaN is skipped to match jsonEquals), while objects
+// and arrays bucket by canonical sorted-key serialization and verify exact
+// jsonEquals within each bucket
+const hasUniqueItems = (data: array): boolean => {
+	if (data.length <= 1) return true
+	let primitives: Set<unknown> | undefined
+	let objects: Map<string, unknown[]> | undefined
+	let seen: Set<object> | undefined
+	for (let i = 0; i < data.length; i++) {
+		const item = data[i]
+		if (typeof item !== "object" || item === null) {
+			if (typeof item === "number" && Number.isNaN(item)) continue
+			primitives ??= new Set()
+			if (primitives.has(item)) return false
+			primitives.add(item)
+		} else {
+			seen ??= new Set()
+			const key = canonicalJsonKey(item, seen, { remaining: 256 })
+			objects ??= new Map()
+			const bucket = objects.get(key)
+			if (bucket) {
+				if (bucket.some(other => jsonEquals(item, other))) return false
+				bucket.push(item)
+			} else objects.set(key, [item])
+		}
+	}
+	return true
+}
+
+const jsonEquals = (
+	l: unknown,
+	r: unknown,
+	seen?: Map<object, object>
+): boolean => {
+	if (l === r) return true
+	if (typeof l !== "object" || typeof r !== "object" || !l || !r) return false
+	if (seen?.has(l)) return seen.get(l) === r
+	seen ??= new Map()
+	seen.set(l, r)
+	try {
+		if (isArray(l) || isArray(r)) {
+			if (!isArray(l) || !isArray(r) || l.length !== r.length) return false
+			for (let i = 0; i < l.length; i++)
+				if (!jsonEquals(l[i], r[i], seen)) return false
+			return true
+		}
+		const lKeys = Object.keys(l)
+		return (
+			lKeys.length === Object.keys(r).length &&
+			lKeys.every(
+				k => hasOwn(r, k) && jsonEquals((l as dict)[k], (r as dict)[k], seen)
+			)
+		)
+	} finally {
+		seen.delete(l)
+	}
+}
+
+export const isJsonSchemaObject = (value: unknown): value is object => {
 	if (typeof value !== "object" || value === null) return false
 	const proto = Object.getPrototypeOf(value)
 	return proto === Object.prototype || proto === null
@@ -852,13 +1720,16 @@ export const isPlainObject = (value: unknown): value is object => {
 const escapePointer = (key: string) =>
 	key.replace(/~/g, "~0").replace(/\//g, "~1")
 
-const isSchema = (v: unknown) => typeof v === "boolean" || isPlainObject(v)
+const escapeRegex = (source: string) =>
+	source.replace(/[$()*+./?[\\\]^{|}]/g, "\\$&")
+
+const isSchema = (v: unknown) => typeof v === "boolean" || isJsonSchemaObject(v)
 
 const isEvery = (v: unknown, allows: (element: unknown) => boolean) =>
 	isArray(v) && v.every(allows)
 
 const isEveryValue = (v: unknown, allows: (value: unknown) => boolean) =>
-	isPlainObject(v) && Object.values(v).every(allows)
+	isJsonSchemaObject(v) && Object.values(v).every(allows)
 
 const isString = (v: unknown) => typeof v === "string"
 
@@ -877,6 +1748,10 @@ const typeNames: readonly unknown[] = [
 
 const keywordValues = {
 	number: ["a number", isNumber],
+	exclusiveBound: [
+		"a number or a boolean",
+		v => isNumber(v) || typeof v === "boolean"
+	],
 	divisor: ["a positive number", v => isNumber(v) && v > 0],
 	count: [
 		"a non-negative integer",
@@ -922,13 +1797,17 @@ const keywordValueKinds: Record<string, keyof typeof keywordValues> = {
 	type: "type",
 	enum: "array",
 	minimum: "number",
-	exclusiveMinimum: "number",
+	exclusiveMinimum: "exclusiveBound",
 	maximum: "number",
-	exclusiveMaximum: "number",
+	exclusiveMaximum: "exclusiveBound",
 	multipleOf: "divisor",
 	minLength: "count",
 	maxLength: "count",
 	pattern: "pattern",
+	title: "string",
+	description: "string",
+	deprecated: "boolean",
+	examples: "array",
 	format: "string",
 	prefixItems: "schemas",
 	items: "items",
@@ -936,6 +1815,8 @@ const keywordValueKinds: Record<string, keyof typeof keywordValues> = {
 	minItems: "count",
 	maxItems: "count",
 	uniqueItems: "boolean",
+	// OpenAPI 3.0
+	nullable: "boolean",
 	contains: "schema",
 	minContains: "count",
 	maxContains: "count",
@@ -955,30 +1836,92 @@ const keywordValueKinds: Record<string, keyof typeof keywordValues> = {
 	not: "schema",
 	if: "schema",
 	then: "schema",
-	else: "schema"
+	else: "schema",
+	// checked wherever they are, as a $ref into them reads only its target
+	$defs: "schemasByKey",
+	definitions: "schemasByKey"
 }
 
-const unsupportedKeywords = [
-	"$dynamicRef",
+// validation keywords introduced in 2019-09, ignored as unknown annotations
+// under draft-07 and earlier
+const keywordsFrom2019: ReadonlySet<string> = new Set([
+	"dependentRequired",
+	"dependentSchemas",
+	"minContains",
+	"maxContains"
+])
+
+// keywords from 2019-09 on, which a draft-07 or earlier validator ignores
+const unsupportedKeywordsFrom2019: ReadonlySet<string> = new Set([
 	"$recursiveRef",
 	"unevaluatedItems",
 	"unevaluatedProperties"
-]
+])
 
-const checkKeyword = (o: dict, k: string, pointer: string): void => {
-	if (unsupportedKeywords.includes(k))
+const checkKeyword = (
+	o: dict,
+	k: string,
+	pointer: string,
+	ctx: ReadContext
+): void => {
+	// JSON has no `undefined`, so explicit undefined values on JS schema
+	// objects (e.g. optional properties or spreads) are treated as absent,
+	// matching JSON.stringify as well as static inference and validation
+	if (o[k] === undefined) return
+	if (ctx.dialectBefore2019 && keywordsFrom2019.has(k)) return
+	if (ctx.dialectBefore2020 && k === "prefixItems") return
+	if (ctx.dialect2020 && k === "dependencies") return
+	if (
+		(unsupportedKeywordsFrom2019.has(k) && !ctx.dialectBefore2019) ||
+		(k === "$dynamicRef" && !ctx.dialectBefore2020)
+	)
 		throwParseError(writeUnsupportedKeywordMessage(`${pointer}/${k}`))
 	if (!hasOwn(keywordValueKinds, k)) return
-	const [expected, allows] = keywordValues[keywordValueKinds[k]]
+	const kind =
+		(
+			ctx.numericExclusiveBounds &&
+			(k === "exclusiveMinimum" || k === "exclusiveMaximum")
+		) ?
+			"number"
+		:	keywordValueKinds[k]
+	const [expected, allows] = keywordValues[kind]
 	if (!(allows as (v: unknown) => boolean)(o[k])) {
 		throwParseError(
 			writeInvalidKeywordMessage(`${pointer}/${k}`, expected, o[k])
 		)
 	}
+	if (k === "nullable") checkNullable(o, pointer)
+	else if (
+		k === "exclusiveMinimum" &&
+		o[k] === true &&
+		o.minimum === undefined
+	) {
+		throwParseError(
+			writeExclusiveBoundRequiresBaseMessage(`${pointer}/${k}`, "minimum")
+		)
+	} else if (
+		k === "exclusiveMaximum" &&
+		o[k] === true &&
+		o.maximum === undefined
+	) {
+		throwParseError(
+			writeExclusiveBoundRequiresBaseMessage(`${pointer}/${k}`, "maximum")
+		)
+	}
+}
+
+// reject the contradiction of nullable: false beside a type that includes null
+const checkNullable = (o: dict, pointer: string): void => {
+	if (
+		o.type !== undefined &&
+		o.nullable === false &&
+		(isArray(o.type) ? o.type : [o.type]).includes("null")
+	)
+		throwParseError(writeNonNullableNullMessage(`${pointer}/nullable`))
 }
 
 export const writeUnparsableSchemaMessage = (actual: string): string =>
-	`Schema must be a Root, a Standard JSON Schema or a JSON Schema (was ${actual})`
+	`Schema must be a Type, a Standard JSON Schema or a JSON Schema (was ${actual})`
 
 export const writeUnreadableStandardSchemaMessage = (
 	vendor: string,
@@ -1008,5 +1951,29 @@ export const writeUnsupportedRefMessage = (
 ): string =>
 	`${pointer} must reference a schema in its own document (was ${ref})`
 
-export const writeUnresolvableRefMessage = (ref: string): string =>
-	`$ref ${ref} doesn't resolve to a schema in its document`
+export const writeUnresolvableRefMessage = (
+	ref: string,
+	pointer: string
+): string => `${pointer} (${ref}) doesn't resolve to a schema in its document`
+
+export const writeNonNullableNullMessage = (pointer: string): string =>
+	`${pointer} can't be false beside a type that includes null`
+
+export const writeExclusiveBoundRequiresBaseMessage = (
+	pointer: string,
+	base: "minimum" | "maximum"
+): string => `${pointer} can't be true without ${base}`
+
+export const writeShallowCycleMessage = (
+	ref: string,
+	pointer: string
+): string => `${pointer} has a shallow $ref cycle (${ref})`
+
+export const writeCircularSchemaMessage = (pointer: string): string =>
+	`JSON Schema at ${pointer} is circular`
+
+export const writeMaxDepthMessage = (
+	pointer: string,
+	maxDepth = maxReadDepth
+): string =>
+	`JSON Schema at ${pointer} exceeds maximum nesting depth of ${maxDepth}`

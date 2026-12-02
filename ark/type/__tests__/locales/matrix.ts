@@ -35,13 +35,17 @@ const keywordInputs: unknown[] = [
 	new Map()
 ]
 
+// JSON.stringify throws for a cycle, the one object.json value it can't write
+const cyclic: unknown[] = []
+cyclic.push(cyclic)
+
 const keywordAliases = Object.keys(
 	keywordPhrases
 ) as (keyof typeof keywordPhrases)[]
 
 const isKeywordError = (error: ArkError, alias: string): boolean =>
 	error.meta?.keyword === alias ||
-	((error.code === "union" || error.code === "intersection") &&
+	(error.code === "union" &&
 		error.errors.some(child => isKeywordError(child, alias)))
 
 // each failure the locale must render: a label and a type with data it rejects
@@ -417,13 +421,15 @@ export const fixturesOf = (jitless: boolean): [string, type.Any, unknown][] => {
 		if (data !== undefined) add(alias, T, data)
 	}
 	add("string.json.parse", $.type("string.json.parse"), "")
+	add("object.json.stringify", $.type("object.json.stringify"), cyclic)
 	add("number.epoch", $.type("number.epoch"), 1.5)
 	add("number.epoch", $.type("number.epoch"), -9e20)
 	return fixtures
 }
 
 const describeData = (data: unknown): string =>
-	typeof data === "string" ? JSON.stringify(data)
+	data === cyclic ? "[cyclic]"
+	: typeof data === "string" ? JSON.stringify(data)
 	: typeof data === "bigint" ? `${data}n`
 	: data instanceof Date ?
 		timeOf(data) === undefined ? "Object.create(Date.prototype)"
@@ -465,7 +471,7 @@ export const matrixOf = (
 			throw new Error(`${label} accepted ${describeData(data)}`)
 		const key = `${label} ← ${describeData(data)}`
 		if (key in matrix) throw new Error(`${key} is repeated`)
-		const summary = (result as ArkErrors).toLocaleString(locale)
+		const summary = (result as ArkErrors).summaryIn(locale)
 		const jsonParseError = jsonParseErrorOf(data)
 		matrix[key] =
 			jsonParseError ?

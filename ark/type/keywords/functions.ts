@@ -1,4 +1,4 @@
-import type { ArkError, Locale, Traversal } from "@ark/schema"
+import type { ArkError, Locale, Says, Traversal } from "@ark/schema"
 import {
 	FileConstructor,
 	hasOwn,
@@ -29,10 +29,18 @@ const integerParseError = /* @__PURE__ */ keywordError(
 	"an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER"
 )
 
-export const parseInteger = (s: string, ctx: Traversal): number | ArkError => {
+export const parseInteger = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): number | ArkError => {
 	const parsed = Number.parseInt(s)
-	return Number.isSafeInteger(parsed) ? parsed : ctx.error(integerParseError)
+	return Number.isSafeInteger(parsed) ? parsed : (
+			ctx.error({ ...integerParseError, ...says })
+		)
 }
+
+export const parseBoolean = (s: "true" | "false"): boolean => s === "true"
 
 export const parseNumeric = (s: string): number => Number(s)
 
@@ -76,8 +84,11 @@ const dateParseError = /* @__PURE__ */ keywordError(
 	"a parsable date"
 )
 
-export const parseDate = (s: string, ctx: Traversal): Date | ArkError =>
-	readDate(s) ?? ctx.error(dateParseError)
+export const parseDate = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): Date | ArkError => readDate(s) ?? ctx.error({ ...dateParseError, ...says })
 
 // a date that doesn't exist, like 2025-02-29, isn't an ISO 8601 date either
 const isoDateParseError = /* @__PURE__ */ keywordError(
@@ -87,7 +98,7 @@ const isoDateParseError = /* @__PURE__ */ keywordError(
 
 // a calendar, week or ordinal date, then a time whose last unit can have a fraction, then an offset
 const isoDateParts =
-	/^([+-]?\d{4})(?:-?(?:(\d{2})(?:-?(\d{2}))?|W(\d{2})(?:-?([1-7]))?|(\d{3})))?(?:T(\d{2})(?::?(\d{2})(?::?(\d{2}))?)?(?:[,.](\d+))?(?:[Zz]|([+-])(\d{2}):?(\d{2})?)?)?$/
+	/^([+-]?\d{4})(?:-?(?:(\d{2})(?:-?(\d{2}))?|W(\d{2})(?:-?([1-7]))?|(\d{3})))?(?:T(\d{2})(?::?(\d{2})(?::?(\d{2}))?)?(?:[,.](\d+))?(?:[Zz]|([+-])(\d{2})(?::?(\d{2}))?)?)?$/
 
 // read in UTC unless it has an offset, so it's one instant on every machine
 const isoDateOf = (parts: RegExpExecArray): Date | undefined => {
@@ -143,19 +154,33 @@ const isoDateOf = (parts: RegExpExecArray): Date | undefined => {
 	return date
 }
 
+// a calendar date on a day past the 28th, which iso8601Matcher takes only in
+// a month that has it
+const lateDay = /^([+-]?\d{4}(-?)(?:0[1-9]|1[0-2])\2)(?:29|3[01])(?=T|$)/
+
 // an ISO date is read as string.date.iso.parse reads it, other forms by the host's Date
 const readDate = (s: string): Date | undefined => {
 	if (iso8601Matcher.test(s)) {
 		const parts = isoDateParts.exec(s)
 		return parts ? isoDateOf(parts) : undefined
 	}
+	// an ISO date but for a day its month doesn't have, e.g. 2025-02-30, which
+	// new Date would roll into the next month
+	const on28th = s.replace(lateDay, (_, monthOf: string) => `${monthOf}28`)
+	if (on28th !== s && iso8601Matcher.test(on28th)) return
 	const date = new Date(s)
 	return Number.isNaN(date.valueOf()) ? undefined : date
 }
 
-export const parseIsoDate = (s: string, ctx: Traversal): Date | ArkError => {
+export const parseIsoDate = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): Date | ArkError => {
 	const parts = isoDateParts.exec(s)
-	return (parts && isoDateOf(parts)) ?? ctx.error(isoDateParseError)
+	return (
+		(parts && isoDateOf(parts)) ?? ctx.error({ ...isoDateParseError, ...says })
+	)
 }
 
 // parsed as a number so the string is treated as milliseconds
@@ -178,7 +203,11 @@ export const epochDescriptions = {
 // number.epoch's phrase describes its errors
 const epochMeta = { keyword: "number.epoch" } as const
 
-export const isEpochString = (s: string, ctx: Traversal): boolean => {
+export const isEpochString = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): boolean => {
 	const n = Number.parseInt(s)
 	return (
 		!Number.isFinite(n) ?
@@ -187,7 +216,8 @@ export const isEpochString = (s: string, ctx: Traversal): boolean => {
 				data: n,
 				description: epochDescriptions.domain,
 				meta: epochMeta,
-				domain: "number"
+				domain: "number",
+				...says
 			})
 		: n < -maxEpoch ?
 			ctx.reject({
@@ -195,7 +225,8 @@ export const isEpochString = (s: string, ctx: Traversal): boolean => {
 				data: n,
 				description: epochDescriptions.min,
 				meta: epochMeta,
-				rule: -maxEpoch
+				rule: -maxEpoch,
+				...says
 			})
 		: n > maxEpoch ?
 			ctx.reject({
@@ -203,7 +234,8 @@ export const isEpochString = (s: string, ctx: Traversal): boolean => {
 				data: n,
 				description: epochDescriptions.max,
 				meta: epochMeta,
-				rule: maxEpoch
+				rule: maxEpoch,
+				...says
 			})
 		:	true
 	)
@@ -211,28 +243,19 @@ export const isEpochString = (s: string, ctx: Traversal): boolean => {
 
 const jsonString = "a JSON string"
 
-// what String writes for the SyntaxError JSON.parse or RegExp throws
-const describeSyntaxError = ({ name, message }: SyntaxError): string =>
-	`${name}: ${message}`
-
-export const writeJsonSyntaxErrorProblem = (error: unknown): string =>
-	`must be ${jsonString} (${describeSyntaxError(error as SyntaxError)})`
-
-// a JSON keyword's error carries the SyntaxError JSON.parse threw as its cause
-const jsonProblem: Locale.ProblemWriter = (e, locale) =>
-	e.code === "predicate" && e.cause !== undefined ?
-		writeJsonSyntaxErrorProblem(e.cause)
-	:	locale.problem(e, locale)
-
 const jsonError = /* @__PURE__ */ keywordError("string.json", jsonString)
 
-export const isJsonString = (s: string, ctx: Traversal): boolean => {
+export const isJsonString = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): boolean => {
 	try {
 		JSON.parse(s)
 		return true
 	} catch (e) {
 		if (!(e instanceof SyntaxError)) throw e
-		return ctx.reject({ ...jsonError, cause: e })
+		return ctx.reject({ ...jsonError, cause: e, ...says })
 	}
 }
 
@@ -263,8 +286,12 @@ const rejectInfinity = (k: string, v: unknown) => {
 	return v
 }
 
-export const parseJson = (s: string, ctx: Traversal): Json | ArkError => {
-	if (s.length === 0) return ctx.error(jsonParseError)
+export const parseJson = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): Json | ArkError => {
+	if (s.length === 0) return ctx.error({ ...jsonParseError, ...says })
 	try {
 		return JSON.parse(
 			s,
@@ -274,14 +301,38 @@ export const parseJson = (s: string, ctx: Traversal): Json | ArkError => {
 		)
 	} catch (e) {
 		if (!(e instanceof SyntaxError)) throw e
-		return ctx.error({ ...jsonParseError, cause: e })
+		return ctx.error({ ...jsonParseError, cause: e, ...says })
 	}
 }
 
-export const stringifyJson = (data: Json): string => JSON.stringify(data)
+const jsonSerializable = "a JSON-serializable value"
+
+const jsonStringifyError = /* @__PURE__ */ keywordError(
+	"object.json.stringify",
+	jsonSerializable
+)
+
+export const stringifyJson = (
+	data: Json,
+	ctx?: Traversal
+): string | ArkError => {
+	try {
+		const result = JSON.stringify(data)
+		if (result !== undefined) return result
+		if (!ctx) throw new TypeError("Value is not JSON-serializable")
+		return ctx.error(jsonStringifyError)
+	} catch (e) {
+		if (!ctx || !(e instanceof TypeError)) throw e
+		return ctx.error({ ...jsonStringifyError, cause: e })
+	}
+}
 
 // inverses of parse keywords, which arktype/codecs encodes with
-export const writeIsoDate = (date: Date): string => date.toISOString()
+export const writeIsoDate = (date: Date): string => {
+	const iso = date.toISOString()
+	// ECMAScript pads negative years to 6 digits (-000001-...); string.date.iso expects 4 (-0001-...)
+	return iso.startsWith("-00") ? `-${iso.slice(3)}` : iso
+}
 
 export const writeEpoch = (date: Date): string => `${date.getTime()}`
 
@@ -318,31 +369,38 @@ export const emptyCollectionDefaults = {
 	[literal in EmptyCollectionLiteral]: () => inferDefaultLiteral<literal>
 }
 
+// returns a thunk producing a fresh array copy on each call
+export const arrayDefault = (
+	elements: readonly unknown[]
+): (() => unknown[]) =>
+	elements.some(e => e instanceof Date) ?
+		() => elements.map(e => (e instanceof Date ? new Date(e) : e))
+	:	() => [...elements]
+
 const regexPattern = "a regex pattern"
 
 const regexError = /* @__PURE__ */ keywordError("string.regex", regexPattern)
 
-export const isRegexPattern = (s: string, ctx: Traversal): boolean => {
+export const isRegexPattern = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): boolean => {
 	try {
 		new RegExp(s)
 		return true
 	} catch (e) {
-		return ctx.reject({ ...regexError, cause: e })
+		return ctx.reject({ ...regexError, cause: e, ...says })
 	}
 }
 
 /** en's phrases of the keywords that write the errors they raise through ctx */
 export const raisedErrorPhrases = {
-	"string.json": { noun: jsonString, problem: jsonProblem },
-	"string.json.parse": { noun: jsonString, problem: jsonProblem },
-	"string.regex": {
-		noun: regexPattern,
-		problem: (e, locale) =>
-			e.code === "predicate" && e.cause !== undefined ?
-				`must be ${regexPattern} (${describeSyntaxError(e.cause as SyntaxError)})`
-			:	locale.problem(e, locale)
-	}
-} as const satisfies Record<string, Locale.KeywordWriters>
+	"object.json.stringify": jsonSerializable,
+	"string.json": jsonString,
+	"string.json.parse": jsonString,
+	"string.regex": regexPattern
+} as const satisfies Record<string, Locale.KeywordPhrase>
 
 // http(s) with simple host labels always parses; cased without the i flag
 const plainUrl =
@@ -357,11 +415,15 @@ const urlParseError = /* @__PURE__ */ keywordError(
 	"a URL string"
 )
 
-export const parseUrl = (s: string, ctx: Traversal): URL | ArkError => {
+export const parseUrl = (
+	s: string,
+	ctx: Traversal,
+	says?: Says
+): URL | ArkError => {
 	try {
 		return new URL(s)
 	} catch {
-		return ctx.error(urlParseError)
+		return ctx.error({ ...urlParseError, ...says })
 	}
 }
 
@@ -379,6 +441,13 @@ export const parseFormData = (data: FormData): ParsedFormData => {
 			if (typeof existing === "string" || existing instanceof FileConstructor)
 				result[k] = [existing, v]
 			else existing.push(v)
+		} else if (k === "__proto__") {
+			Object.defineProperty(result, k, {
+				value: v,
+				writable: true,
+				enumerable: true,
+				configurable: true
+			})
 		} else result[k] = v
 	}
 	return result

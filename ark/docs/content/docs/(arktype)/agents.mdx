@@ -3,7 +3,7 @@ title: Agents
 description: Help Claude Code, Codex, Cursor and other coding agents write ArkType.
 ---
 
-Every error ArkType reports names its fix: `tsc`'s as a definition is written, a [precompiled](/docs/precompile) build's and validation's. An agent can close each loop on its own, which is also why precompiling costs little with one: the build step is one more loop it already runs.
+Every error ArkType reports names its fix: from `tsc` as a definition is written, from a [precompiled](/docs/precompile) build and from validation. An agent closes each loop on its own, the build step included.
 
 ## Skill
 
@@ -13,13 +13,13 @@ The ArkType [skill](https://github.com/arktypeio/arktype/blob/main/ark/type/skil
 npx skills add arktypeio/arktype
 ```
 
-This installs the skill from the repository's default branch, which tracks the latest release. The `arktype` package also includes the skill at `skills/arktype/SKILL.md`, so tools like [skills-npm](https://github.com/antfu/skills-npm) can link the copy that matches your installed version.
+This installs the skill from the repository's default branch, which tracks the latest release. The `arktype` package also includes the skill at `skills/arktype/SKILL.md`: run `npx arktype skill install` (or `npx arktype init`, which also writes `ark.json`) to install the bundled copy matching your installed version, or link it with tools like [skills-npm](https://github.com/antfu/skills-npm).
 
-Agents read two references the skill links when a task needs them: the [migration guide](/docs/migrating), when they convert schemas from Zod, Valibot, TypeBox, Yup, Joi, Effect Schema or JSON Schema, and a precompile guide with the setup for each bundler, Next.js and test runner and the fix for each build error.
+Agents read two references the skill links when a task needs them: the [migration guide](/docs/migrating), when they convert schemas from Zod, Valibot, TypeBox, Yup, Joi, Effect Schema or JSON Schema, and a precompile guide with the setup for each bundler, Next.js and test runner and the fix for each build error. To upgrade from ArkType 2, the skill sends them to [Upgrading](/docs/upgrading): ask for `Upgrade this project to ArkType 3`.
 
 ## Migrate from Zod
 
-With the skill installed, migrate in one prompt:
+With the skill installed — or run `npx arktype migrate` to install the bundled skill and print a prompt tailored to your project — migrate in one prompt:
 
 ```
 Migrate this project from Zod to ArkType.
@@ -37,11 +37,11 @@ Migrate this project from Zod to ArkType and precompile it.
 
 Every page of these docs is available as Markdown by adding `.md` to its URL, e.g. [/docs/intro/setup.md](https://arktype.io/docs/intro/setup.md). The Copy page button beside each page's title copies it, and its menu opens it in Claude, ChatGPT or Cursor.
 
-[/llms.txt](https://arktype.io/llms.txt) is an index of every page, with a link to its Markdown and a one-line description, following the [llms.txt](https://llmstxt.org) convention. [/llms-full.txt](https://arktype.io/llms-full.txt) has the full text of every ArkType page in one file. Precompile, ArkRegex, Attest, JSON Schema, ArkSets and Internals each have a file like it at their section's URL plus `/llms.txt`, like [/docs/precompile/llms.txt](https://arktype.io/docs/precompile/llms.txt).
+[/llms.txt](https://arktype.io/llms.txt) is an index of every page, with a link to its Markdown and a one-line description, following the [llms.txt](https://llmstxt.org) convention. [/llms-full.txt](https://arktype.io/llms-full.txt) has the full text of every ArkType page in one file. Precompile, ArkRegex, Attest, JSON Schema and Internals each have a file like it at their section's URL plus `/llms.txt`, like [/docs/precompile/llms.txt](https://arktype.io/docs/precompile/llms.txt).
 
 ## Precompile
 
-A [precompiled](/docs/precompile) build reports each definition it can't precompile with its file, line and column, the reason and the fix. [With agents](/docs/precompile#with-agents) shows one and the tools that shorten the loop: `arktype-precompile --check`, the ESLint rule and shadow mode. [Troubleshooting](/docs/precompile/troubleshooting) lists the fix for each report.
+A [precompiled](/docs/precompile) build reports each definition it can't precompile with its file, line, reason and fix. [With agents](/docs/precompile#with-agents) shows one and the tools that shorten the loop, and [Troubleshooting](/docs/precompile/troubleshooting) lists the fix for each report.
 
 ## AGENTS.md
 
@@ -57,7 +57,7 @@ Agents that don't load skills still read your `AGENTS.md` or `CLAUDE.md`. Paste 
 If you precompile, add:
 
 ```md
-- ArkType definitions are precompiled by @ark/aot when the app builds. Fix each precompile error as its last line says, and don't set allowUnsafe or runtime: "arktype" to get past one. `npx arktype-precompile --check src` lists them without building. Setup and fixes: https://arktype.io/docs/precompile/llms.txt
+- ArkType definitions are precompiled by @ark/aot when the app builds. Fix each precompile error as its last line says, and don't set allowUnsafe or runtime: "arktype" to get past one. `npx arktype check src` lists them without building. Setup and fixes: https://arktype.io/docs/precompile/llms.txt
 ```
 
 ## Building agents
@@ -70,7 +70,7 @@ declare const server: {
 	registerTool(
 		name: string,
 		config: { description: string; inputSchema: type.Any },
-		handler: (args: { name: string; times?: number }) => unknown
+		handler: (args: { name: string; times: number }) => unknown
 	): void
 }
 // ---cut-end---
@@ -79,14 +79,16 @@ server.registerTool(
 	"greet",
 	{
 		description: "Greet someone by name",
-		inputSchema: type({ name: "string", "times?": "1 <= number.integer <= 5" })
+		inputSchema: type({ name: "string", times: "1 <= number.integer <= 5 = 1" })
 	},
 	async ({ name, times }) => ({
-		content: [{ type: "text", text: `Hello, ${name}! `.repeat(times ?? 1) }]
+		content: [{ type: "text", text: `Hello, ${name}! `.repeat(times) }]
 	})
 )
 ```
 
 Calling `greet` with `times: 99` returns an error result to the model with ArkType's message, `times must be at most 5`, so it knows what to fix.
+
+The [AI SDK](/docs/integrations#ai-sdk), the [OpenAI SDK](/docs/integrations#openai-sdk) and the [Anthropic SDK](/docs/integrations#anthropic-sdk) take a Type for a tool's input or a structured output too.
 
 A [precompiled](/docs/precompile) validator ships `~standard.jsonSchema`, which the SDK reads to describe the tool, as the build sees the SDK read it.

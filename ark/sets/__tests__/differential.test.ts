@@ -3,11 +3,16 @@ import { Ajv } from "ajv"
 import { Ajv2020 } from "ajv/dist/2020.js"
 import { parse } from "arksets"
 
-// ajv as the spec reads it: formats are annotations, and draft-07 ignores a $ref's siblings
-const ajv2020 = new Ajv2020({ strict: false, validateFormats: false })
+// ajv as the spec reads it: formats are annotations, decimal multipleOf is exact, and draft-07 ignores a $ref's siblings
+const ajv2020 = new Ajv2020({
+	strict: false,
+	validateFormats: false,
+	multipleOfPrecision: 12
+})
 const ajv07 = new Ajv({
 	strict: false,
 	validateFormats: false,
+	multipleOfPrecision: 12,
 	ignoreKeywordsWithRef: true
 })
 
@@ -69,18 +74,29 @@ const values: unknown[] = [
 
 const lengthSafeValues = values.filter(v => !astral.includes(v as string))
 
+const compile = (schema: object | boolean) =>
+	(
+		typeof schema === "object" &&
+		String((schema as { $schema?: string }).$schema).includes("draft-07")
+	) ?
+		ajv07.compile(schema)
+	:	ajv2020.compile(schema)
+
+const throws = (f: () => unknown): boolean => {
+	try {
+		f()
+		return false
+	} catch {
+		return true
+	}
+}
+
 const disagreementsOf = (
 	schema: object | boolean,
 	data: unknown[]
 ): unknown[] => {
 	const root = parse(schema)
-	const validate =
-		(
-			typeof schema === "object" &&
-			String((schema as { $schema?: string }).$schema).includes("draft-07")
-		) ?
-			ajv07.compile(schema)
-		:	ajv2020.compile(schema)
+	const validate = compile(schema)
 	return data.filter(v => root.allows(v) !== validate(v))
 }
 
@@ -99,7 +115,7 @@ const agrees = (...schemas: (object | boolean)[]) =>
 contextualize(() => {
 	it("boolean schemas", () => agrees(true, false, {}))
 
-	it("type", () =>
+	it("type", () => {
 		agrees(
 			{ type: "string" },
 			{ type: "number" },
@@ -111,7 +127,10 @@ contextualize(() => {
 			{ type: ["string", "null"] },
 			{ type: ["integer", "number"] },
 			{ type: ["object", "array"] }
-		))
+		)
+		// both reject JS functions as JSON objects
+		agreesOn([() => {}, function fn() {}, {}, []], { type: "object" })
+	})
 
 	it("const and enum", () =>
 		agrees(
@@ -301,8 +320,140 @@ contextualize(() => {
 			{
 				$schema: "http://json-schema.org/draft-07/schema#",
 				dependencies: { a: ["b"], kind: { required: ["n"] } }
+			},
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "array",
+				prefixItems: [{ type: "string" }]
+			},
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "array",
+				prefixItems: [{ type: "string" }],
+				items: { type: "number" }
+			},
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "object",
+				dependentRequired: { a: ["b"] },
+				dependentSchemas: { a: { required: ["c"] } }
+			},
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "array",
+				contains: { type: "number" },
+				minContains: 2,
+				maxContains: 1
+			},
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				type: "array",
+				contains: { type: "number" },
+				minContains: 0
 			}
 		))
+
+	it("OpenAPI 3.0 nullable", () =>
+		agrees(
+			{ type: "string", nullable: true },
+			{ type: "string", nullable: false },
+			{ type: ["string", "number"], nullable: true },
+			{ type: "null", nullable: true },
+			{ type: "string", nullable: true, enum: ["a", "b"] },
+			{ type: "string", nullable: true, enum: ["a", null] },
+			{ type: "string", nullable: true, const: "a" },
+			{ type: "number", nullable: true, minimum: 2 },
+			{ type: "object", nullable: true, required: ["a"] },
+			{ type: "string", nullable: true, not: { type: "null" } },
+			{ type: "object", nullable: true, allOf: [{ required: ["a"] }] },
+			{ type: "object", nullable: true, allOf: [{ type: "object" }] },
+			{
+				$defs: { s: { type: "string" } },
+				$ref: "#/$defs/s",
+				type: "string",
+				nullable: true
+			},
+			{ properties: { a: { type: "number", nullable: true } } }
+		))
+
+	it("OpenAPI 3.0 nullable without sibling type", () => {
+		const checkEquivalent = (schema: object, equivalent: object) => {
+			const root = parse(schema)
+			const validate = compile(equivalent)
+			attest({
+				schema,
+				disagreements: values.filter(v => root.allows(v) !== validate(v))
+			}).equals({ schema, disagreements: [] })
+		}
+		checkEquivalent({ nullable: true }, {})
+		checkEquivalent({ nullable: false }, {})
+		checkEquivalent(
+			{ allOf: [{ type: "string" }], nullable: true },
+			{ type: ["string", "null"] }
+		)
+		checkEquivalent(
+			{ allOf: [{ type: "string" }], nullable: false },
+			{ type: "string" }
+		)
+		checkEquivalent(
+			{ anyOf: [{ type: "string" }, { type: "number" }], nullable: true },
+			{ type: ["string", "number", "null"] }
+		)
+		checkEquivalent(
+			{ oneOf: [{ minimum: 2 }, { maximum: 4 }], nullable: true },
+			{ anyOf: [{ oneOf: [{ minimum: 2 }, { maximum: 4 }] }, { type: "null" }] }
+		)
+		checkEquivalent(
+			{ $defs: { s: { type: "string" } }, $ref: "#/$defs/s", nullable: true },
+			{ type: ["string", "null"] }
+		)
+		// draft-07 ignores $ref siblings, including nullable
+		checkEquivalent(
+			{
+				$schema: "http://json-schema.org/draft-07/schema#",
+				definitions: { s: { type: "string" } },
+				$ref: "#/definitions/s",
+				nullable: true
+			},
+			{ type: "string" }
+		)
+		checkEquivalent(
+			{ enum: ["a", "b"], nullable: true },
+			{ enum: ["a", "b", null] }
+		)
+		checkEquivalent({ const: "a", nullable: true }, { enum: ["a", null] })
+	})
+
+	it("OpenAPI 3.0 nullable invalid forms", () => {
+		const schemas = [
+			{ type: "null", nullable: false },
+			{ type: ["string", "null"], nullable: false },
+			{ type: "string", nullable: "true" },
+			{ allOf: [{ type: "string" }], nullable: "true" }
+		]
+		for (const schema of schemas) {
+			attest({ schema, arksets: throws(() => parse(schema)) }).equals({
+				schema,
+				arksets: throws(() => compile(schema))
+			})
+		}
+	})
+
+	it("Standard JSON Schema output of untyped constrained subschemas rejects invalid numbers in Ajv", () => {
+		const root = parse({ type: "object", properties: { n: { minimum: 0 } } })
+		const standard = root["~standard"].jsonSchema.input({
+			target: "draft-2020-12"
+		})
+		const validate = ajv2020.compile(standard)
+		attest(validate({ n: 5 })).equals(true)
+		attest(validate({ n: 0 })).equals(true)
+		attest(validate({ n: "x" })).equals(true)
+		attest(validate({ n: null })).equals(true)
+		attest(validate({ n: true })).equals(true)
+		attest(validate({ n: [] })).equals(true)
+		attest(validate({ n: {} })).equals(true)
+		attest(validate({ n: -1 })).equals(false)
+	})
 
 	it("annotations", () =>
 		agrees(

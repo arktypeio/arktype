@@ -4,9 +4,10 @@ import {
 	type BaseRoot,
 	type GenericAst,
 	type GenericRoot,
+	type PrivateDeclaration,
 	type arkKind,
+	type exportedNameOf,
 	type genericParamNames,
-	type resolvableReferenceIn,
 	type writeNonSubmoduleDotMessage
 } from "@ark/schema"
 import {
@@ -21,10 +22,12 @@ import {
 	type NonFiniteNumberLiteral,
 	type NumberLiteral,
 	type Scanner,
+	type anyOrNever,
 	type join,
-	type lastOf
+	type lastOf,
+	type noSuggest
 } from "@ark/util"
-import type { ArkAmbient } from "../../../config.ts"
+import type { AmbientKey, ambientOf } from "../../../config.ts"
 import type { resolutionToAst } from "../../../scope.ts"
 import type { GenericInstantiationAst } from "../../ast/generic.ts"
 import type { InferredAst } from "../../ast/infer.ts"
@@ -39,6 +42,7 @@ import {
 	writeInvalidGenericArgCountMessage,
 	type ParsedArgs
 } from "./genericArgs.ts"
+import { writeUnresolvableHint } from "./unresolvable.ts"
 
 export const parseUnenclosed = (s: RuntimeState): void => {
 	const token = shiftUntilTerminator(s.sc)
@@ -138,7 +142,8 @@ const unenclosedToNode = (s: RuntimeState, token: string): BaseRoot =>
 					shiftUntilTerminator(s.shiftedBy(1).sc)
 				)
 			:	writeMissingOperandMessage(s)
-		:	writeUnresolvableMessage(token)
+		:	writeUnresolvableMessage(token) +
+				writeUnresolvableHint(token, s.ctx.$, s.ctx.args)
 	)
 
 const maybeParseReference = (
@@ -181,17 +186,20 @@ type tryResolve<
 	unscanned extends string,
 	token extends string,
 	$,
-	args
+	args,
+	ambient = ambientOf<$>
 > =
 	token extends keyof args ?
 		parseResolution<s, unscanned, token, args[token], $, args>
 	: token extends keyof $ ?
-		parseResolution<s, unscanned, token, $[token], $, args>
-	: // this assumes there are no private aliases in the ambient scope
-	token extends keyof ArkAmbient.$ ?
-		parseResolution<s, unscanned, token, ArkAmbient.$[token], $, args>
+		token extends noSuggest ?
+			unresolvableState<s, token, $, args, []>
+		:	parseResolution<s, unscanned, token, $[token], $, args>
 	: `#${token}` extends keyof $ ?
 		parseResolution<s, unscanned, token, $[`#${token}`], $, args>
+	: // this assumes there are no private aliases in the ambient scope
+	token extends keyof ambient ?
+		parseResolution<s, unscanned, token, ambient[token], $, args>
 	: token extends NumberLiteral<infer n> ?
 		s.setRoot<s, InferredAst<n, token>, unscanned>
 	: token extends NonFiniteNumberLiteral ?
@@ -199,22 +207,25 @@ type tryResolve<
 	: token extends (
 		`${infer submodule extends keyof $ & string}.${infer reference}`
 	) ?
-		tryResolveSubmodule<
-			token,
-			$[submodule],
-			reference,
-			s,
-			unscanned,
-			$,
-			args,
-			[submodule]
-		>
+		submodule extends noSuggest ?
+			unresolvableState<s, token, $, args, []>
+		:	tryResolveSubmodule<
+				token,
+				$[submodule],
+				reference,
+				s,
+				unscanned,
+				$,
+				args,
+				[submodule]
+			>
 	: token extends (
-		`${infer submodule extends keyof ArkAmbient.$ & string}.${infer reference}`
+		`${infer submodule extends keyof ambient & string}.${infer reference}`
 	) ?
 		tryResolveSubmodule<
 			token,
-			ArkAmbient.$[submodule],
+			// a private submodule shadows the keyword of its name
+			`#${submodule}` extends keyof $ ? $[`#${submodule}`] : ambient[submodule],
 			reference,
 			s,
 			unscanned,
@@ -225,7 +236,22 @@ type tryResolve<
 	: token extends BigintLiteral<infer b> ?
 		s.setRoot<s, InferredAst<b, token>, unscanned>
 	: token extends "keyof" ? s.addPrefix<s, "keyof", unscanned>
-	: unresolvableState<s, token, $, args, []>
+	: // a private submodule no keyword is named for, checked last so a
+	// definition without one doesn't pay for it
+	`#${token}` extends (
+		`${infer submodule extends keyof $ & string}.${infer reference}`
+	) ?
+		tryResolveSubmodule<
+			token,
+			$[submodule],
+			reference,
+			s,
+			unscanned,
+			$,
+			args,
+			[submodule extends PrivateDeclaration<infer name> ? name : never]
+		>
+	:	unresolvableState<s, token, $, args, []>
 
 type tryResolveSubmodule<
 	token extends string,
@@ -237,7 +263,11 @@ type tryResolveSubmodule<
 	args,
 	submodulePath extends string[]
 > =
-	resolution extends { [arkKind]: "module" } ?
+	// never or any, like the keyword never or unknown.any, is no module, where
+	// checking it as one would distribute over or into both branches
+	[resolution] extends [anyOrNever] ?
+		s.error<writeNonSubmoduleDotMessage<lastOf<submodulePath>>>
+	: resolution extends { [arkKind]: "module" } ?
 		reference extends keyof resolution ?
 			parseResolution<s, unscanned, token, resolution[reference], $, args>
 		: reference extends (
@@ -253,7 +283,7 @@ type tryResolveSubmodule<
 				args,
 				[...submodulePath, nestedSubmodule]
 			>
-		:	unresolvableState<s, reference, resolution, {}, submodulePath>
+		:	unresolvableState<s, reference, resolution, {}, submodulePath, $>
 	:	s.error<writeNonSubmoduleDotMessage<lastOf<submodulePath>>>
 
 /** Provide valid completions for the current token, or fallback to an
@@ -263,7 +293,8 @@ export type unresolvableState<
 	token extends string,
 	res,
 	args,
-	submodulePath extends string[]
+	submodulePath extends string[],
+	$ = res
 > =
 	[token, s["unscanned"]] extends ["", Scanner.shift<"#", infer unscanned>] ?
 		shiftUntilTerminator<unscanned> extends (
@@ -272,11 +303,18 @@ export type unresolvableState<
 			s.error<writePrefixedPrivateReferenceMessage<name>>
 		:	never
 	: validReferenceFromToken<token, res, args, submodulePath> extends never ?
-		s.error<writeUnresolvableMessage<qualifiedReference<token, submodulePath>>>
+		s.error<
+			writeUnresolvableWithHint<qualifiedReference<token, submodulePath>, $>
+		>
 	:	s.completion<`${s["scanned"]}${qualifiedReference<
 			validReferenceFromToken<token, res, args, submodulePath>,
 			submodulePath
 		>}`>
+
+type writeUnresolvableWithHint<name extends string, $> =
+	[$] extends [{ readonly [k in AmbientKey]: unknown }] ?
+		writeUnresolvableMessage<name>
+	:	`${writeUnresolvableMessage<name>}${writeUnresolvableHint<name>}`
 
 type qualifiedReference<
 	reference extends string,
@@ -290,7 +328,9 @@ type validReferenceFromToken<
 	submodulePath extends string[]
 > = Extract<
 	submodulePath["length"] extends 0 ? BaseCompletions<$, args>
-	:	resolvableReferenceIn<$>,
+	:	// a submodule's private keys aren't read through it, and its root is
+		// what its own name references
+		Exclude<exportedNameOf<$>, "root">,
 	`${token}${string}`
 >
 

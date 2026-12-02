@@ -1,6 +1,7 @@
 import {
 	flatMorph,
 	hasDomain,
+	hasOwn,
 	printable,
 	serializePrimitive,
 	throwParseError,
@@ -28,7 +29,7 @@ import type {
 import type { BaseScope, ResolvedScopeConfig } from "../scope.ts"
 import type { Structure } from "../structure/structure.ts"
 import { compileSerializedValue } from "./compile.ts"
-import type { BaseNodeDeclaration } from "./declare.ts"
+import type { ArkEnv, BaseNodeDeclaration } from "./declare.ts"
 import type { Disjoint } from "./disjoint.ts"
 import { errorWriters, errorWritersByCode } from "./errorWriters.ts"
 import { namedReference } from "./registry.ts"
@@ -196,7 +197,7 @@ export const precedenceByKind: PrecedenceByKind = flatMorph(
 )
 
 export const isNodeKind = (value: unknown): value is NodeKind =>
-	typeof value === "string" && value in precedenceByKind
+	typeof value === "string" && hasOwn(precedenceByKind, value)
 
 export function assertNodeKind<kind extends NodeKind>(
 	value: BaseNode,
@@ -241,7 +242,7 @@ export type keyImplementationsOf<d extends BaseNodeDeclaration> = {
 
 // a string that reads like another value's serialization is quoted
 const ambiguousStringPattern =
-	/^(?:"|\$ark\d*\.|(?:NaN|-?Infinity|-0|-?\d+n|undefined|[+-]?\d{4,6}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)$)/
+	/^(?:"|\$ark\d*\.|(?:NaN|-?Infinity|-0|-?\d+n|undefined|Invalid Date|[+-]?\d{4,6}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z)$)/
 
 export const defaultValueSerializer = (v: unknown): Json => {
 	if (typeof v === "string")
@@ -287,7 +288,9 @@ export type NodeKeyImplementation<
 		reduceIo?: (
 			ioKind: "in" | "out",
 			inner: makeRootAndArrayPropertiesMutable<d["inner"]>,
-			value: d["inner"][k]
+			value: d["inner"][k],
+			// the node whose io it is
+			node: BaseNode
 		) => void
 	},
 	// require keys containing children specify it, although it can be false in cases like
@@ -331,13 +334,19 @@ export const compileObjectLiteral = (ctx: object): string => {
 export type nodeImplementationOf<d extends BaseNodeDeclaration> =
 	nodeImplementationInputOf<d> & {
 		stacks: d["stacks"]
-		defaults: Required<NodeConfig<d["kind"]>>
+		defaults: Required<NodeConfig<d["kind"]>> & {
+			description: DescriptionWriter<d["kind"]>
+		}
 	}
 
 export type nodeImplementationInputOf<d extends BaseNodeDeclaration> =
 	CommonNodeImplementationInput<d> & {
 		defaults: { description: DescriptionWriter<d["kind"]> }
 	} & (d["stacks"] extends true ? { stacks: true } : {})
+
+export type DescriptionConfig<kind extends NodeKind = NodeKind> =
+	| string
+	| DescriptionWriter<kind>
 
 export type DescriptionWriter<kind extends NodeKind = NodeKind> = (
 	node: nodeOfKind<kind>

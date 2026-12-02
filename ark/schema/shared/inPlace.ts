@@ -94,14 +94,19 @@ const writesOf = (structure: StructureNode): Writes => {
 		if (!returnsInput(prop.value)) writes.values.named.add(prop.key)
 		if (prop.hasDef()) {
 			writes.added.named.add(prop.key)
-			if (prop.value.tfs) writes.addsOnlyDefaults = false
+			if (prop.value.tfs || typeof prop.default === "function")
+				writes.addsOnlyDefaults = false
 		}
 	}
 	if (structure.index?.some(index => !returnsInput(index.value)))
 		writes.values.every = true
 	if (sequence?.defaultables) {
 		writes.added.indices = true
-		if (sequence.defaultables.some(([node]) => node.tfs))
+		if (
+			sequence.defaultables.some(
+				([node, value]) => node.tfs || typeof value === "function"
+			)
+		)
 			writes.addsOnlyDefaults = false
 	}
 	return writes
@@ -117,7 +122,8 @@ const readsOf = (node: BaseRoot): Reads | undefined => {
 	const readsLength = !!(
 		node.inner.exactLength ||
 		node.inner.minLength ||
-		node.inner.maxLength
+		node.inner.maxLength ||
+		node.inner.notEqualLength
 	)
 	if (!structure && !readsLength) return
 	const reads: Reads = { values: keys(), everyPresence: false }
@@ -235,6 +241,8 @@ const holdsWriter = (places: Map<string, Place>): boolean => {
 
 const writesSoundly = (places: Map<string, Place>): boolean => {
 	for (const { node } of places.values()) {
+		// each joined branch transforms data as the union received it
+		if (node.is("union") && node.keepsAny) return false
 		const structure = node.is("intersection") ? node.structure : undefined
 		if (structure && transformsKeyTwice(structure)) return false
 	}
@@ -282,7 +290,7 @@ const writesUnread = (places: Map<string, Place>): boolean => {
 /** arktype's morphs passed ctx that read only their input through it */
 export const inputOnlyMorphs: WeakSet<Function> = new WeakSet()
 
-// a morph passed ctx can read the input's writes through ctx.root
+// a morph or user predicate passed ctx can read the input's writes through ctx.root
 const passesContext = (places: Map<string, Place>): boolean => {
 	for (const { node } of places.values()) {
 		if (
@@ -292,6 +300,13 @@ const passesContext = (places: Map<string, Place>): boolean => {
 					!hasArkKind(morph, "root") &&
 					arityOf(morph) !== 1 &&
 					!inputOnlyMorphs.has(morph)
+			)
+		)
+			return true
+		if (
+			node.is("intersection") &&
+			node.inner.predicate?.some(
+				p => p.meta.keyword === undefined && arityOf(p.predicate) !== 1
 			)
 		)
 			return true
@@ -337,7 +352,7 @@ const inPlaceRuntimeOf = (runtime: RootApplyRuntime): RootApplyRuntime => {
 	return inPlace
 }
 
-const writesInPlaceAsConfigured = (root: BaseRoot) =>
+const writesInPlaceAsConfigured = (root: BaseRoot): boolean =>
 	writesInPlace(root, root.$.cfg.mutatesInput)
 
 const isWriter = (node: BaseNode): boolean =>
@@ -357,10 +372,21 @@ const transformsCalledBy = (root: BaseRoot): BaseNode[] => {
 		for (const reached of [node, structure, structure?.sequence])
 			if (reached?.tfs) called.push(reached)
 	}
-	for (const { node } of placesOf(root).values()) {
-		call(node)
-		if (node.is("union")) for (const caseNode of node.caseNodes) call(caseNode)
+	const visited = new Set<BaseNode>()
+	const visit = (held: BaseRoot): void => {
+		for (const { node } of placesOf(held).values()) {
+			if (visited.has(node)) continue
+			visited.add(node)
+			call(node)
+			if (!node.is("union")) continue
+			// a union has no case nodes until it's discriminated
+			void node.discriminant
+			// a case is a node of its own, as is each it holds: a union
+			// discriminated again, or a key the discriminant was pruned from
+			for (const caseNode of node.caseNodes) visit(caseNode)
+		}
 	}
+	visit(root)
 	return called
 }
 
@@ -386,15 +412,29 @@ export const inPlaceTransforms: InPlaceTransforms = {
 	get checking() {
 		return checking
 	},
+	writesInPlace: writesInPlaceAsConfigured,
 	applied: root => {
 		const { unbound } = root.c
 		root.c.unbound = undefined
 		if (!writesInPlaceAsConfigured(root)) return root
 		if (!root.c.applyInPlace) precompileInPlace(root, unbound)
-		return Object.assign(Object.create(root), {
-			tApply: root.c.applyInPlace,
-			tTransform: root.c.transformInPlace
+		// defined, since a frozen root's own can't be assigned over
+		return Object.create(root, {
+			tApply: { value: root.c.applyInPlace },
+			tTransform: { value: root.c.transformInPlace }
 		})
+	},
+	unbindCompiled: root => {
+		if (!writesInPlaceAsConfigured(root)) return
+		for (const node of transformsCalledBy(root)) {
+			if (!node.unitFn || !Object.isExtensible(node)) continue
+			const proto = Object.getPrototypeOf(node) as BaseNode
+			node.tApply = proto.tApply
+			if (proto.tTransform) node.tTransform = proto.tTransform
+			node.unitFn = undefined
+			if (node === root || (node.isRoot() && writesInPlaceAsConfigured(node)))
+				delete node.c.rootApply
+		}
 	},
 	runtimeOf: (root, runtime) =>
 		writesInPlaceAsConfigured(root) ? inPlaceRuntimeOf(runtime) : runtime

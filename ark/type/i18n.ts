@@ -1,10 +1,15 @@
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 export {
+	authoredDescriptionOf,
 	describeCause,
 	describeMissing,
 	groupByPath,
+	isCustomBoundUnit,
 	labelOf,
+	printedActualOf,
 	writeKeywordExpected,
+	type BoundUnit,
+	type MissingBasis,
+	type MissingValue,
 	type PathGroup
 } from "@ark/schema/i18n"
 export {

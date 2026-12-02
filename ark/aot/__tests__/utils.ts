@@ -8,20 +8,33 @@ import {
 	type PrecompileOptions
 } from "@ark/aot"
 import { fromHere } from "@ark/fs"
-import { hasArkKind } from "@ark/schema"
+import { hasArkKind } from "arktype/schema"
 import { spawnSync } from "node:child_process"
 import {
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
+	readFileSync,
 	realpathSync,
+	renameSync,
 	rmSync,
 	writeFileSync
 } from "node:fs"
+import type { Checker } from "@ark/aot/internal/declare.ts"
 import type { Plugin } from "esbuild"
 import { tmpdir } from "node:os"
 import { dirname, join, posix } from "node:path"
 
 const issuesPath = fromHere("..", "..", "schema", "shared", "issues.ts")
+
+// a path under the directory the tests write their fixtures to: temp, or the
+// one ARK_AOT_TEMP names, which `pnpm testAot --jobs` gives each shard it runs
+// at once, so that two processes writing a fixture of the same name, as a
+// file's slices or files sharing a helper here do, don't overwrite each
+// other's. It stays inside __tests__, which the precompiler's fingerprint of
+// its own code leaves out
+export const tempPath = (...segments: string[]): string =>
+	join(process.env.ARK_AOT_TEMP ?? fromHere("temp"), ...segments)
 
 // an issues module for issues.ts, as each copy of @ark/schema/runtime bundles its own
 export const issuesFrom = (file: string): Plugin => ({
@@ -181,9 +194,12 @@ export const packageFiles = (
 	)
 })
 
-// a program importing a package that opts in
+// a program importing a package that opts in. Its package is written beside
+// the committed program as each file using it loads, which `pnpm testAot
+// --jobs` may do in several processes while another builds the program, so
+// it's written as writeFixtureInPlace does
 export const writeLibrary = (): string =>
-	writeFixture(
+	writeFixtureInPlace(
 		packageFiles(
 			"tagged",
 			{
@@ -208,23 +224,23 @@ console.log(JSON.stringify(T({ a: "a", b: "[1]" })))
 try {
 	T.assert({ a: 1 })
 } catch (e) {
-	console.log(String(e), (e as { cause?: unknown }).cause instanceof type.errors)
+	console.log(String(e), (e as { arkErrors?: unknown }).arkErrors instanceof type.errors)
 }
 `,
 			"reads/main.ts": 'import { reads } from "reads"\n\nconsole.log(reads)\n',
 			...packageFiles("reads", {
 				"index.js":
-					'import { hasArkKind } from "@ark/schema"\n\nexport const reads = typeof hasArkKind\n',
+					'import { hasArkKind } from "arktype/schema"\n\nexport const reads = typeof hasArkKind\n',
 				"index.d.ts": "export declare const reads: string\n"
 			})
 		},
-		fromHere("temp", "undetailed")
+		tempPath("undetailed")
 	)
 
 // what that program logs, its errors saying only that data is invalid
 export const undetailedOutput = `true is invalid
 {"a":"a","b":[1]}
-Error: is invalid true
+TraversalError: is invalid true
 `
 
 const tempDirs: string[] = []
@@ -259,6 +275,32 @@ export const writeFixture = (
 	return root
 }
 
+// a fixture written where another process may read it at once: a file that
+// already reads as given is left alone, and one that doesn't is written beside
+// it, then renamed into place, so a reader never sees it cut short
+const writeFixtureInPlace = (
+	files: Record<string, string>,
+	root: string
+): string => {
+	for (const path in files) {
+		const target = join(root, path)
+		if (readIfExists(target) === files[path]) continue
+		mkdirSync(dirname(target), { recursive: true })
+		const written = `${target}.${process.pid}.tmp`
+		writeFileSync(written, files[path])
+		renameSync(written, target)
+	}
+	return root
+}
+
+const readIfExists = (path: string) => {
+	try {
+		return readFileSync(path, "utf8")
+	} catch {
+		return
+	}
+}
+
 // runs a bundle as an ES module
 export const runBundle = (js: string) =>
 	spawnSync(process.execPath, ["--input-type=module"], {
@@ -283,6 +325,109 @@ export const runCli = (cwd: string, ...args: string[]) =>
 		{ cwd, encoding: "utf8" }
 	)
 
+// each export a consumer reads as another type than its source's
+// declarations are keyed by TypeScript's paths, which use / on Windows too
+export const tsPath = (path: string): string => path.split("\\").join("/")
+
+// each export a consumer reads as another type than its source's, and each
+// error TypeScript reports in a declaration
+export const inexactExportsOf = (
+	fixture: string,
+	checks: Record<string, string>,
+	checker?: Checker
+): string[] => {
+	const lines = [
+		"type eq<l, r> = (<_>() => _ extends l ? 1 : 2) extends <_>() => _ extends r ? 1 : 2 ? true : false",
+		"type inferOf<t> = t extends { infer: infer o; inferIn: infer i } ? [o, i] : t"
+	]
+	const exportsByLine = lines.map(() => "")
+	const check = (name: string, comparison: string) => {
+		exportsByLine.push(name)
+		lines.push(`export const _${lines.length}: ${comparison} = true`)
+	}
+	const src = join(fixture, "src")
+	for (const file of readdirSync(src, {
+		recursive: true,
+		encoding: "utf8"
+	}).map(tsPath)) {
+		if (!file.endsWith(".ts")) continue
+		const module = file.slice(0, -3)
+		const id = module.replace(/\//g, "_")
+		exportsByLine.push("", "")
+		lines.push(
+			`import type * as ${id}Source from "./src/${file}"`,
+			`import type * as ${id}Declared from "./out/${module}.js"`
+		)
+		const source = readFileSync(join(src, file), "utf8")
+		for (const [, name] of source.matchAll(
+			/^export (?:const|function) (\w+)/gm
+		)) {
+			check(
+				`${module}.${name}`,
+				`eq<inferOf<typeof ${id}Declared.${name}>, inferOf<typeof ${id}Source.${name}>>`
+			)
+		}
+	}
+	for (const name in checks) check(name, checks[name])
+	try {
+		const cli = runCli(
+			fixture,
+			"--declare",
+			...(checker ? ["--checker", checker] : [])
+		)
+		if (cli.error) throw cli.error
+		if (cli.status !== 0) {
+			throw new Error(
+				cli.stderr ||
+					cli.stdout ||
+					`arktype-precompile exited with ${cli.status ?? cli.signal}`
+			)
+		}
+		writeFileSync(join(fixture, "consumer.ts"), lines.join("\n"))
+		const { compilerOptions } = JSON.parse(
+			readFileSync(join(fixture, "tsconfig.json"), "utf8")
+		)
+		writeFileSync(
+			join(fixture, "tsconfig.consumer.json"),
+			JSON.stringify({
+				compilerOptions: {
+					...compilerOptions,
+					noEmit: true,
+					skipLibCheck: false,
+					skipDefaultLibCheck: true,
+					rootDir: undefined,
+					types: ["node"]
+				},
+				files: ["consumer.ts"]
+			})
+		)
+		const tsc = spawnSync(
+			process.execPath,
+			[
+				fromHere("..", "..", "..", "node_modules", "typescript", "bin", "tsc"),
+				"-p",
+				"tsconfig.consumer.json"
+			],
+			{ cwd: fixture, encoding: "utf8" }
+		)
+		if (tsc.error) throw tsc.error
+		if (tsc.signal || (tsc.status !== 0 && !tsc.stdout)) {
+			throw new Error(
+				tsc.stderr || `tsc exited with ${tsc.status ?? tsc.signal}`
+			)
+		}
+		return [
+			...tsc.stdout.matchAll(/^(consumer\.ts|out\/[^(]+)\((\d+),.*$/gm)
+		].map(([text, file, line]) =>
+			file === "consumer.ts" ? exportsByLine[+line - 1] || text : text
+		)
+	} finally {
+		rmSync(join(fixture, "out"), { recursive: true, force: true })
+		rmSync(join(fixture, "consumer.ts"), { force: true })
+		rmSync(join(fixture, "tsconfig.consumer.json"), { force: true })
+	}
+}
+
 // Bun is optional, so its tests run where it is installed, as CI requires
 export const hasBun = (): boolean => {
 	if (spawnSync("bun", ["--version"]).status === 0) return true
@@ -299,7 +444,7 @@ export const inFreshProcess = <args extends unknown[], result>(
 	const passed = args.map(arg =>
 		typeof arg === "function" ? String(arg) : JSON.stringify(arg)
 	)
-	const { status, stdout, stderr } = spawnSync(
+	const { error, status, signal, stdout, stderr } = spawnSync(
 		process.execPath,
 		["--conditions", "ark-ts", "--input-type=module"],
 		{
@@ -308,6 +453,8 @@ export const inFreshProcess = <args extends unknown[], result>(
 			input: `console.log(JSON.stringify(await (${fn})(${passed.join(", ")})))`
 		}
 	)
-	if (status) throw new Error(stderr)
+	if (error) throw error
+	if (status !== 0)
+		throw new Error(stderr || `inFreshProcess exited with ${status ?? signal}`)
 	return JSON.parse(stdout)
 }

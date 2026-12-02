@@ -1,37 +1,93 @@
-<h1 align="center">ArkType</h1>
-<h3 align="center"><i>TypeScript's 1:1 validator, optimized from editor to runtime</i></h3>
+<p align="center">
+	<a href="https://arktype.io">
+		<img
+			src="https://arktype.io/3/image/og.png"
+			width="720"
+			alt="ArkType — TypeScript's smallest, fastest validator. One prompt away."
+		/>
+	</a>
+</p>
 
-ArkType validates data at runtime with definitions written in TypeScript's own syntax.
+<p align="center">
+	<a href="https://arktype.io/docs/intro/setup"><strong>Docs</strong></a>
+	&nbsp;·&nbsp;
+	<a href="https://arktype.io/#board">Benchmarks</a>
+	&nbsp;·&nbsp;
+	<a href="https://arktype.io/docs/precompile">Precompile</a>
+	&nbsp;·&nbsp;
+	<a href="https://arktype.io/docs/migrating">Migrate from Zod</a>
+	&nbsp;·&nbsp;
+	<a href="https://arktype.io/playground">Playground</a>
+	&nbsp;·&nbsp;
+	<a href="https://arktype.io/discord">Discord</a>
+</p>
+
+## Quick start
 
 ```sh
 npm install arktype
 ```
 
+Write definitions in TypeScript's own syntax — inferred 1:1 and validated at runtime. Works with anything that takes [Standard Schema](https://standardschema.dev) (tRPC, Hono, React Hook Form, Drizzle, AI SDK, MCP SDK, and more).
+
 ```ts
 import { type } from "arktype"
 
 const User = type({
-	name: "string",
+	name: "string > 0",
+	email: "string.email",
 	"age?": "number.integer >= 0"
 })
 
-const out = User({ name: "Alan", age: -1 })
+// { name: string; email: string; age?: number }
+type User = typeof User.infer
+
+const out = User({ name: "Ada", email: "ada@", age: -1 })
 
 if (out instanceof type.errors) {
+	// email must be an email address
 	// age must be non-negative
 	console.error(out.summary)
 } else {
-	// { name: string; age?: number }
+	// out is a User
 	console.log(out.name)
 }
 ```
 
-To ship less, [precompile](https://arktype.io/docs/precompile) your Types when you build: each becomes a validator with only the checks it needs, so arktype's parser never ships.
+## Migrate with one prompt
+
+1. Add the ArkType [agent skill](https://arktype.io/docs/agents):
+
+   ```sh
+   npx skills add arktypeio/arktype
+   ```
+
+2. Ask your coding agent:
+
+   ```text
+   Migrate this project from Zod to ArkType.
+   ```
+
+See the [migration guide](https://arktype.io/docs/migrating) for Zod, Valibot, TypeBox, Yup, Joi, Effect Schema, and JSON Schema.
 
 ## Docs
 
-- [arktype.io](https://arktype.io/docs/intro/setup)
-- [Using ArkType with coding agents](https://arktype.io/docs/agents): the skill (`npx skills add arktypeio/arktype`) and Markdown docs at [arktype.io/llms.txt](https://arktype.io/llms.txt)
+- **[Get started](https://arktype.io/docs/intro/setup)** — installation, editor setup, and your first type
+- **[Precompile](https://arktype.io/docs/precompile)** — compile Types at build time with `@ark/aot`
+- **[Benchmarks](https://arktype.io/#board)** — speed, startup, and bundle size, with methods and rerun commands
+- **[Migration guide](https://arktype.io/docs/migrating)** — from Zod, Valibot, TypeBox, Yup, Joi, Effect Schema, and JSON Schema
+- **[With agents](https://arktype.io/docs/agents)** — the skill and Markdown docs at [arktype.io/llms.txt](https://arktype.io/llms.txt)
+- **[What's new in 3.0](https://arktype.io/docs/blog/3.0)** — release notes and [upgrading from 2.x](https://arktype.io/docs/upgrading)
+
+## CLI
+
+`arktype` ships the `ark` binary (`init`, `migrate`, `skill`, and `check` / `emit` / `declare` via `@ark/aot`). Inside an installed project, run `pnpm exec ark` (or `npx arktype` everywhere — `ark` on npm is an unrelated package):
+
+```sh
+npx arktype init     # create ark.json and install the bundled skill
+npx arktype migrate  # install the skill and print a migration prompt
+npx arktype check    # check definitions with @ark/aot
+```
 
 ## Contributions
 

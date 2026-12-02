@@ -65,7 +65,9 @@ export abstract class BaseProp<
 
 	/** its key as a path prints it, a symbol by its name */
 	get keyStr(): string {
-		return typeof this.key === "string" ? this.key : printable(this.key)
+		return typeof this.key === "string" ?
+				formatPropKey(this.key)
+			:	printable(this.key)
 	}
 
 	protected override initFlat(): void {
@@ -98,6 +100,16 @@ export abstract class BaseProp<
 	/** whether it's an optional prop with a default */
 	hasDef(): this is Optional.Node.withDefault {
 		return "default" in this.inner
+	}
+
+	/** whether data has a value at its key, which its value transforms and a default leaves alone */
+	holdsValue(data: object): boolean {
+		return this.key in data
+	}
+
+	/** writes whether `data` holds its key with a value */
+	jsHoldsValue(js: NodeCompiler, data: string): string {
+		return `${js.serialize(this.key)} in ${data}`
 	}
 
 	tAllows(data: object, ctx: InternalTraversal | AliasDepth): boolean {
@@ -169,8 +181,8 @@ export abstract class BaseProp<
 				const site = condition && js.failingSiteOf?.(this)
 				const fails =
 					this.value.isBasis() ? `!${js.error(this, key)}`
-					: site ? `!${js.fails("failsAt", `${site}, data, ${key}`)}`
-					: `!${js.fails("failsIn", `${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${key}, ${js.site(this)}`)}`
+					: site ? `!${js.failsSite(site, "data", key)}`
+					: `!${js.failsIn(`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`)}`
 				return condition ? `${condition} || ${fails}` : fails
 			}
 			// a value whose predicates read ctx is checked at its key's path
@@ -189,3 +201,15 @@ export abstract class BaseProp<
 		)
 	}
 }
+
+const formatPropKey = (key: string): string =>
+	(
+		key === "" ||
+		key.endsWith("?") ||
+		(key.startsWith("[") && key.endsWith("]")) ||
+		key === "+ (undeclared)" ||
+		key.includes(":") ||
+		key.includes(",")
+	) ?
+		JSON.stringify(key)
+	:	key

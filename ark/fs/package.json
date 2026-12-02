@@ -1,6 +1,6 @@
 {
 	"name": "@ark/fs",
-	"version": "0.57.0-beta.0",
+	"version": "0.57.0-rc.12",
 	"license": "MIT",
 	"author": {
 		"name": "David Blass",
@@ -35,6 +35,9 @@
 	"files": [
 		"out"
 	],
+	"engines": {
+		"node": ">=22.12.0"
+	},
 	"publishConfig": {
 		"access": "public"
 	}

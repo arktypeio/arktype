@@ -15,17 +15,91 @@ import {
 	type ArkErrorCode,
 	type ExpectedContext,
 	type getAssociatedDataForError,
-	type MessageContext,
-	type ProblemContext
+	type LineContext,
+	type MessageContext
 } from "./errors.ts"
+import type { ArkEnv } from "./declare.ts"
+import { labeledPathOf } from "./issues.ts"
+import { labelSharedBy } from "./listed.ts"
+import { authoredDescriptionOf } from "./utils.ts"
 
 export type PluralCategory = "zero" | "one" | "two" | "few" | "many" | "other"
 
 /** a domain, a builtin object kind, or the types unknown and never */
 export type NounId = Domain | BuiltinObjectKind | "unknown" | "never"
 
-export type Locale<keywordAlias extends string = string> =
-	Locale.Data<keywordAlias> & Locale.Writers
+/** the flat alias of every builtin keyword that carries a localized phrase */
+export type KeywordPhraseAlias =
+	| "Array.index"
+	| "FormData.parsed"
+	| "number.epoch"
+	| "object.json"
+	| "object.json.stringify"
+	| "string.alpha"
+	| "string.alphanumeric"
+	| "string.base58"
+	| "string.base64"
+	| "string.base64.url"
+	| "string.capitalize.preformatted"
+	| "string.creditCard"
+	| "string.date"
+	| "string.date.epoch"
+	| "string.date.iso"
+	| "string.date.iso.date"
+	| "string.date.parse"
+	| "string.digits"
+	| "string.email"
+	| "string.hex"
+	| "string.integer"
+	| "string.integer.parse"
+	| "string.ip"
+	| "string.ip.v4"
+	| "string.ip.v6"
+	| "string.json"
+	| "string.json.parse"
+	| "string.lower.preformatted"
+	| "string.normalize.NFC.preformatted"
+	| "string.normalize.NFD.preformatted"
+	| "string.normalize.NFKC.preformatted"
+	| "string.normalize.NFKD.preformatted"
+	| "string.nonblank"
+	| "string.numeric"
+	| "string.numeric.parse"
+	| "string.regex"
+	| "string.semver"
+	| "string.trim.preformatted"
+	| "string.upper.preformatted"
+	| "string.url"
+	| "string.url.http"
+	| "string.url.parse"
+	| "string.uuid"
+	| "string.uuid.v1"
+	| "string.uuid.v2"
+	| "string.uuid.v3"
+	| "string.uuid.v4"
+	| "string.uuid.v5"
+	| "string.uuid.v6"
+	| "string.uuid.v7"
+	| "string.uuid.v8"
+
+/**
+ * A locale you write: its tag and any part you replace, each part you leave
+ * out written as en writes it. Every key but `tag` is optional, so a locale
+ * written against one minor version still type-checks against the next, which
+ * may add an error code, a noun or a keyword. Annotate with `Locale.Complete`
+ * to find what's untranslated instead.
+ */
+export type Locale<keywordAlias extends string = KeywordPhraseAlias> = {
+	/** BCP 47 tag */
+	readonly tag: string
+} & {
+	readonly [k in Exclude<
+		keyof Locale.Data<keywordAlias>,
+		"tag" | "nouns"
+	>]?: Locale.Data<keywordAlias>[k]
+} & {
+	readonly nouns?: { readonly [id in NounId]?: string }
+} & { readonly [code in ArkErrorCode]?: codeWritersOf<code> }
 
 export declare namespace Locale {
 	/** what every locale has: all a writer you configure sees */
@@ -40,36 +114,48 @@ export declare namespace Locale {
 		readonly verbatim: (text: string) => string
 	}
 
-	export interface Data<keywordAlias extends string = string> extends Info {
+	export interface Data<keywordAlias extends string = KeywordPhraseAlias>
+		extends Info {
 		/** names expected text written without the locale, like a description */
 		readonly cite: (text: string) => string
 		/** names one alternative of a missing value */
-		readonly basis: (basis: MissingBasis, locale: Locale) => string
+		readonly basis: (basis: MissingBasis, locale: Resolved) => string
 		/** each type's name, as the locale's "must be" takes it */
 		readonly nouns: { readonly [id in NounId]: string }
 		readonly keywordPhrases: {
 			readonly [alias in keywordAlias]?: KeywordPhrase
 		}
 		readonly actual: ActualWriter
-		/** the problem of a keyword's phrase or of expected text you wrote */
-		readonly problem: ProblemWriter
+		/** the message of a keyword's phrase or of expected text you wrote */
 		readonly message: MessageWriter
+		/**
+		 * an error's line of a summary: its message after the path it failed
+		 * at. Only written below the root, and not for a union listing its
+		 * branches' errors, each of which names its own path
+		 */
+		readonly line: LineWriter
 	}
 
 	export type Writers = {
-		readonly [code in ArkErrorCode]: code extends "required" ?
-			// its data is the object around the key, not a value to print
-			CodeWriters<code> & { readonly actual: string | ActualWriter<code> }
-		:	CodeWriters<code>
+		readonly [code in ArkErrorCode]: codeWritersOf<code>
 	}
 
+	/**
+	 * A locale as its writers receive it: every part, those its author left
+	 * out completed from en
+	 */
+	export type Resolved<keywordAlias extends string = KeywordPhraseAlias> =
+		Data<keywordAlias> & Writers
+
 	export type CodeWriters<code extends ArkErrorCode = ArkErrorCode> = {
-		/** the sentence for an error of this code, without its subject */
-		readonly problem: string | ProblemWriter<code>
-		/** what unions and intersections list, as "must be" takes it */
+		/**
+		 * the sentence for an error of this code, without its subject. Without
+		 * one, the locale's `message` writes it from `expected`
+		 */
+		readonly message?: string | MessageWriter<code>
+		/** what unions list, as "must be" takes it */
 		readonly expected?: string | ExpectedWriter<code>
 		readonly actual?: string | ActualWriter<code>
-		readonly message?: string | MessageWriter<code>
 	}
 
 	export type ExpectedContext<code extends ArkErrorCode = ArkErrorCode> =
@@ -77,24 +163,21 @@ export declare namespace Locale {
 
 	export type ExpectedWriter<code extends ArkErrorCode = ArkErrorCode> = (
 		error: ExpectedContext<code>,
-		locale: Locale
+		locale: Resolved
 	) => string
 
 	export type ActualWriter<code extends ArkErrorCode = ArkErrorCode> = (
 		data: getAssociatedDataForError<code>,
 		error: ActualContext<code>,
-		locale: Locale
-	) => string
-
-	export type ProblemWriter<code extends ArkErrorCode = ArkErrorCode> = (
-		error: ProblemContext<code>,
-		locale: Locale
+		locale: Resolved
 	) => string
 
 	export type MessageWriter<code extends ArkErrorCode = ArkErrorCode> = (
 		error: MessageContext<code>,
-		locale: Locale
+		locale: Resolved
 	) => string
+
+	export type LineWriter = (error: LineContext, locale: Resolved) => string
 
 	export type KeywordPhrase = string | KeywordWriters
 
@@ -106,13 +189,20 @@ export declare namespace Locale {
 	/** describes an error, or a missing value by its basis */
 	export type KeywordExpectedWriter = (
 		error: ExpectedContext | MissingBasis,
-		locale: Locale
+		locale: Resolved
 	) => string
 
-	/** a locale with every fragment and keyword phrase, which its unions may list */
-	export type Complete<keywordAlias extends string = string> =
-		Locale<keywordAlias> & {
+	/**
+	 * A locale with every part: a message and fragment for each code its
+	 * errors are raised with, and a phrase for every keyword, which its
+	 * unions may list. A minor version adding a code, noun or keyword adds
+	 * it here, so annotate a locale with it to find what's untranslated,
+	 * not one you publish
+	 */
+	export type Complete<keywordAlias extends string = KeywordPhraseAlias> =
+		Resolved<keywordAlias> & {
 			readonly [code in ArkErrorCode]: {
+				readonly message: string | MessageWriter<code>
 				readonly expected: string | ExpectedWriter<code>
 			}
 		} & {
@@ -121,6 +211,14 @@ export declare namespace Locale {
 			}
 		}
 }
+
+type codeWritersOf<code extends ArkErrorCode> =
+	code extends "required" ?
+		// its data is the object around the key, not a value to print
+		Locale.CodeWriters<code> & {
+			readonly actual: string | Locale.ActualWriter<code>
+		}
+	:	Locale.CodeWriters<code>
 
 // a locale computes expected text from an error's data, not its English
 type localeExpectedContext<code extends ArkErrorCode> =
@@ -131,19 +229,24 @@ type localeExpectedContext<code extends ArkErrorCode> =
 
 const keywordPhraseOf = (
 	error: { readonly meta?: ArkEnv.meta },
-	locale: Locale
+	locale: Locale.Resolved
 ): Locale.KeywordPhrase | undefined => {
 	const keyword = error.meta?.keyword
 	// meta.keyword is any string, so it may name an Object.prototype key
 	return keyword === undefined || !hasOwn(locale.keywordPhrases, keyword) ?
 			undefined
-		:	locale.keywordPhrases[keyword]
+		:	(
+				locale.keywordPhrases as Record<
+					string,
+					Locale.KeywordPhrase | undefined
+				>
+			)[keyword]
 }
 
 /** the writer a locale has for an error's keyword in a slot other than expected */
-export const keywordWriterOf = <slot extends "actual" | "problem" | "message">(
+export const keywordWriterOf = <slot extends "actual" | "message">(
 	error: { readonly meta?: ArkEnv.meta },
-	locale: Locale,
+	locale: Locale.Resolved,
 	slot: slot
 ): Locale.KeywordWriters[slot] | undefined => {
 	const phrase = keywordPhraseOf(error, locale)
@@ -153,7 +256,7 @@ export const keywordWriterOf = <slot extends "actual" | "problem" | "message">(
 /** a locale's phrase for a keyword, if it has one, as expected text */
 export const writeKeywordExpected = (
 	error: Locale.ExpectedContext | MissingBasis,
-	locale: Locale
+	locale: Locale.Resolved
 ): string | undefined => {
 	const phrase = keywordPhraseOf(error, locale)
 	return (
@@ -167,8 +270,10 @@ export const writeKeywordExpected = (
 /** renders a missing value where expected text goes */
 export const describeMissing = (
 	missing: MissingValue,
-	locale: Locale
+	locale: Locale.Resolved
 ): string => {
+	const authored = authoredDescriptionOf(missing.meta)
+	if (authored !== undefined) return locale.cite(authored)
 	if (missing.code === "intersection") return locale.nouns.unknown
 	if (missing.code !== "union") return describeBasis(missing, locale)
 	if (missing.branches.length === 0) return locale.nouns.never
@@ -179,10 +284,11 @@ export const describeMissing = (
 // each alternative a missing value names, once
 const describeEachMissing = (
 	missing: MissingValue,
-	locale: Locale
+	locale: Locale.Resolved
 ): string[] => {
 	if (
 		missing.code !== "union" ||
+		authoredDescriptionOf(missing.meta) !== undefined ||
 		missing.branches.length === 0 ||
 		isBooleanPair(missing.branches)
 	)
@@ -194,14 +300,22 @@ const describeEachMissing = (
 }
 
 // a unit or proto's description is authored unless it is what arktype writes for it
-const describeBasis = (basis: MissingBasis, locale: Locale): string =>
-	(
-		(basis.code === "unit" || basis.code === "proto") &&
-		basis.meta.keyword === undefined &&
-		basis.description !== defaultConfig[basis.code].description(basis as never)
-	) ?
-		locale.cite(basis.description!)
-	:	locale.basis(basis, locale)
+const describeBasis = (
+	basis: MissingBasis,
+	locale: Locale.Resolved
+): string => {
+	const defaultDescription = defaultConfig[basis.code].description
+	return (
+			(basis.code === "unit" || basis.code === "proto") &&
+				basis.meta.keyword === undefined &&
+				basis.description !==
+					(typeof defaultDescription === "string" ? defaultDescription : (
+						defaultDescription(basis as never)
+					))
+		) ?
+			locale.cite(basis.description!)
+		:	locale.basis(basis, locale)
+}
 
 // a missing value or an error, read for whether it is a unit
 type UnitCandidate = {
@@ -224,6 +338,16 @@ export interface PathGroup {
 	readonly propString: string
 	/** the title of the value at the path */
 	readonly label: string | undefined
+	/**
+	 * the label each error's message names the value at the path by
+	 * (`.label()`), if they agree, which is the subject in place of its key
+	 */
+	readonly named: string | undefined
+	/**
+	 * the path written before `named`, as a summary's line writes it: the
+	 * path without the key it names, then a colon, or "" where that's all
+	 */
+	readonly namedAfter: string
 	/** each error's expected text, once */
 	readonly expected: readonly string[]
 	/** the errors' actual text, unless they differ */
@@ -235,7 +359,7 @@ export interface PathGroup {
 /** a union's errors by path, in the order each path first failed */
 export const groupByPath = (
 	union: Locale.ExpectedContext<"union">,
-	locale: Locale
+	locale: Locale.Resolved
 ): PathGroup[] => {
 	const groups: ArkError[][] = []
 	for (const error of union.errors) {
@@ -254,12 +378,15 @@ export const groupByPath = (
 		}
 		const actual = group[0].actual
 		const propString = group[0].propString
+		const named = labelSharedBy(group)
 		return {
 			propString,
 			// the union's title is its own value's, whatever its branches'
 			label:
 				(propString === union.propString ? labelOf(union) : undefined) ??
 				sharedLabelOf(group),
+			named,
+			namedAfter: named === undefined ? "" : labeledPathOf(group[0]),
 			expected,
 			actual:
 				group.every(error => error.actual === actual) ? actual : undefined,
@@ -275,7 +402,7 @@ export const groupByPath = (
  */
 export const alternativesOf = (
 	error: ArkError,
-	locale: Locale
+	locale: Locale.Resolved
 ): readonly string[] => {
 	if (error.code === "required") {
 		return error.expected === describeMissing(error.missing, locale) ?
@@ -290,11 +417,6 @@ export const alternativesOf = (
 	)
 	return error.expected === locale.list(cases, "or") ? cases : [error.expected]
 }
-
-/** what an intersection's errors expect, constraints described alike written once */
-export const distinctExpectedOf = (errors: readonly ArkError[]): string[] => [
-	...new Set(errors.map(e => e.expected))
-]
 
 /** the actual a union's errors agree on, if each is at the union's own path */
 export const actualAtPathOf = (union: {
@@ -325,7 +447,6 @@ export const describeCause = (cause: unknown): string => {
 /** the title of the value an error is about */
 export const labelOf = (error: Locale.ExpectedContext): string | undefined =>
 	error.code === "required" ? error.valueMeta.title
-	: error.code === "intersection" ? sharedLabelOf(error.errors)
 	: (
 		error.code === "undeclared" ||
 		(error.code === "discriminant" && error.onKey)
@@ -334,7 +455,7 @@ export const labelOf = (error: Locale.ExpectedContext): string | undefined =>
 		undefined
 	:	error.meta?.title
 
-// the label errors at one path agree on, since an intersection has no meta
+// the label errors at one path agree on
 const sharedLabelOf = (errors: readonly ArkError[]): string | undefined => {
 	const labels = errors.map(error => labelOf(error as never))
 	return labels.every(label => label === labels[0]) ? labels[0] : undefined

@@ -554,6 +554,9 @@ const deepMerge = (
 	return merged
 }
 
+// the plugin's defaults, and the runtime's development build
+const developmentConditions = ["import", "node", "default", "development"]
+
 const build = async (
 	bundler: Bundler,
 	dir: string,
@@ -563,13 +566,18 @@ const build = async (
 ): Promise<Outcome> => {
 	const lib = (bundler === "webpack" ? webpack : rspack) as typeof webpack
 	const out = join(dir, "out")
-	rmSync(out, { recursive: true, force: true })
+	rmSync(out, { recursive: true, force: true, maxRetries: 5 })
 	const filename = scenario.filename ?? "main.cjs"
 	const overrides = scenario.config?.({ bundler, dir, lib }) ?? {}
+	// a production build, which prunes, whose runtime is development's: in
+	// production a read of a member no build baked is undefined. The plugin
+	// resolves what its validators import under its own conditions on webpack,
+	// and Rspack under the config's
+	const set = { cwd: dir, conditions: developmentConditions, ...options }
 	const plugin = (
 		bundler === "webpack" ?
-			precompile.webpack({ cwd: dir, ...options })
-		:	precompile.rspack({ cwd: dir, ...options })) as never
+			precompile.webpack(set)
+		:	precompile.rspack(set)) as never
 	const config = deepMerge(
 		{
 			mode: "production",
@@ -577,7 +585,10 @@ const build = async (
 			entry: "./main.ts",
 			target: "node",
 			output: { path: out, filename, chunkFilename: "chunk-[id].cjs" },
-			resolve: { extensions: [".ts", ".js", ".cjs"] },
+			resolve: {
+				extensions: [".ts", ".js", ".cjs"],
+				conditionNames: ["development", "..."]
+			},
 			module: { rules: [{ test: /\.ts$/, loader: loaderPath }] }
 		},
 		overrides
@@ -613,13 +624,18 @@ const build = async (
 		[join(dir, scenario.run ?? join("out", filename))],
 		{ cwd: dir, encoding: "utf8", timeout: 120_000 }
 	)
+	// a read of a member no build baked, which the runtime warns of
+	const warned = stderr.match(unbakedWarning)?.join("\n")
 	return {
 		out:
-			status === 0 ? stdout : (
+			(status === 0 ? stdout : (
 				`exit ${status} ${/^\w*Error\b.*$/m.exec(stderr)?.[0] ?? stderr}`
-			)
+			)) + (warned ? `\n${warned}` : "")
 	}
 }
+
+const unbakedWarning =
+	/^Error: .*(?:isn't precompiled: set members|which this standalone validator lacks).*$/gm
 
 const headOf = (message: string) =>
 	(
@@ -640,7 +656,8 @@ const normalized = (out: string) =>
 		"according to a predicate"
 	)
 
-// a member a build left out, which it says as it's read
+// a member a build left out, which it warns of as it's read under the
+// "development" condition each build here resolves the runtime under
 const isLoud = (out: string) =>
 	/isn't precompiled: set members|reads? \w+, which a standalone validator lacks|Type<[^>]*>|can't be precompiled/.test(
 		out
@@ -709,8 +726,8 @@ for (const [name, scenario] of Object.entries(scenarios)) {
 			}
 		}
 	}
-	rmSync(dir, { recursive: true, force: true })
+	rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
 }
 console.log(`${unsound} unsound, ${crashed} crashed as whole`)
-rmSync(root, { recursive: true, force: true })
+rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 process.exit(unsound || crashed ? 1 : 0)

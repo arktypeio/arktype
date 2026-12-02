@@ -1,4 +1,5 @@
-import { flatMorph, throwError, type KeySet } from "@ark/util"
+import type { KeySet } from "arktype/util"
+import { flatMorph, parsePackageManifest, throwError } from "./util.ts"
 import {
 	existsSync,
 	mkdirSync,
@@ -7,7 +8,14 @@ import {
 	statSync,
 	writeFileSync
 } from "node:fs"
-import { basename, dirname, isAbsolute, join, resolve } from "node:path"
+import {
+	basename,
+	dirname,
+	extname,
+	isAbsolute,
+	join,
+	resolve
+} from "node:path"
 import { relative } from "node:path/posix"
 import {
 	createUnplugin,
@@ -22,11 +30,17 @@ import {
 	type Declarations
 } from "./declare.ts"
 import type {
+	Checker,
 	PrecompilePluginOptions,
 	PrecompileRequest,
 	RenderedDiagnostics,
 	TransformedModule
 } from "./driver.ts"
+import {
+	issueFeatureReader,
+	namesIssueFeature,
+	writeIssueFeaturesInto
+} from "./features.ts"
 import {
 	appendSourceMap,
 	createDevelopmentHost,
@@ -69,6 +83,9 @@ import {
 	writeFilelessImportMessage,
 	writeLaterLoaderCommonJsMessage,
 	writeLaterLoaderReadMessage,
+	writeLaterTransformCommonJsMessage,
+	writeLaterTransformReadMessage,
+	writeLaterTransformRewroteMessage,
 	writeLoadedFirstMessage,
 	writeUncachedModuleMessage,
 	writeUnbuiltReadMessage,
@@ -79,7 +96,7 @@ import {
 	withAllowUnsafe
 } from "./messages.ts"
 import type { IssueFeatures } from "arktype/internal/standalone.ts"
-import { withEnvironment, type Environment } from "./presets.ts"
+import { definedOf, withEnvironment, type Environment } from "./presets.ts"
 import {
 	addLoaded,
 	isAsset,
@@ -89,6 +106,8 @@ import {
 	unreadBuiltOf,
 	unreadDefineOf,
 	unseenProblemOf,
+	writeChoseSizeMessage,
+	writeLargerMessage,
 	writeUnseenMessage,
 	writeUnprunedMessage,
 	writeUnscannedFlatMessage,
@@ -112,6 +131,7 @@ import {
 	withSettingsFile
 } from "./settings.ts"
 import type { UnseenBuilt } from "./precompile.ts"
+import { unwrite, type WrittenModule } from "./unwrite.ts"
 import { createAsyncPrecompiler, type BundlerResolve } from "./worker.ts"
 
 export type { PrecompilePluginOptions } from "./driver.ts"
@@ -119,6 +139,8 @@ export type { PrecompilePluginOptions } from "./driver.ts"
 export interface PrecompileUnpluginOptions extends PrecompilePluginOptions {
 	// emit declarations with a build that neither watches nor serves
 	declare?: boolean | undefined
+	// what reads the program for them, by default the TypeScript installed
+	checker?: Checker | undefined
 }
 
 type Options = PrecompileUnpluginOptions | undefined
@@ -169,21 +191,62 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			.catch(rethrowAsBuildError)
 	const request = (...message: PrecompileRequest) =>
 		requestResolving(undefined, ...message)
+	// a production bundle's scan. With nothing set for what its validators
+	// are compiled for, one they'd leave larger than arktype would is written
+	// for size where a browser loads it, read again by a worker with that
+	// set, and warned of where the bundler doesn't say what it builds for. A
+	// server's is left compiled, as its size is no one's wait
+	const scanChoosing = async (
+		resolve: BundlerResolve | undefined,
+		program: ScannedProgram
+	): Promise<ScannedUsage> => {
+		const usage = (await requestResolving(
+			resolve,
+			"scan",
+			program
+		)) as ScannedUsage
+		const times = usage.timesArktype
+		if (times === undefined || environment?.browser === false) return usage
+		if (environment?.browser === undefined)
+			return { ...usage, larger: writeLargerMessage(times) }
+		// errors stay as they were written, as written for size they'd load a
+		// runtime a runtime island can't build with
+		chosen = {
+			optimize: "size",
+			...(opts?.optimizeErrors === undefined && { optimizeErrors: "speed" })
+		}
+		updateWorker()
+		return {
+			...((await requestResolving(resolve, "scan", program)) as ScannedUsage),
+			larger: writeChoseSizeMessage(times)
+		}
+	}
 	const replace = (send: ReturnType<typeof create>) => {
-		void send(["close"])
+		void send(["close"]).catch(() => undefined)
 		return create()
 	}
 	const restart = () => {
 		precompiler = precompiler.then(replace)
 	}
+	// what a build chose where its options left it to: validators written for
+	// size, where a browser loads the bundle and they'd outweigh arktype compiled
+	let chosen: PrecompileUnpluginOptions = {}
 	const updateWorker = () => {
-		const updated = environment ? withEnvironment(set, environment) : set
+		// what's set, in the call or ark.json, isn't chosen over
+		const chose = { ...chosen, ...definedOf(set) }
+		const updated = environment ? withEnvironment(chose, environment) : chose
 		if (JSON.stringify(updated) === JSON.stringify(workerOptions)) return
 		workerOptions = updated
 		restart()
 	}
 	const setEnvironment = (bundlerEnvironment: Environment) => {
-		environment = bundlerEnvironment
+		// compilers sharing the plugin, as Rsbuild's environments do, that
+		// build one for a browser and one for a server share its worker, so
+		// what loads the bundle is unknown
+		environment =
+			environment && environment.browser !== bundlerEnvironment.browser ?
+				{ ...bundlerEnvironment, browser: undefined }
+			:	bundlerEnvironment
 		updateWorker()
 	}
 	// a changed file or configuration may need a new worker
@@ -195,9 +258,23 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		)
 	}
 	// a build fails under settings it can't build with
-	const startBuild = () => {
+	function startBuild(this: object | void) {
 		reset()
-		if (changedSettings) throwBuildError(changedSettings)
+		if (!changedSettings) return
+		// webpack and Rspack run this in the compiler's `make` hook, where a
+		// rejection fails the whole compiler instead of the compilation, which
+		// Next's dev server then waits on for good, so it's the compilation's
+		// error there, as an error in a module is
+		const { compilation } =
+			(
+				this as { getNativeBuildContext?: () => NativeBuild } | undefined
+			)?.getNativeBuildContext?.() ?? {}
+		if (compiler && compilation) {
+			return void (compilation as BundlerCompilation).errors.push(
+				new compiler.webpack.WebpackError(changedSettings)
+			)
+		}
+		throwBuildError(changedSettings)
 	}
 	// resolving arktype for a module outside node_modules doesn't wait on the
 	// worker, which may wait on the bundler
@@ -307,7 +384,10 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				:	fixed === JSON.stringify([inlined, opts?.allowUnsafe])))
 		if (!redoes) {
 			changedSettings = writeWatchedSettingsMessage(
-				printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, settingsFile)),
+				printablePathOf(
+					realCwd(),
+					settingsFileOf(cwd) ?? join(realCwd(), settingsFile)
+				),
 				meta.framework
 			)
 			return
@@ -424,6 +504,10 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 	const keepCompiler = (bundler: BundlerCompiler) => {
 		compiler = bundler
 		resolveIn(bundler.options.mode === "development")
+		// a closed compiler releases its worker. buildEnd releases it only from
+		// the emit hook, which a production build failing doesn't reach, so
+		// each compiler a process ran, as a test runner's, held its own
+		bundler.hooks.shutdown?.tap("arktype", restart)
 		// a persistent cache keeps what other options or code precompiled, so
 		// they version it
 		const { cache } = bundler.options
@@ -516,7 +600,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 								).length > 0),
 						specifier =>
 							dependsOnNext(bundler.context) ?
-								writeNextExternalMessage(specifier)
+								writeNextExternalMessage(specifier, true)
 							:	writeExternalizedMessage(specifier, "externals"),
 						message =>
 							compilation.warnings.push(
@@ -552,16 +636,52 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		return (modules[id] = stored[1])
 	}
 	// a pruned build's issue features, once its scan has read every validator
-	const loadIssueFeatures = async (context: unknown) => {
+	const issueFeaturesOf = async (context: unknown) => {
 		const built = builtReadOf(context)
-		if (built) return built.issues && writeIssueFeatures(built.issues)
+		if (built) return built.issues
 		const build = buildOf(context)
 		const pending = pendingScans.get(build)
-		const scan = pending ? await pending.scanned : scansByBuild.get(build)
-		if (scan?.issues) return writeIssueFeatures(scan.issues)
+		return (pending ? await pending.scanned : scansByBuild.get(build))?.issues
+	}
+	// the constants' module, or a runtime module with each read of one written
+	// as what it is, so the bundle needs no minifier to fold them
+	const loadIssueFeatures = async (context: unknown, id: string) => {
+		const issues = await issueFeaturesOf(context)
+		if (!issues) return
+		if (issueFeaturesFile.test(id)) return writeIssueFeatures(issues)
+		const file = id.split("?")[0]
+		const code = readFile(file)
+		return code === undefined ? undefined : (
+				writeIssueFeaturesInto(file, code, issues)
+			)
 	}
 	// Vite's transforming plugins ahead of this one, which a new config module names
 	let transformersAhead: string[] = []
+	// each plugin whose transform runs after this one's, which a read one adds names
+	let transformersAfter: string[] = []
+	// a read a transform after this one's adds, or a module one built so that
+	// none can be told
+	const writeLaterTransformMessage = ({
+		id,
+		read,
+		commonJs,
+		members
+	}: UnseenLater) => {
+		const module = id && printablePathOf(realCwd(), id)
+		const call = `precompile.${meta.framework}()`
+		const ahead =
+			meta.framework === "vite" ?
+				(it: string) =>
+					`Give ${it} enforce: "pre" and list ${it} ahead of ${call}`
+			:	(it: string) => `List ${it} ahead of ${call}`
+		return (
+			read === undefined ?
+				writeLaterTransformRewroteMessage(module!, transformersAfter, ahead)
+			: commonJs && module ?
+				writeLaterTransformCommonJsMessage(module, transformersAfter)
+			:	writeLaterTransformReadMessage(module, read, transformersAfter, members)
+		)
+	}
 	const namingTransformers = (
 		diagnostics: RenderedDiagnostics
 	): RenderedDiagnostics =>
@@ -664,9 +784,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		const usage =
 			typeof program === "string" ?
 				writeUnprunedMessage(program)
-			:	await (
-					requestResolving(resolve, "scan", program) as Promise<ScannedUsage>
-				).catch(unreadMessageOf)
+			:	await scanChoosing(resolve, program).catch(unreadMessageOf)
 		const scanned =
 			(
 				typeof program !== "string" &&
@@ -691,6 +809,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			const file = fileOf(resource)
 			return (
 				issueFeaturesFile.test(file) ||
+				// built again whatever it read, as a cache may hold each written
+				// for a program that was pruned and is no longer
+				readsIssueFeatures(file) ||
 				(rewritten ? rewritten.has(file) : isTransformedId(file))
 			)
 		})
@@ -858,7 +979,8 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		if (cached) return cached
 		const declarations = emitDeclarations({
 			cwd: opts?.cwd,
-			tsconfig: opts?.tsconfig
+			tsconfig: opts?.tsconfig,
+			checker: opts?.checker
 		})
 		// no build context to warn with, and type errors don't fail a bundle
 		if (declarations.diagnostics) console.warn(declarations.diagnostics)
@@ -874,11 +996,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		context.warn(warning)
 	}
 	// a production build reads the bundle from the first module it transforms
-	function rollupBuildStart(
-		this: RollupContext,
-		options: { input: string[] | Record<string, string> }
-	) {
-		startBuild()
+	function rollupBuildStart(this: RollupContext, options: RollupBuildOptions) {
+		startBuild.call(this)
+		transformersAfter = laterTransformersOf(options.plugins ?? [])
 		// as ark.json may be written later
 		for (const path of settingsPathsOf(settingsRead?.cwd ?? process.cwd()))
 			this.addWatchFile(path)
@@ -916,12 +1036,8 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				!transformedFilter.exclude.test(id),
 			id => arrivalOf(pending, id),
 			id => pending.mappings.get(id),
-			async scanned =>
-				(await requestResolving(
-					bundlerResolveOf(context, isTransformedId),
-					"scan",
-					scanned
-				)) as ScannedUsage,
+			scanned =>
+				scanChoosing(bundlerResolveOf(context, isTransformedId), scanned),
 			realCwd()
 		)
 			.catch(
@@ -1084,12 +1200,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				path =>
 					transformedFilter.include.test(path) &&
 					!transformedFilter.exclude.test(path),
-				async scanned =>
-					(await requestResolving(
-						esbuildResolve,
-						"scan",
-						scanned
-					)) as ScannedUsage,
+				scanned => scanChoosing(esbuildResolve, scanned),
 				realCwd()
 			).catch(
 				(e: unknown): ProgramScan<[ScannedProgram, ScannedUsage]> => ({
@@ -1106,13 +1217,16 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				scanned,
 				verifies: scan.verifies,
 				loaded: scan.loaded,
+				written: new Map(),
 				replaced: new Set(usage.replaced),
 				holders: scan.holders,
 				issues: usage.issues
 			}
 			return { warnings }
 		})
-		build.onEnd(result => {
+		build.onEnd(async result => {
+			// stored once the build ends, before it returns
+			await request("ended").catch(() => undefined)
 			if (
 				!scan.scanned ||
 				(!scan.verifies && !esbuildScan?.replaced.size) ||
@@ -1161,7 +1275,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			if (!transformed?.code && !transformed?.errors.length) return
 			return {
 				contents: appendSourceMap(transformed.code ?? code, transformed.map),
-				loader: esbuildLoaderOf(args.path),
+				loader:
+					build.initialOptions.loader?.[extname(args.path)] ??
+					esbuildLoaderOf(args.path),
 				watchFiles: transformed.dependencies.filter(
 					dependency => dependency !== args.path
 				),
@@ -1171,6 +1287,29 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 						[{ text: transformed.errors.join("\n") }]
 					:	[],
 				warnings: transformed.warnings.map(text => ({ text }))
+			}
+		})
+		// a runtime module reading an issue feature, with each read written as
+		// what it is, as other bundlers load it. esbuild inlines a constant
+		// another module declares only as it prints, once it has decided what
+		// the bundle holds: what a branch it folds there names is kept, and a
+		// statement testing one is left behind as `!1`. Registered last, so the
+		// load above has read the module as its file has it
+		build.onLoad({ filter: issueFeatureReader }, args => {
+			const issues = esbuildScan?.issues
+			if (!issues || args.namespace !== "file") return
+			const written = writeIssueFeaturesInto(
+				args.path,
+				readFileSync(args.path, "utf8"),
+				issues
+			)
+			if (written !== undefined) {
+				return {
+					contents: written,
+					loader:
+						build.initialOptions.loader?.[extname(args.path)] ??
+						esbuildLoaderOf(args.path)
+				}
 			}
 		})
 	}
@@ -1305,6 +1444,14 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 					const built = builtReadOf(this)
 					const { loaderContext } =
 						(this.getNativeBuildContext?.() as NativeBuild | undefined) ?? {}
+					// some of its file's re-exports, which a program is read
+					// whole without: it's read as its file
+					if (
+						built &&
+						loaderContext?._module &&
+						isBarrelModule(loaderContext._module)
+					)
+						return
 					if (built && !built.answering) {
 						addLoaded(built.loaded, file, code)
 						if (map) built.mappings.set(file, map.mappings)
@@ -1325,6 +1472,13 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 						bundlerResolveOf(this, isTransformedId)
 					)
 					if (!transformed) return
+					// read again as the transforms after this one built it
+					if (scan && transformed.code && transformed.map) {
+						scan.written.set(file, {
+							code: transformed.code,
+							mappings: transformed.map.mappings
+						})
+					}
 					// what it's written as may change with any module of the
 					// program, and its imports with it, so the bundler keeps it as
 					// it is, which the next build reads
@@ -1416,7 +1570,10 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				// Vite's 8.3 name on Windows, loading a second arktype
 				if (isRuntime && opts?.shadow) return resolveFile(id, importer)
 				// as a module's import of arktype resolves, so one a precompiled dependency writes inline loads the same runtime
-				if (id === "arktype/runtime" && isStandalone)
+				if (
+					(id === "arktype/runtime" || id === "arktype/schema/runtime") &&
+					isStandalone
+				)
 					return resolveFile(id, importer)
 			}
 		},
@@ -1429,13 +1586,14 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 					...((
 						meta.framework in pruningFrameworks && meta.framework !== "esbuild"
 					) ?
-						[issueFeaturesFile]
+						[issueFeaturesFile, issueFeatureReader]
 					:	[])
 				]
 			},
 			// a virtual module loads synchronously, as webpack's cache reads it
 			handler(id) {
-				if (issueFeaturesFile.test(id)) return loadIssueFeatures(this)
+				if (!id.startsWith(`${virtual}~arktype/`))
+					return loadIssueFeatures(this, id)
 				leaveUncached(this.getNativeBuildContext?.() as NativeBuild | undefined)
 				return loadModule(id)
 			}
@@ -1447,8 +1605,37 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			buildApp: async builder => {
 				app = builder
 			},
+			// a closed dev server releases its worker, as one restarting for a
+			// changed config starts with a new plugin; a build's buildEnd does
+			closeBundle: () => {
+				if (isServing) restart()
+			},
 			configureServer: devServer => {
 				server = devServer
+				// Vite calls hotUpdate only with HMR enabled; Vitest and servers with
+				// hmr: false only soft-invalidate importers, keeping stale precompiled code
+				const invalidateIn = <mod>(
+					moduleGraph: InvalidationGraph<mod>,
+					dependents: Set<string>
+				) => {
+					for (const id of dependents) {
+						const mod = moduleGraph.getModuleById(id)
+						if (mod) moduleGraph.invalidateModule(mod)
+					}
+				}
+				const invalidateDependents = (file: string) => {
+					const dependents =
+						dependentsByFile[fileOf(file)] ??
+						dependentsByFile[join(fileOf(dirname(file)), basename(file))]
+					if (!dependents?.size) return
+					if (devServer.environments) {
+						for (const environment of Object.values(devServer.environments))
+							invalidateIn(environment.moduleGraph, dependents)
+					} else invalidateIn(devServer.moduleGraph, dependents)
+				}
+				devServer.watcher.on("change", invalidateDependents)
+				devServer.watcher.on("add", invalidateDependents)
+				devServer.watcher.on("unlink", invalidateDependents)
 			},
 			// Vite and Vitest otherwise leave dependencies to Node or prebundling
 			config: config => {
@@ -1517,7 +1704,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				setEnvironment({
 					production: config.command === "build" && !testing,
 					testing,
-					serving: isServing
+					serving: isServing,
+					// a build of each environment at once shares the plugin
+					browser: config.builder ? undefined : !config.build.ssr
 				})
 			}
 		},
@@ -1526,61 +1715,77 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		// a build that won't rerun releases its worker
 		async buildEnd(error?: Error) {
 			rewritesCached = false
-			if (!error && !isServing && "getModuleIds" in this) {
-				await checkBundledExternals(
-					rollupBundleOf(this as never),
-					undefined,
-					noExternalOptionOf((this as ViteBuildContext).environment)
-				)
-			}
-			if (
-				!error &&
-				!isServing &&
-				foldedHelpersById.size &&
-				"getModuleIds" in this
-			) {
-				const problem = unfoldedCallProblemOf(
-					foldedHelpersById,
-					rollupImportsOf(this as never, id => id),
-					isTransformedId,
-					realCwd()
-				)
-				if (problem) throwBuildError(problem)
-			}
-			for (const warning of pendingScans.get(buildOf(this))?.warnings ?? [])
-				if (!error) warnOnce(this as never, warning)
-			const scan = scansByBuild.get(buildOf(this))
-			// a read it didn't see may need what it left out, or a copy of a
-			// unit it declares in one function
-			if ((scan?.verifies || scan?.replaced.size) && !error) {
-				const problem = await rollupUnseenOf(
-					this as never,
-					scan,
-					othersByBuild.get(buildOf(this)),
-					isTransformedId,
-					program =>
-						requestResolving(
-							bundlerResolveOf(this, isTransformedId),
-							"unseen",
-							program
-						) as Promise<string | undefined>,
-					realCwd()
-				)
-				// fails before the bundle is written
-				if (problem) throwBuildError(problem)
-			}
 			const native = this.getNativeBuildContext?.()
 			const isWatching =
 				native && "compiler" in native ?
 					native.compiler.watchMode
 				:	(this as { meta?: { watchMode?: boolean } }).meta?.watchMode
-			if (isWatching === false) restart()
-			if (!opts?.declare || isWatching || isServing) return
+			try {
+				if (!error && !isServing && "getModuleIds" in this) {
+					await checkBundledExternals(
+						rollupBundleOf(this as never),
+						undefined,
+						noExternalOptionOf((this as ViteBuildContext).environment)
+					)
+				}
+				if (
+					!error &&
+					!isServing &&
+					foldedHelpersById.size &&
+					"getModuleIds" in this
+				) {
+					const problem = unfoldedCallProblemOf(
+						foldedHelpersById,
+						rollupImportsOf(this as never, id => id),
+						isTransformedId,
+						realCwd()
+					)
+					if (problem) throwBuildError(problem)
+				}
+				for (const warning of pendingScans.get(buildOf(this))?.warnings ?? [])
+					if (!error) warnOnce(this as never, warning)
+				const scan = scansByBuild.get(buildOf(this))
+				// a read it didn't see may need what it left out, or a copy of a
+				// unit it declares in one function
+				if ((scan?.verifies || scan?.replaced.size) && !error) {
+					const problem = await rollupUnseenOf(
+						this as never,
+						scan,
+						othersByBuild.get(buildOf(this)),
+						isTransformedId,
+						(program, isBuilt) =>
+							requestResolving(
+								bundlerResolveOf(this, isTransformedId),
+								"unseen",
+								program,
+								isBuilt ? "the plugins after it" : undefined
+							) as Promise<string | UnseenBuilt | undefined>,
+						realCwd()
+					)
+					// fails before the bundle is written
+					if (problem) {
+						throwBuildError(
+							typeof problem === "string" ? problem : (
+								writeLaterTransformMessage(problem)
+							)
+						)
+					}
+				}
+			} finally {
+				// what it scanned is stored once the build ends, before it returns, so
+				// one killed before then leaves nothing the next build reads
+				await request("ended").catch(() => undefined)
+				if (isWatching === false) restart()
+			}
+			if (error || !opts?.declare || isWatching || isServing) return
 			const declarations = declare(
 				(this as { environment?: { name: string } }).environment
 			)
 			for (const path in declarations.files) {
-				const fileName = relative(declarations.root, path)
+				const fileName = relative(
+					declarations.root.split("\\").join("/"),
+					path.split("\\").join("/")
+				)
 				if (fileName.startsWith("../"))
 					throwError(writeDeclaredOutsideMessage(path, declarations.root))
 				this.emitFile({
@@ -1662,7 +1867,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				// as esbuild, Bun.build has no mode, but may resolve for production
 				setEnvironment({
 					production: [conditions].flat().includes("production"),
-					testing: false
+					testing: false,
+					// Bun.build's target is a browser unless set
+					browser: (build.config.target ?? "browser") === "browser"
 				})
 				// Bun leaves what `external` names to itself, asking no plugin
 				checkExternal(
@@ -1686,7 +1893,12 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				// esbuild has no mode, but a build may resolve for production
 				const production =
 					!!build.initialOptions.conditions?.includes("production")
-				setEnvironment({ production, testing: false })
+				setEnvironment({
+					production,
+					testing: false,
+					// esbuild's platform is a browser unless set
+					browser: (build.initialOptions.platform ?? "browser") === "browser"
+				})
 				build.onDispose(restart)
 				const esbuildResolve = esbuildResolverOf(build)
 				const plugins = build.initialOptions.plugins ?? []
@@ -1723,6 +1935,16 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				loadEsbuildModules(build, scan, esbuildResolve)
 				if (variant) resolveEsbuildVariant(build, variant)
 				resolveEsbuildRuntime(build)
+				// a unit holding a callback as text imports what that read from
+				// the file declaring it, which esbuild resolves from no module
+				// that isn't a file itself
+				build.onResolve(
+					{ filter: absoluteSpecifier, namespace: pluginName },
+					args =>
+						args.importer.includes("~arktype/") ?
+							{ path: args.path, namespace: "file" }
+						:	undefined
+				)
 			}
 		}
 	}
@@ -1770,11 +1992,67 @@ interface BundleScan {
 	holders: ReadonlySet<string>
 	// each module as this plugin transformed it
 	loaded: LoadedSources
+	// each one its transform rewrote, as it wrote it
+	written: Map<string, WrittenModule>
 	// what its issues may hold, unless they may hold anything
 	issues: IssueFeatures | undefined
 }
 
+// what a Rollup, Rolldown or Vite bundle reads that its scan left out, as the
+// transforms after the plugin's built its modules
+interface UnseenLater {
+	// the module whose transforms make it, where one does
+	id: string | undefined
+	// undefined where they changed what the plugin wrote of the module, so
+	// what it reads can't be told
+	read: string | undefined
+	commonJs?: boolean
+	members?: string[] | undefined
+}
+
+interface RollupBuildOptions {
+	input: string[] | Record<string, string>
+	// each plugin in the order its hooks run, which Rolldown names but those
+	// it runs in parallel
+	plugins?: readonly object[]
+}
+
+interface TransformingPlugin {
+	name?: string
+	// a function, or an object holding one and the order it runs in
+	transform?: object | null
+}
+
+interface OrderedHook {
+	order?: "pre" | "post" | null
+}
+
+// each plugin whose transform runs after this one's, as any after it in the
+// list does unless its transform's order is "pre", and any with order "post"
+const laterTransformersOf = (plugins: readonly object[]): string[] => {
+	const named: readonly TransformingPlugin[] = plugins
+	const own = named.findIndex(({ name }) => name === pluginName)
+	return [
+		...new Set(
+			named.flatMap(({ name, transform }, i) => {
+				if (
+					!name ||
+					!transform ||
+					isVitesOwn(name) ||
+					name.startsWith(pluginName)
+				)
+					return []
+				const { order }: OrderedHook = transform
+				return order === "post" || (order !== "pre" && i > own) ? name : []
+			})
+		)
+	]
+}
+
 const pluginName = "arktype"
+
+// a file's path on any platform, as a module's id is
+const absoluteSpecifier = /^(?:\/|[A-Za-z]:[/\\])/
 
 const checkerName = "arktype:unwritten"
 
@@ -1799,8 +2077,17 @@ interface NativeBuild {
 	compilation?: object
 	loaderContext?: {
 		cacheable: (flag: boolean) => void
-		_module?: { type?: string }
+		_module?: { type?: string; matchResource?: string }
 	}
+}
+
+// a runtime module naming an issue feature, whose reads of it the build
+// writes once it has read the program
+const readsIssueFeatures = (file: string): boolean => {
+	if (!issueFeatureReader.test(file)) return false
+	// as its file has it: what a cache kept of an earlier build names none
+	const code = readFile(file)
+	return code !== undefined && namesIssueFeature(code)
 }
 
 const isScriptModule = ({ type }: { type?: string }) =>
@@ -1814,6 +2101,8 @@ interface BuiltBlock {
 interface BuiltBundlerModule extends BuiltBlock {
 	// only a module with a file has one, a query on it naming another module
 	resource?: string
+	// what its rules matched in place of its file, as `a.css!=!loader!./a.js` has
+	matchResource?: string
 	type?: string
 	originalSource?: () => { source: () => string | Buffer } | null
 	loaders?: BuiltLoader[]
@@ -1842,6 +2131,23 @@ const builtIdOf = (module: BuiltBundlerModule): string | undefined => {
 	if (!resource || !isAbsolute(resource) || !isScriptModule(module)) return
 	const file = fileOf(resource)
 	return isAsset(file) ? undefined : file
+}
+
+// Next.js's optimizePackageImports builds a package's entry as a module of
+// re-exports for each set of names imported from it, so the bundle holds one
+// file as several modules: `__barrel_optimize__?names=a,b!=!<file>`
+const barrelRequest = "__barrel_optimize__"
+
+const isBarrelModule = ({ matchResource }: { matchResource?: string }) =>
+	!!matchResource?.includes(barrelRequest)
+
+// the specifier a module's text names, of the request Next.js builds its
+// import under: `__barrel_optimize__?names=a,b!=!pkg` for `pkg`
+const unbarreled = (request: string): string => {
+	const named = request.lastIndexOf("!=!")
+	return named !== -1 && request.includes(barrelRequest) ?
+			request.slice(named + 3)
+		:	request
 }
 
 // webpack's DefinePlugin holds its definitions, and Rspack's its arguments
@@ -1995,7 +2301,13 @@ const builtEntriesOf = (
 		const known = built.get(module)
 		if (known) return known
 		const id = builtIdOf(module)
-		const transformed = !!id && isTransformed(id) && loadsThroughPlugin(module)
+		// one of the modules Next.js builds a listed package's entry as holds
+		// some of the file's re-exports and nothing else, so it's read as its
+		// file, which names each, and each import it was built with resolves
+		// what the file names so
+		const isBarrel = isBarrelModule(module)
+		const transformed =
+			!!id && isTransformed(id) && (isBarrel || loadsThroughPlugin(module))
 		const of: BuiltModule = {
 			id,
 			source:
@@ -2010,7 +2322,9 @@ const builtEntriesOf = (
 			mappings: id && read.mappings.get(id),
 			imports: [],
 			built:
-				transformed ? module.originalSource?.()?.source().toString() : undefined
+				transformed && !isBarrel ?
+					module.originalSource?.()?.source().toString()
+				:	undefined
 		}
 		built.set(module, of)
 		unbuilt.push([module, of])
@@ -2037,12 +2351,25 @@ const builtEntriesOf = (
 				| null
 				| undefined
 			return module ?
-					{ specifier: dependency.request, isDynamic, target: builtOf(module) }
+					{
+						specifier: dependency.request,
+						named: dependency.request && unbarreled(dependency.request),
+						isDynamic,
+						target: builtOf(module)
+					}
 				:	[]
 		}),
 		...blocks.flatMap(block => importsIn(block, true))
 	]
-	for (const [module, of] of unbuilt) of.imports = importsIn(module, false)
+	for (const [module, of] of unbuilt) {
+		const imports = importsIn(module, false)
+		// where its file is no barrel, Next.js builds it as a re-export of
+		// the file itself
+		of.imports =
+			isBarrelModule(module) ?
+				imports.filter(({ target }) => target.id !== of.id)
+			:	imports
+	}
 	return entries
 }
 
@@ -2120,7 +2447,9 @@ interface ProgramScan<read> {
 }
 
 const warningsOf = (usage: ScannedUsage): string[] =>
-	[usage.unpruned, usage.lost].filter(warning => warning !== undefined)
+	[usage.unpruned, usage.lost, usage.larger].filter(
+		warning => warning !== undefined
+	)
 
 const unreadMessageOf = (e: unknown): string =>
 	writeUnprunedMessage(`reading the bundle's modules threw ${String(e)}`)
@@ -2253,6 +2582,7 @@ const rollupScanOf = async (
 					replaced: new Set(usage.replaced),
 					holders: new Set(usage.holders),
 					loaded: new Map(),
+					written: new Map(),
 					issues: usage.issues
 				}
 			:	undefined,
@@ -2288,15 +2618,22 @@ const rollupEntriesOf = async (
 
 const htmlId = /\.html$/
 
-// why a Rollup, Rolldown or Vite bundle, read as it was built, may read what its scan left out
+// why a Rollup, Rolldown or Vite bundle, read as it was built, may read what
+// its scan left out: each module as it reached the plugin, then as the
+// transforms after the plugin's built it
 const rollupUnseenOf = async (
 	context: RollupContext,
 	scan: BundleScan,
 	others: ReadonlyMap<string, string> | undefined,
 	isTransformed: (id: string) => boolean,
-	unseen: (program: ScannedProgram) => Promise<string | undefined>,
+	// why the program reads more as it reached the plugin, or what it reads
+	// as built, where it holds a module built otherwise
+	unseen: (
+		program: ScannedProgram,
+		isBuilt: boolean
+	) => Promise<string | UnseenBuilt | undefined>,
 	cwd: string
-): Promise<string | undefined> => {
+): Promise<string | UnseenLater | undefined> => {
 	const built = (reason: string) =>
 		writeUnseenMessage(`as it built the bundle, ${reason}`)
 	const entries: ScanEntry[] = []
@@ -2316,6 +2653,12 @@ const rollupUnseenOf = async (
 	}
 	// a module the bundle holds, as it built it
 	const builtCode = (id: string) => context.getModuleInfo(id)?.code ?? undefined
+	// each module the plugin transformed, as it reached it
+	const reached: Record<string, string> = {}
+	// and as the transforms after the plugin's built it, where that differs
+	const later: Record<string, string> = {}
+	// one whose precompiled code they changed
+	let rewritten: string | undefined
 	const program = await scanProgram(scan.scanned.key, entries, {
 		resolve: async (specifier, importer) => {
 			const resolved = await bundledResolutionOf(
@@ -2338,11 +2681,27 @@ const rollupUnseenOf = async (
 			const loaded = scan.loaded.get(file)
 			// null where the bundle loaded its file under two ids unalike
 			if (loaded === null) return
-			if (loaded !== undefined) return loaded
-			// one the bundle doesn't hold, as only code a later plugin strips
-			// imported it, reads nothing
-			if (!context.getModuleInfo(id)) return ""
-			return scan.scanned.modules[file]?.source ?? readFile(file)
+			// one the plugin didn't transform, as its file has it: the bundler kept
+			// it from an earlier build, or the bundle doesn't hold it, as only
+			// code a later plugin strips imported it, like an import TypeScript's
+			// transform drops once only a validator the plugin wrote read it
+			if (loaded === undefined)
+				return scan.scanned.modules[file]?.source ?? readFile(file)
+			const code = builtCode(id)
+			const written = scan.written.get(file)
+			if (code === undefined || code === (written?.code ?? loaded))
+				return loaded
+			// read for what it imports as built, which a transform may add to
+			const unwritten = unwrite({
+				id: file,
+				reached: loaded,
+				written,
+				built: code
+			})
+			if (unwritten === undefined) rewritten ??= file
+			if (unwritten === undefined || unwritten === loaded) return loaded
+			reached[file] = loaded
+			return (later[file] = unwritten)
 		},
 		// a dependency as built, as a plugin after this one may add an import to it
 		readFile: path => builtCode(path) ?? readFile(path),
@@ -2351,7 +2710,22 @@ const rollupUnseenOf = async (
 		cwd
 	})
 	if (typeof program === "string") return built(program)
-	return unseen(program)
+	const isBuilt = Object.keys(later).length > 0
+	const problem = await unseen(
+		{
+			...program,
+			modules: flatMorph(program.modules, (id, module) => [
+				id,
+				id in later ?
+					{ ...module, source: reached[id], built: later[id] }
+				:	module
+			])
+		},
+		isBuilt
+	)
+	return typeof problem !== "string" && rewritten !== undefined ?
+			{ id: rewritten, read: undefined }
+		:	problem
 }
 
 // resolved as a require, which Rollup's CommonJS plugin leaves to the others,
@@ -2564,7 +2938,7 @@ const esbuildScanOf = async (
 				: undefined
 			)
 		},
-		readFile: path => readFileSync(path, "utf8"),
+		readFile,
 		isTransformed,
 		idOf: fileOf,
 		cwd
@@ -2636,6 +3010,11 @@ const esbuildLoaderOf = (path: string): "ts" | "tsx" | "js" | "jsx" =>
 	: /\.[cm]?ts$/.test(path) ? "ts"
 	: "js"
 
+interface InvalidationGraph<mod> {
+	getModuleById: (id: string) => mod | undefined
+	invalidateModule: (mod: mod) => void
+}
+
 interface BundlerCompiler {
 	context: string
 	options: {
@@ -2646,10 +3025,13 @@ interface BundlerCompiler {
 			| undefined
 		mode?: string | undefined
 		plugins?: unknown[]
+		target?: string | string[] | false | undefined
 	}
 	hooks: {
 		compilation: Tap<BundlerCompilation>
 		thisCompilation: Tap<BundlerCompilation>
+		// webpack 5's and Rspack's, which a stand-in compiler may lack
+		shutdown?: Tap<void>
 	}
 	resolverFactory: {
 		get(
@@ -2692,8 +3074,20 @@ const compilerResolveOf = (compiler: BundlerCompiler): BundlerResolve => {
 // webpack and Rspack build for production where no mode is set
 const environmentOf = (compiler: BundlerCompiler): Environment => ({
 	production: (compiler.options.mode ?? "production") === "production",
-	testing: false
+	testing: false,
+	browser: targetsBrowser(compiler.options.target)
 })
+
+// "web", a browserslist query or neither set, which webpack and Rspack read
+// as one or the other; unknown where it's set false, for a plugin to decide
+const targetsBrowser = (
+	target: BundlerCompiler["options"]["target"]
+): boolean | undefined =>
+	target === false ? undefined
+	: target === undefined ? true
+	: [target]
+			.flat()
+			.some(name => name === "web" || name.startsWith("browserslist"))
 
 interface FarmConfig {
 	root?: string | undefined
@@ -2870,7 +3264,8 @@ const packageOfFile = (file: string): string | undefined => {
 	if (packagesByDir.has(dir)) return packagesByDir.get(dir)
 	let name: string | undefined
 	try {
-		name = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name
+		const manifest = join(dir, "package.json")
+		name = parsePackageManifest(readFileSync(manifest, "utf8"), manifest).name
 	} catch {
 		name = dir === dirname(dir) ? undefined : packageOfFile(dir)
 	}
@@ -2881,9 +3276,9 @@ const packageOfFile = (file: string): string | undefined => {
 const externalizableSpecifiers = [
 	...runtimeSpecifiers,
 	"arktype/runtime",
-	"@ark/schema",
-	"@ark/schema/runtime",
-	"@ark/util"
+	"arktype/schema",
+	"arktype/schema/runtime",
+	"arktype/util"
 ]
 
 // Next.js leaves the pages router's dependencies external on the server
@@ -2891,8 +3286,9 @@ const externalizableSpecifiers = [
 const dependsOnNext = (root: string): boolean => {
 	const manifest = join(root, "package.json")
 	if (!existsSync(manifest)) return false
-	const { dependencies, devDependencies } = JSON.parse(
-		readFileSync(manifest, "utf8")
+	const { dependencies, devDependencies } = parsePackageManifest(
+		readFileSync(manifest, "utf8"),
+		manifest
 	)
 	return "next" in { ...dependencies, ...devDependencies }
 }

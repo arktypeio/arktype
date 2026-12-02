@@ -1,5 +1,7 @@
 import { attest, contextualize } from "@ark/attest"
 import { check } from "@ark/aot/internal/check.ts"
+import type { PrecompilePluginOptions } from "@ark/aot/internal/driver.ts"
+import { optedInPackagesOf, realPathOf } from "@ark/aot/internal/host.ts"
 import { writeVariantImportMessage } from "@ark/aot/internal/messages.ts"
 import { withEnvironment } from "@ark/aot/internal/presets.ts"
 import {
@@ -9,10 +11,22 @@ import {
 	writeArktypeRuntimeOptionMessage
 } from "@ark/aot/internal/settings.ts"
 import { precompile } from "@ark/aot/unplugin"
-import { readFileSync } from "node:fs"
+import { readFileSync, rmSync, symlinkSync } from "node:fs"
 import { join } from "node:path"
-import { writeFixture } from "./utils.ts"
+import { ArkJson, ArkJsonSchema } from "./settingsSchema.ts"
+import { tempPath, writeFixture } from "./utils.ts"
 import { writeSettingsFiles } from "./writeSettings.ts"
+
+const stripDescriptions = (value: unknown): unknown => {
+	if (Array.isArray(value)) return value.map(stripDescriptions)
+	if (typeof value === "object" && value !== null) {
+		const out: Record<string, unknown> = {}
+		for (const [k, v] of Object.entries(value))
+			if (k !== "description") out[k] = stripDescriptions(v)
+		return out
+	}
+	return value
+}
 
 const withArkJson = (json: object, files: Record<string, string> = {}) =>
 	writeFixture({
@@ -166,11 +180,11 @@ contextualize(() => {
 			const reported: string[] = []
 			await resolveId.handler.call(
 				{ error: (message: string) => reported.push(message) },
-				"@ark/schema",
+				"arktype/schema",
 				importer
 			)
 			attest(reported).equals([
-				writeVariantImportMessage(importer, "@ark/schema", "lean")
+				writeVariantImportMessage(importer, "arktype/schema", "lean")
 			])
 		})
 
@@ -214,13 +228,39 @@ contextualize(() => {
 			)
 		})
 
-		it("fails beside ark.json", () => {
+		it("leaves a library's aot to ark.json's options", () => {
 			const root = withArk(
-				{ precompile: {} },
+				{ aot: true },
+				{
+					"ark.json": JSON.stringify({
+						$schema: "node_modules/@ark/aot/ark.schema.json",
+						precompile: { config: "src/config.ts" }
+					})
+				}
+			)
+			attest(withSettingsFile({ cwd: root })).snap({
+				config: join(root, "src", "config.ts"),
+				cwd: root
+			} as never)
+		})
+
+		it("fails setting precompile beside ark.json", () => {
+			const root = withArk(
+				{ aot: true, precompile: {} },
 				{ "ark.json": JSON.stringify({ precompile: {} }) }
 			)
 			attest(() => withSettingsFile({ cwd: root })).throws(
-				`${join(root, "package.json")} sets "ark" and ${join(root, "ark.json")} is beside it, so the build can't tell which sets its options. Move ark.json's contents under package.json's "ark" key, or delete that key.`
+				`${join(root, "package.json")} sets "ark.precompile" and ${join(root, "ark.json")} is beside it, so the build can't tell which sets its options. Beside ark.json, "ark" may set only "aot": move "precompile" from one file to the other.`
+			)
+		})
+
+		it("names a key it rejects beside ark.json", () => {
+			const root = withArk(
+				{ aot: true, optimize: "size" },
+				{ "ark.json": JSON.stringify({ precompile: {} }) }
+			)
+			attest(() => withSettingsFile({ cwd: root })).throws(
+				`${join(root, "package.json")}: ark.optimize must be set in precompile`
 			)
 		})
 	})
@@ -291,5 +331,101 @@ contextualize(() => {
 		const files = await writeSettingsFiles()
 		for (const path in files)
 			attest(readFileSync(path, "utf8")).equals(files[path])
+		const schema = JSON.parse(
+			readFileSync(join(import.meta.dirname, "..", "ark.schema.json"), "utf8")
+		) as {
+			description?: string
+			properties: {
+				$schema: { description?: string }
+				precompile: {
+					description?: string
+					properties: Record<
+						string,
+						{
+							description?: string
+							properties?: Record<string, { description?: string }>
+						}
+					>
+				}
+			}
+		}
+		attest(Boolean(schema.description)).equals(true)
+		attest(Boolean(schema.properties.$schema.description)).equals(true)
+		attest(Boolean(schema.properties.precompile.description)).equals(true)
+		const missingDescriptions: string[] = []
+		for (const [key, prop] of Object.entries(
+			schema.properties.precompile.properties
+		)) {
+			if (!prop.description) missingDescriptions.push(key)
+			for (const [subKey, subProp] of Object.entries(prop.properties ?? {}))
+				if (!subProp.description) missingDescriptions.push(`${key}.${subKey}`)
+		}
+		attest(missingDescriptions).equals([])
+		// ArkJsonSchema must stay structurally identical to ArkJson aside from descriptions
+		attest(stripDescriptions(ArkJsonSchema.toJsonSchema())).equals(
+			stripDescriptions(ArkJson.toJsonSchema())
+		)
+	})
+
+	it("accepts a UTF-8 BOM in package.json and ark.json, and warns on an unparseable dependency manifest", () => {
+		const root = writeFixture({
+			"package.json": `\uFEFF${JSON.stringify({
+				name: "bom-app",
+				type: "module",
+				dependencies: { "bom-dep": "1.0.0", "bad-dep": "1.0.0" }
+			})}`,
+			"ark.json": `\uFEFF${JSON.stringify({ precompile: { errors: "first" } })}`,
+			"node_modules/bom-dep/package.json": `\uFEFF${JSON.stringify({
+				name: "bom-dep",
+				ark: { aot: true }
+			})}`,
+			"node_modules/bad-dep/package.json": "{not json"
+		})
+		attest(withSettingsFile({ cwd: root })).snap({
+			errors: "first",
+			cwd: root
+		} as never)
+		const warnings: string[] = []
+		attest(optedInPackagesOf(root, undefined, w => warnings.push(w))).equals([
+			"bom-dep"
+		])
+		// the parse error is the runtime's own wording
+		attest(
+			warnings.map(warning =>
+				warning.replace(
+					/isn't JSON: .*; ignoring/,
+					"isn't JSON: <parse error>; ignoring"
+				)
+			)
+		).equals([
+			`precompile: ${join(root, "node_modules", "bad-dep", "package.json")} isn't JSON: <parse error>; ignoring it for dependency precompilation`
+		])
+	})
+
+	it("canonicalizes symlinked cwd and config paths without R3 false positives", () => {
+		const root = writeFixture(
+			{
+				"package.json": JSON.stringify({ name: "symlink-app", type: "module" }),
+				"ark.json": JSON.stringify({
+					precompile: { config: "./src/config.ts" }
+				}),
+				"src/config.ts": `import { configure } from "arktype/config"\nconfigure({ onUndeclaredKey: "reject" })\n`,
+				"src/main.ts": `import "./config.ts"\nimport { type } from "arktype"\nexport const User = type({ name: "string" })\n`
+			},
+			tempPath("symlinkTarget")
+		)
+		const link = tempPath("symlinkCwd")
+		rmSync(link, { recursive: true, force: true })
+		symlinkSync(root, link, "junction")
+		try {
+			attest(
+				withSettingsFile<PrecompilePluginOptions>({ cwd: link }).config
+			).equals(realPathOf(join(root, "src/config.ts")))
+			const report = check([], { cwd: link })
+			attest(report.errors).equals(0)
+			attest(report.accepted).equals(1)
+		} finally {
+			rmSync(link, { recursive: true, force: true })
+		}
 	})
 })

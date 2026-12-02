@@ -1,10 +1,10 @@
 # ArkType
 
-> TypeScript's smallest, fastest validator.
+> TypeScript's smallest, fastest validator. One prompt away.
 
-Ranked by best average across other projects' public benchmarks and valibot.dev's login form, which we wrote in each library from Valibot's code, each result a ratio to the best: 43 results for validation speed, 2 for startup and 3 for bundle size; the 2 startup results time creating a schema. With our own benchmarks added, ArkType is 1st for validation speed, 1st for startup and 2nd of 14 for bundle size, 1.333 to ajv's 1.326. In every category, an average within 5% of the best counts as first, since one release can move a result by about that much. We name only libraries with 100k+ npm downloads a week; every place, average and tie counts all of them. A weekly job reruns the size benchmarks at each library's newest release. Standings as of November 6, 2026. [Method](https://github.com/arktypeio/arktype/blob/main/ark/repo/bench/external/README.md#best-average)
+The homepage's benchmark board averages other projects' public benchmarks, each in the unit it measures. Standings as of November 19, 2026. [The rule it follows, every result behind it and how to rerun them](https://arktype.io/docs/precompile/benchmarks.md)
 
-ArkType parses definitions written in TypeScript's own syntax, validates data against them at runtime and infers their types. @ark/aot precompiles them when a project builds, so its validators ship without arktype's parser. ArkRegex, Attest, @ark/json-schema and ArkSets are its companion packages.
+ArkType parses definitions written in TypeScript's own syntax, validates data against them at runtime and infers their types, with type-safe regex (`arktype/regex`) built in. `fromJsonSchema` reads a JSON Schema or a Zod schema into a Type, so schemas in any of those formats compare with each other. @ark/aot precompiles them when a project builds, so its validators ship without arktype's parser. ArkRegex, Attest and @ark/fast-check are its companion packages.
 
 Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/llms-full.txt) has every ArkType page in one file. Coding agents can also install the ArkType skill, which covers writing, precompiling and migrating to ArkType, with `npx skills add arktypeio/arktype`; see [Agents](https://arktype.io/docs/agents.md).
 
@@ -16,7 +16,7 @@ Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/l
 - [Morphs](https://arktype.io/docs/intro/morphs-and-more.md): Transform data as part of validation by piping it through functions and other Types.
 - [Cheat sheet](https://arktype.io/docs/cheat-sheet.md): ArkType's most common syntax, patterns and gotchas on one page.
 - [Agents](https://arktype.io/docs/agents.md): Help Claude Code, Codex, Cursor and other coding agents write ArkType.
-- [Editor setup](https://arktype.io/docs/editor.md): Highlighting, inline errors and autocomplete for ArkType definitions in VS Code, JetBrains IDEs and other editors.
+- [Editor setup](https://arktype.io/docs/editor.md): Highlighting, inline errors and autocomplete for ArkType definitions in VS Code, JetBrains IDEs, Zed, Neovim, Helix and other editors.
 - [Migrating](https://arktype.io/docs/migrating.md): Migrate a project from Zod with one prompt, or convert schemas from Zod, Valibot, TypeBox, Yup, Joi, Effect Schema and JSON Schema to ArkType by hand, and the defaults that differ between them.
 - [Upgrading](https://arktype.io/docs/upgrading.md): What to change when upgrading from ArkType 2.2, with each breaking change before and after.
 
@@ -30,7 +30,7 @@ Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/l
 - [Codecs](https://arktype.io/docs/codecs.md): Pair a morph with its inverse to encode output back into input.
 - [Scopes](https://arktype.io/docs/scopes.md): Define aliases that reference each other, then use them in definitions or export them as a module of Types.
 - [Generics](https://arktype.io/docs/generics.md): Declare definitions with parameters and instantiate them like TypeScript generics.
-- [Declare](https://arktype.io/docs/declare.md): Define a Type that must match an existing TypeScript type exactly.
+- [Declare](https://arktype.io/docs/declare.md): Define a Type checked against an existing TypeScript type, exactly or as assignable to it.
 
 ## ArkType: Validation
 
@@ -46,7 +46,7 @@ Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/l
 ## ArkType: Interop
 
 - [Standard Schema](https://arktype.io/docs/standard-schema.md): Pass a Type to any library that accepts a Standard Schema, and use other validators inside an ArkType definition.
-- [Integrations](https://arktype.io/docs/integrations.md): Use a Type directly with tRPC, oRPC, Drizzle, React Hook Form, Hono, the MCP SDK and the AI SDK.
+- [Integrations](https://arktype.io/docs/integrations.md): Use a Type directly with TanStack, tRPC, oRPC, Drizzle, React Hook Form, Hono, Elysia, Fastify, T3 Env, the MCP SDK, the AI SDK and the OpenAI and Anthropic SDKs.
 - [fast-check](https://arktype.io/docs/fast-check.md): Generate test data from a Type for property-based tests with @ark/fast-check.
 - [Ecosystem](https://arktype.io/docs/ecosystem.md): Community projects built on ArkType, for environment variables, Drizzle codegen and binary serialization.
 
@@ -63,6 +63,8 @@ Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/l
 - [Setup](https://arktype.io/docs/precompile/setup.md): Add precompilation to your bundler, framework, test runner or Node program.
 - [Validators](https://arktype.io/docs/precompile/validators.md): What a precompiled Type is, and how it differs from one arktype creates.
 - [Options](https://arktype.io/docs/precompile/options.md): Ship less, and configure a precompiled program.
+- [Size at scale](https://arktype.io/docs/precompile/size-at-scale.md): What each Type adds to a bundle, dynamic and precompiled, and where each is the smaller.
+- [Benchmarks](https://arktype.io/docs/precompile/benchmarks.md): The rule the headline and the homepage's board follow, every result behind it, our own benchmark beside it and how to rerun each one.
 - [Troubleshooting](https://arktype.io/docs/precompile/troubleshooting.md): What the build reports, and how to fix it.
 - [Advanced](https://arktype.io/docs/precompile/advanced.md): Shadow mode, libraries, runtime islands, declarations and optimizations.
 
@@ -86,30 +88,24 @@ Each link below is a docs page as Markdown. [llms-full.txt](https://arktype.io/l
 
 ## JSON Schema
 
-- [Overview](https://arktype.io/docs/json-schema.md): Generate JSON Schema from a Type with arktype, or build a Type from JSON Schema with @ark/json-schema.
+- [Overview](https://arktype.io/docs/json-schema.md): Generate JSON Schema from a Type, read a JSON Schema or a Zod schema into a Type, and compare schemas from any of them.
 - [To JSON Schema](https://arktype.io/docs/json-schema/to-json-schema.md): Generate a JSON Schema from any Type, pick a draft, and decide what to write for what JSON Schema can't express.
-- [From JSON Schema](https://arktype.io/docs/json-schema/from-json-schema.md): Parse a JSON Schema into a Type with @ark/json-schema and give the result a static type.
-- [Keyword support](https://arktype.io/docs/json-schema/support.md): How @ark/json-schema and arksets read each JSON Schema keyword, which ones throw, and which are only annotations.
-
-## ArkSets
-
-- [Overview](https://arktype.io/docs/sets.md): Read arktype Types, Standard JSON Schemas and JSON Schemas as sets of values, relate and combine them, and write them back out as JSON Schema.
-- [Relations](https://arktype.io/docs/sets/relations.md): Check whether schemas in any format are subsets of each other, equal or disjoint, and intersect, union or convert them.
-- [Discriminate](https://arktype.io/docs/sets/discriminate.md): Find the path and values that tell a union's branches apart, in a schema from any format.
+- [From JSON Schema](https://arktype.io/docs/json-schema/from-json-schema.md): Read a JSON Schema, or a Standard JSON Schema like a Zod schema, into a Type with fromJsonSchema, and infer its type.
+- [Compare schemas](https://arktype.io/docs/json-schema/compare.md): Check whether JSON Schemas, Zod schemas and Types accept the same values, a subset of each other's or none in common, and combine them.
+- [Keyword support](https://arktype.io/docs/json-schema/support.md): How fromJsonSchema reads each JSON Schema keyword, which ones throw, and which are only annotations.
 
 ## Internals
 
-- [Architecture](https://arktype.io/docs/internals.md): How ArkType is split into @ark/util, @ark/schema, arksets and arktype, and what each package owns.
+- [Architecture](https://arktype.io/docs/internals.md): How ArkType is layered into arktype/util, arktype/schema, its set algebra and arktype, and what each layer owns.
 - [Nodes](https://arktype.io/docs/internals/nodes.md): The node kinds every Type is built from, and how to read them with .internal, .json and select.
-- [Schemas](https://arktype.io/docs/internals/schemas.md): Build Types from @ark/schema's object format with type.schema, rootSchema, node and schemaScope.
-- [Set algebra](https://arktype.io/docs/internals/sets.md): What importing arksets installs into @ark/schema, and what @ark/schema does without it.
+- [Schemas](https://arktype.io/docs/internals/schemas.md): Build Types from arktype/schema's object format with type.schema, rootSchema, node and schemaScope.
+- [Set algebra](https://arktype.io/docs/internals/sets.md): What importing arktype installs into arktype/schema, and what arktype/schema does without it.
 
 ## Optional
 
-- [ArkType, every page](https://arktype.io/llms-full.txt): TypeScript's 1:1 validator
+- [ArkType, every page](https://arktype.io/llms-full.txt): TypeScript's smallest, fastest validator. One prompt away.
 - [Precompile, every page](https://arktype.io/docs/precompile/llms.txt): Construct your Types when you build
 - [ArkRegex, every page](https://arktype.io/docs/regex/llms.txt): Regular expressions with inferred types
 - [Attest, every page](https://arktype.io/docs/attest/llms.txt): Type assertions and benchmarks
-- [JSON Schema, every page](https://arktype.io/docs/json-schema/llms.txt): Convert Types to JSON Schema and back
-- [ArkSets, every page](https://arktype.io/docs/sets/llms.txt): Set algebra for schemas in any format
+- [JSON Schema, every page](https://arktype.io/docs/json-schema/llms.txt): Convert Types to JSON Schema and back, and compare schemas in any format
 - [Internals, every page](https://arktype.io/docs/internals/llms.txt): The schema layer under ArkType

@@ -50,14 +50,20 @@ export const morph: setImplementationOf<Morph.Declaration> = {
 		},
 		...defineRightwardIntersections("morph", (l, r, ctx) => {
 			const headTersection = l.head ? intersectOrPipeNodes(l.head, r, ctx) : r
-			return (
-				headTersection instanceof Disjoint ? headTersection
-				: headTersection.equals(l.head) ? l
-				: ctx.$.node("morph", {
+			if (headTersection instanceof Disjoint) return headTersection
+			const declaredIn =
+				l.declaredIn ? intersectOrPipeNodes(l.declaredIn, r, ctx) : undefined
+			if (declaredIn instanceof Disjoint) return declaredIn
+			// a morph with no head allows whatever unknown does
+			const sameHead =
+				l.head ? headTersection.equals(l.head) : headTersection.isUnknown()
+			return sameHead && (!declaredIn || declaredIn.equals(l.declaredIn)) ?
+					l
+				:	ctx.$.node("morph", {
 						...l.inner,
+						...(declaredIn && { declaredIn }),
 						morphs: [headTersection, ...l.piped]
 					})
-			)
 		})
 	}
 }

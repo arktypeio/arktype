@@ -1,11 +1,12 @@
 import { attest, contextualize } from "@ark/attest"
-import { configureAfterTypeMessage } from "@ark/schema"
+import { configureAfterTypeMessage, holeNameMarker } from "arktype/schema"
 import { precompileModule, renderDiagnostic } from "@ark/aot"
 import { isRuntimeExport } from "@ark/aot/internal/graph.ts"
 import { configuredThreadMessage } from "@ark/aot/internal/messages.ts"
 import * as arktype from "arktype"
 import { type } from "arktype"
-import * as arktypeRuntime from "arktype/internal/runtimeExports.ts"
+import { precompileStandalone } from "arktype/internal/standalone.ts"
+import * as arktypeRuntime from "arktype/runtime"
 import {
 	analyze,
 	diagnosticsOf,
@@ -73,7 +74,7 @@ configure({ exactOptionalPropertyTypes: false })`
 				})
 			).snap([
 				"export const schema = $ark($ark)",
-				"a JSON Schema whose configured writer the build can't evaluate can't be precompiled to a standalone validator: arktype calls `date` (/config.ts:5:109) while defining the type, so it must be a static helper: `date` (/config.ts:5:109) is not a static helper: it runs `let { base } = ctx;` (/config.ts:5:118), where a static helper declares only consts before one `return`",
+				"a JSON Schema whose configured writer the build can't evaluate can't be precompiled to a standalone validator: arktype calls `date` (/config.ts:5:109) while defining the type, so it must be a static helper: `date` (/config.ts:5:109) is not a static helper: it runs `let { base } = ctx;` (/config.ts:5:118), where a static helper holds only consts, `if`s that return and a final `return`",
 				"a JSON Schema whose configured writer reads `flags.strict`, which the program can change, can't be precompiled to a standalone validator",
 				"a JSON Schema whose configured writer reads `shared.version`, which the program can change, can't be precompiled to a standalone validator"
 			])
@@ -680,15 +681,42 @@ export const T = type(def)`,
 			).snap([
 				'/main.ts:4:18  type(def) cannot be precompiled\n  `def` is assigned at /main.ts:3:1, so its value at the site is not known\n  With runtime: "arktype", arktype defines this at runtime.'
 			])
-			// arktype tests `null` against `Cat` as it defines the type
+			// arktype tests `null` against `Cat` as it defines the type, which reads
+			// a custom `[Symbol.hasInstance]`
 			const tested = `import { type } from "arktype"
-class Cat {}
+class Cat { static [Symbol.hasInstance](x: unknown) { return x === null } }
 export const A = type.instanceOf(Cat).or("null")`
 			attest(
 				analyze(tested, {}, { runtime: "arktype" }).diagnostics.map(
 					d => `${d.rule} ${d.severity}`
 				)
 			).snap(["R1 warning"])
+		})
+
+		it("preserves empty expression and Type<> string for anonymous class validators", () => {
+			const Anon = (() => class {})()
+			const T = type.instanceOf(Anon)
+			Object.defineProperty(Anon, "name", {
+				value: `${holeNameMarker}anon`,
+				configurable: true
+			})
+			const { code } = precompileStandalone(
+				{
+					T: {
+						type: T.internal as never,
+						params: [{ kind: "class", label: "Anon", value: Anon }]
+					}
+				},
+				{ members: { expression: true } }
+			)
+			attest(code.includes('return ""')).equals(true)
+			attest(code.includes("return \n")).equals(false)
+			attest(
+				arktypeRuntime.Validator.prototype.toString.call({ expression: "" })
+			).equals("Type<>")
+			attest(arktypeRuntime.Validator.prototype.toString.call({})).equals(
+				"Type"
+			)
 		})
 	})
 })

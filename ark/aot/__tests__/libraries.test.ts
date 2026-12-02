@@ -1,10 +1,9 @@
 import { attest, contextualize } from "@ark/attest"
-import { fromHere } from "@ark/fs"
 import { precompile, type PrecompilePluginOptions } from "@ark/aot/unplugin"
 import { build } from "esbuild"
 import { spawnSync } from "node:child_process"
 import { join } from "node:path"
-import { writeFixture } from "./utils.ts"
+import { tempPath, writeFixture } from "./utils.ts"
 
 const conditions = ["ark-ts", "production"]
 
@@ -18,7 +17,7 @@ const logged = async (
 ): Promise<string> => {
 	const dir = writeFixture(
 		{ "package.json": '{ "type": "module" }', ...files },
-		fromHere("temp", "libraries", name)
+		tempPath("libraries", name)
 	)
 	await build({
 		entryPoints: [join(dir, "main.ts")],
@@ -359,7 +358,7 @@ console.log(read(all, ["inner", "User"], "description"))
 `)
 	})
 
-	it("an entry's export bakes nothing, so a read outside the bundle throws", async () => {
+	it("an entry's export bakes nothing, so a read outside the bundle is undefined", async () => {
 		const out = await logged(
 			"entry",
 			{
@@ -370,26 +369,91 @@ export const User = type({ name: "string" })
 				"reader.js": `import { User } from "./out/main.js"
 
 console.log(User({ name: "Ada" }).name)
-for (const member of ["expression", "toJsonSchema"]) {
-	try {
-		User[member]
-	} catch (e) {
-		console.log(e.message)
-	}
-}
-try {
-	User["~standard"].jsonSchema
-} catch (e) {
-	console.log(e.message)
-}
+console.log(User.expression, User.toJsonSchema, User["~standard"].jsonSchema, String(User))
 `
 			},
 			"reader.js"
 		)
 		attest(out).snap(`Ada
-expression isn't precompiled: set members["expression"] true in the precompile options
-toJsonSchema isn't precompiled: set members["toJsonSchema"] true in the precompile options
-~standard.jsonSchema isn't precompiled: set members["~standard.jsonSchema"] true in the precompile options
+undefined undefined undefined Type
+`)
+	})
+
+	it("members' toJsonSchema bakes each target, so a read outside the bundle passing one gets it", async () => {
+		const out = await logged(
+			"entryTargets",
+			{
+				"main.ts": `import { type } from "arktype"
+
+export const User = type({ name: "string | null" })
+export const Event = type({ at: "Date" })
+`,
+				"reader.js": `import { Event, User } from "./out/main.js"
+
+for (const target of ["draft-2020-12", "draft-07", "openapi-3.0"])
+	console.log(JSON.stringify(User.toJsonSchema({ target })))
+const date = ctx => ({ ...ctx.base, format: "date-time" })
+console.log(JSON.stringify(Event.toJsonSchema({ target: "draft-07", fallback: { date } })))
+`
+			},
+			"reader.js",
+			{ members: { toJsonSchema: true } }
+		)
+		attest(out)
+			.snap(`{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["name"]}
+{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]}},"required":["name"]}
+{"type":"object","properties":{"name":{"type":"string","nullable":true}},"required":["name"]}
+{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"at":{"format":"date-time"}},"required":["at"]}
+`)
+	})
+
+	it("a validator's JSON Schema throws the ToJsonSchema.Error a dependency reading @ark/schema checks for, as arktype's does", async () => {
+		const out = await loggedEither("jsonSchemaError", {
+			"node_modules/convert/package.json":
+				'{ "name": "convert", "type": "module", "exports": "./index.js" }',
+			"node_modules/convert/index.js": `import { ToJsonSchema } from "@ark/schema"
+
+export const caught = write => {
+	try {
+		return write()
+	} catch (e) {
+		return [e instanceof ToJsonSchema.Error, e.code]
+	}
+}
+`,
+			"node_modules/convert/index.d.ts":
+				"export declare const caught: (write: () => unknown) => unknown\n",
+			"main.ts": `import { type } from "arktype"
+import { caught } from "convert"
+
+const Event = type({ at: "Date", n: type("number").narrow(n => n > 0) })
+
+// thrown as baked, with no fallback and with one writing the narrow but not the Date
+console.log(
+	JSON.stringify([
+		caught(() => Event.toJsonSchema()),
+		caught(() => Event.toJsonSchema({ fallback: { predicate: ctx => ctx.base } }))
+	])
+)
+`
+		})
+		attest(out).snap(`[[true,"date"],[true,"date"]]
+`)
+	})
+
+	it("precompiles code checking instanceof ToJsonSchemaError imported from arktype", async () => {
+		const out = await loggedEither("jsonSchemaErrorFromArktype", {
+			"main.ts": `import { ToJsonSchemaError, type } from "arktype"
+
+const Event = type({ at: "Date" })
+try {
+	Event.toJsonSchema()
+} catch (e) {
+	console.log(JSON.stringify([e instanceof ToJsonSchemaError, e instanceof ToJsonSchemaError && e.code]))
+}
+`
+		})
+		attest(out).snap(`[true,"date"]
 `)
 	})
 })

@@ -25,7 +25,8 @@ import { $ark } from "./shared/registry.ts"
 import {
 	inProgress,
 	isResolutionFinal,
-	queueUnchecked
+	queueUnchecked,
+	uncheckedDiscards
 } from "./shared/utils.ts"
 
 export type GenericParamAst<
@@ -84,6 +85,9 @@ export interface GenericAst<
 	t: this
 }
 
+const openInstancesByGeneric = new WeakMap<object, number>()
+const frozenMemoByGeneric = new WeakMap<object, Record<PropertyKey, unknown>>()
+
 export class GenericRoot<
 	params extends array<GenericParamAst> = array<GenericParamAst>,
 	bodyDef = unknown
@@ -100,7 +104,10 @@ export class GenericRoot<
 	description: string
 	alias: string | undefined
 	private instantiations: Record<string, BaseRoot | NodeId> = {}
-	private openInstances = 0
+	// the checks discarded as of when each instantiation's args were queued to
+	// be checked, until they pass
+	private unchecked: Record<string, number> = {}
+	private pendingChecks: Record<string, () => void> = {}
 
 	constructor(
 		paramDefs: array<GenericParamDef>,
@@ -111,6 +118,15 @@ export class GenericRoot<
 		alias?: string
 	) {
 		super((...args: any[]) => {
+			if (args.length !== this.names.length) {
+				return throwParseError(
+					writeArgCountMessage(
+						this.alias ?? "generic",
+						this.names,
+						args.map(arg => this.arg$.parse(arg).expression)
+					)
+				)
+			}
 			const argNodes = flatMorph(this.names, (i, name) => [
 				name,
 				this.arg$.parse(args[i])
@@ -124,7 +140,7 @@ export class GenericRoot<
 						!(isResolvable(arg) && isResolvable(this.constraints[i]))
 				)
 			) {
-				const depth = this.openInstances
+				const depth = openInstancesByGeneric.get(this) ?? 0
 				return this.arg$.lazilyResolve(
 					() => this.instantiate(key, argNodes, depth),
 					`${this.id}<${key}>`,
@@ -149,20 +165,20 @@ export class GenericRoot<
 	}
 
 	get id(): NodeId {
-		return this.memo("id", registerNodeId(this.alias ?? "generic"))
+		return this.memo("id", () => registerNodeId(this.alias ?? "generic"))
 	}
 
 	get baseInstance(): BaseRoot {
 		return this.memo(
 			"baseInstance",
-			this(...(this.constraints as any)) as never
+			() => this(...(this.constraints as any)) as never
 		)
 	}
 
 	private instantiate(
 		key: string,
 		argNodes: GenericArgResolutions<any>,
-		depth = this.openInstances
+		depth = openInstancesByGeneric.get(this) ?? 0
 	): BaseRoot {
 		const instantiation = this.instantiations[key]
 		if (typeof instantiation === "string") {
@@ -176,12 +192,24 @@ export class GenericRoot<
 				{ reduced: true }
 			)
 		}
-		if (instantiation) {
+		// cached before its args' queued check ran, so if that was discarded
+		// before it passed, by its own failure or its definition's, nothing
+		// would check them again
+		if (
+			instantiation &&
+			(this.unchecked[key] === undefined ||
+				this.unchecked[key] === uncheckedDiscards())
+		) {
+			// whatever asks for it while its args' check is still queued waits on
+			// that check too, or it would keep the instantiation if the check
+			// failed, or was discarded, for the one that queued it
+			if (this.unchecked[key] !== undefined && this.pendingChecks[key])
+				queueUnchecked(this.pendingChecks[key])
 			$ark.reached?.cached(this.instantiations, key)
 			return instantiation
 		}
-		this.checkArgs(argNodes)
-		const open = this.openInstances
+		this.checkArgs(key, argNodes)
+		const open = openInstancesByGeneric.get(this) ?? 0
 		if (
 			Math.max(open, depth) === maxOpenInstantiations ||
 			((open || depth) &&
@@ -197,11 +225,13 @@ export class GenericRoot<
 		const id = registerNodeId(this.alias ?? "generic")
 		const mark = $ark.reached?.mark()
 		this.instantiations[key] = id
-		this.openInstances = Math.max(open, depth) + 1
+		openInstancesByGeneric.set(this, Math.max(open, depth) + 1)
 		try {
 			const node =
 				this.defIsLazy() ?
-					this.arg$.parse(this.$.parseDef(this.bodyDef(argNodes)))
+					this.arg$.parse(
+						this.$.parseReturned(() => this.bodyDef(argNodes), id)
+					)
 				:	this.$.parse(this.bodyDef, { args: argNodes, id })
 			if (inProgress.definitions && node.topAlias)
 				delete this.instantiations[key]
@@ -214,12 +244,13 @@ export class GenericRoot<
 			delete this.instantiations[key]
 			throw e
 		} finally {
-			this.openInstances = open
+			openInstancesByGeneric.set(this, open)
 		}
 	}
 
 	// throws for an arg outside its parameter's constraint, once aliases still open can be compared
-	private checkArgs(argNodes: GenericArgResolutions<any>): void {
+	private checkArgs(key: string, argNodes: GenericArgResolutions<any>): void {
+		const deferred: (() => void)[] = []
 		for (let i = 0; i < this.names.length; i++) {
 			const constraint = this.constraints[i]
 			if (constraint.isUnknown()) continue
@@ -238,10 +269,25 @@ export class GenericRoot<
 				)
 			if (isResolutionFinal() || !mayExtend(resolvedArg, resolvedConstraint))
 				unsatisfied()
-			queueUnchecked(
+			deferred.push(
 				() => resolvedArg.extends(resolvedConstraint) || unsatisfied()
 			)
 		}
+		// cleared only once every arg has passed, so an instantiation cached before
+		// one failed here is checked, and fails, each time it's asked for
+		if (!deferred.length) {
+			delete this.unchecked[key]
+			delete this.pendingChecks[key]
+			return
+		}
+		this.unchecked[key] = uncheckedDiscards()
+		queueUnchecked(
+			(this.pendingChecks[key] = () => {
+				for (const check of deferred) check()
+				delete this.unchecked[key]
+				delete this.pendingChecks[key]
+			})
+		)
 	}
 
 	defIsLazy(): this is GenericRoot<params, LazyGenericBody> {
@@ -250,38 +296,46 @@ export class GenericRoot<
 
 	protected memo<name extends keyof this>(
 		name: name,
-		value: this[name]
+		compute: () => this[name]
 	): this[name] {
-		Object.defineProperty(this, name, { value })
-		return value
+		if (Object.isExtensible(this)) {
+			const value = compute()
+			Object.defineProperty(this, name, { value })
+			return value
+		}
+		let cache = frozenMemoByGeneric.get(this)
+		if (!cache) frozenMemoByGeneric.set(this, (cache = {}))
+		if (name in cache) return cache[name] as this[name]
+		return (cache[name] = compute()) as this[name]
 	}
 
 	get json(): JsonStructure {
-		return this.memo("json", {
+		return this.memo("json", () => ({
 			params: this.params.map(param =>
 				param[1].isUnknown() ? param[0] : [param[0], param[1].json]
 			),
 			body: snapshot(this.bodyDef) as never
-		})
+		}))
 	}
 
 	get params(): { [i in keyof params]: [params[i][0], BaseRoot] } {
 		return this.memo(
 			"params",
-			this.paramDefs.map(param =>
-				typeof param === "string" ?
-					[param, intrinsic.unknown]
-				:	[param[0], this.$.parseDef(param[1])]
-			) as never
+			() =>
+				this.paramDefs.map(param =>
+					typeof param === "string" ?
+						[param, intrinsic.unknown]
+					:	[param[0], this.$.parseDef(param[1])]
+				) as never
 		)
 	}
 
 	get names(): genericParamNames<params> {
-		return this.memo("names", this.params.map(e => e[0]) as never)
+		return this.memo("names", () => this.params.map(e => e[0]) as never)
 	}
 
 	get constraints(): { [i in keyof params]: BaseRoot } {
-		return this.memo("constraints", this.params.map(e => e[1]) as never)
+		return this.memo("constraints", () => this.params.map(e => e[1]) as never)
 	}
 
 	get internal(): this {
@@ -340,6 +394,17 @@ const mayExtend = (l: BaseRoot, r: BaseRoot): boolean => {
 		isMutuallySimulated(l, intersection, false)
 	)
 }
+
+// as arktype's writeInvalidGenericArgCountMessage writes it for an
+// instantiation in a string, like box<a, b>, which is checked as it's parsed
+const writeArgCountMessage = (
+	name: string,
+	params: array<string>,
+	args: array<string>
+): string =>
+	`${name}<${params.join(", ")}> requires exactly ${params.length} args (got ${
+		args.length
+	}${args.length === 0 ? "" : `: ${args.join(", ")}`})`
 
 export const writeUnclosedGenericCycleMessage = (name: string): string =>
 	`Instantiating ${name} recursed with new arguments more than ${maxOpenInstantiations} times`

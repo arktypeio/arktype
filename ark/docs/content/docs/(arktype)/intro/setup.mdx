@@ -9,7 +9,9 @@ description: Install ArkType, define a Type and precompile it in your bundler.
 
 <InstallationTabs pkg="@ark/aot" dev />
 
-`arktype` is a dependency and `@ark/aot` a dev dependency. `arktype` defines and validates Types. [`@ark/aot`](/docs/precompile) precompiles them when you build, so arktype's parser never ships and nothing compiles at runtime. Skip it for a script or REPL with no build step: every Type works without it.
+`arktype` defines and validates Types. [`@ark/aot`](/docs/precompile), a dev dependency, precompiles them when you build, so arktype's parser never ships and nothing compiles at runtime. Skip it for a script or REPL: every Type works without it.
+
+Run `npx arktype init` to detect your tooling, create `ark.json` (with `"$schema"` for editor completion) and install the bundled [agent skill](/docs/agents).
 
 ## Define a Type
 
@@ -20,6 +22,8 @@ export const User = type({
 	name: "string",
 	"age?": "number.integer >= 0"
 })
+
+export type User = typeof User.infer
 
 const out = User({ name: "Alan", age: -1 })
 
@@ -71,7 +75,7 @@ export default withPrecompile({
 			"arktype/config": "arktype/runtime",
 			"arktype/errors": "arktype/runtime",
 			"arktype/mutatesInput": "arktype/runtime",
-			"@ark/schema/runtime": "@ark/aot/turbopack/runtime"
+			"arktype/schema/runtime": "@ark/aot/turbopack/runtime"
 		}
 	}
 })
@@ -178,7 +182,7 @@ register()
 node --import ./register.ts src/main.ts
 ```
 
-Node 22.15 or later. A program `tsc` compiles for production precompiles with [`arktype-precompile --emit`](/docs/precompile/setup#tsc).
+Node 22.15 or later. A program `tsc` compiles for production precompiles with [`ark emit`](/docs/precompile/setup#tsc).
 
 </Tab>
 </Tabs>
@@ -193,12 +197,12 @@ Build or start your dev server as you already do. `User` is now a standalone val
 age must be non-negative
 ```
 
-A precompiled error reads as arktype's does at runtime: what failed, without printing the value.
+A precompiled error reads as arktype's does at runtime.
 
 To see what the build makes of each definition without bundling, run:
 
 ```sh
-npx arktype-precompile --check
+npx arktype check
 ```
 
 ```
@@ -230,7 +234,7 @@ ArkType is ESM-only, but a CommonJS project can `require` it on runtimes that su
 
 ## Runtimes
 
-ArkType runs in Node, Deno, Bun, browsers and edge runtimes like Cloudflare Workers. A precompiled validator never generates code, so it runs under a Content-Security-Policy that blocks `eval`. Without precompiling, ArkType validates without compiling where `new Function` is blocked, including within a Cloudflare Workers request, which is [up to about 30x slower](/docs/configuration#jitless) per call on a plain object; under a strict policy, enable [`jitless`](/docs/configuration#jitless) so it never tries `new Function`, which the policy would report.
+ArkType runs in Node, Deno, Bun, browsers and edge runtimes like Cloudflare Workers. A precompiled validator never generates code, so it runs under a Content-Security-Policy that blocks `eval`. Without precompiling, ArkType validates without compiling where `new Function` is blocked, including within a Cloudflare Workers request, which is [many times slower](/docs/configuration#jitless) per call; under a strict policy, enable [`jitless`](/docs/configuration#jitless) so it never tries `new Function`, which the policy would report.
 
 ## Next
 

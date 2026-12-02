@@ -1,6 +1,27 @@
 # arkregex
 
-## 0.0.16-beta.0
+## Unreleased
+
+- Prevented `TS2589` ("Type instantiation is excessively deep") on long case-insensitive patterns and sibling `(?i:...)` groups by sharing and widening the cased-char expansion budget cleanly (#1533).
+- Accepted flags in any order and normalized them to canonical alphabetical order (e.g. `"ig"` -> `"gi"`), extracted `ErrorMessage` across union flags, accepted wide `string` input as `Regex<string>`, and returned `never` from `regex.validate` on never-parsing sources while rejecting duplicate, invalid, or mutually exclusive (`u` and `v`) flags as type errors.
+- Improved JavaScript RegExp parity (#1771): reject out-of-order character class ranges (including inside negated sets like `[^z-a]` and `\u`/`\x` range escapes), duplicate capture group names in the same branch, `\p{...}` / `\P{...}` without `u`/`v`, `\-` outside character classes under `u`/`v` (while keeping it legal without `u`/`v`), incomplete quantifiers and lone `}`/`]` under `u`/`v`, and non-ASCII-digit quantifiers; enforce ES2024 `v`-flag `ClassSetExpression` grammar (mixed set ops, reserved double punctuators, nested `[...]`, negated `\q{...}`) and cross-branch `\k<name>` references.
+- Fixed soundness bugs in regex type inference: `\d` and `^a+` assignability under TypeScript 7.1, case-insensitive character sets and backreferences, `m` modifier groups like `(?m:$)`, zero-quantified captures like `(a){0}`, modifier groups like `(?i-:abc)`, and invalid capture group names.
+- Exported `RegexParser` helper type (#1777).
+
+## 0.0.16-beta.2
+
+### Type an unmatched capture's indices as `undefined`
+
+With the `d` flag, `exec` sets `indices[i]` and `indices.groups[name]` to `undefined` for a capture that didn't participate in the match, but each was typed as a range. A capture that may not match is now `[start, end] | undefined`, and one absent from the matching branch `undefined`:
+
+```ts
+const { indices } = regex("^(a)?b$", "d").exec("b")!
+
+// was: [start: number, end: number], now: [start: number, end: number] | undefined
+indices[1]
+```
+
+## 0.0.16-beta.1
 
 ### infer capture indices across alternation branches
 

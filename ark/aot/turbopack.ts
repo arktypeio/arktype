@@ -116,7 +116,7 @@ export default function (
 	source: string
 ): string | undefined {
 	const given = this.getOptions()
-	const cwd = given.cwd ?? process.cwd()
+	const cwd = given.cwd ?? this.rootContext ?? process.cwd()
 	// ark.json or package.json's "ark", which decide each module's output as
 	// next.config's options do, but which Turbopack's build cache sees change
 	// only as dependencies: one written since the last build too
@@ -125,13 +125,18 @@ export default function (
 	let opts: PrecompilePluginOptions
 	try {
 		const production = this.mode === "production" || isProductionEnv()
-		const key = `${production}${JSON.stringify(given)}`
-		const set = withSettingsFile(given)
+		const key = `${production}${cwd}${JSON.stringify(given)}`
+		const set = withSettingsFile(
+			given.cwd !== undefined || !this.rootContext ? given : { ...given, cwd }
+		)
 		const settings = JSON.stringify(set)
 		if ((settingsByOptions[key] ??= settings) !== settings) {
 			throwBuildError(
 				writeChangedSettingsMessage(
-					printablePathOf(cwd, settingsFileOf(cwd) ?? join(cwd, "ark.json"))
+					printablePathOf(
+						realPathOf(cwd),
+						settingsFileOf(cwd) ?? join(realPathOf(cwd), "ark.json")
+					)
 				)
 			)
 		}
@@ -187,7 +192,7 @@ const runtimeShimOf = (
 	const runtime = host.resolve("arktype/runtime", join(root, "package.json"))
 	const variant = resolvedVariantOf(opts)
 	const entry =
-		variant ? `@ark/schema/runtime/${variant}` : "@ark/schema/runtime"
+		variant ? `arktype/schema/runtime/${variant}` : "arktype/schema/runtime"
 	const resolved = runtime && host.resolve(entry, runtime)
 	if (!resolved)
 		return throwBuildError(writeUnresolvedSchemaRuntimeMessage(entry))
@@ -197,7 +202,7 @@ const runtimeShimOf = (
 	)
 		.split(sep)
 		.join("/")
-	return `export * from ${JSON.stringify(path.startsWith(".") ? path : `./${path}`)}\n`
+	return `export * from ${JSON.stringify(/^\.\.?(?:\/|$)/.test(path) ? path : `./${path}`)}\n`
 }
 
 // `next build` answers its modules from next.config's read of the project,
@@ -306,7 +311,7 @@ export const withPrecompile =
 		if (phase !== productionBuild || !process.env.TURBOPACK || isProgramRead())
 			return loaded
 		const { refused, warnings, opts } = await readProjectWith(
-			process.cwd(),
+			realPathOf(process.cwd()),
 			loaded
 		)
 		if (refused && opts.prune === true) throw new Error(refused)
@@ -557,9 +562,10 @@ const checkAliases = async (
 	if (opts.runtime === "arktype" || opts.shadow) return
 	// the runtime loads @ark/schema's, which the build may replace with a copy,
 	// through the module the loader writes for its options
-	const resolved = await resolve(dirname(runtime), "@ark/schema/runtime").catch(
-		() => undefined
-	)
+	const resolved = await resolve(
+		dirname(runtime),
+		"arktype/schema/runtime"
+	).catch(() => undefined)
 	if (resolved === undefined || isRuntimeShim(resolved)) return
 	const problem = writeRuntimeAliasMessage(
 		printablePathOf(opts.cwd ?? process.cwd(), resolved)

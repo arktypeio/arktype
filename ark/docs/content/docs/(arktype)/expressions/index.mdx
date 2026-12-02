@@ -265,6 +265,8 @@ For more on branding in general, see [this article](https://www.learningtypescri
 
 A narrow adds custom validation to a type. Return `true` to accept the value, or call `ctx.mustBe()` or `ctx.reject()` to reject it with a message. The [intro](/docs/intro/adding-constraints#narrow) walks through an example.
 
+Use `.narrow` only for conditions ArkType's built-in constraints can't express, like cross-field checks or custom rules. If your only goal is a custom error message on a length, range, divisor or pattern check, pass it to the [chained constraint method](/docs/type-api#constraints) instead (see [Error messages](/docs/configuration#error-messages)).
+
 <SyntaxTabs>
 	<SyntaxTab fluent>
 
@@ -311,7 +313,7 @@ Palindrome("arktype")
 
 </SyntaxTabs>
 
-`ctx.reject()` can also set the error's `path` and `actual`, e.g. to report a mismatch at the right key without printing a password:
+`ctx.reject()` also takes the parts of an error: what was `expected`, or a `message` in place of "must be `expected`", and a `relativePath` that reports it at a key of the value being narrowed:
 
 ```ts
 const Form = type({
@@ -321,15 +323,21 @@ const Form = type({
 	(data, ctx) =>
 		data.password === data.confirmPassword ||
 		ctx.reject({
-			expected: "identical to password",
-			actual: "",
-			path: ["confirmPassword"]
+			message: "Passwords must match",
+			relativePath: ["confirmPassword"]
 		})
 )
 
-// ArkErrors: confirmPassword must be identical to password
+// ArkErrors: confirmPassword: Passwords must match
 Form({ password: "arktype", confirmPassword: "artkype" })
+
+// ArkErrors: [0].confirmPassword: Passwords must match
+Form.array()([{ password: "arktype", confirmPassword: "artkype" }])
 ```
+
+`path` sets the error's whole path from the root of the data instead, so prefer `relativePath`, which stays right when the Type is nested in another.
+
+A narrow is called on each literal its Type allows, like `true`, `null` or `'a'`, when the Type is defined, and a literal it rejects is removed from the Type. `type("boolean").narrow(b => b)` is `true`, so `false` reads `must be true` rather than what the narrow says. To give a literal its own text, give the Type a [message](/docs/configuration#message) instead: `type("true").message("Accept the terms")`.
 
 If a narrow's return type is a type predicate, the `Type` infers it:
 
@@ -337,7 +345,7 @@ If a narrow's return type is a type predicate, the `Type` infers it:
 // Type<`ark${string}`>
 const ArkString = type("string").narrow(
 	(data, ctx): data is `ark${string}` =>
-		data.startsWith("ark") || ctx.reject("a string starting with 'ark'")
+		data.startsWith("ark") || ctx.mustBe("a string starting with 'ark'")
 )
 ```
 
@@ -353,7 +361,7 @@ The [traversal API](/docs/traversal-api) documents everything `ctx` can do.
 ```ts
 const ShortNumeric = type("string.numeric.parse").filter(
 	// s is the input string, not the parsed number
-	(s, ctx) => s.length <= 10 || ctx.reject("at most 10 characters")
+	(s, ctx) => s.length <= 10 || ctx.mustBe("at most 10 characters")
 )
 
 // 123
@@ -646,6 +654,9 @@ const SpecialString = type("string").configure({
 // .describe() is shorthand for a description
 const SpecialNumber = type("number").describe("a special number")
 
+// .label() names a field in built-in messages and writes JSON Schema `title`
+const UnitPrice = type("number > 0").label("Unit price")
+
 // ArkErrors: must be a special number
 SpecialNumber("five")
 ```
@@ -851,3 +862,5 @@ const types = scope({
 	}
 }).export()
 ```
+
+Define recursive Types once at module scope so they aren't recreated on each call.

@@ -1,4 +1,4 @@
-import { throwError } from "@ark/util"
+import { throwError } from "./util.ts"
 import { extname } from "node:path"
 import {
 	MessageChannel,
@@ -107,7 +107,9 @@ export const createSyncPrecompiler = (
 			!worker ||
 			Atomics.compareExchange(worker.state, 0, answered, waiting) === stopped
 		) {
-			if (request[0] === "close") {
+			worker?.port.close()
+			// one that never started stored nothing
+			if (request[0] === "close" || request[0] === "ended") {
 				worker = undefined
 				return
 			}
@@ -119,7 +121,10 @@ export const createSyncPrecompiler = (
 		const answer = receiveMessageOnPort(port)?.message as
 			| PrecompileAnswer
 			| undefined
-		if (!answer || request[0] === "close") worker = undefined
+		if (!answer || request[0] === "close") {
+			port.close()
+			worker = undefined
+		}
 		if (!answer) throwError(writeStoppedMessage("stopped", "throws"))
 		if ("error" in answer) throw answer.error
 		return answer.result
@@ -142,7 +147,9 @@ interface PendingRequest {
 // it stopped waiting for
 const resolvingChannelOf = (
 	pending: PendingRequest[]
-): { resolver: MessagePort; resolved: Int32Array } | undefined => {
+):
+	| { resolver: MessagePort; resolved: Int32Array; close: () => void }
+	| undefined => {
 	if ("bun" in process.versions) return
 	const { port1, port2 } = new MessageChannel()
 	const resolved = new Int32Array(new SharedArrayBuffer(4))
@@ -167,7 +174,7 @@ const resolvingChannelOf = (
 		}
 	)
 	port1.unref()
-	return { resolver: port2, resolved }
+	return { resolver: port2, resolved, close: () => port1.close() }
 }
 
 export const createAsyncPrecompiler = (
@@ -185,14 +192,28 @@ export const createAsyncPrecompiler = (
 	let sent = 0
 	return (request, resolve) => {
 		if (!worker) {
-			if (request[0] === "close") return Promise.resolve()
+			// one that never started stored nothing
+			if (request[0] === "close" || request[0] === "ended")
+				return Promise.resolve()
 			sent = 0
 			const channel = resolvingChannelOf(pending)
-			const started = new Worker(driverUrl, {
-				workerData: { ...data, ...channel } satisfies PrecompilerWorkerData,
-				transferList: channel ? [channel.resolver] : [],
-				execArgv: driverExecArgv
-			})
+			let started: Worker
+			try {
+				started = new Worker(driverUrl, {
+					workerData: {
+						...data,
+						...(channel && {
+							resolver: channel.resolver,
+							resolved: channel.resolved
+						})
+					} satisfies PrecompilerWorkerData,
+					transferList: channel ? [channel.resolver] : [],
+					execArgv: driverExecArgv
+				})
+			} catch (e) {
+				channel?.close()
+				throw e
+			}
 			// it keeps the host's process alive only while a request is pending
 			started.on("message", (answer: PrecompileAnswer) => {
 				pending.shift()!.settle(answer)
@@ -202,6 +223,7 @@ export const createAsyncPrecompiler = (
 			let error: unknown
 			started.on("error", e => (error = e))
 			started.on("exit", code => {
+				channel?.close()
 				if (worker === started) worker = undefined
 				error ??= new Error(
 					writeStoppedMessage(`exited with code ${code}`, "exits")

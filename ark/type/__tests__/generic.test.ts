@@ -8,7 +8,17 @@ import {
 	writeUnsatisfiedParameterConstraintMessage
 } from "@ark/schema"
 import { Hkt, writeUnclosedGroupMessage } from "@ark/util"
-import { generic, scope, type, type Generic, type GenericAst } from "arktype"
+import {
+	generic,
+	scope,
+	type,
+	type Default,
+	type Generic,
+	type GenericAst,
+	type Out,
+	type Scope,
+	type To
+} from "arktype"
 import { emptyGenericParameterMessage } from "arktype/internal/generic.ts"
 import { writeParameterizedGenericKeyMessage } from "arktype/internal/scope.ts"
 import { writeInvalidGenericArgCountMessage } from "arktype/internal/parser/shift/operand/genericArgs.ts"
@@ -85,6 +95,72 @@ contextualize(() => {
 			attest(StringArray.json).equals(Expected.json)
 		})
 
+		it("parameter named for a keyword", () => {
+			const boxOf = type("<string>", {
+				whole: "string",
+				array: "string[]",
+				expression: "string | 2"
+			})
+
+			const T = boxOf("1")
+
+			attest<{ whole: 1; array: 1[]; expression: 1 | 2 }>(T.t)
+			attest(T.expression).snap("{ array: 1[], expression: 1 | 2, whole: 1 }")
+		})
+
+		it("parameter named for a private alias", () => {
+			const types = scope({
+				"#t": "1",
+				"box<t>": { whole: "t", array: "t[]" },
+				a: "box<'q'>",
+				// outside the generic, t is the alias
+				b: "t[]"
+			}).export()
+
+			attest<{ whole: "q"; array: "q"[] }>(types.a.t)
+			attest(types.a.expression).snap('{ array: "q"[], whole: "q" }')
+			attest<1[]>(types.b.t)
+			attest(types.b.expression).snap("1[]")
+		})
+
+		it("parameter named for a public generic", () => {
+			// as any public alias is, the generic is found first where its name is
+			// all of a definition or of an array's element, and is missing its args
+			attest(() =>
+				scope({
+					"t<x>": ["x"],
+					// @ts-expect-error
+					"box<t>": { whole: "t" }
+				}).export()
+			).throwsAndHasTypeError(
+				writeInvalidGenericArgCountMessage("t", ["x"], [])
+			)
+
+			attest(() =>
+				scope({
+					"t<x>": ["x"],
+					// @ts-expect-error
+					"box<t>": { array: "t[]" }
+				}).export()
+			).throws(writeInvalidGenericArgCountMessage("t", ["x"], []))
+
+			const $ = scope({ "t<x>": ["x"] })
+			// @ts-expect-error
+			attest(() => $.type("<t>", { whole: "t" })).throwsAndHasTypeError(
+				writeInvalidGenericArgCountMessage("t", ["x"], [])
+			)
+
+			// in an expression, it's the parameter
+			const types = scope({
+				"t<x>": ["x"],
+				"box<t>": { expression: "t | 2" },
+				a: "box<'q'>"
+			}).export()
+
+			attest<{ expression: "q" | 2 }>(types.a.t)
+			attest(types.a.expression).snap('{ expression: "q" | 2 }')
+		})
+
 		it("this not resolvable in generic def", () => {
 			attest(() =>
 				type("<t>", {
@@ -110,16 +186,32 @@ contextualize(() => {
 		it("too few args", () => {
 			const pair = type("<t, u>", ["t", "u"])
 			// @ts-expect-error
-			attest(() => pair("string")).type.errors(
-				"Expected 2 arguments, but got 1"
-			)
+			attest(() => pair("string"))
+				.throws(
+					writeInvalidGenericArgCountMessage("generic", ["t", "u"], ["string"])
+				)
+				.type.errors("Expected 2 arguments, but got 1")
 		})
 
 		it("too many args", () => {
 			const pair = type("<t, u>", ["t", "u"])
 			// @ts-expect-error
-			attest(() => pair("string", "boolean", "number")).type.errors(
-				"Expected 2 arguments, but got 3"
+			attest(() => pair("string", "boolean", "number"))
+				.throws(
+					writeInvalidGenericArgCountMessage(
+						"generic",
+						["t", "u"],
+						["string", "boolean", "number"]
+					)
+				)
+				.type.errors("Expected 2 arguments, but got 3")
+			// @ts-expect-error
+			attest(() => type.keywords.Record("string", "number", "boolean")).throws(
+				writeInvalidGenericArgCountMessage(
+					"Record",
+					["K", "V"],
+					["string", "number", "boolean"]
+				)
 			)
 		})
 	})
@@ -155,6 +247,148 @@ contextualize(() => {
 			attest(T.expression).equals(Expected.expression)
 			attest(() => positiveToInteger("number")).throws(
 				writeUnsatisfiedParameterConstraintMessage("n", "number > 0", "number")
+			)
+		})
+
+		it("defaulted property constraint accepts matching defaulted argument", () => {
+			const Boxed = generic(["t", { a: "string = 'x'" }])({ v: "t" })
+			const T = Boxed({ a: "string = 'x'" })
+
+			attest<{ v: { a: Default<string, "x"> } }>(T.t)
+			attest(T({ v: {} })).snap({ v: { a: "x" } })
+
+			// mirrors runtime withoutDefaults: optional property satisfies defaulted constraint
+			const WithDefault = generic(["t", { a: "string = 'hi'", b: "number" }])({
+				payload: "t"
+			})
+			const OptArg = WithDefault({ "a?": "'ok'", b: "1" })
+			attest<{ payload: { a?: "ok"; b: 1 } }>(OptArg.t)
+			attest(OptArg({ payload: { b: 1 } })).equals({ payload: { b: 1 } })
+			attest(OptArg({ payload: { a: "ok", b: 1 } })).equals({
+				payload: { a: "ok", b: 1 }
+			})
+
+			// incompatible optional property type is still rejected
+			// @ts-expect-error
+			attest(() => WithDefault({ "a?": "number", b: "1" }))
+				.throws(
+					writeUnsatisfiedParameterConstraintMessage(
+						"t",
+						'{ b: number, a: string = "hi" }',
+						"{ b: 1, a?: number }"
+					)
+				)
+				.type.errors("Invalid argument for t")
+
+			// defaulted tuple constraint accepts matching optional tuple argument
+			const TupleDefault = generic(["t", ["string = 'hi'", "number?"]])({
+				v: "t"
+			})
+			const OptTuple = TupleDefault(["'ok'?"])
+			attest<{ v: ["ok"?] }>(OptTuple.t)
+			attest(OptTuple({ v: [] })).equals({ v: [] })
+		})
+
+		it("morph constraint rejects non-morph arguments and accepts narrowed same morph", () => {
+			const Trimmed = generic(["t", "string.trim"])({ v: "t" })
+			// @ts-expect-error
+			attest(() => Trimmed("'hi'"))
+				.throws(
+					writeUnsatisfiedParameterConstraintMessage(
+						"t",
+						type("string.trim").expression,
+						'"hi"'
+					)
+				)
+				.type.errors("Invalid argument for t")
+
+			const Same = Trimmed("string.trim")
+			attest(Same({ v: "  hi  " })).equals({ v: "hi" })
+
+			const Narrowed = Trimmed(type("string.trim").and("'  hi  '"))
+			attest(Narrowed({ v: "  hi  " })).equals({ v: "hi" })
+
+			const NestedTrimmed = generic(["t", { a: "string.trim" }])({ v: "t" })
+			// @ts-expect-error
+			attest(() => NestedTrimmed({ a: "'hi'" }))
+				.throws(
+					writeUnsatisfiedParameterConstraintMessage(
+						"t",
+						type({ a: "string.trim" }).expression,
+						'{ a: "hi" }'
+					)
+				)
+				.type.errors("Invalid argument for t")
+
+			const NestedSame = NestedTrimmed({ a: "string.trim" })
+			attest(NestedSame({ v: { a: "  hi  " } })).equals({ v: { a: "hi" } })
+		})
+
+		it("a morph or any isn't taken for what TypeScript infers it as", () => {
+			// TypeScript would take a morph for a function, so for an object
+			attest(() =>
+				scope({
+					"Box<t extends object>": { v: "t" },
+					// @ts-expect-error
+					Parsed: "Box<string.numeric.parse>"
+				}).export()
+			)
+				.throws("t must be assignable to object (was (In: ")
+				.type.errors(
+					writeUnsatisfiedParameterConstraintMessage(
+						"t",
+						"object",
+						"string.numeric.parse"
+					)
+				)
+			// a morph whose input is an object still is one
+			const ToKeys = type("object").pipe(o => Object.keys(o))
+			const types = scope({
+				"Box<t extends object>": { v: "t" },
+				ToKeys,
+				Boxed: "Box<ToKeys>"
+			}).export()
+			attest<{ v: (In: object) => Out<string[]> }>(types.Boxed.t)
+			attest(types.Boxed({ v: { a: 1 } })).snap({ v: ["a"] })
+			// any is unknown at runtime
+			// @ts-expect-error
+			attest(() => type("Record<unknown.any, string>"))
+				.throws(
+					writeUnsatisfiedParameterConstraintMessage(
+						"K",
+						"string | symbol",
+						"unknown"
+					)
+				)
+				.type.errors(
+					writeUnsatisfiedParameterConstraintMessage(
+						"K",
+						"string | symbol",
+						"unknown.any"
+					)
+				)
+			// as when the generic is called
+			const Boxed = generic(["t", "object"])({ v: "t" })
+			// @ts-expect-error
+			attest(() => Boxed("string.numeric.parse"))
+				.throws("t must be assignable to object (was (In: ")
+				.type.errors(`ErrorType<["Invalid argument for t", expected: object]>`)
+			// @ts-expect-error
+			attest(() => Boxed("unknown.any"))
+				.throws(
+					writeUnsatisfiedParameterConstraintMessage("t", "object", "unknown")
+				)
+				.type.errors(`ErrorType<["Invalid argument for t", expected: object]>`)
+			// a morph satisfies a constraint that is that morph
+			const ParsedBox = generic(["t", "string.numeric.parse"])({ v: "t" })
+			attest<{ v: (In: string) => To<number> }>(
+				ParsedBox("string.numeric.parse").t
+			)
+			attest<{ v: (In: string) => To<number> }>(
+				scope({
+					"Box<t extends string.numeric.parse>": { v: "t" },
+					Parsed: "Box<string.numeric.parse>"
+				}).export().Parsed.t
 			)
 		})
 
@@ -231,6 +465,283 @@ contextualize(() => {
 			attest(() => $.type("g")).throws(message)
 		})
 
+		it("rejects an arg each time its constraint is checked once its cycle resolves", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ next?: { value: string } }",
+				"{ value: number, next?: $node }"
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// @ts-expect-error
+			attest(() => $.type({ nested: "box<node>" })).throws(message)
+		})
+
+		it("rejects an arg whose constraint check another error discarded", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			attest(() =>
+				// @ts-expect-error
+				$.type({ a: "box<node>", b: ["null", "&", "string"] })
+			).throws.snap(
+				"ParseError: Intersection of null and string results in an unsatisfiable type"
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ next?: { value: string } }",
+					"{ value: number, next?: $node }"
+				)
+			)
+		})
+
+		it("rejects an arg after the export that first checked it failed", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<arg>", "self?": "outer" },
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"$arg"
+				)
+			)
+			// @ts-expect-error
+			attest(() => $.type("box<arg>")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
+		it("rejects an alias referencing an instantiation its export rejected", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<arg>", "self?": "outer" },
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"$arg"
+				)
+			)
+			attest(() => $.type("outer")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
+		it("errors on each export after an arg resolved by a cycle fails its constraint", () => {
+			const $ = scope({
+				"box<t extends string>": { boxed: "t" },
+				// @ts-expect-error
+				outer: { box: "box<later>", "self?": "outer" },
+				later: { value: "number", "outer?": "outer" }
+			})
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage("t", "string", "$later")
+			)
+			// later has resolved by the time it's checked again
+			attest(() => $.export()).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"string",
+					"{ value: number, outer?: $outer }"
+				)
+			)
+		})
+
+		it("errors on each instantiation after an arg resolved by a cycle fails its constraint", () => {
+			const $ = scope({
+				linked: { "next?": { value: "string" } },
+				node: { value: "number", "next?": "node" },
+				"box<t extends linked>": { boxed: "t" }
+			})
+			const { box, node } = $.export()
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ next?: { value: string } }",
+				"{ value: number, next?: $node }"
+			)
+			// node is still an alias where this is parsed, so it's checked once it resolves
+			// @ts-expect-error
+			attest(() => $.type("box<node>")).throws(message)
+			// the instantiation was cached by then, and is checked again each time
+			// @ts-expect-error
+			attest(() => box(node)).throws(message)
+			// @ts-expect-error
+			attest(() => box(node)).throws(message)
+		})
+
+		it("errors wherever an alias whose arg failed its constraint is reached again", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				outer: { f: "foo & object", "self?": "outer" },
+				// @ts-expect-error
+				foo: "box<arg> | string",
+				arg: { item: "later" },
+				later: { value: "number", "outer?": "outer" },
+				fine: { a: "string" }
+			})
+			const message = writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ item: { value: string } }",
+				"$arg"
+			)
+			attest(() => $.export()).throws(message)
+			// foo had resolved to its instantiation before its arg was checked
+			attest(() => $.type("outer")).throws(message)
+			attest(() => $.type({ nested: "foo" })).throws(message)
+			// an alias that doesn't reach it is unaffected
+			attest($.type("fine").expression).snap("{ a: string }")
+			attest($.type("linked").expression).snap("{ item: { value: string } }")
+		})
+
+		const boxedBy = (...values: string[]) =>
+			scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				...Object.fromEntries(
+					values.flatMap((value, i) => [
+						[
+							`holder${i}`,
+							{ y: `box<arg${i}> | string`, "self?": `holder${i}` }
+						],
+						[`arg${i}`, { item: `later${i}` }],
+						[`later${i}`, { value, "arg?": `arg${i}` }]
+					])
+				)
+			} as never) as Scope<any>
+
+		const unboxable = (i: number) =>
+			writeUnsatisfiedParameterConstraintMessage(
+				"t",
+				"{ item: { value: string } }",
+				`{ item: $later${i} }`
+			)
+
+		it("checks an alias again whose arg was left unchecked by its definition throwing", () => {
+			const $ = boxedBy("number", "string")
+			const unsatisfiable = (held: string) =>
+				({ held, fail: ["null", "&", "string"] }) as never
+			// each holder resolved before the definition naming it threw, which
+			// discarded the check of its arg
+			attest(() => $.type(unsatisfiable("holder0"))).throws(
+				"Intersection of null and string"
+			)
+			attest(() => $.type("holder0")).throws(unboxable(0))
+			attest(() => $.type(unsatisfiable("holder1"))).throws(
+				"Intersection of null and string"
+			)
+			const Held = $.type("holder1")
+			attest(Held({ y: { boxed: { item: { value: 5 } } } }).toString()).snap(
+				"y.boxed.item.value must be a string"
+			)
+		})
+
+		it("checks an alias again whose arg was left unchecked by another's failing", () => {
+			const $ = boxedBy("number", "string", "boolean")
+			attest(() => $.type({ a: "holder0", b: "holder1", c: "holder2" })).throws(
+				unboxable(0)
+			)
+			attest(() => $.type("holder0")).throws(unboxable(0))
+			// neither passed by default nor failed by the first's error
+			attest($.type("holder1").expression).snap(
+				"{ y: string | { boxed: { item: $later1 } }, self?: $holder1 }"
+			)
+			attest(() => $.type("holder2")).throws(unboxable(2))
+		})
+
+		it("checks an alias again whose arg was left unchecked by an export throwing", () => {
+			const $ = scope({
+				linked: { item: { value: "string" } },
+				"box<t extends linked>": { boxed: "t" },
+				first: { held: "holder", missing: "nope" },
+				holder: { y: "box<arg> | string", "self?": "holder" },
+				arg: { item: "later" },
+				later: { value: "number", "arg?": "arg" }
+			} as never) as Scope<any>
+			attest(() => $.export()).throws(writeUnresolvableMessage("nope"))
+			// nor is its check left to fail whatever resolves next
+			attest(scope({ a: { "next?": "a" } }).export().a.expression).snap(
+				"{ next?: $a }"
+			)
+			attest(() => $.type("holder")).throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ item: { value: string } }",
+					"{ item: $later }"
+				)
+			)
+		})
+
+		it("checks an alias again that read an instantiation another had left unchecked", () => {
+			const $ = boxedBy("number")
+			// the definition's own box<arg0> queues the check, and holder0 reads
+			// what it instantiated before either is discarded
+			attest(() =>
+				$.type({
+					first: { y: "box<arg0> | string" },
+					held: "holder0",
+					fail: ["null", "&", "string"]
+				} as never)
+			).throws("Intersection of null and string")
+			attest(() => $.export()).throws(unboxable(0))
+			attest(() => $.type("holder0")).throws(unboxable(0))
+		})
+
+		it("checks an alias again that another scope read lazily and left unchecked", () => {
+			// as the keywords' modules are exported
+			const lazy = boxedBy("number", "string").internal.exportLazily() as any
+			const $ = scope(
+				{ unsatisfiable: ["0", "&", "1"] } as never,
+				{
+					ambient: lazy
+				} as never
+			) as Scope<any>
+			for (const held of ["holder0", "holder1"]) {
+				attest(() => $.type({ held, fail: "unsatisfiable" })).throws(
+					"Intersection of 0 and 1"
+				)
+			}
+			// neither the module nor the scope that read it keeps what was unchecked
+			attest(() => lazy.holder0).throws(unboxable(0))
+			attest(() => $.type({ held: "holder0" })).throws(unboxable(0))
+			attest($.type({ held: "holder1" }).expression).snap(
+				"{ held: { y: string | { boxed: { item: $later1 } }, self?: $holder1 } }"
+			)
+			attest(lazy.holder1.expression).snap(
+				"{ y: string | { boxed: { item: $later1 } }, self?: $holder1 }"
+			)
+		})
+
 		it("constraint parse error", () => {
 			attest(() => {
 				// @ts-expect-error
@@ -253,6 +764,16 @@ contextualize(() => {
 		})
 
 		// https://github.com/arktypeio/arktype/issues/1343
+		it("an alias references a generic written where it's defined", () => {
+			const types = scope({
+				box: generic("t")({ box: "t" }),
+				boxed: "box<'x'>"
+			}).export()
+
+			attest<{ box: "x" }>(types.boxed.t)
+			attest(types.boxed.expression).snap('{ box: "x" }')
+		})
+
 		it("generic definition at a parameterized scope key", () => {
 			attest(() =>
 				scope({
@@ -326,6 +847,21 @@ contextualize(() => {
 					// @ts-expect-error
 					$.type("box<0,  1>>")
 				).throwsAndHasTypeError(writeUnexpectedCharacterMessage(">"))
+			})
+
+			it("extra ,", ({ $ }) => {
+				attest(() =>
+					// @ts-expect-error
+					$.type("box<0,  1>,")
+				).throwsAndHasTypeError(writeUnexpectedCharacterMessage(","))
+				// @ts-expect-error
+				attest(() => $.type("number,")).throwsAndHasTypeError(
+					writeUnexpectedCharacterMessage(",")
+				)
+				// @ts-expect-error
+				attest(() => $.type({ a: "string | number ," })).throwsAndHasTypeError(
+					writeUnexpectedCharacterMessage(",")
+				)
 			})
 
 			it("too few args", ({ $ }) => {
@@ -650,6 +1186,79 @@ contextualize(() => {
 			})
 		})
 
+		describe("recursive", () => {
+			interface Tree<t> {
+				value: t
+				children?: Tree<t>[]
+			}
+
+			class TreeHkt extends Hkt<[unknown]> {
+				declare body: Tree<this[0]>
+			}
+
+			const treeIn = ($: Scope<{}>) => {
+				// its body is first called as it's defined, before it can reference itself
+				const self: { tree?: (t: type.Any) => type.Any } = {}
+				const tree = $.generic("t")(
+					args =>
+						$.type.raw({
+							value: args.t,
+							"children?": self.tree?.(args.t).array() ?? "unknown[]"
+						}),
+					TreeHkt
+				)
+				self.tree = tree as never
+				return tree
+			}
+
+			it("instantiates itself with its own args from a function body", () => {
+				const T = treeIn(scope({}))("string")
+				attest<Tree<string>>(T.t)
+				attest(T.expression).snap(
+					"{ value: string, children?: generic<string>[] }"
+				)
+				const cyclic: Tree<string> = { value: "a" }
+				cyclic.children = [{ value: "b", children: [cyclic] }]
+				attest(T(cyclic)).equals(cyclic)
+				attest(
+					T({
+						value: "a",
+						children: [{ value: "b", children: [{ value: 0 }] }]
+					}).toString()
+				).snap("children[0].children[0].value must be a string")
+			})
+
+			it("jitless", () => {
+				const T = treeIn(scope({}, { jitless: true }))("string")
+				const cyclic: Tree<string> = { value: "a" }
+				cyclic.children = [{ value: "b", children: [cyclic] }]
+				attest(T(cyclic)).equals(cyclic)
+				attest(
+					T({
+						value: "a",
+						children: [{ value: "b", children: [{ value: 0 }] }]
+					}).toString()
+				).snap("children[0].children[0].value must be a string")
+			})
+		})
+
+		it("is bound once to a scope that references it", () => {
+			const instantiated: string[] = []
+			const list = generic("t")(
+				args => {
+					instantiated.push(args.t.expression)
+					return args.t.array()
+				},
+				class extends Hkt<[unknown]> {
+					declare body: this[0][]
+				}
+			)
+			const types = scope({ list, strings: "list<string>" }).export()
+			attest<string[]>(types.strings.t)
+			// once with its constraints as it's defined, and again as it's bound
+			attest(instantiated).snap(["unknown", "unknown", "string"])
+		})
+
 		it("describes a generic by its class", () => {
 			const List = generic(["t", "string"])(
 				args => args.t.array(),
@@ -779,5 +1388,180 @@ contextualize(() => {
 
 			attest<{ of: string }>(BoxType.t)
 		})
+	})
+
+	it("checks generic constraints against a morph's input side", () => {
+		const Bounded = generic(["t", "string"])({ v: "t" })
+		const Parsed = Bounded("string.numeric.parse")
+		attest<{ v: string }>(Parsed.inferIn)
+		attest<{ v: number }>(Parsed.infer)
+		attest(Parsed({ v: "5" })).equals({ v: 5 })
+
+		const NumToStr = type("number").pipe(n => String(n))
+		// @ts-expect-error
+		attest(() => Bounded(NumToStr))
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"string",
+					NumToStr.expression
+				)
+			)
+			.type.errors('ErrorType<["Invalid argument for t", expected: string]>')
+
+		const $ = scope({
+			"bounded<t extends string>": { v: "t" },
+			parsed: "bounded<string.numeric.parse>"
+		}).export()
+		attest<{ v: string }>($.parsed.inferIn)
+		attest<{ v: number }>($.parsed.infer)
+		attest($.parsed({ v: "5" })).equals({ v: 5 })
+
+		// morphs whose input is not an object/Function must not satisfy object/Function constraints
+		const GObj = generic(["t", "object"])({ v: "t" })
+		// @ts-expect-error
+		attest(() => GObj("string.numeric.parse"))
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"object",
+					type("string.numeric.parse").expression
+				)
+			)
+			.type.errors('ErrorType<["Invalid argument for t", expected: object]>')
+
+		const GFn = generic(["t", "Function"])({ v: "t" })
+		// @ts-expect-error
+		attest(() => GFn("string.numeric.parse"))
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"Function",
+					type("string.numeric.parse").expression
+				)
+			)
+			.type.errors('ErrorType<["Invalid argument for t", expected: Function]>')
+
+		const GNested = generic(["t", { a: "object" }])({ v: "t" })
+		// @ts-expect-error
+		attest(() => GNested({ a: "string.numeric.parse" }))
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"{ a: object }",
+					type({ a: "string.numeric.parse" }).expression
+				)
+			)
+			.type.errors(
+				'ErrorType<["Invalid argument for t", expected: { a: object; }]>'
+			)
+
+		attest(() =>
+			scope({
+				"gObj<t extends object>": { v: "t" },
+				// @ts-expect-error
+				badObj: "gObj<string.numeric.parse>"
+			}).export()
+		)
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"object",
+					type("string.numeric.parse").expression
+				)
+			)
+			.type.errors(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"object",
+					"string.numeric.parse"
+				)
+			)
+
+		// morph whose output is an object but input is string must still be rejected
+		const StrToObj = type("string")
+			.pipe(s => ({ s }))
+			.to({ s: "string" })
+		// @ts-expect-error
+		attest(() => GObj(StrToObj))
+			.throws(
+				writeUnsatisfiedParameterConstraintMessage(
+					"t",
+					"object",
+					StrToObj.expression
+				)
+			)
+			.type.errors('ErrorType<["Invalid argument for t", expected: object]>')
+
+		// nested, array, and union Brand constraints
+		const GNestedBrand = generic(["t", { id: "string#Id" }])({ v: "t" })
+		const NestedBranded = GNestedBrand({ id: "string#Id" })
+		attest<{ v: { id: string } }>(NestedBranded.inferIn)
+		// @ts-expect-error
+		attest(() => GNestedBrand({ id: "string" })).type.errors(
+			"Invalid argument for t"
+		)
+
+		const GArrayBrand = generic(["t", "string#Id[]"])({ v: "t" })
+		const ArrayBranded = GArrayBrand("string#Id[]")
+		attest<{ v: string[] }>(ArrayBranded.inferIn)
+		// @ts-expect-error
+		attest(() => GArrayBrand("string[]")).type.errors("Invalid argument for t")
+
+		const GUnionBrand = generic(["t", "string#Id | number"])({ v: "t" })
+		const UnionBranded = GUnionBrand("string#Id")
+		attest<{ v: string }>(UnionBranded.inferIn)
+		// @ts-expect-error
+		attest(() => GUnionBrand("string")).type.errors("Invalid argument for t")
+
+		// morph whose input is unbranded must not satisfy a branded constraint
+		const GBrand = generic(["t", "string#Id"])({ v: "t" })
+		const BrandedDirect = GBrand("string#Id")
+		attest<{ v: string }>(BrandedDirect.inferIn)
+		const strToId = type("string")
+			.pipe(s => s)
+			.to("string#Id")
+		// @ts-expect-error
+		attest(() => GBrand(strToId)).type.errors("Invalid argument for t")
+		// @ts-expect-error
+		attest(() => GNestedBrand({ id: strToId })).type.errors(
+			"Invalid argument for t"
+		)
+		const GEmail = generic(["t", "string.email#Email"])({ v: "t" })
+		const strToEmail = type("string")
+			.pipe(s => s)
+			.to("string.email#Email")
+		// @ts-expect-error
+		attest(() => GEmail(strToEmail))
+			.throws("t must be assignable to")
+			.type.errors("Invalid argument for t")
+
+		// cyclic object constraint reports invalid argument without TS2589
+		const cyclicScope = scope({
+			Node: { value: "string", "next?": "Node" },
+			"wrap<t extends Node>": { node: "t" }
+		})
+		const validCyclic = cyclicScope.type("wrap<Node>")
+		attest(validCyclic({ node: { value: "a" } })).equals({
+			node: { value: "a" }
+		})
+		// @ts-expect-error
+		attest(() => cyclicScope.type("wrap<number>"))
+			.throws("t must be assignable to")
+			.type.errors("t must be assignable to")
+
+		// readonly defaulted tuple constraint preserves readonly
+		const GReadonlyTuple = generic(["t", type(["string = 'x'"]).readonly()])({
+			v: "t"
+		})
+		const OptReadonlyTuple = GReadonlyTuple(type(["string?"]).readonly())
+		attest<{ v: readonly [string?] }>(OptReadonlyTuple.t)
+		attest(OptReadonlyTuple({ v: [] })).equals({ v: [] })
+
+		// frozen generic supports lazy getters like .id/.json and instantiation
+		const FrozenG = Object.freeze(generic("t")({ v: "t" }))
+		attest(FrozenG.internal.id).equals(FrozenG.internal.id)
+		attest(FrozenG.json).equals(generic("t")({ v: "t" }).json)
+		attest(FrozenG("string")({ v: "ok" })).equals({ v: "ok" })
 	})
 })

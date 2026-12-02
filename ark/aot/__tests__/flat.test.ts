@@ -1,5 +1,4 @@
 import { attest, contextualize } from "@ark/attest"
-import { fromHere } from "@ark/fs"
 import { flattenBundle } from "@ark/aot/internal/flat.ts"
 import {
 	unseenFlatMessage,
@@ -16,7 +15,7 @@ import {
 import { parseSync } from "oxc-parser"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
-import { run, runPlain, writeFixture } from "./utils.ts"
+import { run, runPlain, tempPath, writeFixture } from "./utils.ts"
 
 // arktype's packages resolve to their source in this repo
 const conditions = ["ark-ts", "production"]
@@ -65,7 +64,7 @@ console.log(User.allows({ name: "Ada", email: "ada@arktype.io" }), Later.allows(
 export const Later = type("number")
 `
 	},
-	fromHere("temp", "flat")
+	tempPath("flat")
 )
 
 const bundle = async (
@@ -153,7 +152,7 @@ console.log(String(Short({ name: "a".repeat(11) })))
 console.log(JSON.stringify(Long({ name: "a".repeat(11) })))
 `
 			},
-			fromHere("temp", "flatMerged")
+			tempPath("flatMerged")
 		)
 		const { outputFiles } = await build({
 			entryPoints: [join(root, "main.ts")],
@@ -168,7 +167,7 @@ console.log(JSON.stringify(Long({ name: "a".repeat(11) })))
 		const js = outputFiles[0].text
 		attest(run(js))
 			.snap(`[{"name":"Ada","tag":"none"},{"name":"Ada","tag":"none"}]
-name must be at most length 10
+name must be at most 10 characters
 {"name":"aaaaaaaaaaa","tag":"none"}
 `)
 		attest(js.match(/\.tag = "none"/g)?.length).equals(1)
@@ -199,7 +198,7 @@ for (const data of [5, { lead: 5, members: [] }, { lead: {}, members: [{}] }])
 console.log(${Array.from({ length: types }, (_, i) => `String(T${i}(${i % 2 ? "5" : "{}"}))`).join(", ")})
 `
 			},
-			fromHere("temp", "flatBig")
+			tempPath("flatBig")
 		)
 		const options: BuildOptions = { entryPoints: [join(files, "main.ts")] }
 
@@ -209,9 +208,10 @@ console.log(${Array.from({ length: types }, (_, i) => `String(T${i}(${i % 2 ? "5
 			attest(/\w+Allows = /.test(js)).equals(false)
 		})
 
-		it("builds once each site of literals it writes often enough", async () => {
+		it("writes once the literals its failures repeat for bytes enough", async () => {
 			const [js] = await bundle({}, options)
-			attest(js.match(/keySiteOf\("domain", "a string"\)/g)?.length).equals(1)
+			attest(js.match(/"domain", "a number"/g)?.length).equals(1)
+			attest(js).satisfies(/\bfails\d+\(\w+, \w+, "b0"\)/)
 			attest(run(js)).equals(run((await bundle({ prune: false }, options))[0]))
 		})
 
@@ -226,10 +226,10 @@ members[0].name must be a string (was missing)`)
 		})
 	})
 
-	it("builds a site of literals where it fails in a program writing it rarely", async () => {
+	it("writes literals where they fail in a program repeating them for few bytes", async () => {
 		const [js] = await bundle()
-		attest(/const site\d+ = /.test(js)).equals(false)
-		attest(js).satisfies(/_at\(siteOf\("minLength", "non-empty"\), data\)/)
+		attest(/\bfails\d+\b/.test(js)).equals(false)
+		attest(js).satisfies(/_e\(data, "minLength", "non-empty"\)/)
 	})
 
 	it("writes a program of less text as arrows, holding its checks in place", async () => {
@@ -260,7 +260,7 @@ members[0].name must be a string (was missing)`)
 			{
 				"types.ts": `${types}export const schemas = { team: Team, unread: Unread } as const\n`
 			},
-			fromHere("temp", "flatHolding")
+			tempPath("flatHolding")
 		)
 		const [js] = await bundle(
 			{},
@@ -285,7 +285,7 @@ export const schemas = { team: Team, unread: Unread }
 export const greet = () => "hi"
 `
 			},
-			fromHere("temp", "flatImportedHolder")
+			tempPath("flatImportedHolder")
 		)
 		const [js] = await bundle(
 			{},
@@ -313,7 +313,7 @@ export const greet = () => "hi"
 export default Unread
 `
 			},
-			fromHere("temp", "flatDefault")
+			tempPath("flatDefault")
 		)
 		const [js] = await bundle(
 			{},
@@ -395,7 +395,7 @@ lead.email must be a string (was missing)
 				),
 				"main.ts": `import { Team } from "./types.ts"\n\nconsole.log(String(Team({ lead: {}, members: [] })))\n`
 			},
-			fromHere("temp", "flatAsserted")
+			tempPath("flatAsserted")
 		)
 		const [js] = await bundle({}, { entryPoints: [join(files, "main.ts")] })
 		attest(run(js)).snap(`lead.name must be a string (was missing)
@@ -417,7 +417,7 @@ for (const discount of [0, "0", null]) {
 }
 `
 			},
-			fromHere("temp", "flatInlined")
+			tempPath("flatInlined")
 		)
 		const options: BuildOptions = { entryPoints: [join(files, "main.ts")] }
 		const [js] = await bundle({}, options)
@@ -445,7 +445,7 @@ const out = Email("ada")
 if (out instanceof type.errors) console.log(out.summary)
 `
 			},
-			fromHere("temp", "flatPrimitive")
+			tempPath("flatPrimitive")
 		)
 		const [js] = await bundle({}, { entryPoints: [join(files, "main.ts")] })
 		attest(run(js)).snap(`must be an email address
@@ -464,7 +464,7 @@ const User = type({ name: "string", role: "string = 'member'" })
 console.log(User({ name: "Ada" }))
 `
 			},
-			fromHere("temp", "flatAlias")
+			tempPath("flatAlias")
 		)
 		const [js] = await bundle({}, { entryPoints: [join(files, "main.ts")] })
 		attest(run(js)).snap(`{ name: 'Ada', role: 'member' }
@@ -492,7 +492,7 @@ for (const data of [{ name: "Ada" }, {}]) {
 }
 `
 			},
-			fromHere("temp", "flatAssert")
+			tempPath("flatAssert")
 		)
 		const options: BuildOptions = { entryPoints: [join(files, "main.ts")] }
 		const [js] = await bundle({}, options)
@@ -520,7 +520,7 @@ const User = type({ name: "string" })
 console.log(User.allows({ name: "Ada" }), User.assert({ name: "Ada" }))
 `
 			},
-			fromHere("temp", "flatAllows")
+			tempPath("flatAllows")
 		)
 		const [js] = await bundle({}, { entryPoints: [join(files, "main.ts")] })
 		attest(run(js)).snap("true false\n")
@@ -894,7 +894,7 @@ export { unit }
 				"other.ts": `import { type } from "arktype"\n\nexport const read = type({ id: "number.integer" })\n`,
 				"main.ts": `export { read } from "./reader.ts"\n`
 			},
-			fromHere("temp", "flatUnscanned")
+			tempPath("flatUnscanned")
 		)
 
 		const bundleSwapping = (to: string) =>

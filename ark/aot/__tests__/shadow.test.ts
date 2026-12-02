@@ -96,6 +96,25 @@ $arkm = 4;
 Object.assign((globalThis[Symbol.for("arktype.helpers")] ??= { __proto__: null }), { "/main.ts": { __proto__: null, "nullable": nullable } })`)
 	})
 
+	it("keeps a shorthand property's key", () => {
+		const { code } = precompile(
+			`import { type } from "arktype"
+import { address } from "./address.ts"
+export const Contact = type({ name: "string" }).merge({ address })`,
+			{
+				"/address.ts": `import { type } from "arktype"
+export const address = type("string").pipe(s => s.trim())`
+			},
+			{ shadow: true }
+		)
+		attest(normalized(code))
+			.snap(`import { shadow as $arkshadow } from "@ark/aot/shadow"
+import { type } from "arktype"
+import { #0 as $ark#0 } from "~arktype/#1"
+import { address } from "./address.ts"
+export const Contact = $arkshadow("/main.ts:3:24  type({ name: \\"string\\" }).merge({ address })", $ark#0, ($arkh0) => (type({ name: "string" }).merge({ address: $arkh0 })), [], [], address)`)
+	})
+
 	describe("a program", () => {
 		let plain: Record<string, unknown>
 		// what the Node driver prints, which the other drivers must observe too
@@ -123,8 +142,12 @@ Object.assign((globalThis[Symbol.for("arktype.helpers")] ??= { __proto__: null }
 
 		it("throws naming a site that throws at creation", () => {
 			// what arktype creates is compared by meta, unless the validator lacks it
+			const hole =
+				testedOptions.optimize === "size" ?
+					"A value a validator reads"
+				:	"`isLong` (created.ts:5:43)"
 			attest(shadow.created).equals(
-				`Error: created.ts:5:21  type("string").narrow(isLong) diverges from arktype at creation: arktype gives ${lacks("meta") ? "{}" : '{"meta":{}}'}, its validator {"threw":"Error: \`isLong\` (created.ts:5:43) is a function of 2 or more parameters, but was precompiled as a function of 1 parameter"}`
+				`Error: created.ts:5:21  type("string").narrow(isLong) diverges from arktype at creation: arktype gives ${lacks("meta") ? "{}" : '{"meta":{}}'}, its validator {"threw":"Error: ${hole} is a function of 2 or more parameters, but was precompiled as a function of 1 parameter"}`
 			)
 		})
 
@@ -165,6 +188,7 @@ Object.assign((globalThis[Symbol.for("arktype.helpers")] ??= { __proto__: null }
 
 		it("Vitest", async () => {
 			const { exitCode } = process
+			const { NODE_ENV } = process.env
 			const vitest = await startVitest([], {
 				root: shadowed,
 				// Node imports the config, as it imports the plugin's source in this repo
@@ -176,6 +200,9 @@ Object.assign((globalThis[Symbol.for("arktype.helpers")] ??= { __proto__: null }
 			await vitest.close()
 			// Vitest fails the process for the unhandled errors expected here
 			process.exitCode = exitCode
+			// and sets NODE_ENV where nothing has, which later suites' processes inherit
+			if (NODE_ENV === undefined) delete process.env.NODE_ENV
+			else process.env.NODE_ENV = NODE_ENV
 			attest([
 				vitest.state.getCountOfFailedTests(),
 				vitest.state.getFiles().length,

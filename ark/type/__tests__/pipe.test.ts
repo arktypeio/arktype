@@ -1,11 +1,12 @@
 import { attest, contextualize } from "@ark/attest"
 import {
 	assertNodeKind,
-	flatProblemsByPath,
+	flatMessagesByPath,
 	intrinsic,
 	registeredReference,
 	writeInvalidOperandMessage,
-	type ArkErrors
+	type ArkErrors,
+	type BaseRoot
 } from "@ark/schema"
 import {
 	discriminantJsonOf,
@@ -58,6 +59,24 @@ contextualize(() => {
 		attest(tOut.expression).equals(Expected.expression)
 	})
 
+	it("compiled code of a Type includes the node a morph pipes to", () => {
+		// a scope shares its nodes by what they check, so these are in one of
+		// their own, where nothing has compiled them
+		const T = scope({})
+			.type({ compiledWith: "string.numeric.parse" })
+			.to({ compiledWith: "number > 41" })
+		const morphs = T.internal.assertIs("morph").travMorphs
+		const to = morphs[morphs.length - 1] as BaseRoot
+		attest(to.unitFn).equals(undefined)
+		// a Type compiles at its second call
+		T({ compiledWith: "42" })
+		attest(T({ compiledWith: "42" })).equals({ compiledWith: 42 })
+		attest(typeof to.unitFn).equals("function")
+		attest(T({ compiledWith: "41" }).toString()).snap(
+			"compiledWith must be more than 41"
+		)
+	})
+
 	describe("to string syntax", () => {
 		it("to validator", () => {
 			const trimToNonEmpty = type("string.trim |> string > 0")
@@ -93,6 +112,20 @@ contextualize(() => {
 
 			attest<typeof Expected>(T)
 			attest(T.expression).equals(Expected.expression)
+		})
+
+		it("branch disjoint from what it's piped to is dropped", () => {
+			// as `null |> string` throws, so no data reaches it
+			const T = type("null | string.lower |> string")
+			attest<(In: string) => To<string>>(T.t)
+			attest(T.expression).snap("(In: string) => To<string>")
+			attest(T(null).toString()).snap("must be a string")
+			// one that intersects it is still piped to it
+			const U = type("null | 1 | string.lower |> number")
+			attest(U.expression).snap(
+				"(In: string) => To<number> | (In: 1) => To<number>"
+			)
+			attest(U(1)).equals(1)
 		})
 
 		it("missing operand", () => {
@@ -172,18 +205,18 @@ contextualize(() => {
 				type("string").pipe.try(() => {
 					throw thrown
 				})("x") as type.errors
-			attest(throwing(Symbol("thrown")).issues[0].problem).snap(
+			attest(throwing(Symbol("thrown")).issues[0].message).snap(
 				"must be valid according to an anonymous predicate (Symbol(thrown))"
 			)
-			attest(throwing(Object.create(null)).issues[0].problem).snap(
+			attest(throwing(Object.create(null)).issues[0].message).snap(
 				"must be valid according to an anonymous predicate"
 			)
 			const cyclic: any = new Error("cyclic")
 			cyclic.self = cyclic
-			attest(JSON.parse(JSON.stringify(throwing(cyclic)))[0].problem).snap(
+			attest(JSON.parse(JSON.stringify(throwing(cyclic)))[0].message).snap(
 				"must be valid according to an anonymous predicate (Error: cyclic)"
 			)
-			attest(JSON.parse(JSON.stringify(throwing(5n)))[0].problem).snap(
+			attest(JSON.parse(JSON.stringify(throwing(5n)))[0].message).snap(
 				"must be valid according to an anonymous predicate (5)"
 			)
 		})
@@ -374,6 +407,18 @@ contextualize(() => {
 	})
 
 	// https://github.com/arktypeio/arktype/issues/1023
+	it("parses what's chained from a keyword's in or out as a definition", () => {
+		const In = type("string.trim").in.or("null | 1")
+		attest<string | 1 | null>(In.t)
+		attest(In.expression).snap("string | 1 | null")
+		// "null" is also a node schema, of a domain no compiled check allows
+		const Out = type("string.numeric.parse").out.or("null")
+		attest<number | null>(Out.t)
+		attest(Out.json).equals(type("number | null").json)
+		// its first call isn't compiled
+		for (let call = 0; call < 2; call++) attest(Out(null)).equals(null)
+	})
+
 	it("any as out", () => {
 		const T = type("string", "=>", s => s as any)
 		attest<string>(T.in.infer)
@@ -506,9 +551,13 @@ must be a digit`)
 		const out = T({ s: "b" }) as ArkErrors
 		attest(out.summary).snap(`s must be own
 s must be matched by ^a
-s must be at least length 5`)
-		attest(flatProblemsByPath(out)).snap({
-			s: ["must be own", "must be matched by ^a", "must be at least length 5"]
+s must be at least 5 characters`)
+		attest(flatMessagesByPath(out)).snap({
+			s: [
+				"must be own",
+				"must be matched by ^a",
+				"must be at least 5 characters"
+			]
 		})
 	})
 
@@ -1037,12 +1086,12 @@ s must be at least length 5`)
 				{ "kind?": "'b'" },
 				{ a: "number", kind: "1" },
 				{ kind: "'b'" },
-				{ kind: "number", "+": "delete" }
+				type({ kind: "number" }).pipe(o => o)
 			)
 		).throws(
 			writeIndiscriminableMorphMessage(
 				"{ a: number, kind: 1 }",
-				"{ kind: number, + (undeclared): delete }"
+				"(In: { kind: number }) => Out<unknown>"
 			)
 		)
 	})
@@ -1121,6 +1170,68 @@ s must be at least length 5`)
 		)
 	})
 
+	it("a morph meets itself", () => {
+		const T = type({ n: "string.numeric.parse", id: "string" }).and({
+			n: "string.numeric.parse",
+			name: "string"
+		})
+		attest<{ n: (In: string) => To<number>; id: string; name: string }>(T.t)
+		attest(T({ n: "1", id: "a", name: "b" })).equals({
+			n: 1,
+			id: "a",
+			name: "b"
+		})
+		attest<(In: string) => To<number>>(
+			type("string.numeric.parse & string.numeric.parse").t
+		)
+	})
+
+	it("one morph from two inputs takes what both do", () => {
+		const toLength = (s: string) => s.length
+		const Short = type("'a' | 'bc'").pipe(toLength)
+		const T = type("string").pipe(toLength).and(Short)
+		attest<(In: "a" | "bc") => Out<number>>(T.t)
+		attest(T.expression).snap('(In: "a" | "bc") => Out<unknown>')
+		attest(T("bc")).equals(2)
+		attest(T("def").toString()).snap('must be "a" or "bc"')
+	})
+
+	it("morphs with disjoint inputs are disjoint", () => {
+		const X = type("'x'").pipe(() => 1)
+		const Y = type("'y'").pipe(() => 2)
+		// with the union's other branch, since a root that's never throws
+		const Either = X.or("boolean").and(Y.or("boolean"))
+		attest<boolean>(Either.t)
+		attest(Either.expression).snap("boolean")
+
+		attest(X.overlaps(Y)).equals(false)
+		attest(X.extends(Y)).equals(false)
+		attest(X.or(Y).extends(X)).equals(false)
+		attest(X.extends(X.or(Y))).equals(true)
+		attest(() => X.and(Y)).throws.snap(
+			'ParseError: Intersection of "x" and "y" results in an unsatisfiable type'
+		)
+	})
+
+	it("objects disjoint at a key are disjoint whatever morphs they hold", () => {
+		const Measured = type({ a: type("string").pipe(s => s.length), k: "'a'" })
+		const Trimmed = type({ a: type("string").pipe(s => s.trim()), k: "'b'" })
+
+		attest(Measured.overlaps(Trimmed)).equals(false)
+		attest(Measured.extends(Trimmed)).equals(false)
+		attest(() => Measured.and(Trimmed)).throws.snap(
+			'ParseError: Intersection at k of "a" and "b" results in an unsatisfiable type'
+		)
+		attest(() =>
+			type({ k: "'a'", z: type("string").pipe(s => s.length) }).and({
+				k: "'b'",
+				z: type("string").pipe(s => s.trim())
+			})
+		).throws.snap(
+			'ParseError: Intersection at k of "a" and "b" results in an unsatisfiable type'
+		)
+	})
+
 	it("union helper undiscriminated", () => {
 		attest(() =>
 			type("string")
@@ -1141,7 +1252,7 @@ s must be at least length 5`)
 			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
 Left: (In: unknown) => To<number % 1>
 Right: null
-Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the union of their inputs to a single morph.`)
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.`)
 
 		const Narrowed = type("string.integer.parse | number.integer | null")
 		attest<number | null>(Narrowed.infer)
@@ -1149,6 +1260,45 @@ Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the uni
 
 		const Piped = type("unknown").pipe(v => (v === null ? v : Number(v)))
 		attest(Piped(null)).equals(null)
+	})
+
+	// https://github.com/arktypeio/arktype/issues/1613
+	it("indeterminate union error identifies conflicting morph paths and names", () => {
+		const AnonA = type("string").pipe(val => val)
+		const AnonB = type("string").pipe(val => val)
+		attest(() => AnonA.array().or(AnonB.array())).throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: (In: string) => Out<unknown>[]
+Right: (In: string) => Out<unknown>[]
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at [number] (distinct morphs with identical expressions)`)
+
+		const toPlayerId = (val: string) => val
+		const toLocationId = (val: string) => val
+		const PlayerSchema = type("string").pipe(toPlayerId)
+		const LocationSchema = type("string").pipe(toLocationId)
+		attest(() => PlayerSchema.array().or(LocationSchema.array())).throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: (In: string) => Out<unknown>[]
+Right: (In: string) => Out<unknown>[]
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at [number]: toLocationId vs toPlayerId`)
+
+		attest(() => type({ a: "string", x: "string = 'foo'" }).or({ b: "string" }))
+			.throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: { a: string, x: string = "foo" }
+Right: { b: string }
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at x`)
+
+		attest(() => type(["string", "number = 1"]).or(["string", "number = 2"]))
+			.throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: [string, number = 1]
+Right: [string, number = 2]
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at [1]`)
 	})
 
 	it("allows undiscriminated union if morphs are equal", () => {
@@ -1193,7 +1343,7 @@ Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the uni
 >`)
 
 		attest(T.expression).snap(
-			"{ l: 1, n: (In: /^(?:(?!^-0\\.?0*(?:[Ee][+-]?\\d+)?$)(?:-?(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?)|\\.\\d+?)(?:[Ee][+-]?\\d+)?)$/ & parsesFinite) => Out<number> } | { n: (In: /^(?:(?!^-0\\.?0*(?:[Ee][+-]?\\d+)?$)(?:-?(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?)|\\.\\d+?)(?:[Ee][+-]?\\d+)?)$/ & parsesFinite) => Out<number>, r: 1 }"
+			"{ l: 1, n: (In: /^(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?|\\.\\d+|-(?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*))(?:[Ee][+-]?\\d+)?$/ & parsesFinite) => Out<number> } | { n: (In: /^(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?|\\.\\d+|-(?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*))(?:[Ee][+-]?\\d+)?$/ & parsesFinite) => Out<number>, r: 1 }"
 		)
 		attest(T({ l: 1, n: "234" })).snap({ l: 1, n: 234 })
 		attest(T({ r: 1, n: "234" })).snap({ r: 1, n: 234 })
@@ -1212,7 +1362,179 @@ Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the uni
 			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
 Left: { foo: (In: string.date) => Out<Date> | false | true }
 Right: { foo: (In: string) => Out<number | string | { [string]: $jsonData } & isPlainObjectOrArray | false | null | true> | false | true }
-Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the union of their inputs to a single morph.`)
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at foo: parseDate vs parseJson`)
+	})
+
+	it("a morph with no input is narrowed by what it's intersected with", () => {
+		const stringify = (data: unknown) => `${data}`
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			const Stringify = $.schema({ morphs: [stringify] })
+			const T = Stringify.and("number")
+			attest(T.json).equals({
+				morphs: ["number", registeredReference(stringify)]
+			})
+			attest($.type("number").and(Stringify).equals(T)).equals(true)
+			attest(T(1) as unknown).equals("1")
+			attest(T(1) as unknown).equals("1")
+			attest(T("1").toString()).equals("must be a number")
+			// unknown narrows it no further
+			attest(Stringify.and("unknown").json).equals(Stringify.json)
+			attest(Stringify.extends("unknown")).equals(true)
+			attest(() => Stringify.or("string")).throws(
+				writeIndiscriminableMorphMessage(
+					"string",
+					"(In: unknown) => Out<unknown>"
+				)
+			)
+		}
+	})
+
+	it("a morph on another branch of a key's union leaves what the branches share", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			const Parsed = $.type({ n: "string.numeric.parse | number" })
+			// each allows { n: number } and neither transforms it, so the one
+			// allowing more is the union
+			const T = $.type({ n: "number" }).or(Parsed)
+			attest(T.equals(Parsed)).equals(true)
+			attest(Parsed.or({ n: "number" }).equals(Parsed)).equals(true)
+			for (let call = 0; call < 3; call++) {
+				attest(T({ n: 1 })).equals({ n: 1 })
+				attest(T({ n: "2" })).equals({ n: 2 })
+				attest(T({ n: "two" }).toString()).equals(
+					"n must be a well-formed numeric string"
+				)
+			}
+		}
+	})
+
+	it("a union is determinate however its branches were grouped", () => {
+		const measure = (s: string) => s.length
+		const Zero = type({ n: "0" })
+		const Measured = type({ n: ["string", "=>", measure] })
+		const T = Zero.or(Zero).or(Measured)
+		attest(T.expression).snap("{ n: (In: string) => Out<unknown> | 0 }")
+		attest(Zero.or(Zero.or(Measured)).equals(T)).equals(true)
+
+		const double = (n: number) => n * 2
+		const Doubled = type({ n: ["number", "=>", double] })
+		const Missing = type({ n: "undefined" }).or({ "n?": "undefined" })
+		attest(
+			Doubled.or({ n: "undefined" }).or({ "n?": "undefined" }).expression
+		).snap("{ n?: (In: number) => Out<unknown> | undefined }")
+		attest(
+			Doubled.or({ n: "undefined" })
+				.or({ "n?": "undefined" })
+				.equals(Doubled.or(Missing))
+		).equals(true)
+	})
+
+	it("branches alike only at a case's value are checked as they are", () => {
+		const measure = (s: string) => s.length
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			// pruned of k, the first would transform what the second allows
+			const T = $.type({
+				k: [["'long'", "=>", measure], "|", "'a'"],
+				y: "string"
+			})
+				.or({ k: "'a'", z: "1" })
+				.or({ k: "'c'" })
+			for (let call = 0; call < 3; call++) {
+				attest(T({ k: "a", y: "", z: 1 })).equals({ k: "a", y: "", z: 1 })
+				attest(T({ k: "a", z: 1 })).equals({ k: "a", z: 1 })
+				attest(T({ k: "long", y: "" })).equals({ k: 4, y: "" })
+				attest(T({ k: "c" })).equals({ k: "c" })
+				attest(T({ k: "a" }).toString()).equals(
+					"y must be a string or z must be 1"
+				)
+			}
+		}
+	})
+
+	it("a morph applying to some of what branches share is indeterminate", () => {
+		const measure = (s: string) => s.length
+		const Measured = type({ n: [["string", "=>", measure], "|", "0"] })
+		const Either = type({ n: "string | 0" })
+		attest(() => Either.or(Measured)).throws(
+			writeIndiscriminableMorphMessage(Either.expression, Measured.expression)
+		)
+		// a default is given to data the other branch allows without its key
+		const Defaulted = type({
+			n: [["string", "=>", measure], "|", "0"],
+			unit: "string = 'px'"
+		})
+		const Zero = type({ n: "0" })
+		attest(() => Zero.or(Defaulted)).throws(
+			writeIndiscriminableMorphMessage(Defaulted.expression, Zero.expression)
+		)
+		// and a branch deleting undeclared keys deletes those of data the other keeps
+		const Stripped = type({
+			n: [["string", "=>", measure], "|", "0"],
+			"+": "delete"
+		})
+		attest(() => Zero.or(Stripped)).throws(
+			writeIndiscriminableMorphMessage(Zero.expression, Stripped.expression)
+		)
+	})
+
+	it("one morph each branch applies to different inputs of a key is indeterminate", () => {
+		const measure = (v: string | number) => `${v}`.length
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			// both measure n, but only the second measures a number
+			const Strings = $.type({ n: [["string", "=>", measure], "|", "number"] })
+			const Numbers = $.type({ n: ["number", "=>", measure] })
+			const indeterminate = writeIndiscriminableMorphMessage(
+				Strings.expression,
+				Numbers.expression
+			)
+			attest(() => Strings.or(Numbers)).throws(indeterminate)
+			attest(() => Numbers.or(Strings)).throws(indeterminate)
+
+			// with a shared default, must still throw indeterminate rather than
+			// short-circuiting and dropping Numbers
+			const StringsDef = $.type({
+				n: [["string", "=>", measure], "|", "number"],
+				opt: "string = 'x'"
+			})
+			const NumbersDef = $.type({
+				n: ["number", "=>", measure],
+				opt: "string = 'x'"
+			})
+			attest(() => StringsDef.or(NumbersDef)).throws(
+				writeIndiscriminableMorphMessage(
+					StringsDef.expression,
+					NumbersDef.expression
+				)
+			)
+			attest(() => NumbersDef.or(StringsDef)).throws(
+				writeIndiscriminableMorphMessage(
+					StringsDef.expression,
+					NumbersDef.expression
+				)
+			)
+
+			// measured wherever both allow it, the narrower is the wider's
+			const Wider = $.type({ n: ["string", "=>", measure] })
+			const Narrower = $.type({ n: ["'a' | 'b'", "=>", measure], id: "string" })
+			attest(Narrower.or(Wider).equals(Wider)).equals(true)
+
+			// what neither measures, only one of them allows
+			const T = $.type({
+				n: [["string", "=>", measure], "|", "0"],
+				a: "1"
+			}).or({ n: [["string", "=>", measure], "|", "1"], b: "1" })
+			for (let call = 0; call < 3; call++) {
+				attest(T({ n: "ab", a: 1, b: 1 })).equals({ n: 2, a: 1, b: 1 })
+				attest(T({ n: 0, a: 1, b: 1 })).equals({ n: 0, a: 1, b: 1 })
+				attest(T({ n: 0, b: 1 }).toString()).equals(
+					"a must be 1 or n must be 1"
+				)
+			}
+		}
 	})
 
 	it("multiple chained pipes", () => {
@@ -1551,5 +1873,211 @@ Make their inputs disjoint, e.g. by narrowing the morph's input, or pipe the uni
 
 		attest(result.toString()).snap(`Item[0].Meta must be an object (was missing)
 Item[1].Meta must be an object (was missing)`)
+	})
+
+	it("type-checks morph parameters on chained and nary pipe", () => {
+		// @ts-expect-error
+		attest(() => type("string").pipe((n: number) => n.toFixed(2))).type.errors(
+			"Type 'string' is not assignable to type 'number'"
+		)
+		attest(() =>
+			type("string")
+				.pipe(s => s.length)
+				// @ts-expect-error
+				.pipe((s: string) => s)
+		).type.errors("Type 'number' is not assignable to type 'string'")
+		attest(() =>
+			type("string").pipe(
+				(s: string) => s.length,
+				// @ts-expect-error
+				(s: string) => s
+			)
+		).type.errors("Type 'number' is not assignable to type 'string'")
+		attest(() =>
+			type("string").pipe(
+				// @ts-expect-error
+				s => s.length,
+				(s: string) => s
+			)
+		).type.errors("not assignable")
+		attest(() =>
+			// @ts-expect-error
+			type("string").pipe.try((n: number) => n.toFixed(2))
+		).type.errors("Type 'string' is not assignable to type 'number'")
+		attest(() =>
+			// @ts-expect-error
+			type.pipe(type("string"), (n: number) => n.toFixed(2))
+		).type.errors("Type 'string' is not assignable to type 'number'")
+
+		// 18+ morphs hitting variadic overload infer unannotated first morph and check every morph in the chain
+		const nineteen = type("'a'").pipe(
+			s => `${s}b` as const,
+			(s: string) => `${s}c`,
+			(s: string) => `${s}d`,
+			(s: string) => `${s}e`,
+			(s: string) => `${s}f`,
+			(s: string) => `${s}g`,
+			(s: string) => `${s}h`,
+			(s: string) => `${s}i`,
+			(s: string) => `${s}j`,
+			(s: string) => `${s}k`,
+			(s: string) => `${s}l`,
+			(s: string) => `${s}m`,
+			(s: string) => `${s}n`,
+			(s: string) => `${s}o`,
+			(s: string) => `${s}p`,
+			(s: string) => `${s}q`,
+			(s: string) => `${s}r`,
+			(s: string) => `${s}s`,
+			(s: string) => s.length
+		)
+		attest<number>(nineteen.infer)
+		attest<"a">(nineteen.inferIn)
+		attest(nineteen("a")).equals(19)
+
+		const trimmedEighteen = type("string").pipe(
+			s => s.trim(),
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s,
+			(s: string) => s.length
+		)
+		attest<number>(trimmedEighteen.infer)
+		attest<string>(trimmedEighteen.inferIn)
+		attest(trimmedEighteen(" hi ")).equals(2)
+
+		attest(() =>
+			type("'a'").pipe(
+				(s: "a") => `${s}b` as const,
+				(s: string) => `${s}c`,
+				(s: string) => `${s}d`,
+				(s: string) => `${s}e`,
+				(s: string) => `${s}f`,
+				(s: string) => `${s}g`,
+				(s: string) => `${s}h`,
+				(s: string) => `${s}i`,
+				(s: string) => `${s}j`,
+				(s: string) => `${s}k`,
+				(s: string) => `${s}l`,
+				(s: string) => `${s}m`,
+				(s: string) => `${s}n`,
+				(s: string) => `${s}o`,
+				(s: string) => `${s}p`,
+				(s: string) => `${s}q`,
+				(s: string) => `${s}r`,
+				(s: string) => s.length,
+				// @ts-expect-error
+				(s: string) => s
+			)
+		).type.errors("Type 'number' is not assignable to type 'string'")
+
+		const mismatchedSpread: ((n: number) => string)[] = []
+		attest(() =>
+			// @ts-expect-error
+			type("string").pipe(...mismatchedSpread)
+		).type.errors("Type 'string' is not assignable to type 'number'")
+
+		const selfIncompatibleSpread: ((s: string) => number)[] = []
+		attest(() =>
+			// @ts-expect-error
+			type("string").pipe(...selfIncompatibleSpread)
+		).type.errors("Type 'number' is not assignable to type 'string'")
+
+		const compatibleSpread: ((s: string) => string)[] = [s => s.trim()]
+		const spreadResult = type("string").pipe(...compatibleSpread)
+		attest(spreadResult(" hi ")).equals("hi")
+
+		const headPlusRest: [(s: string) => number, ...((n: number) => number)[]] =
+			[s => s.length, n => n * 2]
+		const headRestResult = type("string").pipe(...headPlusRest)
+		attest(headRestResult("abc")).equals(6)
+
+		const multiHeadRest: [
+			(s: string) => boolean,
+			(b: boolean) => number,
+			...((n: number) => number)[]
+		] = [s => s.length > 0, b => (b ? 1 : 0), n => n + 10]
+		attest(type("string").pipe(...multiHeadRest)("a")).equals(11)
+
+		const restPlusTail: [...((s: string) => string)[], (s: string) => number] =
+			[s => s.trim(), s => s.length]
+		attest(type("string").pipe(...restPlusTail)(" ab ")).equals(2)
+
+		const badHeadRest: [(n: number) => number, ...((n: number) => number)[]] = [
+			n => n
+		]
+		attest(() =>
+			// @ts-expect-error
+			type("string").pipe(...badHeadRest)
+		).type.errors("Type 'string' is not assignable to type 'number'")
+
+		const badTailRest: [(s: string) => number, ...((s: string) => number)[]] = [
+			s => s.length
+		]
+		attest(() =>
+			// @ts-expect-error
+			type("string").pipe(...badTailRest)
+		).type.errors("Type 'number' is not assignable to type 'string'")
+	})
+
+	// https://github.com/arktypeio/arktype/issues/1778
+	it("tracks aliases and otherRefs in middle piped nodes", () => {
+		const Cyclic = scope({ N: { a: "string", "b?": "N" } }).export().N
+		const m = type("string.json.parse").pipe(Cyclic, x => x)
+		attest(m.internal.hasAlias).equals(true)
+		attest(m.internal.otherRefs.includes(Cyclic.internal)).equals(true)
+		attest(m('{"a":"hi","b":{"a":"nested"}}')).equals({
+			a: "hi",
+			b: { a: "nested" }
+		})
+		attest(m('{"a":"hi","b":{"a":1}}').toString()).snap("b.a must be a string")
+	})
+
+	it("preserves declaredIn when piping a morph with declaredIn", () => {
+		const DateTime = type("string.date.parse").pipe(d => d.getTime())
+		attest(DateTime.in.allows("2025-01-01")).equals(true)
+		attest(DateTime.in.allows("not-a-date")).equals(false)
+		attest(DateTime("2025-01-01T00:00:00.000Z")).equals(
+			Date.parse("2025-01-01T00:00:00.000Z")
+		)
+
+		const UrlHost = type("string.url.parse").pipe(u => u.hostname)
+		attest(UrlHost.in.allows("https://arktype.io")).equals(true)
+		attest(UrlHost.in.allows("not-a-url")).equals(false)
+		attest(UrlHost("https://arktype.io/docs")).equals("arktype.io")
+	})
+
+	it("rejects non-function, non-Type operands in .pipe() and .pipe.try()", () => {
+		attest(() =>
+			(type("string.trim") as any).pipe("string.integer.parse")
+		).throws.snap(
+			'ParseError: pipe operand must be a function or Type (was "string.integer.parse"). To pipe to a definition, use .to() instead.'
+		)
+		attest(() =>
+			(type("string") as any).pipe((s: string) => s, { a: "string" })
+		).throws.snap(
+			'ParseError: pipe operand must be a function or Type (was {"a":"string"}). To pipe to a definition, use .to() instead.'
+		)
+		attest(() => (type("string") as any).pipe(null)).throws.snap(
+			"ParseError: pipe operand must be a function or Type (was null). To pipe to a definition, use .to() instead."
+		)
+		attest(() =>
+			(type("string.trim") as any).pipe.try("string.integer.parse")
+		).throws.snap(
+			'ParseError: pipe operand must be a function or Type (was "string.integer.parse"). To pipe to a definition, use .to() instead.'
+		)
 	})
 })

@@ -33,6 +33,10 @@ type.number.allows(Number.NaN)
 	and `configure` can be imported from either `"arktype"` or `"arktype/config"`.
 </Callout>
 
+Global config belongs to the app. A package others install shouldn't call `configure`: it would change the app's own Types, or throw there if the app created one first. Give a package's Types their options in a [scope](#scope) or in [each Type](#type).
+
+If your `package.json` sets `"sideEffects": false`, a bundler leaves out an import made only for its side effects, so the bundle runs without your config. List the file there instead: `"sideEffects": ["./src/config.ts"]`.
+
 ### Scope
 
 Pass config as the second argument to `scope` or `type.module`. It applies to every Type parsed in that scope:
@@ -55,15 +59,16 @@ $.type({ age: "number <= 100" })({ age: 101 })
 `.configure` adds [metadata](/docs/expressions#meta), like a `description` or [error parts](#error-messages), to a Type. It applies wherever that Type is referenced, but not to the Types inside it:
 
 ```ts
-// don't print the password
-const Password = type("string >= 8").configure({ actual: "" })
+const Password = type("string >= 8").configure({
+	message: "Use 8 or more characters"
+})
 
 const User = type({
 	email: "string.email",
 	password: Password
 })
 
-// ArkErrors: password must be at least length 8
+// ArkErrors: password: Use 8 or more characters
 User({ email: "david@arktype.io", password: "ez123" })
 ```
 
@@ -81,6 +86,7 @@ User({ email: "david@arktype.io", password: "ez123" })
 | [`errors`](#errors)                                         | `"all"`                                            | global, scope        |
 | [`mutatesInput`](#mutatesinput)                             | `false`                                            | global, scope        |
 | [`keywords`](#keywords)                                     | `{}`                                               | global               |
+| [`ambient`](#ambient)                                       | ArkType's built-in keywords                        | scope                |
 | [`locale`](#locale)                                         | `en`                                               | global               |
 | [an error code](#by-code), like `divisor`                   | ArkType's messages                                 | global, scope        |
 | [`toJsonSchema`](#tojsonschema)                             | draft 2020-12, throwing for what it can't express  | global, scope        |
@@ -89,18 +95,70 @@ A Type's own options are its [metadata](/docs/expressions#meta), including the [
 
 ## Error messages
 
-Each error message is built from parts. Configure the part you want to change, and ArkType keeps composing the rest, including messages for unions and intersections. `expected`, `actual`, `problem` and `message` each take a string or a function. See [Errors](/docs/errors) for what an error contains.
+ArkType's built-in error messages are designed to be good enough to ship as-is, and you have three ways to customize them when needed: **templated** (`description` / `expected`), **labeled** (`label`) and **custom** (`message`). Choose in this order:
+
+1. **Use the built-in error messages first.** ArkType's defaults are specific and readable out of the box (`must be non-empty`, `must be even`, `must be an email address`), and because they follow a `must be ___` template, they compose automatically across unions — `"string.email | string.uuid"` reports `must be an email address or a UUID`. Give them a try before reaching to customize every field.
+2. **Configure [`description`](#description) when you want custom wording that still composes.** If you're happy with `must be ___` messages and plan to reuse a Type in unions or intersections, pass a phrase like `.describe("a valid email")` instead of a full sentence so ArkType keeps merging it into natural-language union errors (`must be a phone number, a username or a valid email`) and reuses it in `.description` and JSON Schema.
+3. **Configure a [`label`](#label) to name a field in its messages.** Most custom messages only exist to say which field failed: `Unit price must be greater than 0`. `.label("Unit price")` puts that name in front of every built-in message for the value, so `unitPriceCents: type("number > 0").label("Unit price")` reads `Unit price must be positive`, `Unit price must be a number` or `Unit price must be a number (was missing)`, while the error's `path` stays `unitPriceCents` for a form to bind. It's one call where a message would be one per check, though unlike a description it names only the value it's on, not the Types nested inside it.
+4. **Chain constraint methods with a [`message`](#message) for custom per-check sentences.** Most Types aren't composed into unions whose errors need to read as one sentence — for forms and standalone fields, you just want exact sentences for each condition that can fail. ArkType has chained methods for every built-in constraint, and passing a message as the last argument (e.g. `type.string.atLeastLength(1, "Name is required").matching(..., "...")`) is the easiest way to give each check its own message. Use `.message()` for a whole Type, a keyword or a union, and `.describe()` for what it must be, rather than `.configure({ message })` or `.configure({ description })`.
+5. **Save [`.narrow()`](/docs/expressions#narrow) for rules built-in constraints can't express**, like a rule across fields, one that depends on another field's value, or a check from another library. Don't rewrite a length, range, divisor, pattern, non-empty array or keyword like `string.email` as a `.narrow()` just to attach a custom error message — chaining the constraint method keeps the check visible to ArkType's set algebra, JSON Schema generation and precompiler.
+
+Put each check on the value it checks, not on the object or array holding it. `countries: type.string.array().atLeastLength(1, "Pick a country")` reports at `countries` even while other keys are invalid, where a `.narrow()` on the object reading `countries.length` runs only once every key is valid. The same goes for a nested key: `limit: Money.merge({ amount_cents: type.number.moreThan(0, "Enter a limit above zero") })`.
+
+```ts
+const User = type({
+	name: type.string
+		.atLeastLength(1, "Name is required")
+		.matching(/^[a-z\s'-]*$/i, "Enter a valid name"),
+	age: type("number >= 18").describe("an adult's age"),
+	email: type("string.email").message("Enter a valid email"),
+	seats: type("1 <= number.integer <= 10").label("Seats")
+})
+
+// ArkErrors: name: Name is required
+//            age must be an adult's age
+//            email: Enter a valid email
+//            Seats must be at most 10
+User({ name: "", age: 3, email: "x", seats: 12 })
+```
+
+`expected`, `actual` and `message` each take a string or a function. See [Errors](/docs/errors) for what an error contains.
 
 ### description
 
-What follows "must be" in a message. Other parts and the Type's `.description` reuse it, so it should be your first choice:
+What follows "must be" in a message. Because it fits into ArkType's template, it composes cleanly across unions and is reused by the Type's `.description`, missing required property messages (e.g. `email must be a valid email (was missing)`) and JSON Schema output — reach for it when you want `must be ___` errors that compose:
 
 ```ts
-const Even = type("number % 2").describe("an even number")
+const Email = type("string.email").describe("a valid email")
+const Username = type(/^[a-z0-9_]{3,20}$/).describe("a username")
+const Phone = type(/^\d{10}$/).describe("a phone number")
+const Contact = type.or(Email, Username, Phone)
 
-// ArkErrors: must be an even number
-Even(3)
+// ArkErrors: must be a phone number, a username or a valid email
+Contact("!")
 ```
+
+### label
+
+What a field is called in its messages, written before each one ArkType writes for the value. Use it where the only reason for a custom message would be to name the field:
+
+```ts
+const LineItem = type({
+	unitPriceCents: type("number > 0").label("Unit price"),
+	quantity: type("number.integer > 0").label("Quantity")
+})
+
+// ArkErrors: Unit price must be positive
+//            Quantity must be a number (was missing)
+LineItem({ unitPriceCents: 0 })
+```
+
+- The label is part of each error's `message`, at `unitPriceCents`, so a form library, [`flatMessagesByPath`](/docs/errors), a toast and `summary` all say it. The error's `path` keeps the key, and a summary leaves out only the key the label names, keeping where it is: `items[0]: Unit price must be positive`.
+- A [message](#message), whether passed to a constraint method or set with `.message()`, is said as written. A label names the checks that have none, so `type.number.moreThan(0, "Enter a price").label("Price")` reads `Enter a price` for `0` and `Price must be a number` for `"1"`.
+- A narrow saying what its value must be is labeled too: `type("string").narrow((s, ctx) => isPercent(s) || ctx.mustBe("between 0 and 100")).label("Percent")` reads `Percent must be between 0 and 100`, as does `ctx.reject({ expected })`. `ctx.reject({ message })` is said as written.
+- Like `.describe()`, `.label()` applies to the Type it's called on, not to the Types inside it: a label on an object names what isn't an object, and each key keeps its own. A union of branches labeled alike names them together.
+- `toJsonSchema` writes a label as the schema's `title` unless it has one.
+- An empty label is no label, so `.label("")` removes the one a Type has.
 
 ### expected
 
@@ -121,7 +179,7 @@ Password(12345678)
 
 ### actual
 
-What goes inside "(was …)". A message doesn't say what the value was unless an `actual` is configured, except a missing key's, which reads "(was missing)", though an error's `actual` still describes its data, like "5" or "an object", for a `problem` or `message` you write. An empty string omits it. A function receives the data, then the error:
+What a message ends with, as "(was …)". By default only a missing key's does, with "(was missing)": a message leaves out what the value was, though every error's `actual` still describes its data, like "5" or "an object", for a `message` function to read. Configure a string, or a function of the data, then the error, to write one:
 
 ```ts
 const Age = type("number <= 100").configure({ actual: data => `${data}` })
@@ -130,39 +188,148 @@ const Age = type("number <= 100").configure({ actual: data => `${data}` })
 Age(101)
 ```
 
-### problem
-
-The whole sentence after the path, like "must be a string", and the text a [Standard Schema](/docs/standard-schema) consumer, like a form library, shows beside a field as its issue's `message`. A union's problem lists each branch's path from its own. A function receives the error, including its `expected` and `actual`. It may not apply to the errors of a union:
-
-```ts
-const Name = type("string").configure({
-	problem: ctx => `isn't ${ctx.expected}`
-})
-
-// ArkErrors: isn't a string
-Name(5)
-```
-
 ### message
 
-The whole message, including the path, read from the errors calling a Type returns, their `summary` and what `.assert()` throws. It doesn't reach Standard Schema issues, whose `message` is the [`problem`](#problem). A function receives the error, including its `problem`. It may not apply to the errors of a union:
+One whole sentence in place of "must be `expected`". It's the error's `message`, so it's what a [Standard Schema](/docs/standard-schema) consumer, like a form library, shows beside a field, and a summary writes it after the error's path and a colon.
+
+Pass it beside a constraint, as the last argument to [`.atLeastLength()`, `.lessThan()`, `.matching()`](/docs/type-api#constraints) or any other constraint method, and only that constraint says it, as Zod's `.min(8, "...")` does:
 
 ```ts
-const User = type({
-	password: "string >= 8"
-}).configure({
-	message: ctx => `${ctx.propString || "(root)"}: ${ctx.problem}`
-})
+const Password = type.string
+	.atLeastLength(8, "Use 8 or more characters")
+	.matching(/[0-9]/, "Include a number")
+	.matching(/[A-Z]/, "Include a capital letter")
 
-// ArkErrors: (root): must be an object
-User("ez123")
+// ArkErrors: Include a number
+//            Include a capital letter
+//            Use 8 or more characters
+Password("short")
 
-// .configure applies only at the root, so the nested error is unchanged
-// ArkErrors: password must be at least length 8
-User({ password: "ez123" })
+// a value of the wrong type keeps arktype's text
+// ArkErrors: must be a string
+Password(5)
 ```
 
-Each function also receives the active [locale](/docs/i18n#your-own-messages) as its last argument, so it can write its text in the language a message is read in.
+`.message(text)` configures the whole Type, as `.configure({ message: text })` does, so a value of the wrong type and a missing key say it too:
+
+```ts
+const Signup = type({
+	email: type("string.email").message("Enter a valid email")
+})
+
+const out = Signup({ email: "x" })
+
+if (out instanceof type.errors) {
+	// email: Enter a valid email
+	out.summary
+
+	// Enter a valid email
+	out.issues[0].message
+}
+
+// a missing key says what its value's message does
+// ArkErrors: email: Enter a valid email
+Signup({})
+```
+
+A message is never composed into another error's, as an `expected` is, and it applies to the constraint or the Type it's configured on:
+
+- A union's error lists what its branches expected, not their messages, unless every failing branch has the same message, which the union's error then says. It lists them too where that message is one configured [by code](#by-code) rather than on each branch's Type, or [begins as arktype's own would](/docs/errors#summary-lines).
+- A message on a union replaces what it lists. To say what a union must be instead, [describe](#description) it: `type({ a: "string" }).or({ b: "number" }).describe("a shape")` says `must be a shape`.
+- A message on a [pipe](/docs/expressions#pipe) is also the message of the errors validating its output.
+- A missing key says the message of its whole value, so configure that last, after any `.pipe()` or `.to()`.
+- A message doesn't apply to the Types inside its own, so one on an object is what data that isn't an object says, and each key keeps its own.
+- A message on a Type is what every check of it says. For a check written in a string definition, or a keyword's, like `string.email`'s pattern, pass the check's [error code](/docs/errors#error-codes) as a [selector](/docs/expressions#meta), as in `type("string >= 8").message("Use 8 or more characters", "minLength")`.
+
+`"domain"` selects a value of the wrong type, and `"self"` the Type's own node, whose message a missing key says. Beside constraints' messages, they give every failure its own:
+
+```ts
+const Sku = type.string
+	.matching(/^[A-Z]{3}-\d{4}$/, "SKU looks like ABC-1234")
+	.message("SKU is required", "self")
+	.message("SKU must be text", "domain")
+
+const Product = type({ sku: Sku })
+
+// ArkErrors: sku: SKU is required
+Product({})
+
+// ArkErrors: sku: SKU must be text
+Product({ sku: 5 })
+
+// ArkErrors: sku: SKU looks like ABC-1234
+Product({ sku: "x" })
+```
+
+A code selects every check of that kind in the Type, a nested key's included, so configure a key's value rather than the object around it, or pass the message to the constraint method. A message configured without a selector replaces those configured before it, a constraint's included, and a constraint added after it makes a Type whose missing key doesn't say it, so add a whole-value message's `"self"` and `"domain"` after the constraints.
+
+A function receives the error, including its `expected` and `actual`. A summary writes its text after the path and a colon as it does a string's, but a missing key doesn't say it:
+
+```ts
+const Email = type("string.email").message(ctx => `Enter ${ctx.expected}`)
+
+// ArkErrors: Enter an email address
+Email("x")
+
+// ArkErrors: Enter a string
+Email(5)
+```
+
+A summary tells a sentence of yours by its text. A message that begins as arktype's own would, with `must be` and the error's `expected`, reads on from its path with no colon, whether it's a string or what a function returns:
+
+```ts
+const Entry = type({
+	age: type("number").message(
+		ctx => `must be ${ctx.expected} (was ${ctx.actual})`
+	)
+})
+
+// ArkErrors: age must be a number (was a string)
+Entry({ age: "5" })
+```
+
+Each function also receives the active [locale](/docs/i18n#your-own-messages) as its last argument, so it can write its text in the language a message is read in. A [locale](/docs/i18n#writing-a-locale) also decides how a summary places a path before a message.
+
+### Form fields
+
+A form library reading a Type through [Standard Schema](/docs/standard-schema), like TanStack Form or react-hook-form's `standardSchemaResolver`, shows each issue's `message` beside its field, or in a toast or summary away from it. Start with the built-in messages, which read well beside a field with nothing to configure, while a summary puts each one after its path:
+
+```ts
+const Booking = type({
+	name: "string > 0",
+	email: "string.email",
+	seats: "1 <= number.integer <= 10"
+})
+
+// ArkErrors: name must be non-empty
+//            email must be an email address
+//            seats must be at most 10
+Booking({ name: "", email: "x", seats: 12 })
+```
+
+Customize a field only when its copy has to differ. Where a message would exist only to name the field, like `Unit price must be greater than 0` for `unitPriceCents`, write a [label](#label) instead. A field whose message you wouldn't otherwise write needs neither.
+
+For copy of your own, a field's empty state is usually `""` or `undefined`, so choose a required field's message by which of those it should cover:
+
+```ts
+const Signup = type({
+	// a whole-value message: "" and undefined both say it
+	name: type("string > 0").message("Name is required"),
+	// a constraint's message: only a string too short says it
+	nickname: type.string.atLeastLength(1, "Nickname is required")
+})
+
+// ArkErrors: name: Name is required
+//            nickname must be a string
+Signup({ name: undefined, nickname: undefined })
+```
+
+Each is one expression, so write it where the field is defined rather than in a helper like `requiredString(message)`, which hides which of the two the field gets.
+
+- A field that must hold more than whitespace is `string.nonblank`, which rejects `""` and `"   "` and keeps the value as it is: `"string.nonblank"` reads `must be non-blank`. `string.trim` [transforms it](/docs/expressions#pipe) instead.
+- An optional field a form leaves as `""` is a union with `''`, like `"string.email | ''"`, whose own text is `must be an email address or empty`. For copy of your own, configure the whole union, as in `type("string.email | ''").message("Enter a valid email or leave it blank")`. A website is `"string.url.http | ''"`, since `string.url` accepts `mailto:` and `javascript:`.
+- A pattern beside a length reports both for `""`, as `must be non-empty` and the pattern's message. Let the pattern match `""`, with `*` rather than `+`, so an empty field says only that it's required: `type("0 < string <= 50").matching(/^[a-z ]*$/i, "Use letters only")`.
+- A rule about a value computed from the data, like an order's total, can check what a [pipe](/docs/expressions#pipe) computes rather than narrow the input: `Order.pipe(totalOf, type({ total: type.number.moreThan(0, "Add something to the order") }))`.
 
 ### By code
 
@@ -174,7 +341,7 @@ const mod = type.module(
 	{
 		divisor: {
 			expected: ctx => `% ${ctx.rule} !== 0`,
-			problem: ctx => `${ctx.actual} ${ctx.expected}`
+			message: ctx => `${ctx.actual} ${ctx.expected}`
 		}
 	}
 )
@@ -188,10 +355,10 @@ A key that `"+": "reject"` disallows has the code `undeclared`:
 ```ts
 const $ = scope(
 	{ User: { "+": "reject", name: "string" } },
-	{ undeclared: { problem: "isn't allowed" } }
+	{ undeclared: { message: "This key isn't allowed" } }
 )
 
-// ArkErrors: age isn't allowed
+// ArkErrors: age: This key isn't allowed
 $.export().User({ name: "Alice", age: 42 })
 ```
 
@@ -212,7 +379,7 @@ configure({ locale: de })
 import "./config.ts"
 import { type } from "arktype"
 
-// ArkErrors: muss eine Zeichenkette sein, ist aber eine Zahl
+// ArkErrors: muss eine Zeichenkette sein
 type.string(5)
 ```
 
@@ -248,6 +415,18 @@ const User = type({
 //            email must be an email address (was definitely fake)
 User({ name: 5, email: "449 Canal St" })
 ```
+
+## ambient
+
+Scope-only. Overrides the ambient keywords a `scope` or `type.module` falls back to when resolving references. Pass `{}` to opt out of ArkType's built-in keywords entirely, a `Module` (such as `ark.export("string", "number")`), or a plain record of `Type`s, `Generic`s and `Module`s:
+
+```ts
+import { ark, scope } from "arktype"
+
+const dsl = scope({ Email: "string.email" }, { ambient: ark.export("string") })
+```
+
+See [Ambient](/docs/scopes#ambient) for shadowing, chaining and clean-slate DSL scopes.
 
 ## onUndeclaredKey
 
@@ -295,7 +474,7 @@ MyObj({})
 MyObj({ key: undefined })
 ```
 
-Add `| undefined` to keys that should accept it. If your tsconfig doesn't enable `exactOptionalPropertyTypes`, you can set ArkType's to `false` to match:
+Add `| undefined` to keys that should accept it. If your tsconfig doesn't enable `exactOptionalPropertyTypes`, you can set ArkType's to `false` to match, which is also how Zod and [most other validators](/docs/migrating#defaults-that-differ) treat optional keys and defaults:
 
 ```ts title="config.ts"
 import { configure } from "arktype/config"
@@ -314,9 +493,14 @@ const MyObj = type({
 
 // { key: undefined, withDefault: 5 }
 MyObj({ key: undefined, withDefault: undefined })
+
+// { key: number, withDefault: number }
+MyObj.required()
 ```
 
-With `false`, an explicit `undefined` at a key with a default is replaced by the default, as a missing key is. Treating `null` as missing is tracked in [#1283](https://github.com/arktypeio/arktype/issues/1283).
+With `false`, an explicit `undefined` at a key with a default is replaced by the default, as a missing key is, so a default can't be `undefined` itself. Optional and defaultable tuple elements allow `undefined` the same way. Treating `null` as missing is tracked in [#1283](https://github.com/arktypeio/arktype/issues/1283).
+
+As TypeScript's `Required` does without `exactOptionalPropertyTypes`, what makes a key or element required drops the `undefined` it allowed, whether or not it was written: `.required()`, and a defaulted key or element in `.out` and `.encode`.
 
 ## numberAllowsNaN
 
@@ -363,7 +547,7 @@ type("Date")(new Date("x"))
 
 ## jitless
 
-ArkType compiles each Type to optimized validation code using `new Function`. Where that's blocked, it validates without compiling instead, which is up to about 30x slower per call on a plain object, and 3x to 5x on invalid data or a morph.
+ArkType compiles each Type to optimized validation code using `new Function`. Where that's blocked, it validates without compiling instead, which is many times slower per call.
 
 Cloudflare Workers allow `new Function` only as a Worker loads, and a Type compiles once it's used, so a Type first used within a request isn't compiled. To check with compiled code there, [precompile](/docs/precompile) your Types, or read a Type's `precompilation` where it's defined, which compiles it as the Worker loads and adds to its startup.
 
@@ -416,9 +600,9 @@ const out = User({ name: 5, age: "5" })
 
 With `"first"`, which of the data's errors is returned isn't promised, and can differ between a Type and its precompiled validator.
 
-With `"none"`, a failure returns one error with the code `"predicate"`, an empty path and the data. It's still an instance of `type.errors`, `.assert()` throws a `TraversalError` saying `is invalid`, and its message isn't [localized](#locale). A narrow or morph that reads `ctx.errors` while validating sees each issue added so far written the same way, as `is invalid` at its own path.
+With `"none"`, a failure returns one error with the code `"predicate"`, an empty path and the data. That's the code arktype gives any failure it says nothing more of, like `ctx.reject` without one, rather than a code of its own, which every `switch` over codes and every complete locale would have to handle. It's still an instance of `type.errors`, `.assert()` throws a `TraversalError` saying `is invalid`, and its message isn't [localized](#locale). A narrow or morph that reads `ctx.errors` while validating sees each issue added so far written the same way, as `is invalid` at its own path.
 
-`errors` can also be set per Scope. It applies to that Scope's Types, including where another Scope references them.
+`errors` can also be set per Scope. It applies where that Scope's Types are called; a Type from another Scope that references them returns errors as its own Scope's `errors` says.
 
 A [precompiled](/docs/precompile/options#errors) build takes `errors` as an option.
 
@@ -461,7 +645,7 @@ A [precompiled](/docs/precompile/options#mutatesinput) build takes `mutatesInput
 
 ## onFail
 
-To throw on every failed validation, or transform its result some other way, configure `onFail`. Declare its return type on `ArkEnv` so calls are typed to match:
+To throw on every failed validation, or transform its result some other way, configure `onFail`. Declare it on arktype's `ArkEnv` so calls are typed to match:
 
 ```ts title="config.ts"
 import { configure } from "arktype/config"
@@ -470,7 +654,7 @@ const config = configure({
 	onFail: errors => errors.throw()
 })
 
-declare global {
+declare module "arktype" {
 	interface ArkEnv {
 		onFail: typeof config.onFail
 	}
@@ -490,6 +674,8 @@ type.string(5)
 
 `onFail` can also be passed to a scope.
 
+`ArkEnv` is the `arktype` module's, not a global, so a declaration on it reaches only the copy of arktype it names. A dependency's copy, like one still on arktype 2, keeps its own keywords and `onFail`. Declare it in a file that imports or exports something, since a `declare module` in a file that does neither replaces the module instead. Declare each `ArkEnv` slot once per app and compose any library types there (for example `meta(): LibMeta & AppMeta`), since multiple method declarations don't merge.
+
 ## toJsonSchema
 
 `toJsonSchema` sets the defaults for `.toJsonSchema()`, like its target and how to handle what JSON Schema can't express. See [JSON Schema](/docs/json-schema/to-json-schema).
@@ -503,8 +689,10 @@ type.string(5)
 Add your own keys to the metadata Types accept by extending `ArkEnv`:
 
 ```ts
-// add this anywhere in your project
-declare global {
+import { type } from "arktype"
+
+// add this to any module in your project
+declare module "arktype" {
 	interface ArkEnv {
 		meta(): {
 			// meta properties should always be optional
@@ -520,12 +708,16 @@ const MrPingsSecretIngredientSoup = type({
 }).configure({ secretIngredient: "nothing!" })
 ```
 
+`toJsonSchema()` writes a key you add only if it starts with `x-`, since JSON Schema has no keyword for it. See [Meta](/docs/json-schema/to-json-schema#meta).
+
 ## prototypes
 
 When you `.infer` a Type, ArkType walks its inferred type to extract special values like morphs, e.g. `(In: string) => Out<number>`. For some classes that walk is slow or expands the type. Declare them in `prototypes` to have them treated as opaque:
 
 ```ts
-declare global {
+import { type } from "arktype"
+
+declare module "arktype" {
 	interface ArkEnv {
 		prototypes(): MySpecialClass
 	}

@@ -6,7 +6,16 @@ import {
 	type StandardSchemaV1
 } from "@ark/schema"
 import type { promisable } from "@ark/util"
-import { scope, type } from "arktype"
+import { ArkErrors, fromJsonSchema, scope, type } from "arktype"
+import {
+	ArkErrors as RuntimeArkErrors,
+	FirstIssues,
+	InvalidErrors,
+	unreadErrors
+} from "arktype/runtime"
+import { writeAsyncStandardSchemaMessage } from "arktype/internal/parser/definition.ts"
+import { en } from "arktype/locales/en"
+import { runInNewContext } from "node:vm"
 
 contextualize(() => {
 	it("validation conforms to spec", () => {
@@ -32,56 +41,134 @@ contextualize(() => {
 		attest(badStandardOut.issues[0].path).equals(["foo"])
 	})
 
-	it("an issue's message is its error's problem, which leaves its path to the consumer", () => {
+	it("validate returns issues where onFail would throw or return something else", () => {
+		for (const onFail of [(errors: type.errors) => errors.throw(), () => 5]) {
+			const T = scope({}, { onFail }).type("string")
+			const failure = T["~standard"].validate(
+				5
+			) as StandardSchemaV1.FailureResult
+			attest(failure.issues.map(issue => issue.message)).equals([
+				"must be a string"
+			])
+			attest(T["~standard"].validate("")).equals({ value: "" })
+		}
+	})
+
+	it("a failure's message is its errors' summary, which names each path", () => {
+		const T = type({ a: "string", b: { c: "number > 0" } })
+		const data = { b: { c: 0 } }
+		const failure = T["~standard"].validate(
+			data
+		) as StandardSchemaV1.FailureResult
+		attest(failure.message).equals(
+			"a must be a string (was missing)\nb.c must be positive"
+		)
+		attest(failure.message).equals((T(data) as type.errors).summary)
+		// its own, so a consumer copying or serializing the failure holds it
+		attest(Object.keys(failure)).equals(["issues", "message"])
+		attest({ ...failure }.message).equals(failure.message)
+		attest(JSON.parse(JSON.stringify(failure)).message).equals(failure.message)
+		// a success has none
+		attest(Object.keys(T["~standard"].validate({ a: "", b: { c: 1 } }))).equals(
+			["value"]
+		)
+	})
+
+	it("a failure's message isn't written until it's read, by a getter every failure shares", () => {
+		const summary = Object.getOwnPropertyDescriptor(
+			type.errors.prototype,
+			"summary"
+		)!
+		let written = 0
+		Object.defineProperty(type.errors.prototype, "summary", {
+			...summary,
+			get() {
+				written++
+				return summary.get!.call(this)
+			}
+		})
+		try {
+			const failure = type({ a: "string" })["~standard"].validate(
+				{}
+			) as StandardSchemaV1.FailureResult
+			attest(failure.issues.map(issue => issue.message)).equals([
+				"must be a string (was missing)"
+			])
+			attest(written).equals(0)
+			attest(failure.message).equals("a must be a string (was missing)")
+			attest(written).equals(1)
+			// a getter of its own for each failure costs each a shape to share
+			const other = type("number")["~standard"].validate(
+				""
+			) as StandardSchemaV1.FailureResult
+			attest(
+				Object.getOwnPropertyDescriptor(other, "message")!.get ===
+					Object.getOwnPropertyDescriptor(failure, "message")!.get
+			).equals(true)
+			attest(written).equals(1)
+			attest(other.message).equals("must be a number")
+		} finally {
+			Object.defineProperty(type.errors.prototype, "summary", summary)
+		}
+	})
+
+	it("a failure read through a proxy that wraps what it holds, as a reactive store's does, writes its message", () => {
+		const wrapped = <t extends object>(target: t): t =>
+			new Proxy(target, {
+				get: (target, key, receiver) => {
+					const value = Reflect.get(target, key, receiver)
+					return typeof value === "object" && value !== null ?
+							wrapped(value)
+						:	value
+				}
+			})
+		const failure = type({ a: "string" })["~standard"].validate(
+			{}
+		) as StandardSchemaV1.FailureResult
+		attest(wrapped(failure).message).equals("a must be a string (was missing)")
+	})
+
+	it("an issue's message is its error's message, which leaves its path to the consumer", () => {
 		const textOf = (T: type.Any, data: unknown) => {
 			const errors = T(data) as type.errors
 			const { issues } = T["~standard"].validate(
 				data
 			) as StandardSchemaV1.FailureResult
-			return errors.issues.map((error, i) => ({
-				problem: error.problem,
-				message: error.message,
-				issue: issues[i].message
-			}))
-		}
-		attest(textOf(type({ y: { z: "string >= 2" } }), { y: { z: "a" } })).snap([
-			{
-				problem: "must be at least length 2",
-				message: "y.z must be at least length 2",
-				issue: "must be at least length 2"
+			return {
+				summary: errors.summary,
+				errors: errors.issues.map(error => error.message),
+				issues: issues.map(issue => issue.message)
 			}
-		])
-		// a union's problem writes its branches' paths from its own
+		}
+		attest(textOf(type({ y: { z: "string >= 2" } }), { y: { z: "a" } })).snap({
+			summary: "y.z must be at least 2 characters",
+			errors: ["must be at least 2 characters"],
+			issues: ["must be at least 2 characters"]
+		})
+		// a union's message writes its branches' paths from its own
 		attest(
 			textOf(type({ x: type({ a: "string" }).or({ b: "number" }) }), {
 				x: { a: 1, b: "" }
 			})
-		).snap([
-			{
-				problem: "a must be a string or b must be a number",
-				message: "x.a must be a string or x.b must be a number",
-				issue: "a must be a string or b must be a number"
-			}
-		])
-		// a message writer reaches only the message
-		const Messaged = type("string >= 2").configure({
-			message: ctx => `${ctx.propString} is too short`
+		).snap({
+			summary: "x.a must be a string or x.b must be a number",
+			errors: ["a must be a string or b must be a number"],
+			issues: ["a must be a string or b must be a number"]
 		})
-		attest(textOf(type({ y: Messaged }), { y: "a" })).snap([
-			{
-				problem: "must be at least length 2",
-				message: "y is too short",
-				issue: "must be at least length 2"
-			}
-		])
-		const Problemed = type("string >= 2").configure({ problem: "is too short" })
-		attest(textOf(type({ y: Problemed }), { y: "a" })).snap([
-			{
-				problem: "is too short",
-				message: "y is too short",
-				issue: "is too short"
-			}
-		])
+		const Configured = type("string >= 2").configure({ message: "Too short" })
+		attest(textOf(type({ y: Configured }), { y: "a" })).snap({
+			summary: "y: Too short",
+			errors: ["Too short"],
+			issues: ["Too short"]
+		})
+		const Rejecting = type("string").narrow(
+			(s, ctx) => s.length >= 2 || ctx.reject({ message: "Too short" })
+		)
+		attest(textOf(type({ y: Rejecting }), { y: "a" })).snap({
+			summary: "y: Too short",
+			errors: ["Too short"],
+			issues: ["Too short"]
+		})
 	})
 
 	it("nested standard schema issues", () => {
@@ -104,7 +191,19 @@ contextualize(() => {
 			}
 		})
 
-		attest(Other({ user: {} }).toString()).snap("user.age expected an integer")
+		const Configured = type({
+			age: type("number.integer").configure({ message: "Enter your age" })
+		})
+		attest(
+			type({ user: { "~standard": Configured["~standard"] } })({
+				user: { age: 1.5 }
+			}).toString()
+		).snap("user.age: Enter your age")
+
+		// another library's message is a sentence of its own
+		const out = Other({ user: {} }) as type.errors
+		attest(out.summary).snap("user.age: Expected an integer")
+		attest(out.issues[0].message).snap("Expected an integer")
 
 		const Union = type({ a: type({ b: "string" }).or({ c: "number" }) })
 		attest(
@@ -125,6 +224,40 @@ contextualize(() => {
 			}
 		})
 		attest(T({ a: 1 }).toString()).snap("a is invalid")
+	})
+
+	it("a Standard Schema parsed twice is one morph", () => {
+		const Doubled: StandardSchemaV1<unknown, number> = {
+			"~standard": {
+				version: 1,
+				vendor: "other",
+				validate: v =>
+					typeof v === "number" ?
+						{ value: v * 2 }
+					:	{ issues: [{ message: "not a number" }] }
+			}
+		}
+		attest(type(Doubled).equals(type(Doubled))).equals(true)
+		const Both = type({ n: Doubled }).and({ n: Doubled, s: "string" })
+		attest<{ n: number; s: string }>(Both.infer)
+		attest(Both({ n: 1, s: "" })).equals({ n: 2, s: "" })
+		attest(Both({ n: "1", s: "" }).toString()).snap("n: not a number")
+	})
+
+	it("an embedded Standard Schema returning any thenable throws", () => {
+		const standardReturning = (result: () => unknown) =>
+			type({
+				"~standard": { version: 1, vendor: "other", validate: result }
+			} as never)
+		const message = writeAsyncStandardSchemaMessage("other")
+		// another realm's Promise isn't an instance of this one's
+		const foreignPromise = runInNewContext("Promise.resolve({ value: 1 })")
+		attest(() => standardReturning(() => foreignPromise)(1)).throws(message)
+		attest(() =>
+			standardReturning(() => ({
+				then: (resolve: (result: object) => void) => resolve({ value: 1 })
+			}))(1)
+		).throws(message)
 	})
 
 	describe("from another copy of arktype", () => {
@@ -162,9 +295,12 @@ contextualize(() => {
 				user: { id: "a" },
 				thunk: { id: "b" }
 			})
-			attest(T({ user: {}, thunk: { id: 1 } }).toString()).snap(
+			// what arktype 2 wrote from what it expected follows its path
+			const out = T({ user: {}, thunk: { id: 1 } }) as type.errors
+			attest(out.summary).snap(
 				"user.id must be a string\nthunk.id must be a string"
 			)
+			attest(out.summaryIn(en)).equals(out.summary)
 		})
 
 		it("methods parse a Type as a Standard Schema", () => {
@@ -176,6 +312,46 @@ contextualize(() => {
 			const Node = scope({ node: { id: "string", "next?": "node" } }).export()
 				.node
 			attest(Node.equals(Foreign)).equals(false)
+		})
+
+		it("an arktype 3 Type answers whether an issue of its own is custom", () => {
+			const custom = { message: "Enter a valid email", path: ["email"] }
+			const Foreign3 = Object.setPrototypeOf(
+				Object.assign((data: unknown) => data, {
+					"~standard": {
+						version: 1,
+						vendor: "arktype",
+						validate: () => ({
+							issues: [{ message: "must be a string", path: ["id"] }, custom]
+						}),
+						// as another copy's Type answers for the errors only it can read
+						_c: (issue: object) => issue === custom
+					}
+				}),
+				{ " arkKind": "root" }
+			) as type.cast<{ id: string; email: string }>
+			attest(type({ user: Foreign3 })({ user: {} }).toString()).snap(
+				"user.id must be a string\nuser.email: Enter a valid email"
+			)
+			// this copy's own errors, read only as a Standard Schema's issues
+			const Own = type({
+				id: "string",
+				email: type("string.email").configure({
+					message: "Enter a valid email"
+				})
+			})
+			const T = type({ user: { "~standard": Own["~standard"] } })
+			attest(T({ user: { id: 1, email: 1 } }).toString()).snap(
+				"user.id must be a string\nuser.email: Enter a valid email"
+			)
+		})
+
+		it("a union read as a Standard Schema's at the root keeps its listing", () => {
+			const Own = type({ shape: type({ a: "string" }).or({ b: "number" }) })
+			const T = type({ "~standard": Own["~standard"] })
+			attest(T({ shape: {} }).toString()).snap(
+				"shape.a must be a string or shape.b must be a number"
+			)
 		})
 
 		const ownJsonSchema = (
@@ -283,6 +459,93 @@ contextualize(() => {
 			attest(() => type.schema(Foreign as never)).throws(
 				writeForeignArkMessage("A Type passed as a schema")
 			)
+		})
+
+		it("aborts piped morphs when a Standard Schema reports issues", () => {
+			let ranPipe = false
+			const Std: StandardSchemaV1<unknown, { id: string }> = {
+				"~standard": {
+					version: 1,
+					vendor: "other",
+					validate: v =>
+						typeof v === "object" && v !== null && "id" in v ?
+							{ value: v as { id: string } }
+						:	{
+								issues: [
+									{ message: "first issue", path: ["a"] },
+									{ message: "second issue", path: ["b"] }
+								]
+							}
+				}
+			}
+			const Piped = type(Std).pipe(v => {
+				ranPipe = true
+				return v.id
+			})
+			attest(Piped("bad").toString()).snap("a: first issue\nb: second issue")
+			attest(ranPipe).equals(false)
+			attest(Piped({ id: "ok" })).equals("ok")
+			attest(ranPipe).equals(true)
+		})
+
+		it("handles callable foreign roots, foreign roots without ~standard, and deferred Record", () => {
+			const ForeignNoStandard = Object.setPrototypeOf(
+				{},
+				{ " arkKind": "root" }
+			)
+			attest(() => type({ user: ForeignNoStandard as never })).throws(
+				writeForeignArkMessage("This Type")
+			)
+
+			const ForeignNonThunkFn = Object.assign((v: unknown) => v, {
+				" arkKind": "root"
+			})
+			attest(() => type(ForeignNonThunkFn as never)).throws(
+				writeForeignArkMessage("This Type")
+			)
+
+			const ForeignFn = Object.assign((v: unknown) => v, {
+				" arkKind": "root",
+				"~standard": {
+					version: 1,
+					vendor: "arktype",
+					validate: (v: unknown) =>
+						typeof v === "object" && v !== null && "id" in v ?
+							{ value: v }
+						:	{
+								issues: [
+									{
+										message: "id must be a string",
+										problem: "must be a string",
+										path: ["id"]
+									}
+								]
+							},
+					jsonSchema: {
+						input: () => ({
+							type: "object",
+							properties: { id: { type: "string" } }
+						}),
+						output: () => ({
+							type: "object",
+							properties: { id: { type: "string" } }
+						})
+					}
+				}
+			})
+			const Wrapped = type({ user: ForeignFn as never })
+			attest(Wrapped({ user: {} }).toString()).snap("user.id must be a string")
+			attest(Wrapped.toJsonSchema({ dialect: null })).snap({
+				type: "object",
+				properties: {
+					user: { type: "object", properties: { id: { type: "string" } } }
+				},
+				required: ["user"]
+			})
+
+			const Rec = type.Record("string", ForeignFn as StandardSchemaV1)
+			attest(Rec({ a: { id: "ok" } })).equals({ a: { id: "ok" } })
+			attest(Rec({ a: {} }).toString()).snap("a.id must be a string")
 		})
 
 		it("throws for a module or generic in a scope", () => {
@@ -467,6 +730,18 @@ contextualize(() => {
 			})
 		})
 
+		it("keeps each pattern", () => {
+			const standard: StandardJSONSchemaV1 = type(/^a/).and(/z$/)
+			attest(
+				standard["~standard"].jsonSchema.input({ target: "draft-2020-12" })
+			).snap({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				type: "string",
+				pattern: "^a",
+				allOf: [{ pattern: "z$" }]
+			})
+		})
+
 		it("uses configured fallbacks", () => {
 			const T = type("bigint")
 			const standard: StandardJSONSchemaV1 = T
@@ -498,7 +773,7 @@ contextualize(() => {
 						n: {
 							type: "string",
 							pattern:
-								"^(?:(?!^-0\\.?0*(?:[Ee][+-]?\\d+)?$)(?:-?(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?)|\\.\\d+?)(?:[Ee][+-]?\\d+)?)$",
+								"^(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?|\\.\\d+|-(?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*))(?:[Ee][+-]?\\d+)?$",
 							default: "1"
 						},
 						name: { type: "string", default: "Anon" },
@@ -565,7 +840,7 @@ contextualize(() => {
 				properties: {
 					n: {
 						type: "string",
-						pattern: "^(?:(?!^-0$)-?(?:(?:0|[1-9]\\d*)))$"
+						pattern: "^(?:0|-?[1-9]\\d*)$"
 					}
 				},
 				required: ["n"]
@@ -586,7 +861,7 @@ contextualize(() => {
 					foo: {
 						type: "string",
 						pattern:
-							"^(?:(?!^-0\\.?0*(?:[Ee][+-]?\\d+)?$)(?:-?(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?)|\\.\\d+?)(?:[Ee][+-]?\\d+)?)$"
+							"^(?:(?:0|[1-9]\\d*)(?:\\.\\d+)?|\\.\\d+|-(?:[1-9]\\d*(?:\\.\\d+)?|0?\\.\\d*[1-9]\\d*))(?:[Ee][+-]?\\d+)?$"
 					}
 				},
 				required: ["foo"]
@@ -602,5 +877,265 @@ contextualize(() => {
 				required: ["foo"]
 			})
 		})
+
+		it("drops undefined on object prop/index output while preserving sequence and root undefined", () => {
+			const Obj = type({ name: "string", nickname: "string | undefined" })
+			const Rec = type({ "[string]": "string | undefined" })
+			const RootUndef = type("string | undefined")
+			const ArrUndef = type("(number | undefined)[]")
+			const TupleUndef = type(["string | undefined", "number"])
+			const OnlyUndef = type({ nickname: "string | undefined" })
+			const PureUndef = type({ a: "undefined" })
+			const Cyclic = scope({
+				Node: { value: "number", next: "Node | undefined" }
+			}).export().Node
+
+			for (const target of [
+				"draft-2020-12",
+				"draft-07",
+				"openapi-3.0"
+			] as const) {
+				const objIn = Obj["~standard"].jsonSchema.input({ target })
+				const objOut = Obj["~standard"].jsonSchema.output({ target })
+				attest(objOut.properties).equals(objIn.properties)
+				attest(objIn.required).equals(["name", "nickname"])
+				attest(objOut.required).equals(["name"])
+				attest(Obj.toJsonSchema({ target, io: "out" })).equals(objOut)
+
+				const recOut = Rec["~standard"].jsonSchema.output({ target })
+				attest(recOut).equals(Rec.toJsonSchema({ target, io: "out" }))
+				attest(recOut.additionalProperties).equals({ type: "string" })
+
+				// no required: [] when every key allows undefined
+				const onlyOut = OnlyUndef["~standard"].jsonSchema.output({ target })
+				attest("required" in onlyOut).equals(false)
+				attest(onlyOut.properties).equals({ nickname: { type: "string" } })
+				attest(OnlyUndef.toJsonSchema({ target, io: "out" })).equals(onlyOut)
+
+				const pureOut = PureUndef["~standard"].jsonSchema.output({ target })
+				attest("required" in pureOut).equals(false)
+				attest(pureOut.properties).equals({ a: { not: {} } })
+				attest(PureUndef.toJsonSchema({ target, io: "out" })).equals(pureOut)
+
+				// array and tuple elements cannot be omitted in JSON, so output keeps {}
+				const arrOut = ArrUndef["~standard"].jsonSchema.output({ target })
+				attest(arrOut.items).equals({ anyOf: [{ type: "number" }, {}] })
+				attest(fromJsonSchema(arrOut).allows([1, undefined])).equals(true)
+				attest(fromJsonSchema(arrOut).allows([1, null])).equals(true)
+
+				const rootOut = RootUndef["~standard"].jsonSchema.output({ target })
+				attest(rootOut.anyOf).equals([{ type: "string" }, {}])
+				attest(fromJsonSchema(rootOut).allows(undefined)).equals(true)
+			}
+
+			const tupleOut = TupleUndef["~standard"].jsonSchema.output({
+				target: "draft-2020-12"
+			})
+			attest(tupleOut).snap({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				type: "array",
+				minItems: 2,
+				prefixItems: [{ anyOf: [{ type: "string" }, {}] }, { type: "number" }],
+				items: false
+			})
+			attest(fromJsonSchema(tupleOut).allows([undefined, 1])).equals(true)
+			attest(fromJsonSchema(tupleOut).allows([null, 1])).equals(true)
+
+			attest(Cyclic.toJsonSchema({ dialect: null, io: "out" })).snap({
+				$ref: "#/$defs/Node",
+				$defs: {
+					Node: {
+						type: "object",
+						properties: {
+							next: { $ref: "#/$defs/Node" },
+							value: { type: "number" }
+						},
+						required: ["value"]
+					}
+				}
+			})
+
+			// default toJsonSchema() (without io) preserves unit fallback error behavior
+			attest(() => Obj.toJsonSchema()).throws(
+				'Can\'t convert "unit" at nickname to JSON Schema'
+			)
+			attest(() => Rec.toJsonSchema()).throws(
+				'Can\'t convert "unit" at [string] to JSON Schema'
+			)
+		})
+
+		it("does not allow libraryOptions.target to override Standard target", () => {
+			const Node = scope({
+				Node: { value: "number", "next?": "Node" }
+			}).export().Node
+
+			attest(
+				Node["~standard"].jsonSchema.input({
+					target: "draft-07",
+					libraryOptions: { target: "openapi-3.1" as never }
+				})
+			).snap({
+				$schema: "http://json-schema.org/draft-07/schema#",
+				$ref: "#/definitions/Node",
+				definitions: {
+					Node: {
+						type: "object",
+						properties: {
+							value: { type: "number" },
+							next: { $ref: "#/definitions/Node" }
+						},
+						required: ["value"]
+					}
+				}
+			})
+
+			attest(
+				Node["~standard"].jsonSchema.output({
+					target: "draft-2020-12",
+					libraryOptions: { target: "openapi-3.0" }
+				})
+			).snap({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				$ref: "#/$defs/Node",
+				$defs: {
+					Node: {
+						type: "object",
+						properties: {
+							value: { type: "number" },
+							next: { $ref: "#/$defs/Node" }
+						},
+						required: ["value"]
+					}
+				}
+			})
+
+			// invalid Standard target still throws naming only the 3 Standard targets
+			attest(() =>
+				Node["~standard"].jsonSchema.input({
+					target: "openapi-3.1" as never,
+					libraryOptions: { target: "draft-07" }
+				})
+			).throws(writeInvalidJsonSchemaTargetMessage("openapi-3.1"))
+			attest(
+				Node["~standard"].jsonSchema.input({
+					target: "draft-07",
+					libraryOptions: { target: "draft-04" as never }
+				})
+			).equals(Node["~standard"].jsonSchema.input({ target: "draft-07" }))
+		})
+	})
+
+	describe("Standard Schema toJSON() data stripping", () => {
+		it("strips data and actual from JSON.stringify on Standard Schema failures", () => {
+			const Login = type({ email: "string.email", password: "string >= 12" })
+			const input = { email: "a@b.co", password: "hunter2" }
+			const direct = Login(input) as type.errors
+			const result = Login["~standard"].validate(
+				input
+			) as StandardSchemaV1.FailureResult
+
+			// JS properties remain readable
+			const firstIssue = result.issues[0] as {
+				data?: unknown
+				actual?: unknown
+			}
+			attest(firstIssue.data).equals("hunter2")
+			attest(firstIssue.actual).equals("7")
+
+			const directJson = JSON.parse(JSON.stringify(direct))
+			const serialized = JSON.stringify(result)
+			const parsed = JSON.parse(serialized) as {
+				issues: Record<string, unknown>[]
+				message: string
+			}
+			attest(parsed).snap({
+				issues: [
+					{
+						code: "minLength",
+						path: ["password"],
+						expected: "at least 12 characters",
+						message: "must be at least 12 characters"
+					}
+				],
+				message: "password must be at least 12 characters"
+			})
+			attest(parsed.issues).equals(directJson)
+			attest(JSON.stringify(result.issues)).equals(JSON.stringify(direct))
+			attest(JSON.stringify(result.issues).includes("hunter2")).equals(false)
+			attest(parsed.message).equals(direct.summary)
+			attest("data" in parsed.issues[0]).equals(false)
+			attest("actual" in parsed.issues[0]).equals(false)
+		})
+
+		it("serializes BigInt, circular data, symbol paths, and reactive proxies safely", () => {
+			const tag = Symbol("secret")
+			const cyclic: Record<string, unknown> = {}
+			cyclic.self = cyclic
+			const T = type({ [tag]: "string", n: "string", c: "string" })
+			const result = T["~standard"].validate({
+				[tag]: 1n,
+				n: 2n,
+				c: cyclic
+			}) as StandardSchemaV1.FailureResult
+
+			const parsed = JSON.parse(JSON.stringify(result)) as {
+				issues: { path: unknown[]; data?: unknown }[]
+				message: string
+			}
+			attest(parsed.issues.map(issue => issue.path)).equals([
+				["n"],
+				["c"],
+				["Symbol(secret)"]
+			])
+			for (const issue of parsed.issues) attest("data" in issue).equals(false)
+			attest(JSON.parse(JSON.stringify(result.issues))).equals(parsed.issues)
+
+			const wrap = <t extends object>(target: t): t =>
+				new Proxy(target, {
+					get: (t, k, receiver) => {
+						const value = Reflect.get(t, k, receiver)
+						return typeof value === "object" && value !== null ?
+								wrap(value)
+							:	value
+					}
+				})
+			const wrappedJson = JSON.stringify(wrap(result))
+			attest(wrappedJson).equals(JSON.stringify(result))
+			attest(JSON.stringify(wrap(result.issues))).equals(
+				JSON.stringify(result.issues)
+			)
+		})
+	})
+
+	it("recognizes arktype/runtime errors as instanceof ArkErrors and type.errors", () => {
+		const runtimeErr = new RuntimeArkErrors()
+		runtimeErr._e(1, "domain", "a string")
+		const firstErr = new FirstIssues()
+		firstErr._e(1, "domain", "a string")
+		const invalidErr = new InvalidErrors(1)
+		const lazyErr = unreadErrors(
+			(data, ctx) => !ctx._e(data, "domain", "a string"),
+			1,
+			null
+		)
+
+		for (const err of [runtimeErr, firstErr, invalidErr, lazyErr]) {
+			attest(err instanceof ArkErrors).equals(true)
+			attest(err instanceof type.errors).equals(true)
+		}
+
+		// TypeScript narrowing on instanceof type.errors still works
+		const out = type("string")(1)
+		if (out instanceof type.errors) attest<type.errors>(out)
+		else attest<string>(out)
+
+		for (const notErrors of [
+			{ " arkKind": "errors" },
+			null,
+			undefined,
+			5,
+			{}
+		] as unknown[])
+			attest(notErrors instanceof ArkErrors).equals(false)
 	})
 })

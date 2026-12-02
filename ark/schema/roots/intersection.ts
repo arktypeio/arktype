@@ -5,8 +5,7 @@ import type { LimitKind } from "../refinements/range.ts"
 import { holdsSameChildren, type BaseNode } from "../node.ts"
 import type { PredicateNode } from "../predicate.ts"
 import type { NodeCompiler } from "../shared/compile.ts"
-import type { BaseErrorContext, declareNode } from "../shared/declare.ts"
-import type { ArkError } from "../shared/errors.ts"
+import type { declareNode } from "../shared/declare.ts"
 import {
 	implementNode,
 	type nodeImplementationOf,
@@ -25,7 +24,7 @@ import {
 	composing,
 	type makeRootAndArrayPropertiesMutable
 } from "../shared/utils.ts"
-import { resolveAmbient } from "../scope.ts"
+import { ambientResolver } from "../shared/registry.ts"
 import type { Structure } from "../structure/structure.ts"
 import type { Domain } from "./domain.ts"
 import type { Morph } from "./morph.ts"
@@ -54,17 +53,10 @@ export declare namespace Intersection {
 		export type mutable = makeRootAndArrayPropertiesMutable<Inner>
 	}
 
-	export interface ErrorContext
-		extends BaseErrorContext<"intersection">,
-			Inner {
-		errors: readonly ArkError[]
-	}
-
 	export type Declaration = declareNode<{
 		kind: "intersection"
 		inner: Inner
 		reducibleTo: "intersection" | BasisKind
-		errorCtx: ErrorContext
 		childKind: ChildKind
 	}>
 
@@ -74,7 +66,7 @@ export declare namespace Intersection {
 const implementation: nodeImplementationOf<Intersection.Declaration> =
 	implementNode<Intersection.Declaration>({
 		kind: "intersection",
-		ownErr: true,
+		ownErr: false,
 		fixJson: ({ structure, ...rest }) =>
 			hasDomain(structure, "object") ? { ...structure, ...rest } : rest,
 		keys: {
@@ -291,7 +283,7 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			if (this.inner.predicate && this.structure.tfs) {
 				if (!allowsInBranch(ctx, this.structure, data)) {
 					this.structure.tApply(data as never, ctx)
-					return
+					if (ctx.errN > errN) return
 				}
 			} else {
 				this.structure.tApply(data as never, ctx)
@@ -431,13 +423,16 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			return
 		}
 		// read only where a later check follows one that can add issues
-		if ((structure && !structure.tfs) || predicates.length > 1)
-			js.initErrCount()
+		if (structure || predicates.length > 1) js.initErrCount()
 		if (structure) {
 			// transformed only if the predicates allow it
-			if (structure.tfs)
-				js.if(`!${js.allows(structure)}`, () => js.return(js.inv(structure)))
-			else {
+			if (structure.tfs) {
+				js.if(`!${js.allows(structure)}`, () =>
+					js
+						.if(`!${js.inv(structure)}`, () => js.return(false))
+						.if("ctx.errN > errN", () => js.return(true))
+				)
+			} else {
 				js.if(`!${js.inv(structure)}`, () => js.return(false)).if(
 					"ctx.errN > errN",
 					() => js.return(true)
@@ -538,7 +533,8 @@ const keywordsOf = (node: Intersection.Node) => {
 	const written = new Set<BaseNode>()
 	for (const p of node.inner.predicate ?? []) {
 		const keyword = p.meta.keyword
-		const resolved = keyword === undefined ? undefined : resolveAmbient(keyword)
+		const resolved =
+			keyword === undefined ? undefined : ambientResolver.resolve?.(keyword)
 		// a cyclic keyword like object.json is an alias until resolved
 		if (!resolved?.is("intersection") || resolved.isCyclic) continue
 		const held = resolved.children.map(

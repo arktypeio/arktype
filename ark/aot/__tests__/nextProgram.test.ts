@@ -1,5 +1,4 @@
 import { attest, contextualize } from "@ark/attest"
-import { fromHere } from "@ark/fs"
 import {
 	writeMissedByProgramMessage,
 	writeUnreadProgramMessage
@@ -23,7 +22,7 @@ import {
 } from "node:fs"
 import { spawnSync } from "node:child_process"
 import { dirname, join, relative, resolve as resolvePath } from "node:path"
-import { writeFixture } from "./utils.ts"
+import { tempPath, writeFixture } from "./utils.ts"
 
 const conditions = ["ark-ts"]
 
@@ -31,7 +30,6 @@ const project = (files: Record<string, string> = {}, root?: string) =>
 	writeFixture(
 		{
 			"node_modules/next/package.json": '{ "name": "next" }',
-			"node_modules/.bin/next": "",
 			"src/user.ts":
 				'import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n',
 			"app/page.ts":
@@ -58,15 +56,12 @@ const load = async (
 		opts = {},
 		source = readFileSync(join(dir, file), "utf8"),
 		resolved = {},
-		arktypeFrom,
 		read = {},
 		sameBuild = false
 	}: {
 		opts?: PrecompilePluginOptions
 		source?: string
 		resolved?: Resolved
-		// a directory arktype/runtime resolves otherwise from, as a nested install's
-		arktypeFrom?: string | undefined
 		// next.config, as its wrapper reads it before Turbopack starts, or false
 		// for one exporting its config bare
 		read?: NextConfigLike | false
@@ -96,8 +91,6 @@ const load = async (
 					return join(dir, answer)
 				}
 				if (request.startsWith(".")) return resolvePath(context, request)
-				if (request === "arktype/runtime" && context === arktypeFrom)
-					return join(dir, "node_modules/arktype/runtime.js")
 				// bundled by Next, as the loader's check that it's bundled asks
 				if (request === "arktype/runtime" || request.startsWith("next/"))
 					return runtimeFile
@@ -118,7 +111,7 @@ const load = async (
 const runtimeFile = join(import.meta.dirname, "../../type/runtime.ts")
 
 const unitsDirIn = (dir: string) => {
-	const ark = join(dir, "node_modules/.bin/.ark")
+	const ark = join(dir, "node_modules/.cache/ark-units")
 	return join(ark, readdirSync(ark)[0])
 }
 
@@ -149,25 +142,71 @@ contextualize(() => {
 			attest(written.includes("~standard")).equals(false)
 		})
 
-		it("keeps each validator's methods, so a read it can't see throws", async () => {
+		it("keeps each validator's methods, so a read it can't see warns in development", async () => {
 			// where arktype resolves, as it does from an app's units
-			const dir = project({}, fromHere("temp", "nextProgram", "methods"))
+			const dir = project(
+				{
+					// a read of its `~standard`, which bakes no jsonSchema into it
+					"app/standard.ts":
+						'import { User } from "../src/user.ts"\n\nexport const POST = (data: unknown) => User["~standard"].validate(data)\n'
+				},
+				tempPath("nextProgram", "methods")
+			)
 			const { out } = await load(dir, "src/user.ts")
 			writeFileSync(join(dir, "src/written.mjs"), out!)
-			const { stderr } = spawnSync(
-				process.execPath,
-				[
-					"--conditions",
-					"ark-ts",
-					"--input-type=module",
-					"-e",
-					'import { User } from "./src/written.mjs"\nUser.expression'
-				],
-				{ cwd: dir, encoding: "utf8" }
-			)
-			attest(
-				stderr.includes("expression isn't precompiled: set members")
-			).equals(true)
+			const reads = [
+				"User.expression",
+				"User.description",
+				"User.json",
+				"User.toJsonSchema",
+				'User["~standard"].jsonSchema',
+				"String(User)",
+				"JSON.stringify({ User })"
+			]
+			const logged = (...conditions: string[]) =>
+				spawnSync(
+					process.execPath,
+					[
+						...["ark-ts", ...conditions].flatMap(condition => [
+							"--conditions",
+							condition
+						]),
+						"--input-type=module",
+						"-e",
+						`import { User } from "./src/written.mjs"
+for (const read of [${reads.map(read => `() => ${read}`).join(", ")}]) {
+	try {
+		console.log(read())
+	} catch (e) {
+		console.log(e.message)
+	}
+}`
+					],
+					{ cwd: dir, encoding: "utf8" }
+				)
+			// a member no build baked reads undefined, and a function with no
+			// toJSON is left out of what holds it
+			const production = logged()
+			attest(production.stdout).snap(`undefined
+undefined
+undefined
+undefined
+undefined
+Type
+{}
+`)
+			// in development each warns as it's read, and reads what it does in production
+			const development = logged("development")
+			attest(development.stdout).equals(production.stdout)
+			attest(development.stderr.match(/^Error: .*$/gm)).snap([
+				'Error: expression isn\'t precompiled: set members["expression"] true in the precompile options',
+				'Error: description isn\'t precompiled: set members["description"] true in the precompile options',
+				'Error: json isn\'t precompiled: set members["json"] true in the precompile options',
+				'Error: toJsonSchema isn\'t precompiled: set members["toJsonSchema"] true in the precompile options',
+				'Error: ~standard.jsonSchema isn\'t precompiled: set members["~standard.jsonSchema"] true in the precompile options',
+				'Error: toJSON isn\'t precompiled: set members["toJSON"] true in the precompile options'
+			])
+			attest(production.stderr).equals("")
 		})
 
 		it("creates each validator as its module loads, given defers", async () => {
@@ -193,7 +232,12 @@ contextualize(() => {
 
 		// which code it can't read may read, so it keeps what it would leave out
 		const keptFor = (reason: string) =>
-			writeKeptMembersMessage(reason, ["assert", "meta", "~standard"])
+			writeKeptMembersMessage(reason, [
+				"assert",
+				"meta",
+				"~standard",
+				"withContext"
+			])
 
 		it("takes what nothing imports for an entry", async () => {
 			const dir = project({
@@ -358,7 +402,7 @@ contextualize(() => {
 					"next.config doesn't export its config through withPrecompile, which reads the project before Turbopack starts"
 				)
 			])
-			attest(out?.includes("node_modules/.bin/.ark")).equals(false)
+			attest(out?.includes("node_modules/.cache/ark-units")).equals(false)
 			// once a build
 			attest((await load(dir, "src/user.ts", { read: false })).warnings).equals(
 				[]
@@ -511,7 +555,7 @@ contextualize(() => {
 				const dir = project(files)
 				const { out, warnings } = await load(dir, "src/user.ts")
 				attest(warnings).equals([writeUnreadProgramMessage(reason)])
-				attest(out?.includes("node_modules/.bin/.ark")).equals(false)
+				attest(out?.includes("node_modules/.cache/ark-units")).equals(false)
 				// once a build
 				attest(
 					(await load(dir, "src/user.ts", { sameBuild: true })).warnings
@@ -519,30 +563,72 @@ contextualize(() => {
 			})
 		}
 
+		it("writes units under the nearest existing node_modules/.cache/ark-units when the app has no local node_modules", async () => {
+			const root = writeFixture({
+				"node_modules/next/package.json": '{ "name": "next" }',
+				"apps/web/src/user.ts":
+					'import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n',
+				"apps/web/app/page.ts":
+					'import { User } from "../src/user.ts"\n\nexport const GET = (data: unknown) => Response.json(User.allows(data))\n'
+			})
+			const app = join(root, "apps/web")
+			const { out, warnings } = await load(app, "src/user.ts")
+			attest(warnings).equals([])
+			const specifier =
+				/from "((?:\.{2}\/){3}node_modules\/\.cache\/ark-units\/[^"]+)"/.exec(
+					out!
+				)?.[1]
+			attest(specifier !== undefined).equals(true)
+			attest(existsSync(join(app, "src", specifier!))).equals(true)
+			attest(dirname(join(app, "src", specifier!))).equals(unitsDirIn(root))
+			// warm build still uses the workspace root's node_modules even though
+			// the first build created apps/web/node_modules/.cache/ark-programs
+			const second = await load(app, "src/user.ts")
+			attest(second.warnings).equals([])
+			attest(second.out).equals(out)
+		})
+
+		it("writes units under the app's own node_modules/.cache/ark-units without needing .bin", async () => {
+			const root = writeFixture({
+				"apps/web/node_modules/next/package.json": '{ "name": "next" }',
+				"apps/web/src/user.ts":
+					'import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n',
+				"apps/web/app/page.ts":
+					'import { User } from "../src/user.ts"\n\nexport const GET = (data: unknown) => Response.json(User.allows(data))\n'
+			})
+			const app = join(root, "apps/web")
+			const { out, warnings } = await load(app, "src/user.ts")
+			attest(warnings).equals([])
+			const specifier =
+				/from "(\.\.\/node_modules\/\.cache\/ark-units\/[^"]+)"/.exec(out!)?.[1]
+			attest(specifier !== undefined).equals(true)
+			attest(existsSync(join(app, "src", specifier!))).equals(true)
+			attest(dirname(join(app, "src", specifier!))).equals(unitsDirIn(app))
+		})
+
 		it("writes each module on its own, given another arktype beside the files it would write", async () => {
 			const root = writeFixture({
-				"node_modules/.bin/next": "",
-				"apps/web/node_modules/next/package.json": '{ "name": "next" }',
-				// the app's own, where the units resolve the root's
-				"apps/web/node_modules/arktype/package.json":
+				"shared/node_modules/arktype/package.json":
 					'{ "name": "arktype", "exports": { "./runtime": "./runtime.js" } }',
-				"apps/web/node_modules/arktype/runtime.js": "",
+				"shared/node_modules/arktype/runtime.js": "",
+				"shared/cache/.keep": "",
+				"apps/web/node_modules/next/package.json": '{ "name": "next" }',
 				"apps/web/src/user.ts":
 					'import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n'
 			})
-			const { out, warnings } = await load(
-				join(root, "apps/web"),
-				"src/user.ts",
-				{
-					arktypeFrom: root
-				}
+			const app = join(root, "apps/web")
+			symlinkSync(
+				join(root, "shared/cache"),
+				join(app, "node_modules/.cache"),
+				"junction"
 			)
+			const { out, warnings } = await load(app, "src/user.ts")
 			attest(warnings).equals([
 				writeUnreadProgramMessage(
-					"../../node_modules/.bin resolves another arktype"
+					"node_modules/.cache/ark-units resolves another arktype"
 				)
 			])
-			attest(out?.includes("node_modules/.bin/.ark")).equals(false)
+			attest(out?.includes("node_modules/.cache/ark-units")).equals(false)
 		})
 
 		it("fails the build where prune: true says it must", async () => {
@@ -562,7 +648,7 @@ contextualize(() => {
 				opts: { prune: false }
 			})
 			attest(warnings).equals([])
-			attest(out?.includes("node_modules/.bin/.ark")).equals(false)
+			attest(out?.includes("node_modules/.cache/ark-units")).equals(false)
 		})
 	})
 

@@ -32,9 +32,16 @@ const files =
 	positionals.length ? positionals : (
 		globSync(
 			"ark/{fast-check,json-schema,regex,schema,sets,type}/__tests__/**/*.test.ts",
-			// the worker sets $ark.eagerTypes, so what this suite asserts about
-			// building a Type at its first read can't hold there
-			{ exclude: ["ark/type/__tests__/deferred.test.ts"] }
+			// deferred.test.ts: the worker sets $ark.eagerTypes, so what it asserts
+			// about building a Type at its first read can't hold there.
+			// gc.test.ts: collectTarget loops until V8 GC frees WeakRefs, so its
+			// nextJob call count varies nondeterministically between runs.
+			{
+				exclude: [
+					"ark/type/__tests__/deferred.test.ts",
+					"ark/type/__tests__/gc.test.ts"
+				]
+			}
 		).sort()
 	)
 
@@ -87,10 +94,20 @@ const pool = async <t>(tasks: (() => Promise<t>)[]): Promise<t[]> => {
 
 const start = performance.now()
 
+// units left out, by why: the worker reads the stack at each call of a
+// method it observes, which a unit making millions of them can't finish under
+const unobservedUnits: Record<string, string> = {
+	"ark/type/__tests__/fromJsonSchema/object.test.ts › fromJsonSchema/object › scales for an enum of objects that differ in a nested value":
+		"tells two million pairs of values apart, each by calls the worker observes"
+}
+
 const { unitsByFile } = await runWorker({ list: files })
 const steps: Step[] = Object.entries(unitsByFile).flatMap(([file, units]) =>
 	units
-		.filter(unit => !opts.grep || unit.includes(opts.grep))
+		.filter(
+			unit =>
+				!(unit in unobservedUnits) && (!opts.grep || unit.includes(opts.grep))
+		)
 		.map((unit): Step => [unit, file])
 )
 
@@ -178,10 +195,15 @@ const show = (log: Observation[] | undefined, path: string[]) => {
 // units whose differences are allowed to depend on history, by why
 const skippedUnits: Record<string, string> = {
 	"ark/type/__tests__/gc.test.ts › gc › values captured by functions":
-		"collection depends on what was compiled before"
+		"collection depends on what was compiled before",
+	"ark/type/__tests__/union.test.ts › union › orders cyclic types by when they were defined":
+		"warms an alias counter to the next digit boundary, so the loop count differs on a second run"
 }
 
-const staleSkips = Object.keys(skippedUnits).filter(unit => {
+const staleSkips = [
+	...Object.keys(skippedUnits),
+	...Object.keys(unobservedUnits)
+].filter(unit => {
 	const file = unit.slice(0, unit.indexOf(" › "))
 	return files.includes(file) && !unitsByFile[file]?.includes(unit)
 })
@@ -225,7 +247,7 @@ if (slowest) {
 }
 
 console.log(
-	`\n${violations ? "❌" : "✅"} ${steps.length} units in ${files.length} files, ${violations} history-dependent, ${Object.keys(skippedUnits).length} skipped (seed ${seed}, ${seconds(performance.now() - start)}, ${seconds(workerMs)} across workers)`
+	`\n${violations ? "❌" : "✅"} ${steps.length} units in ${files.length} files, ${violations} history-dependent, ${Object.keys(skippedUnits).length} skipped, ${Object.keys(unobservedUnits).length} left out (seed ${seed}, ${seconds(performance.now() - start)}, ${seconds(workerMs)} across workers)`
 )
 if (failing.length) {
 	console.log(

@@ -4,11 +4,15 @@ import {
 	ArkTraversal,
 	invalidError,
 	isArkError,
+	serializableErrors,
+	SiteTraversal,
 	type ArkError
 } from "./errors.ts"
+import { findsOnRead } from "./issueFeatures.ts"
+import { lineOf } from "./issues.ts"
 import { $ark } from "./registry.ts"
 import { rootApplyRuntime, type RootApplyRuntime } from "./rootApply.ts"
-import { Traversal, type FailHandler } from "./traversal.ts"
+import type { FailHandler } from "./traversal.ts"
 
 // errors "first" stops at the first issue, dropping any added after it
 export class ArkFirstIssueTraversal extends ArkTraversal {
@@ -38,22 +42,23 @@ export class UndetailedErrors extends ArkErrors {
 		for (let i = 0; i < issues.length; i++)
 			if (!isArkError(issues[i])) issues[i] = invalidError(issues[i], $ark.cfg!)
 
-		return issues
+		return serializableErrors(issues)
 	}
 
 	override get _first(): ArkError | undefined {
 		return this.issues[0]
 	}
 
+	// an issue ctx added below the root is named by its path, as any is
 	override get summary(): string {
 		return this._.reduce(
-			(summary, issue) =>
-				summary + (summary && "\n") + (issue.message ?? "is invalid"),
+			(summary, issue) => summary + (summary && "\n") + lineOf(issue),
 			""
 		)
 	}
 
-	override toLocaleString(): string {
+	// "is invalid" is arktype's own text, written in en whatever the locale
+	override summaryIn(): string {
 		return this.summary
 	}
 
@@ -64,7 +69,7 @@ export class UndetailedErrors extends ArkErrors {
 }
 
 // errors "none" fails a root with one issue, whatever ctx added
-export class UndetailedTraversal extends Traversal {
+export class UndetailedTraversal extends SiteTraversal {
 	override createErrors(): UndetailedErrors {
 		return new UndetailedErrors(this.config)
 	}
@@ -86,7 +91,19 @@ export const rejectUndetailed = (
 ): unknown => {
 	// no constructor: one root issue needs none of its fields
 	const errors: UndetailedErrors = Object.create(undetailedPrototype)
-	errors._ = [{ code: "predicate", path: [], data } as never]
+	// its code is predicate, arktype's for a failure it says nothing more of,
+	// as ctx.reject reports one without a code, and as data a write has made
+	// valid since fails: expected "valid", "is invalid". A code of its own
+	// would be a member every switch over ArkErrorCode and every complete
+	// Locale must handle, to tell apart issues that only errors "none" adds,
+	// which the config that set it already says
+	const issues: UndetailedErrors["_"] = [
+		{ code: "predicate", path: [], data } as never
+	]
+	// the field a getter reads, where a build wrote errors to find their
+	// issues once read
+	if (findsOnRead) (errors as {} as { _f: unknown })._f = issues
+	else errors._ = issues
 	return onFail ? onFail(errors as never) : errors
 }
 

@@ -57,6 +57,8 @@
 	--red: #f85858;
 	--red-text: #ff8a8a;
 	--red-ink: #ffb4b4;
+	/* a level gained: what rises behind the homepage's migrate button */
+	--green: #6fdc8c;
 
 	/* chart: gold is ArkType, everything else one neutral */
 	--bar: color-mix(in oklab, var(--ink-3) 62%, var(--bg));
@@ -87,8 +89,8 @@
 	--grain: 0.05;
 	--scrim: rgb(3 6 12 / 0.62);
 
-	/* the release banner's drifting bands */
-	--banner-ray: rgb(64 143 222 / 0.3);
+	/* the release banner's hover spotlight outer halo */
+	--banner-spot: rgb(64 143 222 / 0.12);
 
 	/* type */
 	--sans: var(--font-atkinson), system-ui, sans-serif;
@@ -178,6 +180,7 @@
 	--red: #c42b2b;
 	--red-text: #b42323;
 	--red-ink: #9e1f1f;
+	--green: #1d7a46;
 
 	--bar: color-mix(in oklab, var(--ink-3) 55%, var(--bg));
 	--bar-faster: var(--ink-2);
@@ -205,7 +208,7 @@
 	--grain: 0;
 	--scrim: rgb(52 38 14 / 0.24);
 
-	--banner-ray: rgb(236 189 111 / 0.4);
+	--banner-spot: rgb(236 189 111 / 0.24);
 }
 
 @media (max-width: 900px) {

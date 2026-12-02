@@ -5,6 +5,7 @@ import {
 	hashOf,
 	hasOwn,
 	isInstanceOf,
+	isPlainObjectOrArray,
 	isThunk,
 	ParseError,
 	printable,
@@ -24,7 +25,10 @@ import {
 	type show
 } from "@ark/util"
 import {
+	assertNoProblemConfig,
 	mergeConfigs,
+	recordFirstType,
+	removedCloneMessage,
 	resolveGlobalConfig,
 	type ArkSchemaConfig,
 	type ResolvedConfig
@@ -60,12 +64,14 @@ import {
 	type AttachedParseContext,
 	type BaseParseContext,
 	type BaseParseContextInput,
-	type BaseParseOptions
+	type BaseParseOptions,
+	type NodeId
 } from "./parse.ts"
 import { parseSchema, type RootSchema } from "./parseSchema.ts"
 import {
 	isResolvable,
 	resolveShallowAliases,
+	writeUnresolvableMessage,
 	type Alias
 } from "./roots/alias.ts"
 import { BaseRoot } from "./roots/root.ts"
@@ -74,7 +80,7 @@ import type { Unit } from "./roots/unit.ts"
 import { canJit, tryJit } from "./shared/compile.ts"
 import { nodeKinds, type NodeKind } from "./shared/implement.ts"
 import type { Locale } from "./shared/locale.ts"
-import { $ark } from "./shared/registry.ts"
+import { $ark, ambientResolver } from "./shared/registry.ts"
 import { missingSetEngineMessage } from "./shared/sets.ts"
 import type { Traversal } from "./shared/traversal.ts"
 import {
@@ -84,14 +90,20 @@ import {
 	hasArkKind,
 	inProgress,
 	isNode,
+	ownUnchecked,
 	printSelfAsThis,
-	resolving
+	resolving,
+	uncheckedPending,
+	withoutHoleNames
 } from "./shared/utils.ts"
 import { bindPrecompiledUnits, precompile, precompileRoot } from "./units.ts"
 
 export type InternalResolutions = Record<string, InternalResolution | undefined>
 
-export type exportedNameOf<$> = Exclude<keyof $ & string, PrivateDeclaration>
+export type exportedNameOf<$> = Exclude<
+	keyof $ & string,
+	PrivateDeclaration | noSuggest
+>
 
 export type resolvableReferenceIn<$> =
 	[keyof $] extends [never] ? never
@@ -141,7 +153,7 @@ export type PrivateDeclaration<key extends string = string> = `#${key}`
 export type InternalResolution = BaseRoot | GenericRoot | InternalModule
 
 export type toInternalScope<$> = BaseScope<{
-	[k in keyof $]: $[k] extends { [arkKind]: infer kind } ?
+	[k in Exclude<keyof $, noSuggest>]: $[k] extends { [arkKind]: infer kind } ?
 		[$[k]] extends [anyOrNever] ? BaseRoot
 		: kind extends "generic" ? GenericRoot
 		: kind extends "module" ? InternalModule
@@ -221,9 +233,50 @@ export type writeGlobalOnlyConfigMessage<
 	name extends GlobalOnlyConfigOptionName
 > = `${name} can only be configured globally, with configure()`
 
+export type SchemaAmbient = RootModule<any> | InternalResolutions
+
+export const writeInvalidAmbientMessage = (actual: unknown): string =>
+	`ambient must be a Module or a record of Types, Generics, or Modules (was ${printable(actual)})`
+
+export const writeInvalidAmbientEntryMessage = (
+	key: string,
+	actual: unknown
+): string =>
+	`ambient.${key} must be a Type, Generic, or Module (was ${printable(actual)})`
+
+const validateAmbientConfig = (ambient: unknown): void => {
+	if (hasArkKind(ambient, "module")) {
+		if (!isInstanceOf(ambient, RootModule))
+			throwParseError(writeForeignArkMessage("ambient"))
+		return
+	}
+	if (
+		typeof ambient !== "object" ||
+		ambient === null ||
+		Array.isArray(ambient) ||
+		!isPlainObjectOrArray(ambient)
+	)
+		throwParseError(writeInvalidAmbientMessage(ambient))
+	for (const [k, v] of Object.entries(ambient)) {
+		if (
+			(hasArkKind(v, "root") && !isInstanceOf(v, BaseRoot)) ||
+			(hasArkKind(v, "module") && !isInstanceOf(v, RootModule)) ||
+			(hasArkKind(v, "generic") && !isInstanceOf(v, GenericRoot))
+		)
+			throwParseError(writeForeignArkMessage(`ambient.${k}`))
+		if (
+			!hasArkKind(v, "root") &&
+			!hasArkKind(v, "module") &&
+			!hasArkKind(v, "generic")
+		)
+			throwParseError(writeInvalidAmbientEntryMessage(k, v))
+	}
+}
+
 export interface ScopeOnlyConfigOptions {
 	name?: string
 	prereducedAliases?: boolean
+	ambient?: SchemaAmbient | undefined
 }
 
 export interface ArkSchemaScopeConfig
@@ -236,8 +289,30 @@ export interface ResolvedScopeConfig
 
 $ark.ambient ??= {} as never
 
+// the context of an alias cached as a union or morph of one yet to resolve
+const pendingContexts = new WeakMap<BaseRoot, BaseParseContext>()
+
+// a resolved alias whose checks were discarded before they ran is resolved
+// again by its next reference, which queues them again. Registered, so that
+// an alias holding what it resolved to reaches the same resolution
+const unresolve = (ctx: BaseParseContext): void => {
+	if (ctx.phase !== "resolved") return
+	ctx.phase = "unresolved"
+	nodesById.set(ctx.id, ctx)
+	ctx.$.res[ctx.alias!] = ctx
+}
+
 const registerParseContext = <ctx extends BaseParseContext>(ctx: ctx): ctx =>
-	(nodesById[ctx.id] = ctx)
+	nodesById.pin(ctx.id, ctx) as ctx
+
+const publishNode = (ctx: BaseParseContext, node: BaseRoot): BaseRoot => {
+	nodesById.set(ctx.id, node)
+	if (ctx.aliases) {
+		for (const alias of ctx.aliases) alias.target = node
+		ctx.aliases = undefined
+	}
+	return node
+}
 
 export abstract class BaseScope<$ extends {} = {}> {
 	readonly name: string
@@ -303,6 +378,9 @@ export abstract class BaseScope<$ extends {} = {}> {
 			if ((config as ArkSchemaConfig | undefined)?.[k] !== undefined)
 				throwParseError(writeGlobalOnlyConfigMessage(k))
 		}
+		assertNoProblemConfig(config as ArkSchemaConfig | undefined)
+		if (config && "clone" in config) throwParseError(removedCloneMessage)
+		if (config?.ambient !== undefined) validateAmbientConfig(config.ambient)
 
 		const aliasEntries = Object.entries(def).map(entry =>
 			this.preparseEntry(...entry)
@@ -360,7 +438,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 		}
 		// locale is global-only, though an untyped config can pass one
 		if (cfg.locale !== globalConfig.locale)
-			(cfg as { locale: Locale }).locale = globalConfig.locale
+			(cfg as { locale: Locale.Resolved }).locale = globalConfig.locale
 		return this.memo("cfg", cfg)
 	}
 
@@ -458,7 +536,13 @@ export abstract class BaseScope<$ extends {} = {}> {
 	bindRef<reference extends BaseNode | GenericRoot>(
 		reference: reference
 	): reference {
-		if (reference.$ === this || (isNode(reference) && reference.is("alias")))
+		if (
+			reference.$ === this ||
+			(isNode(reference) ?
+				reference.is("alias")
+				// a generic bound to this scope keeps the one it was defined in as its $
+			:	reference.arg$ === this)
+		)
 			return reference
 		let bound = this.boundRefs.get(reference)
 		if (!bound) {
@@ -530,12 +614,32 @@ export abstract class BaseScope<$ extends {} = {}> {
 			(this._lazy && maybeResolveExport(this._lazy, name)) ??
 			maybeResolveSubalias(this.aliases, name)
 		if (resolution) return resolution
+		// an alias shadows the keyword of its name, including what only the
+		// keyword's submodule holds
+		const dotIndex = name.indexOf(".")
+		if (dotIndex !== -1 && hasOwn(this.aliases, name.slice(0, dotIndex))) return
 		const keyword = maybeResolveSubalias(this.ambient, name)
-		return keyword && (this.res[name] = this.bindKw(keyword))
+		return keyword && this.holdAmbient(name, this.bindKw(keyword))
+	}
+
+	// an ambient module can be another scope's, read lazily, whose alias a
+	// check still waiting could fail or leave unchecked, so what this scope
+	// keeps of it is dropped with it
+	private holdAmbient<resolution extends BaseRoot | GenericRoot>(
+		name: string,
+		resolution: resolution
+	): resolution {
+		this.res[name] = resolution
+		if (uncheckedPending()) {
+			ownUnchecked(() => {
+				if (this.res[name] === resolution) delete this.res[name]
+			})
+		}
+		return resolution
 	}
 
 	get ambient(): InternalModule {
-		return $ark.ambient as never
+		return (this.scopeConfig?.ambient ?? $ark.ambient) as never
 	}
 
 	private aliasOf(ctx: BaseParseContext): Alias.Node {
@@ -550,22 +654,50 @@ export abstract class BaseScope<$ extends {} = {}> {
 		node: BaseRoot
 	): BaseRoot {
 		if (ctx.isReferencedById) {
-			if (nodesById[node.id] !== node) node = withId(node, ctx.id)
-			nodesById[ctx.id] = node
-		} else delete nodesById[ctx.id]
+			if (nodesById.get(node.id) !== node) node = withId(node, ctx.id)
+			publishNode(ctx, node)
+		} else nodesById.delete(ctx.id)
 		return (this.res[name] = node)
 	}
 
 	private resolvePending(name: string, pending: BaseRoot): BaseRoot {
-		if (inProgress.definitions && !isResolvable(pending))
+		if (inProgress.definitions && !isResolvable(pending)) {
+			// read by its id once it can resolve, so held by what's cached until
+			// then rather than by the registry, which a throw that keeps it from
+			// resolving would leave holding it, and its scope, for good
+			const waiting = nodesById.get(pending.id)
+			if (hasArkKind(waiting, "context")) {
+				pendingContexts.set(pending, waiting)
+				nodesById.set(pending.id, waiting)
+			}
 			return this.node("alias", { reference: pending.id }, { reduced: true })
-		const ctx = nodesById[pending.id] as BaseParseContext
+		}
+		const ctx = nodesById.get(pending.id) as BaseParseContext
 		const mark = $ark.reached?.mark()
-		const resolution = resolving(() =>
-			this.resolveContext(name, ctx, resolveShallowAliases(pending))
+		// resolving it can instantiate a generic whose args are checked later,
+		// by when what that check would fail is its resolution
+		const unchecked = ownUnchecked(
+			e => {
+				ctx.phase = "failed"
+				ctx.error = e
+				// registered again, so an alias holding what it resolved to throws too
+				nodesById.set(ctx.id, ctx)
+				this.res[name] = ctx
+			},
+			uncheckedPending(),
+			Infinity,
+			() => unresolve(ctx)
 		)
-		$ark.reached?.store(mark, this.res, name)
-		return resolution
+		try {
+			const resolution = resolving(() =>
+				this.resolveContext(name, ctx, resolveShallowAliases(pending))
+			)
+			$ark.reached?.store(mark, this.res, name)
+			return resolution
+		} finally {
+			// what's queued from here on isn't its own
+			unchecked[2] = uncheckedPending()
+		}
 	}
 
 	maybeResolve(
@@ -602,12 +734,18 @@ export abstract class BaseScope<$ extends {} = {}> {
 		registerParseContext(ctx).phase = "resolving"
 		ctx.index = ctx.lowlink = openDefinitions.push(ctx) - 1
 		const membersStart = openMembers.length
+		const uncheckedStart = uncheckedPending()
 		let node: BaseRoot
 		try {
 			node = this.parseOpenDef(ctx.def, ctx)
 		} catch (e) {
-			// reset so the next reference reparses it and throws the same error
-			ctx.phase = "unresolved"
+			// reset so the next reference reparses it and throws the same error,
+			// as is each member of a component it leaves open
+			for (const open of [ctx, ...openMembers.splice(membersStart)]) {
+				open.phase = "unresolved"
+				delete open.resolution
+				nodesById.delete(open.id)
+			}
 			throw e
 		} finally {
 			openDefinitions.pop()
@@ -621,29 +759,46 @@ export abstract class BaseScope<$ extends {} = {}> {
 		}
 		ctx.phase = "resolved"
 		const component = [ctx]
+		// a deferred check failed; reparsing would reuse checked nodes
+		const fail = (e: unknown) => {
+			for (const failed of component) {
+				failed.phase = "failed"
+				failed.error = e
+				// registered again, so an alias holding what it resolved to throws too
+				nodesById.set(failed.id, failed)
+				failed.$.res[failed.alias!] = failed
+			}
+		}
 		try {
-			return resolving(() => {
+			const resolved = resolving(() => {
 				// it reaches no definition still open, so its component closes with it
 				if (ctx.lowlink === ctx.index) {
-					for (const member of openMembers.splice(membersStart)) {
-						component.push(member)
+					const members = openMembers.splice(membersStart)
+					component.push(...members)
+					for (const member of members) {
 						member.phase = "resolved"
 						member.$.resolveContext(member.alias!, member, member.resolution!)
 						$ark.reached?.store(mark, member.$.res, member.alias)
 						delete member.resolution
 					}
 				}
-				return node.topAlias ?
+				const resolved =
+					node.topAlias ?
 						this.resolvePending(name, (this.res[name] = withId(node, ctx.id)))
 					:	this.resolveContext(name, ctx, node)
+				if ($ark.cfg && !$ark.cfgFrozenBy && !inProgress.definitions)
+					recordFirstType(resolved, undefined, name)
+				return resolved
 			})
-		} catch (e) {
-			// a deferred check failed; reparsing would reuse checked nodes
-			for (const failed of component) {
-				failed.phase = "failed"
-				failed.error = e
-				failed.$.res[failed.alias!] = failed
+			// those its definitions left for a parse still open fail it the same way
+			if (uncheckedPending() > uncheckedStart) {
+				ownUnchecked(fail, uncheckedStart, uncheckedPending(), () => {
+					for (const unchecked of component) unresolve(unchecked)
+				})
 			}
+			return resolved
+		} catch (e) {
+			fail(e)
 			throw e
 		}
 	}
@@ -658,7 +813,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 		const isScopeAlias = hasOwn(this.aliases, name)
 		let def: unknown =
 			isScopeAlias ? this.aliases[name]
-			: hasOwn(this.ambient, name) ? this.ambient[name]
+			: !isPrivateKey(name) && hasOwn(this.ambient, name) ? this.ambient[name]
 			: undefined
 
 		if (!def) return this.maybeResolveSubalias(name)
@@ -674,6 +829,13 @@ export abstract class BaseScope<$ extends {} = {}> {
 			ctx.phase = "resolving"
 			try {
 				def = defining(() => this.normValue(ctx.def))
+			} catch (e) {
+				if (ctx.aliases) {
+					const retry = () => this.resolveRoot(name)
+					for (const alias of ctx.aliases) alias.c.aliasResolve = retry
+				}
+				nodesById.delete(ctx.id)
+				throw e
 			} finally {
 				// registered while the call runs, so an alias parsed during it resolves by name
 				delete this.res[name]
@@ -683,10 +845,19 @@ export abstract class BaseScope<$ extends {} = {}> {
 				ctx.phase = "unresolved"
 				this.res[name] = ctx
 				// parsing its definition discards checks still open, so they're made first
-				assertUnchecked()
+				try {
+					assertUnchecked()
+				} catch (e) {
+					if (ctx.aliases) {
+						const retry = () => this.resolveRoot(name)
+						for (const alias of ctx.aliases) alias.c.aliasResolve = retry
+					}
+					nodesById.delete(ctx.id)
+					throw e
+				}
 				return this.maybeResolve(name)
 			}
-			delete nodesById[ctx.id]
+			nodesById.delete(ctx.id)
 		} else def = this.normValue(def)
 
 		if (hasArkKind(def, "generic")) {
@@ -704,15 +875,14 @@ export abstract class BaseScope<$ extends {} = {}> {
 
 		if (hasArkKind(def, "module")) {
 			if (!def.root) throwParseError(writeMissingSubmoduleAccessMessage(name))
-			return (this.res[name] = this.fin(
-				isScopeAlias ? this.bindRef(def.root) : this.bindKw(def.root)
-			))
+			return isScopeAlias ?
+					(this.res[name] = this.fin(this.bindRef(def.root)))
+				:	this.holdAmbient(name, this.fin(this.bindKw(def.root)))
 		}
 
-		return (this.res[name] =
-			isScopeAlias ?
-				this.parse(def, { alias: name })
-			:	this.fin(this.bindKw(def as BaseRoot)))
+		return isScopeAlias ?
+				(this.res[name] = this.parse(def, { alias: name }))
+			:	this.holdAmbient(name, this.fin(this.bindKw(def as BaseRoot)))
 	}
 
 	protected createParseCtx<input extends BaseParseContextInput>(
@@ -779,40 +949,52 @@ export abstract class BaseScope<$ extends {} = {}> {
 						: hasArkKind(def, "module") ? bindModule(def, this)
 						: this.maybeResolve(name)!
 				}
-			} catch (e) {
-				// so a later call throws the same error
-				this._exports = undefined
-				throw e
-			}
-
-			this._exported = resolutionsOfModule(this, this._exports)
-
-			Object.assign(this.res, this._exported)
-
-			if (!this._lazy) {
-				// every alias's resolution is now final, so compiling reads each once
-				this.resolved = true
-				const hasAlias = Object.values(this._exported).some(
-					resolution => isNode(resolution) && resolution.hasAlias
-				)
-				let uncompiled = hasAlias || bindPrecompiledUnits ? this.references : []
-				if (bindPrecompiledUnits) {
-					// inline-compiled branches bind on their own
-					bindPrecompiledUnits(uncompiled)
-					uncompiled = uncompiled.filter(node => !node.unitFn)
+				// a private alias nothing exported references is checked as an
+				// exported one is, rather than only where a reference reaches it
+				for (const name in this.aliases) {
+					if (
+						!hasOwn(this._exports, name) &&
+						!hasArkKind(this.aliases[name], "module")
+					)
+						this.maybeResolve(name)
 				}
-				if (canJit(this.cfg)) {
-					// resolving aliases can throw, so they compile on export
-					if (uncompiled.some(node => node.hasAlias))
-						this.unitFn = tryJit(() => precompile(uncompiled, this))
-					else {
-						for (const name in this._exported) {
-							const resolution = this._exported[name]
-							if (hasArkKind(resolution, "root") && !resolution.unitFn)
-								resolution.deferJit()
+				this._exported = resolutionsOfModule(this, this._exports)
+
+				Object.assign(this.res, this._exported)
+
+				if (!this._lazy) {
+					// every alias's resolution is now final, so compiling reads each once
+					this.resolved = true
+					const hasAlias = Object.values(this._exported).some(
+						resolution => isNode(resolution) && resolution.hasAlias
+					)
+					// resolves each alias they reach, which can throw
+					let uncompiled =
+						hasAlias || bindPrecompiledUnits ? this.references : []
+					if (bindPrecompiledUnits) {
+						// inline-compiled branches bind on their own
+						bindPrecompiledUnits(uncompiled)
+						uncompiled = uncompiled.filter(node => !node.unitFn)
+					}
+					if (canJit(this.cfg)) {
+						// resolving aliases can throw, so they compile on export
+						if (uncompiled.some(node => node.hasAlias))
+							this.unitFn = tryJit(() => precompile(uncompiled, this))
+						else {
+							for (const name in this._exported) {
+								const resolution = this._exported[name]
+								if (hasArkKind(resolution, "root") && !resolution.unitFn)
+									resolution.deferJit()
+							}
 						}
 					}
 				}
+			} catch (e) {
+				// so a later call throws the same error, and nothing resolved since
+				// is kept as if every alias had
+				this._exports = undefined
+				if (!this._lazy) this.resolved = false
+				throw e
 			}
 			$ark.reached?.store(mark, this, "export")
 		} else $ark.reached?.cached(this, "export")
@@ -820,7 +1002,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 		return new RootModule(
 			flatMorph(namesToExport, (_, name) => [
 				name,
-				this._exports![name]
+				hasOwn(this._exports!, name) ? this._exports![name] : undefined
 			]) as never
 		) as never
 	}
@@ -887,7 +1069,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 			input = { ...input, unit: 0 } as never
 
 		bootstrap()
-		return this.bindRef(
+		const result = this.bindRef(
 			parseNode({
 				kind,
 				def: input as NodeInput,
@@ -896,7 +1078,16 @@ export abstract class BaseScope<$ extends {} = {}> {
 				alias: opts.alias,
 				reduced: opts.reduced
 			})
-		) as never
+		)
+		if (
+			$ark.cfg &&
+			!$ark.cfgFrozenBy &&
+			!inProgress.definitions &&
+			!inProgress.resolutions &&
+			hasArkKind(result, "root")
+		)
+			recordFirstType(result)
+		return result as never
 	}
 
 	parse = (def: unknown, opts: BaseParseOptions = {}): BaseRoot =>
@@ -905,32 +1096,66 @@ export abstract class BaseScope<$ extends {} = {}> {
 	/** parses a definition in this scope to a node */
 	parseDef(def: unknown, opts: BaseParseOptions = {}): BaseRoot {
 		if (hasArkKind(def, "root") && isInstanceOf(def, BaseRoot))
-			return this.bindRef(def)
+			return this.bindRef(def.internal)
 
 		const ctxInputOrNode = this.preparseOwn(def, opts)
 		if (hasArkKind(ctxInputOrNode, "root")) return this.bindRef(ctxInputOrNode)
 
 		const ctx = registerParseContext(this.createParseCtx(ctxInputOrNode))
-		let node = this.parseOpenDef(def, ctx)
-		node = resolving(() => {
-			if (node.topAlias && !inProgress.definitions)
-				node = resolveShallowAliases(node)
+		let node: BaseRoot
+		try {
+			node = this.parseOpenDef(def, ctx)
+			node = resolving(() => {
+				if (node.topAlias && !inProgress.definitions)
+					node = resolveShallowAliases(node)
 
-			// if the node is recursive e.g. { box: "this" }, we need to make sure it
-			// has the original id from context so that its references compile correctly
-			if (ctx.isReferencedById) nodesById[ctx.id] = node = withId(node, ctx.id)
-			else delete nodesById[ctx.id]
-			return node
-		})
+				// if the node is recursive e.g. { box: "this" }, we need to make sure it
+				// has the original id from context so that its references compile correctly
+				if (ctx.isReferencedById) node = publishNode(ctx, withId(node, ctx.id))
+				else nodesById.delete(ctx.id)
+				return node
+			})
+		} catch (e) {
+			nodesById.delete(ctx.id)
+			throw e
+		}
 		if (!ctx.isReferencedAsThis || ctx.name) return node
 		// parsed again, since the nodes that reference it have printed `this`
 		return printSelfAsThis(
 			this.parseDef(def, {
 				...opts,
-				name: `${ctx.prefix}${hashOf(node.expression)}`
+				name: `${ctx.prefix}${hashOf(withoutHoleNames(node.expression))}`
 			}),
 			node
 		)
+	}
+
+	/**
+	 * parses the definition `define` returns to the node of `id`, which what
+	 * `define` builds can reference before it returns, as a generic's function
+	 * body does by instantiating its generic with the args it was passed
+	 */
+	parseReturned(define: () => unknown, id: NodeId): BaseRoot {
+		const ctx = registerParseContext(
+			this.createParseCtx({ def: undefined, prefix: id, id })
+		)
+		try {
+			// a definition is open while it runs, so a Type built there that
+			// references `id` isn't resolved before there's a node to find
+			let node = defining(() => this.parseDef(define()))
+			return resolving(() => {
+				if (!ctx.isReferencedById) {
+					nodesById.delete(id)
+					return node
+				}
+				if (node.topAlias && !inProgress.definitions)
+					node = resolveShallowAliases(node)
+				return publishNode(ctx, withId(node, id))
+			})
+		} catch (e) {
+			nodesById.delete(id)
+			throw e
+		}
 	}
 
 	openSynthetic(name: string | undefined): BaseParseContext {
@@ -955,10 +1180,26 @@ export abstract class BaseScope<$ extends {} = {}> {
 
 		// resolving aliases can throw, so they resolve on definition
 		if (node.hasAlias) resolveReachedAliases(node)
-		if (node.unitFn || !jit) return node
+		if (node.unitFn || !jit) {
+			if (
+				$ark.cfg &&
+				!$ark.cfgFrozenBy &&
+				!inProgress.definitions &&
+				!inProgress.resolutions
+			)
+				recordFirstType(node)
+			return node
+		}
 		bindPrecompiledUnits?.([node])
-		if (node.unitFn || !canJit(this.cfg)) return node
-		node.deferJit()
+		const canCompile = !node.unitFn && canJit(this.cfg)
+		if (
+			$ark.cfg &&
+			!$ark.cfgFrozenBy &&
+			!inProgress.definitions &&
+			!inProgress.resolutions
+		)
+			recordFirstType(node)
+		if (canCompile) node.deferJit()
 		return node
 	}
 
@@ -973,7 +1214,7 @@ export abstract class BaseScope<$ extends {} = {}> {
 		)
 		// compiling binds what it checked before, unless the host refused
 		if (node.c.preJit) {
-			node.allows = node.c.preJit
+			if (Object.isExtensible(node)) node.allows = node.c.preJit
 			node.c.preJit = undefined
 		}
 	}
@@ -1033,10 +1274,14 @@ const bindModuleLazily = (
 /**
  * whether a module's member can hold `resolution`: an alias referencing a
  * definition still resolving is a placeholder, read while that definition's
- * expression is written, which the member would otherwise hold for good
+ * expression is written, which the member would otherwise hold for good. So
+ * would one read while a check that could still fail it waits, e.g. by
+ * another scope's definition, whose throwing un-resolves the alias but
+ * couldn't reach the member
  */
 export const isFinalResolution = (resolution: unknown): boolean =>
-	!hasArkKind(resolution, "root") || isResolvable(resolution)
+	!hasArkKind(resolution, "root") ||
+	(isResolvable(resolution) && !uncheckedPending())
 
 export const finalizeExport = (
 	$: BaseScope,
@@ -1113,6 +1358,12 @@ export const resolveAmbient = (name: string): BaseRoot | undefined => {
 	})
 }
 
+ambientResolver.resolve = resolveAmbient
+
+// a module from import() holds each alias under one, to be spread into a
+// scope rather than read through
+const isPrivateKey = (key: string): boolean => key[0] === "#"
+
 const maybeResolveSubalias = (
 	base: Dict,
 	name: string
@@ -1123,14 +1374,16 @@ const maybeResolveSubalias = (
 	const dotPrefix = name.slice(0, dotIndex)
 	// if the name includes ".", but the prefix is not an alias, it
 	// might be something like a decimal literal, so just fall through to return
-	if (!hasOwn(base, dotPrefix)) return
+	if (isPrivateKey(dotPrefix) || !hasOwn(base, dotPrefix)) return
 	const prefixSchema = base[dotPrefix]
 	if (!hasArkKind(prefixSchema, "module"))
 		return throwParseError(writeNonSubmoduleDotMessage(dotPrefix))
 
 	const subalias = name.slice(dotIndex + 1)
 	const resolution =
-		hasOwn(prefixSchema, subalias) ? prefixSchema[subalias] : undefined
+		!isPrivateKey(subalias) && hasOwn(prefixSchema, subalias) ?
+			prefixSchema[subalias]
+		:	undefined
 
 	if (resolution === undefined)
 		return maybeResolveSubalias(prefixSchema, subalias)
@@ -1213,12 +1466,7 @@ const resolutionsOfModule = ($: BaseScope, typeSet: RootExportCache) => {
 	return result
 }
 
-export const writeUnresolvableMessage = <token extends string>(
-	token: token
-): writeUnresolvableMessage<token> => `'${token}' is unresolvable`
-
-export type writeUnresolvableMessage<token extends string> =
-	`'${token}' is unresolvable`
+export { writeUnresolvableMessage }
 
 export const writeNonSubmoduleDotMessage = <name extends string>(
 	name: name

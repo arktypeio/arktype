@@ -26,9 +26,7 @@ const flatKeywords = (prefix: string, o: object): [string, type.Any][] =>
 const keywordTypes = flatKeywords("", ark.export())
 
 const leavesOf = (error: ArkError): ArkError[] =>
-	error.code === "union" || error.code === "intersection" ?
-		error.errors.flatMap(leavesOf)
-	:	[error]
+	error.code === "union" ? error.errors.flatMap(leavesOf) : [error]
 
 contextualize(() => {
 	it("aliases are configurable keywords", () => {
@@ -52,7 +50,7 @@ contextualize(() => {
 		const error = (parseJson("{") as ArkErrors)
 			.issues[0] as ArkError<"predicate">
 		attest(error.cause).instanceOf(SyntaxError)
-		attest(error.message).equals(`must be a JSON string (${error.cause})`)
+		attest(error.message).snap("must be a JSON string")
 	})
 
 	it("only own phrases are a keyword's", () => {
@@ -164,27 +162,21 @@ contextualize(() => {
 			const error = errorOf(type("string.integer.parse"), "9007199254740993")
 			attest(error.meta).snap({ keyword: "string.integer.parse" })
 			attest(jsonOf(type("string.integer.parse"), "9007199254740993")).snap({
-				data: "9007199254740993",
-				path: [],
 				code: "predicate",
-				description:
-					"an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER",
-				meta: { keyword: "string.integer.parse" },
-				propString: "",
+				path: [],
 				expected:
 					"an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER",
-				actual: '"9007199254740993"',
-				problem:
-					"must be an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER",
 				message:
 					"must be an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER"
 			})
 		})
 
 		it("date.parse", () => {
-			const error = errorOf(type({ d: "string.date.parse" }), { d: "x" })
+			const T = type({ d: "string.date.parse" })
+			const error = errorOf(T, { d: "x" })
 			attest(error.meta).snap({ keyword: "string.date.parse" })
-			attest(error.message).snap("d must be a parsable date")
+			attest(error.message).snap("must be a parsable date")
+			attest(T({ d: "x" }).toString()).snap("d must be a parsable date")
 		})
 
 		it("url.parse", () => {
@@ -199,33 +191,66 @@ contextualize(() => {
 			attest(error.meta).snap({ keyword: "string.json.parse" })
 			attest(error.cause).instanceOf(SyntaxError)
 			attest(error.actual).snap('"{"')
-			attest(error.problem).equals(`must be a JSON string (${error.cause})`)
+			attest(error.message).snap("must be a JSON string")
 			attest(errorOf(type("string.json"), "{").meta).snap({
 				keyword: "string.json"
 			})
 			const empty = errorOf(type("string.json.parse"), "")
 			attest(empty.cause).equals(undefined)
 			attest(jsonOf(type("string.json.parse"), "")).snap({
-				data: "",
-				path: [],
 				code: "predicate",
-				description: "a JSON string",
-				meta: { keyword: "string.json.parse" },
-				propString: "",
+				path: [],
 				expected: "a JSON string",
-				actual: '""',
-				problem: "must be a JSON string",
 				message: "must be a JSON string"
 			})
 		})
 
 		it("regex", () => {
-			const error = errorOf(type({ r: "string.regex" }), { r: "(" })
+			const T = type({ r: "string.regex" })
+			const error = errorOf(T, { r: "(" })
 			attest(error.meta).snap({ keyword: "string.regex" })
 			attest(error.cause).instanceOf(SyntaxError)
 			attest(error.expected).snap("a regex pattern")
-			attest(error.problem).equals(`must be a regex pattern (${error.cause})`)
-			attest(error.message).equals(`r ${error.problem}`)
+			attest(error.message).snap("must be a regex pattern")
+			// a phrase's own message is arktype's, written after its path
+			attest(T({ r: "(" }).toString()).equals("r must be a regex pattern")
+		})
+
+		it("a description is what one raised expects, in place of the phrase", () => {
+			const T = type({ r: type("string.regex").describe("a pattern") })
+			const error = errorOf(T, { r: "(" })
+			// described again, it's no longer the keyword's
+			attest(error.meta).snap({})
+			attest(error.cause).instanceOf(SyntaxError)
+			attest(jsonOf(T, { r: "(" })).snap({
+				code: "predicate",
+				path: ["r"],
+				expected: "a pattern",
+				message: "must be a pattern"
+			})
+			attest(
+				type("string.integer.parse")
+					.describe("a count")("9007199254740993")
+					.toString()
+			).snap("must be a count")
+		})
+
+		it("a message is what one raised says, beside what it expects", () => {
+			const T = type({ r: type("string.regex").message("Enter a pattern") })
+			const error = errorOf(T, { r: "(" })
+			attest(error.meta).snap({ keyword: "string.regex" })
+			attest(error.cause).instanceOf(SyntaxError)
+			attest(jsonOf(T, { r: "(" })).snap({
+				code: "predicate",
+				path: ["r"],
+				expected: "a regex pattern",
+				message: "Enter a pattern"
+			})
+			attest(
+				type("string.integer.parse")
+					.message("Enter a count")("9007199254740993")
+					.toString()
+			).snap("Enter a count")
 		})
 
 		it("per-code config outranks the phrase", () => {
@@ -233,7 +258,7 @@ contextualize(() => {
 				{},
 				{
 					predicate: {
-						problem: e => `isn't ${e.expected}`,
+						message: e => `isn't ${e.expected}`,
 						actual: () => ""
 					}
 				}
@@ -252,7 +277,7 @@ contextualize(() => {
 				{
 					predicate: {
 						expected: e => `<${e.description}>`,
-						problem: e => `isn't ${e.expected}`
+						message: e => `isn't ${e.expected}`
 					}
 				}
 			)

@@ -69,6 +69,13 @@ describe("type assertions", () => {
 
 	it("equals", () => {
 		attest(o).equals({ ark: "type" })
+		attest(-0).equals(-0)
+		attest(+0).equals(+0)
+		attest(NaN).equals(NaN)
+		assert.throws(() => attest(-0).equals(+0), assert.AssertionError)
+		assert.throws(() => attest(+0).equals(-0), assert.AssertionError)
+		assert.throws(() => attest([-0]).equals([+0]), assert.AssertionError)
+		assert.throws(() => attest(-0).is(+0), assert.AssertionError)
 	})
 
 	it("object", () => {
@@ -107,6 +114,9 @@ describe("type assertions", () => {
 		const d = new Date()
 		attest(d).instanceOf(Date)
 		assert.throws(() => attest(d).instanceOf(RegExp), assert.AssertionError)
+		attest(() => attest(Object.create(null)).instanceOf(Date)).throws.snap(
+			`AssertionError [ERR_ASSERTION]: Expected an instance of Date (was {})`
+		)
 	})
 
 	it("incorrect type", () => {
@@ -175,6 +185,13 @@ Expected: number
 Actual: string`)
 	})
 
+	it("an object is never equal to a primitive", () => {
+		attest(() => attest({ a: 1 } as unknown).equals(1)).throws
+			.snap(`AssertionError [ERR_ASSERTION]: Assertion including at least one function or object was not between reference equal items
+Expected: 1
+Actual: {"a":1}`)
+	})
+
 	// node:assert's diff of these exhausted memory (#1287)
 	it("does not boom on nested Types", () => {
 		// @ts-expect-error
@@ -217,15 +234,20 @@ Actual: ArkErrors`)
 		type O = {
 			/** FOO */
 			foo: string
+			/** A prose JSDoc description */
+			prose: string
 			bar: number
 		}
 
 		const o: O = {
 			foo: "foo",
+			prose: "prose",
 			bar: 5
 		}
 
 		attest(o.foo).jsdoc.equals("FOO")
+		attest(o.prose).jsdoc.equals("A prose JSDoc description")
+		attest(o.bar).jsdoc.equals("")
 
 		assert.throws(
 			() => attest(o.bar).jsdoc.equals("BAR"),

@@ -9,7 +9,9 @@ import {
 	createAsyncPrecompiler,
 	type BundlerResolve
 } from "@ark/aot/internal/worker.ts"
+import type { ScannedProgram } from "@ark/aot/internal/scan.ts"
 import { precompile } from "@ark/aot/unplugin"
+import { spawnSync } from "node:child_process"
 import {
 	appendFileSync,
 	existsSync,
@@ -20,6 +22,7 @@ import {
 	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync
 } from "node:fs"
 import { dirname, join, relative } from "node:path"
@@ -395,7 +398,7 @@ contextualize(function (this: Mocha.Suite) {
 			])
 		})
 
-		it("never reads what another version of the code wrote", async () => {
+		it("never reads what another version of the code wrote, keeps recent siblings, and prunes older ones", async () => {
 			const dir = writeFixture({
 				"main.ts": shapeReader("./shape.ts"),
 				"shape.ts": shaped("string")
@@ -404,9 +407,41 @@ contextualize(function (this: Mocha.Suite) {
 			forge(dir)
 			const root = cacheRootOf(dir)
 			const [version] = readdirSync(root)
-			renameSync(join(root, version), join(root, hashOf("other")))
+			const other = hashOf("other")
+			renameSync(join(root, version), join(root, other))
 			attest(await codeIn(dir)).satisfies(/^import/)
-			attest(readdirSync(root)).equals([version])
+			// keeps recent sibling so distinct Node runtimes (e.g. Electron ESLint vs CLI) don't thrash
+			attest(readdirSync(root).sort()).equals([other, version].sort())
+
+			// once more than AnswerCache.maxVersions accumulate, oldest siblings are pruned
+			const now = Date.now()
+			const extra = ["s1", "s2", "s3", "s4"].map((label, i) => {
+				const name = hashOf(label)
+				const path = join(root, name)
+				mkdirSync(path, { recursive: true })
+				const t = new Date(now - (10 - i) * 60_000)
+				utimesSync(path, t, t)
+				return name
+			})
+			utimesSync(join(root, other), new Date(now - 1000), new Date(now - 1000))
+			new AnswerCache(dir)
+			const kept = readdirSync(root).sort()
+			attest(kept.length).equals(AnswerCache.maxVersions)
+			attest(kept.includes(version)).equals(true)
+			attest(kept.includes(other)).equals(true)
+			attest(kept.includes(extra[0])).equals(false)
+			attest(kept.includes(extra[1])).equals(false)
+		})
+
+		it("anchors the cache under the nearest project root when invoked from a subdirectory", () => {
+			const dir = writeFixture({
+				"package.json": "{}",
+				"packages/app/src/main.ts": "export const x = 1\n"
+			})
+			const sub = join(dir, "packages", "app", "src")
+			const cache = new AnswerCache(sub)
+			attest(dirname(cache.dir)).equals(cacheRootOf(dir))
+			attest(existsSync(join(sub, "node_modules"))).equals(false)
 		})
 
 		it("reads another directory once a package the precompiler runs changes", () => {
@@ -969,7 +1004,7 @@ contextualize(function (this: Mocha.Suite) {
 			}
 			const [code, warnings] = await warnedIn()
 			attest(warnings).snap([
-				"prune: keeping assert, meta, ~standard and methods, because the validator at a.ts:3:18 is lost where main.ts:3:1 stores it on the global object, which code outside the bundle may read. Set assert, meta, ~standard and methods in members, each true where code reads it, like ~standard where a library validates with it, else false, to build without this warning.",
+				"prune: keeping assert, meta, ~standard, methods and withContext, because the validator at a.ts:3:18 is lost where main.ts:3:1 stores it on the global object, which code outside the bundle may read. Set assert, meta, ~standard, methods and withContext in members, each true where code reads it, like ~standard where a library validates with it, else false, to build without this warning.",
 				"precompile: baking each introspection member into the validator at a.ts:3:18, because main.ts:3:1 stores it on the global object, which code outside the bundle may read. Set expression, description, json, toJSON, toJsonSchema and ~standard.jsonSchema in members, each false where no code reads it, to build without this warning."
 			])
 			const written = writtenOf(dir)
@@ -1055,6 +1090,115 @@ contextualize(function (this: Mocha.Suite) {
 			attest(code).satisfies(/User/)
 			rmSync(cacheRootOf(dir), { recursive: true })
 			attest(await built(dir, [rewriter])).equals(code)
+		})
+
+		it("stores no scan a build was killed before ending", async () => {
+			const dir = installed(program)
+			// killed once arktype's plugin transformed a module, so it has scanned
+			const { signal } = spawnSync(
+				process.execPath,
+				["--conditions", "ark-ts", "--input-type=module"],
+				{
+					cwd: fromHere(),
+					encoding: "utf8",
+					input: `import { build } from "vite"
+import { precompile } from "@ark/aot/unplugin"
+await build({
+	root: ${JSON.stringify(dir)},
+	configFile: false,
+	logLevel: "silent",
+	mode: "production",
+	plugins: [
+		precompile.vite({ cwd: ${JSON.stringify(dir)}, conditions: ["ark-ts"] }),
+		{ name: "kill", transform: (code, id) => { if (id.endsWith("admin.ts")) process.kill(process.pid, "SIGKILL") } }
+	],
+	resolve: { conditions: ["ark-ts", "module", "browser", "development|production"] },
+	build: { write: false, minify: false, lib: { entry: "main.ts", formats: ["es"] } }
+})
+`
+				}
+			)
+			attest(signal).equals("SIGKILL")
+			// what it scanned would be given, then scanned again once the build
+			// checks what a later plugin read, which no killed build stored
+			attest(forgeScan(dir)).equals(0)
+			const code = await built(dir)
+			attest(code).satisfies(/User/)
+			attest(forgeScan(dir)).equals(2)
+			attest(forgedIn(await built(dir))).equals(2)
+		})
+
+		it("fails a build whose files changed before it scanned again, then scans anew", async () => {
+			const dir = installed({
+				"main.ts":
+					'import { User } from "./user.ts"\n\nconsole.log(User.allows({ name: "x" }))\n',
+				"user.ts":
+					'import { type } from "arktype"\nimport { shape } from "./shape.ts"\n\nexport const User = type(shape)\n',
+				"shape.ts": 'export const shape = { name: "string" } as const\n'
+			})
+			// a program whose shape.ts the precompiler reads from its file
+			const programOf = (key: string): ScannedProgram => ({
+				key,
+				entries: [join(dir, "main.ts")],
+				modules: Object.fromEntries(
+					["main.ts", "user.ts"].map(file => [
+						join(dir, file),
+						{
+							source: readFileSync(join(dir, file), "utf8"),
+							transformed: true
+						}
+					])
+				),
+				targets: {},
+				arkImports: {},
+				dynamicImports: [],
+				exposed: []
+			})
+			const user = join(dir, "user.ts")
+			// what a build gives the bundler of user.ts once it scanned, then
+			// what its check that a later plugin read nothing left out answers
+			const builtWith = async (changeAfterScan?: () => void) => {
+				const send = createAsyncPrecompiler({
+					precompilerOptions: { cwd: dir, conditions }
+				})
+				try {
+					const scanned = programOf("1")
+					await send(["scan", scanned])
+					const given = await send([
+						"transform",
+						scanned.modules[user].source,
+						user,
+						undefined,
+						"1"
+					])
+					changeAfterScan?.()
+					await send(["unseen", scanned])
+					return given
+				} catch (e) {
+					return (e as Error).message
+				} finally {
+					await send(["close"])
+				}
+			}
+			const given = await builtWith()
+			// as a build cut short before its check stored its answer
+			for (const entry of entriesOf(dir)) {
+				const text = readFileSync(entry, "utf8")
+				if (JSON.parse(text.slice(text.indexOf("\n") + 1)).answer === null)
+					rmSync(entry)
+			}
+			// as a package install relinks what it read once the cache gave user.ts
+			attest(
+				await builtWith(() =>
+					writeFileSync(
+						join(dir, "shape.ts"),
+						'export const shape = { name: "number" } as const\n'
+					)
+				)
+			).satisfies(/changed while it built, as a package install relinking/)
+			attest(json(given)).satisfies(/string/)
+			// the cache no longer gives what the first build stored
+			attest(json(await builtWith())).satisfies(/number/)
 		})
 
 		it("fails a build whose given modules a new scan writes otherwise, then scans anew", async () => {

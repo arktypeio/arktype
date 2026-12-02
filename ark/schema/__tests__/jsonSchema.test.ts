@@ -147,27 +147,35 @@ contextualize(() => {
 		})
 	})
 
-	it("cyclic", () => {
-		// JSON Schema can't require a plain object
-		const schema = toJsonSchema($ark.kw.jsonObject, {
-			fallback: { predicate: ctx => ctx.base }
-		})
+	it("jsonObject", () => {
+		const schema = toJsonSchema($ark.kw.jsonObject)
 
 		attest(schema).snap({
-			type: "object",
-			additionalProperties: { $ref: "#/$defs/jsonData" },
+			anyOf: [{ type: "object" }, { type: "array", items: {} }]
+		})
+	})
+
+	it("cyclic", () => {
+		const types = schemaScope({
+			node: {
+				domain: "object",
+				required: { key: "id", value: "string" },
+				optional: { key: "next", value: "$node" }
+			}
+		}).export()
+
+		const schema = toJsonSchema(types.node)
+
+		attest(schema).snap({
+			$ref: "#/$defs/node",
 			$defs: {
-				jsonData: {
-					anyOf: [
-						{ type: "number" },
-						{ type: "string" },
-						{
-							type: "object",
-							additionalProperties: { $ref: "#/$defs/jsonData" }
-						},
-						{ type: "boolean" },
-						{ type: "null" }
-					]
+				node: {
+					type: "object",
+					properties: {
+						id: { type: "string" },
+						next: { $ref: "#/$defs/node" }
+					},
+					required: ["id"]
 				}
 			}
 		})
@@ -226,7 +234,7 @@ contextualize(() => {
 			Object.values(defs).map(def =>
 				Object.keys((def as JsonSchema.Object).properties ?? def)
 			)
-		).snap([["anyOf"], ["a", "k"], ["x"], ["b", "k"], ["y"]])
+		).snap([["oneOf"], ["a", "k"], ["x"], ["b", "k"], ["y"]])
 	})
 
 	it("includes default for object prop", () => {
@@ -354,7 +362,6 @@ contextualize(() => {
 				.snap(`ToJsonSchemaError: Can't convert "defaultValue" at foo to JSON Schema. Configure fallback.defaultValue to write it:
 {
     code: "defaultValue",
-    base: {},
     value: 0n
 }`)
 		})
@@ -369,10 +376,6 @@ contextualize(() => {
 				.snap(`ToJsonSchemaError: Can't convert "defaultValue" to JSON Schema. Configure fallback.defaultValue to write it:
 {
     code: "defaultValue",
-    base: {
-        type: "object",
-        properties: {}
-    },
     value: {
         a: 0n
     }
@@ -578,7 +581,7 @@ contextualize(() => {
 		it("after", () => {
 			const T = rootSchema({
 				proto: "Date",
-				after: new Date("01-01-2000")
+				after: new Date("2000-01-01T00:00:00.000Z")
 			})
 
 			attest(() =>
@@ -591,7 +594,8 @@ contextualize(() => {
 				.snap(`ToJsonSchemaError: Can't convert "date" to JSON Schema. Configure fallback.date to write it:
 {
     code: "date",
-    base: {}
+    base: {},
+    after: January 1, 2000
 }`)
 		})
 	})

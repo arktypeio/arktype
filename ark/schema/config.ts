@@ -1,10 +1,12 @@
 import {
+	editsBetween,
 	envHasCsp,
 	hasDomain,
+	hasOwn,
+	holdsWeakly,
 	printable,
 	throwParseError,
 	type ArkRegistry,
-	type dict,
 	type requireKeys,
 	type show
 } from "@ark/util"
@@ -16,26 +18,30 @@ import type { RootApplyRuntime } from "./shared/rootApply.ts"
 import type { BaseScope } from "./scope.ts"
 import type { TypeMeta } from "./shared/declare.ts"
 import {
-	configureAfterTypeMessage,
 	configureLocale,
+	writeConfigureAfterTypeMessage,
 	type ActualConfig,
 	type ArkErrorCode,
 	type ArkErrors,
 	type ExpectedConfig,
-	type MessageConfig,
-	type ProblemConfig
+	type MessageConfig
 } from "./shared/errors.ts"
 import {
 	isNodeKind,
+	nodeKinds,
+	type DescriptionConfig,
 	type DescriptionWriter,
 	type NodeKind
 } from "./shared/implement.ts"
-import { validateStandardJsonSchemaTarget } from "./shared/jsonSchema.ts"
+import { copyConfig, isSameConfig } from "./shared/configured.ts"
+import { validateToJsonSchemaTarget } from "./shared/jsonSchema.ts"
 import type { Locale } from "./shared/locale.ts"
 import { $ark } from "./shared/registry.ts"
 import type { SetEngine } from "./shared/sets.ts"
 import type { InPlaceTransforms } from "./shared/transform.ts"
 import { ToJsonSchema } from "./shared/toJsonSchema.ts"
+import { removedCloneMessage, removedProblemMessage } from "./shared/utils.ts"
+export { removedCloneMessage } from "./shared/utils.ts"
 import type { UndeclaredKeyBehavior } from "./structure/structure.ts"
 
 export interface ArkSchemaRegistry extends ArkRegistry {
@@ -44,6 +50,8 @@ export interface ArkSchemaRegistry extends ArkRegistry {
 	config: ArkSchemaConfig
 	defaultConfig: ResolvedConfig
 	cfg?: ResolvedConfig
+	/** the first Type that froze `cfg`, for configure() ordering diagnostics */
+	cfgFrozenBy?: string | (() => string | undefined) | undefined
 	nodesById: typeof nodesById
 	sets?: SetEngine
 	encode?: (node: BaseRoot) => BaseRoot
@@ -79,7 +87,7 @@ export interface CacheReach {
 type nodeConfigForKind<kind extends NodeKind> = Readonly<
 	show<
 		{
-			description?: DescriptionWriter<kind>
+			description?: DescriptionConfig<kind>
 		} & (kind extends ArkErrorCode ? ErrorConfig<kind> : {})
 	>
 >
@@ -87,7 +95,6 @@ type nodeConfigForKind<kind extends NodeKind> = Readonly<
 export type ErrorConfig<code extends ArkErrorCode = ArkErrorCode> = {
 	expected?: ExpectedConfig<code>
 	actual?: ActualConfig<code>
-	problem?: ProblemConfig<code>
 	message?: MessageConfig<code>
 }
 
@@ -101,7 +108,6 @@ export type NodeConfig<kind extends NodeKind = NodeKind> =
 export interface UnknownErrorConfigs {
 	expected?: ExpectedConfig
 	actual?: ActualConfig
-	problem?: ProblemConfig
 	message?: MessageConfig
 }
 
@@ -118,36 +124,176 @@ export type ResolvedUnknownNodeConfig = requireKeys<
 // dedicated config entrypoint, in which case we don't want to reinitialize it
 $ark.config ??= {}
 
-export const configureSchema = (config: ArkSchemaConfig): ArkSchemaConfig => {
-	if (config.locale !== undefined && !hasDomain(config.locale, "object"))
-		throwParseError(writeInvalidLocaleMessage(config.locale))
-	const merged = mergeConfigs($ark.config, config)
-	// a config file evaluated again, as after a test runner resets modules, can reapply what's set
-	if ($ark.cfg && !isSameConfig(merged, $ark.config))
-		return throwParseError(configureAfterTypeMessage)
-	return Object.assign($ark.config, merged)
+// every option but a node kind's, which adding one to ArkSchemaConfig fails
+// to compile without
+const optionNames = {
+	undeclared: 1,
+	discriminant: 1,
+	jitless: 1,
+	onUndeclaredKey: 1,
+	numberAllowsNaN: 1,
+	numberAllowsInfinity: 1,
+	dateAllowsInvalid: 1,
+	exactOptionalPropertyTypes: 1,
+	onFail: 1,
+	errors: 1,
+	mutatesInput: 1,
+	keywords: 1,
+	toJsonSchema: 1,
+	locale: 1
+} satisfies Record<Exclude<keyof ArkSchemaConfig, NodeKind>, 1>
+
+export const writeUnknownConfigOptionMessage = <name extends string>(
+	name: name
+): writeUnknownConfigOptionMessage<name> =>
+	`configure() has no option '${name}'`
+
+export type writeUnknownConfigOptionMessage<name extends string> =
+	`configure() has no option '${name}'`
+
+// the option a mistyped one is nearest to, within two edits
+const nearestOptionTo = (name: string): string | undefined => {
+	let nearest: string | undefined
+	let fewest = 3
+	for (const option of [...Object.keys(optionNames), ...nodeKinds]) {
+		const edits = editsBetween(name.toLowerCase(), option.toLowerCase())
+		if (edits < fewest) [nearest, fewest] = [option, edits]
+	}
+	return nearest
 }
 
-const isSameConfig = (l: unknown, r: unknown): boolean => {
-	if (l === r) return true
-	// functions are only the same by reference
-	if (typeof l !== "object" || typeof r !== "object" || !l || !r) return false
-	const entries = Object.entries(l)
-	return (
-		entries.length === Object.keys(r).length &&
-		entries.every(([k, v]) => isSameConfig(v, (r as dict)[k]))
-	)
+const undeclaredKeyBehaviors = { reject: 1, delete: 1, ignore: 1 }
+
+export const writeInvalidUndeclaredKeyBehaviorMessage = (
+	actual: unknown
+): string =>
+	`onUndeclaredKey must be 'reject', 'delete', or 'ignore' (was ${printable(actual)})`
+
+/**
+ * @internal throws for 2.x's `problem` in a code's config, which a cast or
+ * JavaScript still passes, and which would otherwise be kept and never read
+ */
+export const assertNoProblemConfig = (
+	config: ArkSchemaConfig | undefined
+): void => {
+	for (const k in config) {
+		const ofCode: unknown = config[k as never]
+		if (
+			(isNodeKind(k) || k === "undeclared" || k === "discriminant") &&
+			hasDomain(ofCode, "object") &&
+			"problem" in ofCode
+		)
+			throwParseError(removedProblemMessage)
+	}
+}
+
+const maxFirstTypeLength = 80
+
+const previewExpression = (expression: string): string =>
+	expression.length > maxFirstTypeLength ?
+		`${expression.slice(0, maxFirstTypeLength - 3)}...`
+	:	expression
+
+const formatFirstType = (expression: string, alias?: string): string => {
+	const preview = previewExpression(expression)
+	return alias && alias !== preview ? `${alias} (${preview})` : preview
+}
+
+let bootstrapping = 0
+
+/** @internal suppresses recording internal intrinsic/bootstrap nodes as the user's first Type */
+export const whileBootstrapping = <t>(fn: () => t): t => {
+	bootstrapping++
+	try {
+		return fn()
+	} finally {
+		bootstrapping--
+	}
+}
+
+/** @internal records the first Type that froze `$ark.cfg` for configure() errors */
+export const recordFirstType = (
+	node: BaseRoot,
+	deferred?: boolean,
+	alias?: string
+): void => {
+	if (bootstrapping || !$ark.cfg || $ark.cfgFrozenBy !== undefined) return
+	if (deferred) {
+		// deferred Type: avoid settling unless configure() fails, and don't retain it for GC
+		const ref = holdsWeakly ? new WeakRef(node) : undefined
+		$ark.cfgFrozenBy = () => {
+			const live = ref?.deref()
+			return live ? formatFirstType(live.expression, alias) : undefined
+		}
+	} else {
+		// writing its expression can resolve a keyword it names, e.g. string.url,
+		// which isn't the first Type, and whose own expression, written here
+		// before the keyword resolves, couldn't name it. Not through a callback,
+		// whose reference to the node the deferred one above would hold as well
+		bootstrapping++
+		try {
+			$ark.cfgFrozenBy = formatFirstType(node.expression, alias)
+		} finally {
+			bootstrapping--
+		}
+	}
+}
+
+export const configureSchema = (config: ArkSchemaConfig): ArkSchemaConfig => {
+	assertNoProblemConfig(config)
+	if ("clone" in config) throwParseError(removedCloneMessage)
+	// a misspelled option would otherwise be kept and never read
+	for (const k in config) {
+		if (isNodeKind(k) || hasOwn(optionNames, k)) continue
+		const nearest = nearestOptionTo(k)
+		throwParseError(
+			writeUnknownConfigOptionMessage(k) +
+				(nearest ? `. Did you mean '${nearest}'?` : "")
+		)
+	}
+	// as is another library's word for one, like "strip"
+	if (
+		config.onUndeclaredKey !== undefined &&
+		!hasOwn(undeclaredKeyBehaviors, config.onUndeclaredKey)
+	) {
+		throwParseError(
+			writeInvalidUndeclaredKeyBehaviorMessage(config.onUndeclaredKey)
+		)
+	}
+	if (config.locale !== undefined && !hasDomain(config.locale, "object"))
+		throwParseError(writeInvalidLocaleMessage(config.locale))
+	const merged = mergeConfigs($ark.config, copyConfig(config))
+	if ($ark.cfg) {
+		// a config file evaluated again, as after a test runner resets modules,
+		// can reapply what's set, which changes nothing
+		if (!isSameConfig(merged, $ark.config)) {
+			const frozenBy = $ark.cfgFrozenBy
+			let firstType: string | undefined
+			if (typeof frozenBy === "function") {
+				try {
+					firstType = frozenBy()
+				} catch {
+					firstType = undefined
+				}
+			} else firstType = frozenBy
+			return throwParseError(writeConfigureAfterTypeMessage(firstType))
+		}
+	} else Object.assign($ark.config, merged)
+	// what was passed, as a precompiled program's configure() returns, rather
+	// than $ark.config, whose writes would skip this validation
+	return config
 }
 
 /** $ark.config merged over base, with its static locale */
 export const resolveGlobalConfig = (base: ResolvedConfig): ResolvedConfig => {
+	$ark.cfgFrozenBy = undefined
 	const resolved = mergeConfigs(
 		// probed as the config is fixed, so configuring jitless after import skips it
 		{ ...base, jitless: $ark.config.jitless ?? envHasCsp() },
 		$ark.config
 	)
 	// a locale function selects a locale per read, which is en if it returns none
-	;(resolved as { locale: Locale }).locale = configureLocale(
+	;(resolved as { locale: Locale.Resolved }).locale = configureLocale(
 		$ark.config.locale,
 		base
 	)
@@ -195,7 +341,8 @@ const jsonSchemaTargetToDialect: Record<ToJsonSchema.Target, string | null> = {
 	"draft-2020-12": "https://json-schema.org/draft/2020-12/schema",
 	"draft-07": "http://json-schema.org/draft-07/schema#",
 	// an OpenAPI Schema Object has no $schema
-	"openapi-3.0": null
+	"openapi-3.0": null,
+	"openapi-3.1": null
 }
 
 type MergeToJsonSchemaConfigs = <base extends ToJsonSchema.Options | undefined>(
@@ -233,7 +380,7 @@ const resolveTargetToDialect = <T extends ToJsonSchema.Options>(
 ): T => {
 	if (userOpts?.target === undefined) return opts
 	const dialect =
-		jsonSchemaTargetToDialect[validateStandardJsonSchemaTarget(userOpts.target)]
+		jsonSchemaTargetToDialect[validateToJsonSchemaTarget(userOpts.target)]
 	// a dialect passed with the target was already merged and takes precedence
 	return userOpts.dialect === undefined ? { ...opts, dialect } : opts
 }
@@ -299,7 +446,7 @@ export type resolveConfig<config extends ArkSchemaConfig> = show<
 			Required<config[k]>
 		: k extends "keywords" ? Record<string, TypeMeta | undefined>
 		: k extends "toJsonSchema" ? ToJsonSchema.Context
-		: k extends "locale" ? Locale
+		: k extends "locale" ? Locale.Resolved
 		: config[k]
 	} & Omit<config, keyof ArkSchemaConfig>
 >

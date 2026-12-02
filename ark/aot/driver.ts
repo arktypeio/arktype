@@ -1,4 +1,4 @@
-import { flatMorph, throwError } from "@ark/util"
+import { flatMorph, throwError } from "arktype/util"
 import { existsSync } from "node:fs"
 import { isAbsolute, resolve } from "node:path"
 import type { SourceMap } from "magic-string"
@@ -27,6 +27,7 @@ import {
 } from "./cache.ts"
 import { renderDiagnostic, type Diagnostic } from "./diagnostics.ts"
 import {
+	writeChangedScanMessage,
 	writeUnansweredResolveMessage,
 	writeUnreproducedScanMessage
 } from "./messages.ts"
@@ -40,7 +41,10 @@ import {
 import type { ScannedProgram, ScannedUsage } from "./scan.ts"
 import type { Site } from "./sites.ts"
 import { settingsPathsOf, withSettingsFile } from "./settings.ts"
+import { SchemaStrategies } from "./strategies.ts"
 import { isPrecompilerWorker } from "./worker.ts"
+
+export type Checker = "tsjs" | "tsgo" | "tsrs"
 
 export interface PrecompilePluginOptions
 	extends PrecompileOptions,
@@ -50,12 +54,16 @@ export const createPrecompiler = (
 	opts?: PrecompilePluginOptions
 ): Precompiler => {
 	const cwd = realPathOf(opts?.cwd ?? process.cwd())
+	// a key matching no file would choose for nothing. Read here, where a
+	// build first asks of a module, as only then is cwd the bundler's root
+	if (opts?.runtime !== "arktype")
+		new SchemaStrategies(opts ?? {}, "speed", cwd).checkFiles()
 	return new Precompiler(createNodeHost(opts), {
 		...opts,
 		cwd,
 		config:
 			typeof opts?.config === "string" ?
-				resolve(cwd, opts.config)
+				realPathOf(resolve(cwd, opts.config))
 			:	opts?.config
 	})
 }
@@ -103,7 +111,13 @@ export type PrecompileRequest =
 			program?: string | undefined
 	  ]
 	| [kind: "scan", program: ScannedProgram]
-	| [kind: "unseen", program: ScannedProgram]
+	| [
+			kind: "unseen",
+			program: ScannedProgram,
+			// what built each module after the plugin, where the program holds
+			// what that built of one, as a Rollup plugin's transforms do
+			after?: string | undefined
+	  ]
 	// a program holding what the loaders after the plugin built of each module
 	| [kind: "unseenBuilt", program: ScannedProgram]
 	| [kind: "program", program: ReadProgram]
@@ -117,8 +131,11 @@ export type PrecompileRequest =
 	| [kind: "lint", source: string, id: string]
 	| [kind: "readDependency", importer: string]
 	| [kind: "readDependencies", ids: string[]]
+	| [kind: "transformedImports", ids: string[], packages: string[]]
 	| [kind: "reset"]
 	| [kind: "refresh"]
+	// the build ended, as for esbuild's onEnd, which neither resets nor closes it
+	| [kind: "ended"]
 	| [kind: "close"]
 
 export interface InlineModule extends RenderedDiagnostics {
@@ -136,8 +153,13 @@ export interface TransformedModule extends InlineModule {
 export type PrecompileAnswer = { result: unknown } | { error: unknown }
 
 export interface CheckedModule {
-	sites: Pick<Site, "start" | "end" | "line" | "column" | "status">[]
+	sites: Pick<
+		Site,
+		"start" | "end" | "line" | "column" | "status" | "strategy"
+	>[]
 	diagnostics: Diagnostic[]
+	// each key of schemas choosing for one of its definitions
+	schemaKeys: string[]
 }
 
 const answerRequests = (
@@ -167,12 +189,22 @@ const answerRequests = (
 	let transformedById: Record<string, KeptModule> = {}
 	// each program the build scanned, by the key its transforms name
 	let scansByProgram: Record<string, Scan> = {}
+	// the scans this build stored, written once it ends. A scan the cache gives
+	// may need a new one to scan it again, for a check the build runs once it
+	// has given every module, and a build cut short, as by a kill, never stored
+	// that check's answer, so each build after it would scan again whatever
+	// changed since, as a package install does to node_modules
+	let unended: (() => void)[] = []
+	const end = () => {
+		for (const write of unended) write()
+		unended = []
+	}
 	// the precompiler holding a scan's usage: where the cache answered it, a new
 	// one scans it again for a module unlike those the cache holds, and must
 	// write what the cache gave the bundler
 	const scanned = (scan: Scan): TrackedPrecompiler => {
 		if (scan.tracked) return viewing(scan.tracked, scan)
-		const { usage, given } = scan.served!
+		const { usage, given, snapshot } = scan.served!
 		const written = scan.written!
 		scan.served = scan.written = undefined
 		const rescanned = track()
@@ -198,13 +230,30 @@ const answerRequests = (
 		if (!reproduces) {
 			// so the next build scans it anew
 			scan.cache!.delete(scan.key)
-			throwError(writeUnreproducedScanMessage())
+			// read again, as what it read when the cache gave the scan may have
+			// changed since
+			const holds = createSnapshotCheck(
+				scan.cache!,
+				createNodeHost(rescanned.opts),
+				resolveInBundler
+			)(snapshot, tracked?.given ?? {})
+			throwError(
+				holds ? writeUnreproducedScanMessage() : writeChangedScanMessage()
+			)
 		}
 		rescanned.viewKey = scan.viewKey
 		return (scan.tracked = rescanned)
 	}
 	const answer = (request: PrecompileRequest): unknown => {
-		if (request[0] === "close") return
+		// each ends the build before
+		if (
+			request[0] === "close" ||
+			request[0] === "ended" ||
+			request[0] === "reset" ||
+			request[0] === "refresh"
+		)
+			end()
+		if (request[0] === "close" || request[0] === "ended") return
 		if (request[0] === "refresh" && tracked && !hasChanged(tracked.readTimes))
 			return false
 		if (request[0] === "reset" || request[0] === "refresh") {
@@ -232,6 +281,8 @@ const answerRequests = (
 			return precompiler.readDependency(request[1])
 		if (request[0] === "readDependencies")
 			return precompiler.readDependenciesOf(request[1])
+		if (request[0] === "transformedImports")
+			return precompiler.transformedImportsOf(request[1], request[2])
 		const cache = cacheOf(tracked)
 		if (request[0] === "transform") {
 			const [, source, id, mappings, program] = request
@@ -362,9 +413,12 @@ const answerRequests = (
 				served: undefined,
 				isStored: false
 			})
+			let snapshot = ""
 			const cached =
 				cache &&
-				(cachedAnswerOf(tracked, cache, scan.key) as StoredScan | undefined)
+				(cachedAnswerOf(tracked, cache, scan.key, read => (snapshot = read)) as
+					| StoredScan
+					| undefined)
 			if (
 				cached &&
 				Object.entries(cached.modules).every(([id, { packages }]) =>
@@ -372,7 +426,7 @@ const answerRequests = (
 				)
 			) {
 				scan.written = writtenIn(cached)
-				scan.served = { usage: cached.usage, given: [] }
+				scan.served = { usage: cached.usage, given: [], snapshot }
 				// as scanning it would, what this precompiler analyzes next
 				// reads the program
 				tracked.unread = program
@@ -389,16 +443,23 @@ const answerRequests = (
 			tracked.viewKey = scan.viewKey
 			if (cache && isFirst && tracked.storable) {
 				scan.written = modulesWrittenIn(precompiler, program)
-				scan.isStored =
+				// as it read now, though written once the build ends
+				const snapshot =
 					Object.values(scan.written).every(
 						({ answer }) => !answer || !hasDiagnostics(answer)
-					) &&
-					store(tracked, cache, scan.key, storedScanOf(usage, scan.written))
+					) && snapshotOf(tracked, cache)
+				if (snapshot) {
+					const stored = storedScanOf(usage, scan.written)
+					unended.push(() => cache.set(scan.key, stored, snapshot))
+					scan.isStored = true
+				}
 			}
 			return usage
 		}
 		if (request[0] === "unseen" || request[0] === "unseenBuilt") {
 			const [kind, program] = request
+			// read as built too, once it reads no more as it reached the plugin
+			const after = kind === "unseen" ? request[2] : undefined
 			const scan = scansByProgram[program.key]
 			const key =
 				scan?.cache && keyOf(scan.key, { ...program, key: undefined, kind })
@@ -411,11 +472,15 @@ const answerRequests = (
 				return
 			const scanning = scan ? scanned(scan) : viewing(tracked)
 			const unseen =
-				kind === "unseen" ?
-					scanning.precompiler.unseenIn(program)
-				:	scanning.precompiler.unseenBuiltIn(program)
-			if (key && scan.isStored && unseen === undefined)
+				kind === "unseenBuilt" ? scanning.precompiler.unseenBuiltIn(program)
+				: after === undefined ? scanning.precompiler.unseenIn(program)
+				: (scanning.precompiler.unseenIn(program) ??
+					scanning.precompiler.unseenBuiltIn(program, after))
+			if (key && scan.isStored && unseen === undefined) {
+				// its check passed, so the scan is stored ahead of the answer naming it
+				end()
 				store(scanning, scan.cache!, key, null)
+			}
 			return unseen
 		}
 		if (request[0] === "program") {
@@ -471,6 +536,8 @@ const answerRequests = (
 			Atomics.notify(data.answered, 0)
 		}
 		if (request[0] === "close") {
+			data.lifeline?.close()
+			data.resolver?.close()
 			if ("close" in port) port.close()
 			// Deno's parentPort can't close, but its worker can close itself
 			else (globalThis as { close?: () => void }).close?.()
@@ -552,14 +619,16 @@ const checkedModuleOf = (
 		:	undefined
 	return {
 		sites:
-			result?.sites.map(({ start, end, line, column, status }) => ({
+			result?.sites.map(({ start, end, line, column, status, strategy }) => ({
 				start,
 				end,
 				line,
 				column,
-				status
+				status,
+				...(strategy !== undefined && { strategy })
 			})) ?? [],
-		diagnostics: result?.diagnostics ?? []
+		diagnostics: result?.diagnostics ?? [],
+		schemaKeys: result ? precompiler.choosingKeysOf(id, result.sites) : []
 	}
 }
 
@@ -769,15 +838,18 @@ const cacheOf = ({ precompiler }: TrackedPrecompiler) => {
 const cachedAnswerOf = (
 	tracked: TrackedPrecompiler,
 	cache: AnswerCache,
-	key: string
+	key: string,
+	// given the snapshot it names, which a scan reads again once it can't be reproduced
+	onSnapshot?: (snapshot: string) => void
 ): unknown =>
-	cache.get(key, snapshot =>
-		(tracked.holds ??= createSnapshotCheck(
+	cache.get(key, snapshot => {
+		onSnapshot?.(snapshot)
+		return (tracked.holds ??= createSnapshotCheck(
 			cache,
 			tracked.host,
 			tracked.resolveInBundler
 		))(snapshot, tracked.given)
-	)
+	})
 
 // an answer outlives the build where nothing but what it read and resolved
 // decided it
@@ -787,7 +859,18 @@ const store = (
 	key: string,
 	answer: unknown
 ): boolean => {
-	if (!tracked.storable) return false
+	const snapshot = snapshotOf(tracked, cache)
+	if (snapshot === undefined) return false
+	cache.set(key, answer, snapshot)
+	return true
+}
+
+// what an answer stored now names as what it read, if it can outlive the build
+const snapshotOf = (
+	tracked: TrackedPrecompiler,
+	cache: AnswerCache
+): string | undefined => {
+	if (!tracked.storable) return
 	const { unsnapshotted } = tracked
 	if (
 		tracked.snapshot === undefined ||
@@ -800,8 +883,7 @@ const store = (
 		tracked.snapshot = cache.addSnapshot(unsnapshotted)
 		tracked.unsnapshotted = emptySnapshot(tracked.snapshot)
 	}
-	cache.set(key, answer, tracked.snapshot)
-	return true
+	return tracked.snapshot
 }
 
 // a program a scan read, and what the cache answered for it
@@ -816,9 +898,10 @@ interface Scan {
 	// each module the scan wrote, as the cache holds them, which a transform
 	// given the same module reads
 	written: Record<string, ProgramModule> | undefined
-	// the usage the cache answered with, and each module it gave the bundler
-	served: { usage: ScannedUsage; given: string[] } | undefined
-	// whether the scan was stored, so what reads its usage may be
+	// the usage the cache answered with, each module it gave the bundler, and
+	// the snapshot of what the build storing it read
+	served: { usage: ScannedUsage; given: string[]; snapshot: string } | undefined
+	// whether the scan is stored as the build ends, so what reads its usage may be
 	isStored: boolean
 }
 

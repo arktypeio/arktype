@@ -9,7 +9,9 @@
  * as a win.
  */
 import data from "./benchData.json" with { type: "json" }
+import { formBuilds, measuredOf, resultsOf } from "./leaderboard.ts"
 import { preview } from "./preview.ts"
+import { unitText } from "./units.ts"
 
 export type Verdict = {
 	ratio: number
@@ -76,6 +78,13 @@ export const harness =
  */
 const arms = [
 	{ key: "standalone", label: "ArkType", note: "", copies: false },
+	{
+		key: "arktype",
+		label: "ArkType",
+		note: "dynamic",
+		copies: false,
+		variant: true
+	},
 	{ key: "typia", label: "typia", note: "aot", copies: false },
 	{ key: "typebox", label: "TypeBox", note: "aot", copies: false },
 	{ key: "ajv", label: "ajv", note: "aot", copies: false },
@@ -101,6 +110,7 @@ const competitors = [
 ]
 
 const labels: Record<string, string> = {
+	arktype: "ArkType (dynamic)",
 	typia: "typia",
 	typebox: "TypeBox",
 	ajv: "ajv",
@@ -127,8 +137,6 @@ export const formatRatio = (r: number): string =>
 	r >= 10 ? `${Math.floor(r + 1e-9)}×`
 	: r >= 2 ? `${Math.floor(r * 10 + 1e-9) / 10}×`
 	: `${Math.floor(r * 100 + 1e-9) / 100}×`
-
-const kb = (bytes: number) => `${Math.floor(bytes / 100) / 10} KB`
 
 export const list = (xs: string[]) =>
 	xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`
@@ -277,6 +285,7 @@ export type BenchRow = {
 	notes: { text: string; kept: boolean }[]
 	ns: string
 	ours: boolean
+	dynamic: boolean
 	faster: boolean
 	tie: boolean
 	/** "1.36×", "3.2× faster" or "" for a tie */
@@ -346,6 +355,7 @@ const panel = (
 				notes: [],
 				ns: formatNs(ns),
 				ours: true,
+				dynamic: false,
 				faster: false,
 				tie: false,
 				ratio: "1×",
@@ -381,6 +391,7 @@ const panel = (
 			notes,
 			ns: formatNs(ns),
 			ours: false,
+			dynamic: arm.key === "arktype",
 			faster,
 			tie,
 			ratio:
@@ -429,7 +440,7 @@ export const benchPanels = (set: BenchSet): BenchPanel[] =>
 
 const tableArms = [
 	["standalone", "ArkType precompiled"],
-	["arktype", "ArkType JIT"],
+	["arktype", "ArkType (dynamic)"],
 	["typia", "typia"],
 	["typebox", "TypeBox"],
 	["ajv", "ajv"],
@@ -624,7 +635,6 @@ export const benchFacts = () => {
 			x.rows.map(s => formatRatio(1 / ours(s).vs[x.key].speedup))
 		)})`
 	const startup = bench.startup.login
-	const size = bench.size.login
 	return {
 		validCount: verdicts.length,
 		validWins: verdicts.filter(x => x.v.verdict === "win").length,
@@ -672,13 +682,44 @@ export const benchFacts = () => {
 		),
 		coldStandalone: `${startup.standalone.coldMs} ms`,
 		coldJit: `${startup.arktype.coldMs} ms`,
-		sizeStandalone: kb(size.standalone.gzip),
-		sizeJit: kb(size.arktype.gzip),
 		scenarioCount: bench.scenarios.length
 	}
 }
 
 export type BenchFacts = ReturnType<typeof benchFacts>
+
+export type JitComparison = {
+	/** how the two compare once running */
+	summary: string
+	header: string[]
+	rows: string[][]
+	/** what was measured, and when */
+	note: string
+}
+
+/** a precompiled build against dynamic ArkType, which compiles at runtime: speed once running, then what startup and the bundle cost */
+export const jitComparison = (): JitComparison => {
+	const facts = benchFacts()
+	// the form suite's label in leaderboard.json, which measuredOf looks up
+	const form = "valibot.dev's login form"
+	return {
+		summary: `On valid data, the precompiled build is ${facts.versusJit.replaceAll("ArkType's JIT", "dynamic ArkType")}. The bigger change is everything before the first call.`,
+		header: ["", "Precompiled", "Dynamic"],
+		rows: [
+			["Cold start, our login form app", facts.coldStandalone, facts.coldJit],
+			// the two builds of one form at one commit, the pair the size chart
+			// and claims.dynamicSize read: our own login app has no stored
+			// dynamic bundle newer than benchData.json's, which is from before
+			// the precompiled one was re-measured
+			[
+				`Bundle gzipped, ${form}`,
+				unitText.kB(resultsOf("form", "login form").ArkType),
+				unitText.kB(formBuilds.dynamic)
+			]
+		],
+		note: `Cold start is our login form app (an email and a password check), bundled and minified with esbuild: the median time for a fresh Node process to import the bundle and validate once, measured ${provenance.startup.date} at ${provenance.startup.commit}. Size is ${form}, the validators and the library code they import, minified with esbuild and gzipped, at ${measuredOf(form).arkType}.`
+	}
+}
 
 /** the default build against one library on every scenario it ran */
 export const versusLibrary = (key: string) => {
@@ -704,7 +745,7 @@ export const versusLibrary = (key: string) => {
 
 export type LibraryVersus = ReturnType<typeof versusLibrary>
 
-/** the footnote, as paragraphs of plain text: the method, what differs between arms, then startup */
+/** the footnote, as paragraphs of plain text: the method, then what differs between arms */
 export const benchNotes = (): string[] => [
 	`Median ns per call over ${provenance.passes} passes, each running every library in a fresh process, outputs checked against ArkType's before timing. Ties are a two-sided sign test over paired passes at p ≥ .05; ratios are of the medians, truncated. ${provenance.runtime} on ${provenance.machine}, measured ${provenance.date} on ${
 		preview ?
@@ -724,6 +765,5 @@ export const benchNotes = (): string[] => [
 				)
 			)
 		)
-	].join(" "),
-	`Cold start and size, precompiled against the JIT, are for a login form app (an email and a password check) bundled and minified with esbuild. Cold start is the median time for a fresh Node process to import the bundle and validate once, measured ${provenance.startup.date} at ${provenance.startup.commit}; size is the gzipped bundle, the validators and the library code they import.`
+	].join(" ")
 ]

@@ -32,15 +32,24 @@ var isArray = /* @__PURE__ */ (() => Array.isArray)()
 var reportsIndices = true
 var bracketsKeys = true
 var writesText = true
+var callsSiteText = true
 var listsUnions = true
-var readsKeySites = true
 var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
+var labelsValues = true
 var readsSummary = true
 var readsErrors = true
+var namesTraversalError = true
+var findsOnRead = false
 
 // ark/schema/shared/issues.ts
+var refuseLocale = locale => {
+	if (locale === void 0) return
+	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
+		throw Error("Expected a Locale object")
+	throw Error('import "arktype/i18n" to write errors in locales other than en')
+}
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
@@ -57,68 +66,234 @@ var ReadIssues = class {
 	 * Each issue, its message written when they are first read.
 	 */
 	get issues() {
-		for (const issue of this._) issue.message ??= messageOf(issue)
-		return this._
+		return serializableIssues(this._)
 	}
-	/** @internal */
-	_at(site, data, key) {
-		const path = this._p
-		let context = (readsKeySites ? site.v : void 0) ?? site
-		if (key !== void 0) {
-			path.push(key)
-			if (site.m && !(key in data)) context = site.m
-			else data = data[key]
-		}
-		const issue = {
-			code: context.code,
-			path: path.slice(),
-			data,
-			expected: context.description,
-			message: context.x
-		}
-		if (writesText) context.text?.(issue)
-		if (key !== void 0) path.pop()
-		this._.push(issue)
+	/**
+	 * @internal fails data at the path it's at. Every bundle holds this, so it
+	 * takes neither a key nor a site: a validator whose code fails nothing at
+	 * a key would hold what enters one for nothing, which failsKey does
+	 * through _k, and a site is a function building it in every bundle
+	 */
+	_e(data, code, expected, message, text) {
+		this._.push({ code, path: this._p.slice(), data, expected, message })
+		if (callsSiteText) text?.(this._[this._.length - 1])
 		return void 0
 	}
 	/** @internal */
-	_in(apply, data, key, missing) {
-		if (missing && !(key in data)) return this._at(missing, data, key)
+	_k(apply, data, key, ...missing) {
 		this._p.push(key)
-		const continues = apply(data[key], this)
+		const stops2 =
+			missing.length && !(key in data) ?
+				this._e(data, "required", ...missing)
+			:	!apply(data[key], this)
 		this._p.pop()
-		return !continues
+		return stops2
 	}
 }
-var SummarizedIssues =
-	readsSummary ?
-		class extends ReadIssues {
+var UnreadIssues = class {
+	constructor(data, config, apply) {
+		this._p = []
+		this._a = apply
+		this._d = data
+	}
+	/** @internal each issue in the order it was added, found when first read */
+	get _() {
+		if (!this._f) {
+			this._f = []
+			if (this._a && (this._a(this._d, this), !this._f.length))
+				this._e(this._d, "predicate", "valid", "is invalid")
+		}
+		return this._f
+	}
+	get count() {
+		return this._.length
+	}
+	get issues() {
+		return serializableIssues(this._)
+	}
+	_e(data, code, expected, message, text) {
+		this._.push({ code, path: this._p.slice(), data, expected, message })
+		if (callsSiteText) text?.(this._[this._.length - 1])
+		return void 0
+	}
+	_k(apply, data, key, ...missing) {
+		this._p.push(key)
+		const stops2 =
+			missing.length && !(key in data) ?
+				this._e(data, "required", ...missing)
+			:	!apply(data[key], this)
+		this._p.pop()
+		return stops2
+	}
+}
+var failsSite = (ctx, context, data) =>
+	ctx._e(data, context.code, context.description, context.x, context.text)
+var failsKeySite = (ctx, site, data, key) =>
+	ctx._k(
+		(value, ctx2) => !failsSite(ctx2, site.v ?? site, value),
+		data,
+		key,
+		...missingTextOf(site.m)
+	)
+var missingTextOf = missing =>
+	missing ? [missing.description, missing.x, missing.text] : []
+var Issues =
+	readsErrors ?
+		findsOnRead ?
+			// named apart, as one bundle may hold both and a name is one class's
+			class UnreadArkIssues {
+				constructor(data, config, apply) {
+					this._p = []
+					this._a = apply
+					this._d = data
+				}
+				get _() {
+					if (!this._f) {
+						this._f = []
+						if (this._a && (this._a(this._d, this), !this._f.length))
+							this._e(this._d, "predicate", "valid", "is invalid")
+					}
+					return this._f
+				}
+				get count() {
+					return this._.length
+				}
+				get issues() {
+					return serializableIssues(this._)
+				}
+				_e(data, code, expected, message, text) {
+					this._.push({ code, path: this._p.slice(), data, expected, message })
+					if (callsSiteText) text?.(this._[this._.length - 1])
+					return void 0
+				}
+				_k(apply, data, key, ...missing) {
+					this._p.push(key)
+					const stops2 =
+						missing.length && !(key in data) ?
+							this._e(data, "required", ...missing)
+						:	!apply(data[key], this)
+					this._p.pop()
+					return stops2
+				}
+				get summary() {
+					let summary = ""
+					for (const issue of this._)
+						summary += (summary && "\n") + lineOf(issue)
+					return summary
+				}
+				summaryIn(locale) {
+					refuseLocale(locale)
+					return this.summary
+				}
+				throw() {
+					if (namesTraversalError) throw new ThrownIssues(this)
+					if (definedThrown) throw new definedThrown(this)
+					const thrown = Error(this.summary)
+					thrown.name = "TraversalError"
+					throw Object.defineProperty(thrown, "arkErrors", { value: this })
+				}
+				toJSON() {
+					return this.issues.map(jsonIssueOf)
+				}
+				[Symbol.iterator]() {
+					return this.issues[Symbol.iterator]()
+				}
+				toString() {
+					return this.summary
+				}
+			}
+		:	class ArkIssues {
+				constructor() {
+					this._ = []
+					this._p = []
+				}
+				get count() {
+					return this._.length
+				}
+				get issues() {
+					return serializableIssues(this._)
+				}
+				_e(data, code, expected, message, text) {
+					this._.push({ code, path: this._p.slice(), data, expected, message })
+					if (callsSiteText) text?.(this._[this._.length - 1])
+					return void 0
+				}
+				_k(apply, data, key, ...missing) {
+					this._p.push(key)
+					const stops2 =
+						missing.length && !(key in data) ?
+							this._e(data, "required", ...missing)
+						:	!apply(data[key], this)
+					this._p.pop()
+					return stops2
+				}
+				get summary() {
+					let summary = ""
+					for (const issue of this._)
+						summary += (summary && "\n") + lineOf(issue)
+					return summary
+				}
+				summaryIn(locale) {
+					refuseLocale(locale)
+					return this.summary
+				}
+				// constructed by TraversalError wherever its bundle keeps the
+				// class: otherwise an Error with the same name, message and
+				// errors, and no class in its bundle. Its name is assigned and
+				// its errors defined as the class's are, in statements, which
+				// gzip to less than one expression building it and which a build
+				// writing the flag as a literal folds as well
+				throw() {
+					if (namesTraversalError) throw new ThrownIssues(this)
+					if (definedThrown) throw new definedThrown(this)
+					const thrown = Error(this.summary)
+					thrown.name = "TraversalError"
+					throw Object.defineProperty(thrown, "arkErrors", { value: this })
+				}
+				toJSON() {
+					return this.issues.map(jsonIssueOf)
+				}
+				[Symbol.iterator]() {
+					return this.issues[Symbol.iterator]()
+				}
+				toString() {
+					return this.summary
+				}
+			}
+	: readsSummary ?
+		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
 				let summary = ""
-				for (const issue of this._)
-					summary += (summary && "\n") + (issue.message ??= messageOf(issue))
+				for (const issue of this._) summary += (summary && "\n") + lineOf(issue)
 				return summary
 			}
 		}
-	:	ReadIssues
-var Issues =
-	readsErrors ?
-		class ArkIssues extends SummarizedIssues {
-			throw() {
-				throw new ThrownIssues(this)
-			}
-			toJSON() {
-				return this.issues
-			}
-			toString() {
-				return this.summary
-			}
-		}
-	:	SummarizedIssues
+	: findsOnRead ? UnreadIssues
+	: ReadIssues
+var jsonIssueOf = issue => ({
+	code: issue.code,
+	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	...(issue.expected !== void 0 && { expected: issue.expected }),
+	message: issue.message ?? messageOf(issue),
+	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+})
+var issuesToJson = {
+	value() {
+		return this.map(jsonIssueOf)
+	},
+	writable: true,
+	configurable: true
+}
+var serializableIssues = issues => {
+	for (const issue of issues) issue.message ??= messageOf(issue)
+	return issues.toJSON ? issues : (
+			Object.defineProperty(issues, "toJSON", issuesToJson)
+		)
+}
 var foundErrors = (apply, data, onFail, Ctx = Issues) => {
 	const errors = new Ctx()
 	apply(data, errors)
-	if (!errors._.length) errors._at({ code: "predicate" }, data)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
 	return onFail ? onFail(errors) : errors
 }
 var mergeIssues = (errors, merged, prefix) => {
@@ -126,18 +301,24 @@ var mergeIssues = (errors, merged, prefix) => {
 		errors._.push(
 			listsUnions && issue._m ?
 				issue._m(prefix)
-			:	{
-					code: issue.code,
-					path: [...prefix, ...issue.path],
-					data: issue.data,
-					expected: issue.expected,
-					problem: issue.problem,
-					message: issue.message === messageOf(issue) ? void 0 : issue.message
-				}
+			:	movedIssue(issue, [...prefix, ...issue.path])
 		)
 	}
 }
-var messageOf = issue => {
+var codedIssue = issue => Object.defineProperty(issue, "_c", { value: 2 })
+var notedAs = (issue, copy) =>
+	labelsValues && issue._n !== void 0 ? labeledIssue(copy, issue._n)
+	: listsUnions && writesText && issue._c ? codedIssue(copy)
+	: copy
+var movedIssue = (issue, path) =>
+	notedAs(issue, {
+		code: issue.code,
+		path,
+		data: issue.data,
+		expected: issue.expected,
+		message: issue.message
+	})
+var pathOf = issue => {
 	let path = ""
 	for (const k of issue.path) {
 		path +=
@@ -146,26 +327,79 @@ var messageOf = issue => {
 				`[${JSON.stringify(k) ?? String(k)}]`
 			:	(path && ".") + String(k)
 	}
-	return (path && path + " ") + problemOf(issue)
+	return path
 }
-var problemOf = issue =>
-	(writesText ? issue.problem : void 0) ??
-	(issue.expected !== void 0 ?
+var formatArkError
+var isLabeledIssue = (issue, message, defaultMessage) => {
+	if (issue._n !== void 0) return true
+	const meta = issue.code === "required" ? issue.valueMeta : issue.meta
+	if (
+		typeof meta?.label === "string" &&
+		meta.message === void 0 &&
+		message.startsWith(meta.label + " ")
+	)
+		return true
+	return (
+		!("data" in issue) &&
+		(issue.expected !== void 0 || issue.code === "required") &&
+		message.length > defaultMessage.length + 1 &&
+		(message.endsWith(" " + defaultMessage) ||
+			message.includes(" " + defaultMessage + " "))
+	)
+}
+var lineOf = issue => {
+	if (formatArkError) {
+		const formatted = formatArkError(issue)
+		if (formatted !== void 0) return formatted
+	}
+	const defaultMessage = messageOf(issue)
+	const message = issue.message ?? defaultMessage
+	const path =
+		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
+	return (
+		listsUnions && issue._l !== void 0 ? issue._l
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+			labeledPathOf(issue) + message
+		: path ?
+			path +
+			((
+				writesText &&
+				!(message === "is invalid" && issue.expected === "valid") &&
+				!message.startsWith(defaultMessage)
+			) ?
+				": "
+			:	" ") +
+			message
+		:	message
+	)
+}
+var messageOf = issue =>
+	issue.expected !== void 0 ?
 		"must be " +
 		issue.expected +
 		(issue.code === "required" ? " (was missing)" : "")
 	: issue.code === "required" ? "is missing"
-	: "is invalid")
-var ThrownIssues =
-	readsErrors ?
-		class TraversalError extends Error {
-			constructor(errors) {
-				super(errors.summary)
-				this.name = "TraversalError"
-				Object.defineProperty(this, "arkErrors", { value: errors })
-			}
+	: "is invalid"
+var definedThrown
+var ThrownIssues = /* @__PURE__ */ (() =>
+	(definedThrown = class TraversalError extends Error {
+		constructor(errors) {
+			super(errors.summary)
+			this.name = "TraversalError"
+			Object.defineProperty(this, "arkErrors", { value: errors })
 		}
-	:	void 0
+	}))()
+var labeledIssue = (issue, label) =>
+	Object.defineProperty(issue, "_n", { value: label, configurable: true })
+var labeledPathOf = issue => {
+	const { path } = issue
+	const prefix = pathOf(
+		typeof path[path.length - 1] === "string" ?
+			{ path: path.slice(0, -1) }
+		:	issue
+	)
+	return prefix && prefix + ": "
+}
 
 // ark/schema/shared/transform.ts
 var TransformErrors = class _TransformErrors {
@@ -183,31 +417,41 @@ var TransformErrors = class _TransformErrors {
 		return gathered
 	}
 }
+var copiedInPlace
+var deletableKeysOf = data => [
+	...Object.keys(data),
+	...Object.getOwnPropertySymbols(data)
+]
 var copyOf = data => {
 	if (isArray(data)) {
-		const copy = Array.prototype.slice.call(data)
+		const copy2 = Array.prototype.slice.call(data)
 		const keys = Object.keys(data)
-		if (
-			keys.length !== copy.length ||
-			keys[copy.length - 1] !== `${copy.length - 1}`
-		) {
-			for (const k of keys) {
-				const index = +k >>> 0
-				if (`${index}` !== k || index >= copy.length)
-					defineValue(copy, k, data[k])
-			}
-		}
-		for (const k of Object.getOwnPropertySymbols(data)) {
-			if (Object.prototype.propertyIsEnumerable.call(data, k))
-				defineValue(copy, k, data[k])
-		}
-		return copy
+		return (
+				keys.length !== copy2.length ||
+					keys[copy2.length - 1] !== `${copy2.length - 1}` ||
+					Object.getOwnPropertySymbols(data).length
+			) ?
+				Object.defineProperties(
+					copy2,
+					Object.getOwnPropertyDescriptors({ ...data })
+				)
+			:	copy2
 	}
 	const prototype = Object.getPrototypeOf(data)
 	if (prototype === Object.prototype) return { ...data }
-	return Object.prototype.toString.call(data) === "[object Object]" ?
-			Object.setPrototypeOf({ ...data }, prototype)
-		:	data
+	if (copiedInPlace?.has(data)) return data
+	if (Object.prototype.toString.call(data) === "[object Object]")
+		return Object.setPrototypeOf({ ...data }, prototype)
+	if (!copiedInPlace) return data
+	const copy = /* @__PURE__ */ Object.create(null)
+	for (const k of deletableKeysOf(data)) copy[k] = data[k]
+	copiedInPlace.set(copy, data)
+	return copy
+}
+var setOwnValue = (out, k, value) => {
+	"use strict"
+	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
+	else out[k] = value
 }
 
 // ark/schema/shared/traversal.ts
@@ -215,6 +459,39 @@ var errorsOf = ctx => (ctx._errors ??= ctx.createErrors())
 var receive = (ctx, data) => {
 	ctx.recv = data
 	ctx.recvAt = ctx.path.length
+}
+var transformsValid = ctx => ctx.branches.length === 0 && !ctx.chkOnly
+var transformedInApply = (ctx, result) => {
+	if (result instanceof TransformErrors) addMorphErrs(ctx, result)
+}
+var callContext
+var inContext = (context, run) => {
+	const outer = callContext
+	callContext = context
+	try {
+		return run()
+	} finally {
+		callContext = outer
+	}
+}
+var withContextOf = (t, context) => {
+	const standard = t["~standard"]
+	return Object.assign(data => inContext(context, () => t(data)), {
+		assert: data => inContext(context, () => t.assert(data)),
+		allows: data => inContext(context, () => t.allows(data)),
+		// as the Type's, with its vendor's own members like _c, but validating in context
+		"~standard": Object.defineProperties(
+			{},
+			{
+				...Object.getOwnPropertyDescriptors(standard),
+				validate: {
+					value: (value, options) =>
+						inContext(context, () => standard.validate(value, options)),
+					enumerable: true
+				}
+			}
+		)
+	})
 }
 var addErrors = (ctx, errors) => {
 	if (errors === ctx._errors) return
@@ -237,7 +514,20 @@ var addMorphErrs = (ctx, errors, key) => {
 	ctx.recvAt = recvAt
 }
 
+// ark/schema/structure/shared.ts
+var arrayIndexSource = `^(?:0|[1-9]\\d*)$`
+var arrayIndexMatcher = /* @__PURE__ */ new RegExp(arrayIndexSource)
+var maxArrayLength = 4294967295
+var arrayPathKeyOf = k =>
+	typeof k === "string" && arrayIndexMatcher.test(k) && +k < maxArrayLength ?
+		+k
+	:	k
+
 // ark/type/checkers.ts
+var transformedBy = ({ t }, data, ctx) =>
+	!t ? data
+	: t.c ? t(data, ctx)
+	: t(data)
 var holdingMorphs = (t, held) => {
 	for (const checker of held) {
 		t.e ??= checker.t?.e
@@ -252,8 +542,8 @@ var check = (code, description, test) => {
 	checker.test = test
 	return checker
 }
-var wrapping = checker =>
-	Object.assign((data, ctx) => checker(data, ctx), checker)
+var wrapping = (checker, also) =>
+	Object.assign((data, ctx) => checker(data, ctx), checker, also)
 var stringCheck = /* @__PURE__ */ check(
 	"domain",
 	"a string",
@@ -274,7 +564,7 @@ var moreThan = (
 ) => check("min", description, data => data > rule)
 var minLength = (
 	rule,
-	description = rule === 1 ? "non-empty" : `at least length ${rule}`
+	description = rule === 1 ? "non-empty" : `at least ${rule} characters`
 ) => check("minLength", description, data => data.length >= rule)
 var divisor = (
 	rule,
@@ -282,11 +572,11 @@ var divisor = (
 ) => check("divisor", description, data => data % rule === 0)
 var printValue = value =>
 	typeof value === "string" ? JSON.stringify(value) : `${value}`
-var describeValues = values => {
-	const printed = values.map(printValue)
+var listed = printed => {
 	const last = printed.pop()
 	return printed.length ? `${printed.join(", ")} or ${last}` : last
 }
+var describeValues = values => listed(values.map(printValue))
 var unit = (value, description = printValue(value)) =>
 	check("unit", description, data => data === value)
 var booleanChecker = /* @__PURE__ */ check(
@@ -315,14 +605,9 @@ var intersection = (
 	checker.t = within?.t
 	return checker
 }
-var optional = (checker, ...value) => {
-	const wrapped = wrapping(checker)
-	wrapped.o = 1
-	wrapped.d = value
-	return wrapped
-}
+var optional = (checker, ...value) => wrapping(checker, { o: 1, d: value })
 var failsValue = (ctx, checker, data, k, value) =>
-	ctx?._at ?
+	ctx?._e ?
 		appliesValues && checker.e ? checker.e(ctx, checker, value, k)
 		: appliesValues && checker.t?.e ? checker.t.e(ctx, checker, value, k)
 		: (!checker.t ||
@@ -331,7 +616,7 @@ var failsValue = (ctx, checker, data, k, value) =>
 					// one only checks, as Allows does
 					!ctx.chkOnly && checker.a(value, ctx, k)
 				:	checker(value))) &&
-			ctx._in(checker, data, k)
+			ctx._k(checker, data, k)
 	:	!checker(value)
 var props = declared => {
 	const checker = (data, ctx) => {
@@ -340,8 +625,20 @@ var props = declared => {
 			const value = data[k]
 			if (
 				value === void 0 && !(k in data) ?
+					// entered by the ctx, which fails a key missing from data as
+					// required with what it's passed: what its checker holds for
+					// it, the description it expects, the message it says and
+					// what notes one that's its code's
 					!declared[k].o &&
-					failsAt(ctx, requiredSiteOf(declared[k].description), data, k)
+					(!ctx?._e ||
+						ctx._k(
+							declared[k],
+							data,
+							k,
+							declared[k].description,
+							declared[k].x,
+							declared[k].text
+						))
 				:	failsValue(ctx, declared[k], data, k, value)
 			)
 				return false
@@ -361,7 +658,7 @@ var closedProps = (declared, description = "removed") => {
 			if (
 				!hasOwn(declared, k) &&
 				hasOwn(data, k) &&
-				failsAt(ctx, removed, data, k)
+				failsAtKey(ctx, removed, data, k)
 			)
 				return false
 		}
@@ -373,8 +670,11 @@ var closedProps = (declared, description = "removed") => {
 var recordOf = value => {
 	const checker = (data, ctx) => {
 		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
-		for (const k of Object.keys(data))
-			if (failsValue(ctx, value, data, k, data[k])) return false
+		const isArray2 = Array.isArray(data)
+		for (const k of Object.keys(data)) {
+			const pathKey = isArray2 ? arrayPathKeyOf(k) : k
+			if (failsValue(ctx, value, data, pathKey, data[k])) return false
+		}
 		return true
 	}
 	checker.description = objectCheck.description
@@ -382,6 +682,13 @@ var recordOf = value => {
 }
 var holdsValue = (checker, data, k) =>
 	checker.u ? data[k] !== void 0 : k in data
+var keepDeclared = (declared, data, out) => {
+	if (out !== data) {
+		for (const k in declared)
+			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
+	}
+	return out
+}
 var writtenProps = (declared, changing, data) => {
 	let out = data
 	for (const k in changing) {
@@ -390,13 +697,10 @@ var writtenProps = (declared, changing, data) => {
 		const value = holds ? changing[k].t?.(data[k]) : defaulted?.[0]
 		if (holds ? value !== void 0 && value !== data[k] : defaulted?.length) {
 			if (out === data) out = copyOf(data)
-			out[k] = value
+			setOwnValue(out, k, value)
 		}
 	}
-	if (out !== data) {
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var isDefaulted = ({ d, w }) => !!(w || d?.length)
 var changingIn = declared => {
@@ -420,7 +724,7 @@ var writtenValues = (declared, changing, data, values) => {
 		const value = values.transformed(checker.t, data[k], k)
 		if (Object.is(value, data[k])) continue
 		if (out === data) out = copyOf(data)
-		out[k] = value
+		setOwnValue(out, k, value)
 	}
 	if (defaults && !values.failed()) {
 		for (const k in changing) {
@@ -428,13 +732,10 @@ var writtenValues = (declared, changing, data, values) => {
 			if (holdsValue(checker, data, k) || !isDefaulted(checker)) continue
 			if (out === data) out = copyOf(data)
 			if (checker.w) values.defaulted(checker.w, out)
-			else out[k] = checker.d[0]
+			else setOwnValue(out, k, checker.d[0])
 		}
 	}
-	if (out !== data) {
-		for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-	}
-	return out
+	return keepDeclared(declared, data, out)
 }
 var deletes = (declared, data, out) => {
 	for (const k of [
@@ -445,36 +746,50 @@ var deletes = (declared, data, out) => {
 		if (out === data) out = copyOf(data)
 		delete out[k]
 	}
-	return out
+	return keepDeclared(declared, data, out)
 }
-var sited = (allows, declared, write, writes, removed, withCtx) => {
+var sitedKeeps = (declared, checkers, write, fallback) => (data, values) => {
+	if (Object.getPrototypeOf(data) !== Object.prototype)
+		return fallback(data, values)
+	const out = write(data, checkers, values, copyOf)
+	return keepDeclared(declared, data, out)
+}
+var sitedProps = (allows, declared, write, walks = props(declared)) => {
 	const checkers = Object.values(declared)
-	const walks = removed ? closedProps(declared, removed) : props(declared)
 	const checker = (data, ctx) =>
 		!objectCheck.test(data) ? !failsAt(ctx, objectCheck, data)
-		: ctx?._at ? walks(data, ctx)
+		: ctx?._e ? walks(data, ctx)
 		: allows(data, checkers)
 	checker.description = objectCheck.description
-	if (!write) return checker
-	const changing = changingIn(declared)
-	const written = (data, values) => {
-		if (writes > 2) {
-			return Object.getPrototypeOf(data) === Object.prototype ?
-					write(data, checkers, values, copyOf)
-				:	deletes(
-						declared,
-						data,
-						values ?
-							writtenValues(declared, changing, data, values)
-						:	writtenProps(declared, changing, data)
-					)
-		}
-		const out = write(data, checkers, values, copyOf)
-		if (out !== data) {
-			for (const k in declared) if (!(k in out) && k in data) out[k] = data[k]
-		}
-		return out
+	if (write) {
+		const changing = changingIn(declared)
+		const written = sitedKeeps(declared, checkers, write, data =>
+			writtenProps(declared, changing, data)
+		)
+		checker.t = data => written(data)
 	}
+	return checker
+}
+var sited = (allows, declared, write, writes, removed, withCtx) => {
+	const checker = sitedProps(
+		allows,
+		declared,
+		0,
+		removed ? closedProps(declared, removed) : void 0
+	)
+	if (!write) return checker
+	const checkers = Object.values(declared)
+	const changing = changingIn(declared)
+	const fallback = (data, values) =>
+		values ?
+			writtenValues(declared, changing, data, values)
+		:	writtenProps(declared, changing, data)
+	const keeps = sitedKeeps(declared, checkers, write, fallback)
+	const written = (data, values) =>
+		writes < 3 ? keeps(data, values)
+		: Object.getPrototypeOf(data) === Object.prototype ?
+			write(data, checkers, values, copyOf)
+		:	deletes(declared, data, fallback(data, values))
 	checker.t =
 		writes % 2 ?
 			data => written(data)
@@ -545,14 +860,38 @@ var freed = values => {
 }
 var readingValues = (t, held, withCtx) => {
 	if (withCtx || held.some(({ w }) => w?.length === 2)) t.c = 1
+	if (held.some(({ w }) => w)) t.e = applyMorphAt
 	return holdingMorphs(t, held)
+}
+var applyMorphAt = (ctx, checker, value, k) => {
+	ctx.path.push(k)
+	const passes =
+		(
+			transformsValid(ctx) &&
+			(checker.a ? checker.a(value, ctx) : checker(value))
+		) ?
+			(transformedInApply(ctx, transformedBy(checker, value, ctx)), true)
+		:	checker(value, ctx)
+	ctx.path.pop()
+	return !passes
 }
 var units = (
 	values,
 	code = "discriminant",
 	description = describeValues(values)
 ) => check(code, description, data => values.includes(data))
-var domains = (cases, description, fails) => {
+var describeDomains = cases =>
+	listed(
+		Object.keys(cases).map(domain => {
+			const branch = cases[domain]
+			return (
+				branch !== 1 ? `${branch.description}`
+				: domain === "undefined" || domain === "null" ? domain
+				: `${domain === "object" ? "an" : "a"} ${domain}`
+			)
+		})
+	)
+var domains = (cases, description = describeDomains(cases), fails) => {
 	const site = { code: "discriminant", description }
 	const caseOf = data =>
 		cases[
@@ -579,10 +918,9 @@ var domains = (cases, description, fails) => {
 // ark/type/runtime.ts
 var freeze = /* @__PURE__ */ (() => Object.freeze)()
 var siteOf = (code, description, message) => ({ code, description, x: message })
-var requiredSiteOf = description => ({
-	m: { code: "required", description }
-})
-var failsAt = (ctx, site, data, key) => !ctx?._at || ctx._at(site, data, key)
+var failsAt = (ctx, site, data) => !ctx?._e || failsSite(ctx, site, data)
+var failsAtKey = (ctx, site, data, key) =>
+	!ctx?._e || failsKeySite(ctx, site, data, key)
 var checkedDefaultOf = ([id, holes]) => {
 	let table = checkedDefaults.next(id)
 	for (const hole of holes) table = table.next(hole)
@@ -626,7 +964,7 @@ var interned = (key, create, ...args) =>
 	intern(internedTable(key), [], () => create(...args))
 
 // <stdin>
-var intersectionnuqurd1csx8up = [
+var intersectionj0sv370oqte88 = [
 	/* @__PURE__ */ sited(
 		(data, checkers) => {
 			if (
@@ -634,6 +972,7 @@ var intersectionnuqurd1csx8up = [
 				("meta" in data && !booleanChecker(data.meta)) ||
 				("~standard" in data && !booleanChecker(data["~standard"])) ||
 				("methods" in data && !booleanChecker(data.methods)) ||
+				("withContext" in data && !booleanChecker(data.withContext)) ||
 				("expression" in data && !booleanChecker(data.expression)) ||
 				("description" in data && !booleanChecker(data.description)) ||
 				("json" in data && !booleanChecker(data.json)) ||
@@ -649,6 +988,7 @@ var intersectionnuqurd1csx8up = [
 					case "meta":
 					case "~standard":
 					case "methods":
+					case "withContext":
 					case "expression":
 					case "description":
 					case "json":
@@ -666,6 +1006,7 @@ var intersectionnuqurd1csx8up = [
 			meta: /* @__PURE__ */ optional(booleanChecker),
 			"~standard": /* @__PURE__ */ optional(booleanChecker),
 			methods: /* @__PURE__ */ optional(booleanChecker),
+			withContext: /* @__PURE__ */ optional(booleanChecker),
 			expression: /* @__PURE__ */ optional(booleanChecker),
 			description: /* @__PURE__ */ optional(booleanChecker),
 			json: /* @__PURE__ */ optional(booleanChecker),
@@ -678,10 +1019,10 @@ var intersectionnuqurd1csx8up = [
 		"removed"
 	)
 ]
-var intersection1qem54n11w8grc = /* @__PURE__ */ (([
-	intersectionnuqurd1csx8upAllows
+var intersectionielnw11y5lwhc = /* @__PURE__ */ (([
+	intersectionj0sv370oqte88Allows
 ]) => {
-	const intersection1qem54n11w8grcAllows = /* @__PURE__ */ sited(
+	const intersectionielnw11y5lwhcAllows = /* @__PURE__ */ sited(
 		(data, checkers) => {
 			if (
 				("preset" in data && !checkers[0](data.preset)) ||
@@ -692,21 +1033,25 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 				("mutatesInput" in data && !checkers[5](data.mutatesInput)) ||
 				("optimize" in data && !checkers[6](data.optimize)) ||
 				("optimizeErrors" in data && !checkers[6](data.optimizeErrors)) ||
+				("strategies" in data && !checkers[8](data.strategies)) ||
+				("schemas" in data && !checkers[9](data.schemas)) ||
 				("jsonInput" in data && !booleanChecker(data.jsonInput)) ||
-				("bakedLimit" in data && !checkers[9](data.bakedLimit)) ||
+				("bakedLimit" in data && !checkers[11](data.bakedLimit)) ||
 				("freeze" in data && !booleanChecker(data.freeze)) ||
 				("lazy" in data && !booleanChecker(data.lazy)) ||
-				("creationChecks" in data && !checkers[12](data.creationChecks)) ||
+				("creationChecks" in data && !checkers[14](data.creationChecks)) ||
 				("shadow" in data && !booleanChecker(data.shadow)) ||
 				("prune" in data && !booleanChecker(data.prune)) ||
 				("allowUnsafe" in data && !booleanChecker(data.allowUnsafe)) ||
-				("conditions" in data && !checkers[16](data.conditions)) ||
-				("tsconfig" in data && !checkers[17](data.tsconfig)) ||
-				("dependencies" in data && !checkers[18](data.dependencies)) ||
-				("cwd" in data && !checkers[17](data.cwd)) ||
+				("droppedNarrow" in data && !booleanChecker(data.droppedNarrow)) ||
+				("conditions" in data && !checkers[19](data.conditions)) ||
+				("tsconfig" in data && !checkers[20](data.tsconfig)) ||
+				("checker" in data && !checkers[21](data.checker)) ||
+				("dependencies" in data && !checkers[22](data.dependencies)) ||
+				("cwd" in data && !checkers[20](data.cwd)) ||
 				("inline" in data && !booleanChecker(data.inline)) ||
 				("declare" in data && !booleanChecker(data.declare)) ||
-				("defers" in data && !checkers[22](data.defers))
+				("defers" in data && !checkers[26](data.defers))
 			)
 				return false
 			for (const k in data)
@@ -719,6 +1064,8 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 					case "mutatesInput":
 					case "optimize":
 					case "optimizeErrors":
+					case "strategies":
+					case "schemas":
 					case "jsonInput":
 					case "bakedLimit":
 					case "freeze":
@@ -727,8 +1074,10 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 					case "shadow":
 					case "prune":
 					case "allowUnsafe":
+					case "droppedNarrow":
 					case "conditions":
 					case "tsconfig":
+					case "checker":
 					case "dependencies":
 					case "cwd":
 					case "inline":
@@ -763,7 +1112,7 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 					"a module path or false"
 				)
 			),
-			members: /* @__PURE__ */ optional(intersectionnuqurd1csx8upAllows),
+			members: /* @__PURE__ */ optional(intersectionj0sv370oqte88Allows),
 			errors: /* @__PURE__ */ optional(
 				/* @__PURE__ */ units(["all", "first", "none"])
 			),
@@ -775,6 +1124,22 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 			),
 			optimizeErrors: /* @__PURE__ */ optional(
 				/* @__PURE__ */ units(["size", "speed"])
+			),
+			strategies: /* @__PURE__ */ optional(
+				/* @__PURE__ */ recordOf(
+					/* @__PURE__ */ closedProps({
+						optimize: /* @__PURE__ */ optional(
+							/* @__PURE__ */ units(["size", "speed"])
+						)
+					})
+				)
+			),
+			schemas: /* @__PURE__ */ optional(
+				/* @__PURE__ */ recordOf(
+					/* @__PURE__ */ intersection(stringCheck, [
+						/* @__PURE__ */ minLength(1)
+					])
+				)
 			),
 			jsonInput: /* @__PURE__ */ optional(booleanChecker),
 			bakedLimit: /* @__PURE__ */ optional(
@@ -806,6 +1171,7 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 			shadow: /* @__PURE__ */ optional(booleanChecker),
 			prune: /* @__PURE__ */ optional(booleanChecker),
 			allowUnsafe: /* @__PURE__ */ optional(booleanChecker),
+			droppedNarrow: /* @__PURE__ */ optional(booleanChecker),
 			conditions: /* @__PURE__ */ optional(
 				/* @__PURE__ */ intersection(
 					arrayCheck,
@@ -820,6 +1186,9 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 					void 0,
 					"a string"
 				)
+			),
+			checker: /* @__PURE__ */ optional(
+				/* @__PURE__ */ units(["tsgo", "tsjs", "tsrs"])
 			),
 			dependencies: /* @__PURE__ */ optional(
 				/* @__PURE__ */ recordOf(/* @__PURE__ */ units(["aot", "arktype"]))
@@ -842,9 +1211,9 @@ var intersection1qem54n11w8grc = /* @__PURE__ */ (([
 		0,
 		"removed"
 	)
-	return [intersection1qem54n11w8grcAllows]
-})(intersectionnuqurd1csx8up)
-var create12fpvlf14u2zct = ([allows], id, holes = []) => {
+	return [intersectionielnw11y5lwhcAllows]
+})(intersectionj0sv370oqte88)
+var create1q5hta0h0lh5t = ([allows], id, holes = []) => {
 	const validator = (data, pipedFromCtx, onFail) =>
 		allows(data) ?
 			(allows.t?.(data) ?? data)
@@ -854,12 +1223,13 @@ var create12fpvlf14u2zct = ([allows], id, holes = []) => {
 				pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail
 			)
 	validator.allows = freeze(allows)
+	validator.withContext = freeze(context => withContextOf(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
-var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
-	intersectionnuqurd1csx8upAllows
+var intersection1wq6sd31bdhaey = /* @__PURE__ */ (([
+	intersectionj0sv370oqte88Allows
 ]) => {
-	const intersectioncv2raq0vis9zbAllows = /* @__PURE__ */ sited(
+	const intersection1wq6sd31bdhaeyAllows = /* @__PURE__ */ sited(
 		(data, checkers) => {
 			if (
 				("preset" in data && !checkers[0](data.preset)) ||
@@ -870,17 +1240,21 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 				("mutatesInput" in data && !checkers[5](data.mutatesInput)) ||
 				("optimize" in data && !checkers[6](data.optimize)) ||
 				("optimizeErrors" in data && !checkers[6](data.optimizeErrors)) ||
+				("strategies" in data && !checkers[8](data.strategies)) ||
+				("schemas" in data && !checkers[9](data.schemas)) ||
 				("jsonInput" in data && !booleanChecker(data.jsonInput)) ||
-				("bakedLimit" in data && !checkers[9](data.bakedLimit)) ||
+				("bakedLimit" in data && !checkers[11](data.bakedLimit)) ||
 				("freeze" in data && !booleanChecker(data.freeze)) ||
 				("lazy" in data && !booleanChecker(data.lazy)) ||
-				("creationChecks" in data && !checkers[12](data.creationChecks)) ||
+				("creationChecks" in data && !checkers[14](data.creationChecks)) ||
 				("shadow" in data && !booleanChecker(data.shadow)) ||
 				("prune" in data && !booleanChecker(data.prune)) ||
 				("allowUnsafe" in data && !booleanChecker(data.allowUnsafe)) ||
-				("conditions" in data && !checkers[16](data.conditions)) ||
-				("tsconfig" in data && !checkers[17](data.tsconfig)) ||
-				("dependencies" in data && !checkers[18](data.dependencies))
+				("droppedNarrow" in data && !booleanChecker(data.droppedNarrow)) ||
+				("conditions" in data && !checkers[19](data.conditions)) ||
+				("tsconfig" in data && !checkers[20](data.tsconfig)) ||
+				("checker" in data && !checkers[21](data.checker)) ||
+				("dependencies" in data && !checkers[22](data.dependencies))
 			)
 				return false
 			for (const k in data)
@@ -893,6 +1267,8 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 					case "mutatesInput":
 					case "optimize":
 					case "optimizeErrors":
+					case "strategies":
+					case "schemas":
 					case "jsonInput":
 					case "bakedLimit":
 					case "freeze":
@@ -901,8 +1277,10 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 					case "shadow":
 					case "prune":
 					case "allowUnsafe":
+					case "droppedNarrow":
 					case "conditions":
 					case "tsconfig":
+					case "checker":
 					case "dependencies":
 						break
 					default:
@@ -933,7 +1311,7 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 					"a module path or false"
 				)
 			),
-			members: /* @__PURE__ */ optional(intersectionnuqurd1csx8upAllows),
+			members: /* @__PURE__ */ optional(intersectionj0sv370oqte88Allows),
 			errors: /* @__PURE__ */ optional(
 				/* @__PURE__ */ units(["all", "first", "none"])
 			),
@@ -945,6 +1323,22 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 			),
 			optimizeErrors: /* @__PURE__ */ optional(
 				/* @__PURE__ */ units(["size", "speed"])
+			),
+			strategies: /* @__PURE__ */ optional(
+				/* @__PURE__ */ recordOf(
+					/* @__PURE__ */ closedProps({
+						optimize: /* @__PURE__ */ optional(
+							/* @__PURE__ */ units(["size", "speed"])
+						)
+					})
+				)
+			),
+			schemas: /* @__PURE__ */ optional(
+				/* @__PURE__ */ recordOf(
+					/* @__PURE__ */ intersection(stringCheck, [
+						/* @__PURE__ */ minLength(1)
+					])
+				)
 			),
 			jsonInput: /* @__PURE__ */ optional(booleanChecker),
 			bakedLimit: /* @__PURE__ */ optional(
@@ -976,6 +1370,7 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 			shadow: /* @__PURE__ */ optional(booleanChecker),
 			prune: /* @__PURE__ */ optional(booleanChecker),
 			allowUnsafe: /* @__PURE__ */ optional(booleanChecker),
+			droppedNarrow: /* @__PURE__ */ optional(booleanChecker),
 			conditions: /* @__PURE__ */ optional(
 				/* @__PURE__ */ intersection(
 					arrayCheck,
@@ -991,6 +1386,9 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 					"a string"
 				)
 			),
+			checker: /* @__PURE__ */ optional(
+				/* @__PURE__ */ units(["tsgo", "tsjs", "tsrs"])
+			),
 			dependencies: /* @__PURE__ */ optional(
 				/* @__PURE__ */ recordOf(/* @__PURE__ */ units(["aot", "arktype"]))
 			)
@@ -999,34 +1397,34 @@ var intersectioncv2raq0vis9zb = /* @__PURE__ */ (([
 		0,
 		"removed"
 	)
-	return [intersectioncv2raq0vis9zbAllows]
-})(intersectionnuqurd1csx8up)
-var intersection1jttf1r18pdz9x = /* @__PURE__ */ (([
-	intersectioncv2raq0vis9zbAllows
+	return [intersection1wq6sd31bdhaeyAllows]
+})(intersectionj0sv370oqte88)
+var intersection128xenx0krshz5 = /* @__PURE__ */ (([
+	intersection1wq6sd31bdhaeyAllows
 ]) => {
-	const intersection1jttf1r18pdz9xAllows = /* @__PURE__ */ closedProps({
+	const intersection128xenx0krshz5Allows = /* @__PURE__ */ closedProps({
 		$schema: /* @__PURE__ */ optional(stringCheck),
-		precompile: /* @__PURE__ */ optional(intersectioncv2raq0vis9zbAllows)
+		precompile: /* @__PURE__ */ optional(intersection1wq6sd31bdhaeyAllows)
 	})
-	return [intersection1jttf1r18pdz9xAllows]
-})(intersectioncv2raq0vis9zb)
-var intersection172uh0x1afmugh = /* @__PURE__ */ (([
-	intersectioncv2raq0vis9zbAllows
+	return [intersection128xenx0krshz5Allows]
+})(intersection1wq6sd31bdhaey)
+var intersection1w95fmx179ztfg = /* @__PURE__ */ (([
+	intersection1wq6sd31bdhaeyAllows
 ]) => {
-	const intersection172uh0x1afmughAllows = /* @__PURE__ */ closedProps({
-		precompile: /* @__PURE__ */ optional(intersectioncv2raq0vis9zbAllows),
+	const intersection1w95fmx179ztfgAllows = /* @__PURE__ */ closedProps({
+		precompile: /* @__PURE__ */ optional(intersection1wq6sd31bdhaeyAllows),
 		aot: /* @__PURE__ */ optional(/* @__PURE__ */ unit(true))
 	})
-	return [intersection172uh0x1afmughAllows]
-})(intersectioncv2raq0vis9zb)
+	return [intersection1w95fmx179ztfgAllows]
+})(intersection1wq6sd31bdhaey)
 var created0
 var created1
 var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("ba2dyl0hxov64", () =>
-					create12fpvlf14u2zct(intersection1qem54n11w8grc, "1xqe4zk0")
+				const validator0 = interned("j27pj9070cym7", () =>
+					create1q5hta0h0lh5t(intersectionielnw11y5lwhc, "12wu7wd0")
 				)
 				return validator0
 			})())
@@ -1035,8 +1433,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("131ktzb1yyv4fo", () =>
-					create12fpvlf14u2zct(intersection1jttf1r18pdz9x, "1cl1eak0")
+				const validator0 = interned("3szwik1gnqx9x", () =>
+					create1q5hta0h0lh5t(intersection128xenx0krshz5, "ixdf2s01")
 				)
 				return validator0
 			})())
@@ -1045,8 +1443,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("m6ykoq11dwob9", () =>
-					create12fpvlf14u2zct(intersection172uh0x1afmugh, "1i9mlhj1")
+				const validator0 = interned("1l0po1w04w90hs", () =>
+					create1q5hta0h0lh5t(intersection1w95fmx179ztfg, "1b6rquc1")
 				)
 				return validator0
 			})())
@@ -1056,7 +1454,8 @@ export { get1 as ArkJson, get2 as PackageArk, get0 as PrecompileOptions }
 
 export const cliOptions = {
 	allowUnsafe: { type: "boolean", values: "true|false" },
-	bakedLimit: { type: "string", values: "path" },
+	bakedLimit: { type: "number", values: "number" },
+	checker: { type: "string", values: "tsgo|tsjs|tsrs" },
 	conditions: { type: "array", values: "a,b" },
 	config: { type: "string", values: "path|false" },
 	creationChecks: { type: "string", values: "helpers|none|types" },
@@ -1064,6 +1463,7 @@ export const cliOptions = {
 	declare: { type: "boolean", values: "true|false" },
 	defers: { type: "string", values: "large|true|false" },
 	dependencies: { type: "object", values: "json" },
+	droppedNarrow: { type: "boolean", values: "true|false" },
 	errors: { type: "string", values: "all|first|none" },
 	freeze: { type: "boolean", values: "true|false" },
 	inline: { type: "boolean", values: "true|false" },
@@ -1076,6 +1476,216 @@ export const cliOptions = {
 	preset: { type: "string", values: "introspectable|smallest" },
 	prune: { type: "boolean", values: "true|false" },
 	runtime: { type: "string", values: "arktype" },
+	schemas: { type: "object", values: "json" },
 	shadow: { type: "boolean", values: "true|false" },
+	strategies: { type: "object", values: "json" },
 	tsconfig: { type: "string", values: "path" }
+}
+
+// what ark.json's precompile takes, as the ESLint rule's options
+export const precompileJsonSchema = {
+	type: "object",
+	properties: {
+		allowUnsafe: {
+			type: "boolean",
+			description:
+				"Report unsafe build patterns (like ParseErrors or late configure() imports) as warnings instead of failing the build"
+		},
+		bakedLimit: {
+			type: "integer",
+			description:
+				"Maximum total characters of baked introspection metadata allowed per precompiled site (default 1 MB)",
+			exclusiveMinimum: 0
+		},
+		checker: {
+			type: "string",
+			enum: ["tsgo", "tsjs", "tsrs"],
+			description:
+				"TypeScript checker used by `ark declare`: 'tsjs' (TS 5.5-6), 'tsgo' (TS 7 native), or 'tsrs'"
+		},
+		conditions: {
+			type: "array",
+			description:
+				"Package export conditions used when resolving imports during precompilation",
+			items: { type: "string" }
+		},
+		config: {
+			anyOf: [
+				{ type: "string", minLength: 1 },
+				{ type: "boolean", const: false }
+			],
+			description:
+				"Path to the module that calls configure(), or false to forbid configure() calls"
+		},
+		creationChecks: {
+			type: "string",
+			enum: ["helpers", "none", "types"],
+			description:
+				"Runtime checks emitted when validators are created: 'types' (default), 'helpers' (tests), or 'none' (production)"
+		},
+		dependencies: {
+			type: "object",
+			description:
+				"How to handle dependencies that import arktype without opting in: 'aot' to precompile or 'arktype' to run on arktype",
+			additionalProperties: { type: "string", enum: ["aot", "arktype"] }
+		},
+		droppedNarrow: {
+			type: "boolean",
+			description:
+				"Warn when structural operations ('...', .merge(), .pick(), .omit(), .partial(), .required(), .map()) drop a root .narrow() predicate (default true)"
+		},
+		errors: {
+			type: "string",
+			enum: ["all", "first", "none"],
+			description:
+				"Error reporting mode for standalone validators: 'all' (default), 'first', or 'none'"
+		},
+		freeze: {
+			type: "boolean",
+			description:
+				"Freeze precompiled validators and their members (default true in development, false in production)"
+		},
+		jsonInput: {
+			type: "boolean",
+			description:
+				"Trust objects validated with rejected undeclared keys to be plain JSON-like objects so key counts can be used"
+		},
+		lazy: {
+			type: "boolean",
+			description:
+				"Create validators lazily on first read instead of eagerly at module load (default true, false under 'smallest')"
+		},
+		members: {
+			type: "object",
+			properties: {
+				assert: {
+					type: "boolean",
+					description: "Keep .assert() on standalone validators (default true)"
+				},
+				description: {
+					type: "boolean",
+					description:
+						"Bake .description onto standalone validators (auto-detected when unset)"
+				},
+				expression: {
+					type: "boolean",
+					description:
+						"Bake .expression onto standalone validators (auto-detected when unset)"
+				},
+				json: {
+					type: "boolean",
+					description:
+						"Bake .json onto standalone validators (auto-detected when unset)"
+				},
+				meta: {
+					type: "boolean",
+					description: "Keep .meta on standalone validators (default true)"
+				},
+				methods: {
+					type: "boolean",
+					description:
+						"Keep .traverse(), .from(), and .toString() on standalone validators (default true)"
+				},
+				toJSON: {
+					type: "boolean",
+					description:
+						"Bake .toJSON() onto standalone validators (auto-detected when unset)"
+				},
+				toJsonSchema: {
+					type: "boolean",
+					description:
+						"Bake .toJsonSchema() onto standalone validators (auto-detected when unset)"
+				},
+				withContext: {
+					type: "boolean",
+					description:
+						"Keep .withContext() on standalone validators (default true)"
+				},
+				"~standard": {
+					type: "boolean",
+					description:
+						"Keep the Standard Schema '~standard' property on standalone validators (default true)"
+				},
+				"~standard.jsonSchema": {
+					type: "boolean",
+					description:
+						"Bake Standard JSON Schema support onto '~standard.jsonSchema' (auto-detected when unset)"
+				}
+			},
+			description:
+				"Control which properties and introspection helpers are kept on standalone validators",
+			additionalProperties: false
+		},
+		mutatesInput: {
+			anyOf: [{ type: "string", const: "always" }, { type: "boolean" }],
+			description:
+				"Allow morphs and defaults to mutate input in place: false (default), true, or 'always'"
+		},
+		optimize: {
+			type: "string",
+			enum: ["size", "speed"],
+			description:
+				"Optimize generated validators for 'speed' (default, compiled per Type) or 'size' (shared runtime checkers)"
+		},
+		optimizeErrors: {
+			type: "string",
+			enum: ["size", "speed"],
+			description:
+				"Optimize generated error paths for 'speed' or 'size' (defaults to optimize)"
+		},
+		preset: {
+			type: "string",
+			enum: ["introspectable", "smallest"],
+			description:
+				"Named preset of defaults: 'smallest' minimizes bundle size, 'introspectable' keeps all introspection members"
+		},
+		prune: {
+			type: "boolean",
+			description:
+				"Prune unused validator members in production bundles (default true where supported)"
+		},
+		runtime: {
+			type: "string",
+			const: "arktype",
+			description:
+				"Set to 'arktype' to ship arktype's runtime parser alongside precompiled validators"
+		},
+		schemas: {
+			type: "object",
+			description:
+				"Map module paths, globs, or 'path#Declaration' keys to a strategy name ('fastest', 'smallest', or custom)",
+			additionalProperties: { type: "string", minLength: 1 }
+		},
+		shadow: {
+			type: "boolean",
+			description:
+				"Run both precompiled validators and dynamic arktype in tests and fail wherever they disagree"
+		},
+		strategies: {
+			type: "object",
+			description:
+				"Define named optimization strategies referenced by 'schemas' or '// @ark-strategy' comments",
+			additionalProperties: {
+				type: "object",
+				properties: {
+					optimize: {
+						type: "string",
+						enum: ["size", "speed"],
+						description:
+							"Optimize validators using this strategy for 'speed' or 'size'"
+					}
+				},
+				description: "Named optimization strategy options",
+				additionalProperties: false
+			}
+		},
+		tsconfig: {
+			type: "string",
+			description:
+				"Path to the tsconfig.json whose paths and program settings the build uses",
+			minLength: 1
+		}
+	},
+	description: "@ark/aot precompiler options",
+	additionalProperties: false
 }

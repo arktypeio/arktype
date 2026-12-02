@@ -11,12 +11,12 @@ import {
 	WeakCache,
 	type array,
 	type describe,
+	type dict,
 	type Key,
 	type listable,
 	type mutable
 } from "@ark/util"
 import { BaseConstraint } from "../constraint.ts"
-import { intrinsic } from "../intrinsic.ts"
 import {
 	holdsSameChildren,
 	ioOf,
@@ -45,7 +45,9 @@ import {
 	copyOf,
 	keepOwn,
 	holdsOnlyIndices,
+	isDeletableKeyOf,
 	mergeTransformed,
+	setOwnValue,
 	TransformErrors
 } from "../shared/transform.ts"
 import { errorFromContext } from "../shared/errors.ts"
@@ -54,6 +56,7 @@ import {
 	addMorphErrs,
 	allowsInBranch,
 	applyValue,
+	inPlaceShapeOf,
 	transform,
 	transformedInApply,
 	transformsValid,
@@ -69,12 +72,12 @@ import {
 	isResolutionFinal,
 	makeRootAndArrayPropertiesMutable
 } from "../shared/utils.ts"
-import type { Index } from "./index.ts"
+import { writeInvalidPropertyKeyMessage, type Index } from "./index.ts"
 import { Optional, type OptionalNode } from "./optional.ts"
 import type { Prop } from "./prop.ts"
 import type { Required } from "./required.ts"
 import type { Sequence } from "./sequence.ts"
-import { arrayIndexMatcher, maxArrayLength } from "./shared.ts"
+import { arrayIndexMatcher, arrayPathKeyOf, maxArrayLength } from "./shared.ts"
 
 /**
  * - `"ignore"` (default) - allow and preserve extra properties
@@ -356,7 +359,9 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	// a key it doesn't declare is reported from its site
 	override get failSite(): FailureSite {
 		return (this.c.failSite ??= {
-			v: { code: "undeclared", meta: this.meta } as SiteContext
+			v: { code: "undeclared", meta: this.meta } as SiteContext,
+			vb: undefined,
+			mb: undefined
 		}) as FailureSite
 	}
 
@@ -517,39 +522,24 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 	pick(...keys: KeyOrKeyNode[]): StructureNode {
 		this.assertHasKeys(keys)
-		return this.$.node("structure", this.filterKeys("pick", keys))
+		const inner = this.filterKeys("pick", keys)
+		delete inner.sequence
+		return this.$.node("structure", inner)
 	}
 
 	omit(...keys: KeyOrKeyNode[]): StructureNode {
 		this.assertHasKeys(keys)
-		return this.$.node("structure", this.filterKeys("omit", keys))
+		const inner = this.filterKeys("omit", keys)
+		delete inner.sequence
+		return this.$.node("structure", inner)
 	}
 
-	// a prop changing kind would move to its kind's canonical place
-	optionalize(): StructureNode {
-		const { required, ...inner } = this.inner
-		return this.$.node("structure", {
-			...inner,
-			...(inner.sequence ? { sequence: inner.sequence.optionalize() } : {}),
-			optional: this.props.map(prop =>
-				prop.is("required") ? this.$.node("optional", prop.inner) : prop
-			),
-			order: this.keyOrder
-		})
+	optionalize(...keys: KeyOrKeyNode[]): StructureNode {
+		return withKind(this, "optional", keys)
 	}
 
-	require(): StructureNode {
-		const { optional, ...inner } = this.inner
-		return this.$.node("structure", {
-			...inner,
-			...(inner.sequence ? { sequence: inner.sequence.require() } : {}),
-			required: this.props.map(prop =>
-				prop.is("optional") ?
-					this.$.node("required", { key: prop.key, value: prop.value })
-				:	prop
-			),
-			order: this.keyOrder
-		})
+	require(...keys: KeyOrKeyNode[]): StructureNode {
+		return withKind(this, "required", keys)
 	}
 
 	// as a spread would, keys keep this structure's order and r's new keys follow
@@ -615,9 +605,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		trav: TraversalKind,
 		data: object,
 		ctx: InternalTraversal,
-		transformsKeys = true
+		transformsKeys = true,
+		// whether code compiled to write in place called it
+		inPlace = false
 	): boolean {
 		const errN = ctx?.errN ?? 0
+		const valueOf = (node: BaseRoot): BaseNode =>
+			inPlace ? inPlaceShapeOf(node) : node
 		const props = trav === "Allows" ? this.allowsProps : this.inOrder
 		for (let i = 0; i < props.length; i++) {
 			const prop = props[i]
@@ -629,7 +623,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				else if (prop.key in data) {
 					travKey(
 						prop.key,
-						() => applyValue(prop.value, data[prop.key as never], ctx, false),
+						() =>
+							applyValue(
+								valueOf(prop.value),
+								data[prop.key as never],
+								ctx,
+								false
+							),
 						ctx
 					)
 				} else if (prop.is("required"))
@@ -650,26 +650,28 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 		if (this.index || this.undeclared === "reject") {
 			const keys = this.index ? ownKeysOf(data) : Object.keys(data)
+			const isArray = Array.isArray(data)
 
 			for (let i = 0; i < keys.length; i++) {
 				const k = keys[i]
 
 				if (this.index) {
+					const pathKey = isArray ? arrayPathKeyOf(k) : k
 					for (const node of this.index) {
 						if (node.allowsKey(k, ctx)) {
 							if (trav === "Allows") {
 								const result = travKey(
-									k,
+									pathKey,
 									() => node.value.tAllows(data[k as never], ctx),
 									ctx
 								)
 								if (!result) return false
 							} else {
 								travKey(
-									k,
+									pathKey,
 									() =>
 										applyValue(
-											node.value,
+											valueOf(node.value),
 											data[k as never],
 											ctx,
 											transformsKeys
@@ -708,29 +710,41 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		const errN = ctx.errN
 		const copies = !this.writesInto(ctx)
 		let out: any = data
-		const tfKey = (k: Key, value: unknown, node: BaseNode, input = value) => {
-			let transformed = travKey(k, () => transform(ctx, node, input), ctx)
+		const tfKey = (
+			k: Key,
+			value: unknown,
+			node: BaseNode,
+			input = value,
+			pathKey: PropertyKey = k
+		) => {
+			let transformed = travKey(pathKey, () => transform(ctx, node, input), ctx)
 			if (input !== value)
 				transformed = mergeTransformed(input, value, transformed)
 			if (Object.is(transformed, value)) return value
 			if (out === data && copies) out = this.copy(data)
-			return (out[k] = transformed)
+			setOwnValue(out, k, transformed)
+			return transformed
 		}
 		const hasIndexedProp = this.hasIndexedProp
 		const props = this.inOrder
 		for (let i = 0; i < props.length; i++) {
 			const prop = props[i]
+			// a value its default replaces isn't transformed first
 			if (!hasIndexedProp) {
-				if (prop.value.tfs && prop.key in data)
+				if (prop.value.tfs && prop.holdsValue(data))
 					tfKey(prop.key, data[prop.key as never], prop.value)
 				continue
 			}
-			if (!(prop.key in data)) continue
+			if (!prop.holdsValue(data)) continue
 			const keyErrorCount = ctx.errN
 			const input: unknown = data[prop.key as never]
 			let value = input
-			for (const step of this.tfsOf(prop)) {
+			const steps = this.tfsOf(prop)
+			const listed =
+				steps.some(step => step.indexed) && isDeletableKeyOf(data, prop.key)
+			for (const step of steps) {
 				if (ctx.errN > keyErrorCount) break
+				if (step.indexed && !listed) continue
 				if (step.signature && !allowsInBranch(ctx, step.signature, prop.key))
 					continue
 				value = tfKey(
@@ -746,12 +760,20 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.slicesSeq)
 			out = this.sequence!.tfElems(data as array, ctx, sliceOf)
 		else if (this.sequence?.tfs) {
-			const transformedSequence = transform(ctx, this.sequence, data)
-			if (transformedSequence !== data)
+			const transformedSequence =
+				this.undeclared === "delete" && ctx.inPlace ?
+					this.sequence.tfElems(
+						out as array,
+						ctx,
+						out === data ? copyOf : undefined
+					)
+				:	transform(ctx, this.sequence, out)
+			if (transformedSequence !== out)
 				out = this.copy(out, transformedSequence as object)
 		}
 		if (this.index) {
 			const keys = ownKeysOf(data)
+			const isArray = Array.isArray(data)
 			for (let i = 0; i < keys.length; i++) {
 				const k = keys[i]
 				if (hasIndexedProp && k in this.byKey) continue
@@ -769,7 +791,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 						k,
 						value,
 						node.value,
-						value === input || node.value.allows(value) ? value : input
+						value === input || node.value.allows(value) ? value : input,
+						isArray ? arrayPathKeyOf(k) : k
 					)
 				}
 			}
@@ -789,32 +812,52 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		)
 	}
 
-	applySharedKeys(data: object, ctx: InternalTraversal): boolean {
+	applySharedKeys(
+		data: object,
+		ctx: InternalTraversal,
+		// code compiled to write in place says so, as its ctx is any other's
+		inPlace: boolean | undefined = ctx.inPlace
+	): boolean {
 		const errN = ctx.errN
-		this._traverse("Apply", data, ctx, false)
+		this._traverse("Apply", data, ctx, false, inPlace)
 		for (const prop of this.inOrder)
-			if (prop.key in data) this.tfSharedKey(data, prop.key, ctx)
-		for (const k of ownKeysOf(data))
-			if (!(k in this.byKey)) this.tfSharedKey(data, k, ctx)
+			if (prop.holdsValue(data)) this.tfSharedKey(data, prop.key, ctx, inPlace)
+		const isArray = Array.isArray(data)
+		for (const k of ownKeysOf(data)) {
+			if (!(k in this.byKey))
+				this.tfSharedKey(data, k, ctx, inPlace, isArray ? arrayPathKeyOf(k) : k)
+		}
 		return !ctx.failFast || ctx.errN === errN
 	}
 
 	/** transforms a key's value through each constraint transforming it: its prop or the index signatures it matches */
-	private tfSharedKey(data: object, k: Key, ctx: InternalTraversal): void {
+	private tfSharedKey(
+		data: object,
+		k: Key,
+		ctx: InternalTraversal,
+		inPlace: boolean | undefined,
+		pathKey: PropertyKey = k
+	): void {
 		const prop = this.byKey[k]
 		if (prop && !this.tfsOf(prop).length) return
 		const constraints: BaseNode[] = prop ? [prop.value] : []
-		for (const index of this.index!)
-			if (allowsInBranch(ctx, index.signature, k)) constraints.push(index.value)
+		// a declared key data inherits or hides is no key of an index signature
+		const listed = !prop || isDeletableKeyOf(data, k)
+		if (listed) {
+			for (const index of this.index!) {
+				if (allowsInBranch(ctx, index.signature, k))
+					constraints.push(index.value)
+			}
+		}
 		const steps: TransformStep[] =
 			prop ?
-				this.tfsOf(prop)
+				this.tfsOf(prop).filter(step => listed || !step.indexed)
 			:	constraints.filter(n => n.tfs).map(node => ({ node }))
 		const input: unknown = data[k as never]
 		if (
 			!steps.length ||
 			!travKey(
-				k,
+				pathKey,
 				() => constraints.every(n => allowsInBranch(ctx, n, input)),
 				ctx
 			)
@@ -828,8 +871,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			const stepInput =
 				value === input || step.node.allows(value) ? value : input
 			const transformed = travKey(
-				k,
-				() => transform(ctx, step.node, stepInput),
+				pathKey,
+				() =>
+					transform(
+						ctx,
+						inPlace ? writingInPlace(step.node) : step.node,
+						stepInput
+					),
 				ctx
 			)
 			value =
@@ -860,16 +908,10 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			}
 		}
 		const sequence = this.sequence
-		if (
-			sequence?.defaultables &&
-			(data as array).length < sequence.preLen + sequence.defLen
-		) {
-			if (out === data && !this.writesInto(ctx)) out = this.copy(data)
-			for (
-				let i = (data as array).length - sequence.preLen;
-				i < sequence.defaultables.length;
-				i++
-			) {
+		if (sequence?.defaultables) {
+			for (let i = 0; i < sequence.defLen; i++) {
+				if (sequence.holdsElement(data as array, sequence.preLen + i)) continue
+				if (out === data && !this.writesInto(ctx)) out = this.copy(data)
 				const defaulted = sequence.defMorphs[i](out as never, ctx as never)
 				if (defaulted instanceof TransformErrors)
 					failed = defaulted.addTo(failed)
@@ -881,31 +923,32 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			addMorphErrs(ctx, failed)
 		}
 		// an object's copy drops a declared key data holds as a non-enumerable own prop
-		if (out !== data && !sequence) {
+		const keepDeclared = () => {
+			if (sequence) return
 			for (const prop of this.inOrder) {
-				if (!(prop.key in out) && prop.key in data)
-					out[prop.key as never] = data[prop.key as never]
-			}
-			for (const prop of this.protoProps) {
 				if (!hasOwn(out, prop.key) && hasOwn(data, prop.key))
-					out[prop.key as never] = data[prop.key as never]
+					setOwnValue(out, prop.key, data[prop.key as never])
 			}
 		}
+		if (out !== data) keepDeclared()
 		if (this.undeclared !== "delete" || sliced) return out
-		// assigning "__proto__" to a built result would set its prototype
+		// a result is built of own values, so data's own "__proto__" is copied
+		// only where it's declared, as compiled
 		if (
 			Object.getPrototypeOf(out) !== Object.prototype ||
-			hasOwn(out, "__proto__")
+			(hasOwn(out, "__proto__") && this.declaresKey("__proto__"))
 		) {
 			const undeclaredKeys = ownKeysOf(data).filter(k => !this.declaresKey(k))
 			if (!undeclaredKeys.length) return out
-			if (out === data) out = this.copy(data)
+			const copiedOnDelete = out === data
+			if (copiedOnDelete) out = this.copy(data)
 			for (const k of undeclaredKeys) delete out[k as never]
+			if (copiedOnDelete) keepDeclared()
 			return out
 		}
 		const result: Record<Key, unknown> = {}
 		for (const prop of this.inOrder)
-			if (prop.key in out) result[prop.key] = out[prop.key as never]
+			if (prop.key in out) setOwnValue(result, prop.key, out[prop.key as never])
 		for (const prop of this.protoProps) {
 			if (!this.tfsOf(prop).length && !hasOwn(data, prop.key))
 				delete result[prop.key]
@@ -913,7 +956,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.index) {
 			for (const k of ownKeysOf(out)) {
 				if (!(k in this.byKey) && this.declaresKey(k))
-					result[k] = out[k as never]
+					setOwnValue(result, k, out[k as never])
 			}
 		}
 		return result
@@ -926,8 +969,10 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 	private copy(data: object, copy = copyOf(data)): object {
 		if (this.sequence) {
-			for (const prop of this.inOrder)
-				if (prop.key in data) copy[prop.key as never] = data[prop.key as never]
+			for (const prop of this.inOrder) {
+				if (hasOwn(data, prop.key))
+					setOwnValue(copy, prop.key, data[prop.key as never])
+			}
 		}
 		return copy
 	}
@@ -957,9 +1002,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (!this.index) return tfs
 		for (const index of this.index) {
 			if (!index.value.tfs || index.value === prop.value) continue
-			if (index.signature.allowsCtx)
-				tfs.push({ node: index.value, signature: index.signature })
-			else if (index.signature.allows(prop.key)) tfs.push({ node: index.value })
+			if (index.signature.allowsCtx) {
+				tfs.push({
+					node: index.value,
+					signature: index.signature,
+					indexed: true
+				})
+			} else if (index.signature.allows(prop.key))
+				tfs.push({ node: index.value, indexed: true })
 		}
 		if (!isResolutionFinal()) return tfs
 		return ((this._tfsByKey ??= Object.create(null))[prop.key] = tfs)
@@ -1018,7 +1068,9 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (js.trav === "Transform") return this.jsTf(js)
 		if (js.trav === "Apply" && this.sharesTfs) {
 			js.if(`${js.ref(transformsValid)}(ctx)`, () =>
-				js.return(`${js.ref(this)}.applySharedKeys(data, ctx)`)
+				js.return(
+					`${js.ref(this)}.applySharedKeys(data, ctx${js.inPlace ? ", true" : ""})`
+				)
 			)
 		}
 
@@ -1030,9 +1082,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.sequence) js.check(this.sequence)
 
 		if (this.index) {
-			js.const("keys", "Object.keys(data)").for("i < keys.length", () =>
-				this.jsEntry(js.const("k", "keys[i]"), "string")
-			)
+			js.const("keys", "Object.keys(data)")
+				.const("isArray", "Array.isArray(data)")
+				.for("i < keys.length", () =>
+					this.jsEntry(js.const("k", "keys[i]"), "string")
+				)
 			if (this.indexSyms) {
 				js.loop("for (const k of Object.getOwnPropertySymbols(data))", () =>
 					this.jsEntry(js, "symbol")
@@ -1131,11 +1185,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			transformedProps.length === 1 &&
 			!js.needsCtx
 		for (let i = 0; i < transformedProps.length; i++) {
-			const { key, optional } = transformedProps[i]
+			const prop = transformedProps[i]
+			const { key, optional } = prop
 			const keyExpr = js.serialize(key)
 			const onChange = () => {
 				this.jsCopy(js, { first: i === 0 }).line(
-					`out${js.prop(key)} = transformed${i}`
+					jsSetOwnProp(js, "out", key, `transformed${i}`)
 				)
 				if (once) this.jsDeclaredCopy(js, [key])
 			}
@@ -1145,7 +1200,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				this.tfsOf(transformedProps[i]),
 				{
 					keyExpr,
-					...(optional ? { condition: `${keyExpr} in data` } : {}),
+					ownKey: `Object.prototype.${typeof key === "symbol" ? "hasOwnProperty" : "propertyIsEnumerable"}.call(data, ${keyExpr})`,
+					...(optional ? { condition: prop.jsHoldsValue(js, "data") } : {}),
 					...(deletes ? {} : { onChange })
 				}
 			)
@@ -1153,22 +1209,33 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.slicesSeq)
 			this.sequence!.jsElemTfs(js, "Array.prototype.slice.call(data)")
 		else if (this.sequence?.tfs) {
-			js.tfKey("transformedSequence", "data", [{ node: this.sequence }], {
-				onChange: () =>
-					this.jsCopyProps(js, "out", "transformedSequence").set(
-						"out",
-						"transformedSequence"
-					)
-			})
+			if (deletes && js.inPlace) {
+				this.sequence.jsElemTfs(js, `${js.ref(copyOf)}(data)`)
+				if (this.inOrder.length)
+					js.if("out !== data", () => this.jsCopyProps(js, "data", "out"))
+			} else {
+				js.tfKey("transformedSequence", "data", [{ node: this.sequence }], {
+					onChange: () =>
+						this.jsCopyProps(js, "out", "transformedSequence").set(
+							"out",
+							"transformedSequence"
+						)
+				})
+			}
 		}
 		if (transformedIndex.length) {
+			js.const("isArray", "Array.isArray(data)")
 			this.jsForOwnKeys(js, "data", () => {
 				if (this.hasIndexedProp)
 					js.if(`k in ${js.ref(this.byKey)}`, () => js.line("continue"))
 				const tfKey = (steps: TransformStep[]) =>
 					js.const("value", "data[k]").tfKey("transformed", "value", steps, {
 						keyExpr: "k",
-						onChange: () => this.jsCopy(js).line("out[k] = transformed")
+						pathKeyExpr: jsArrayPathKey(js),
+						onChange: () =>
+							this.jsCopy(js).line(
+								`${js.ref(setOwnValue)}(out, k, transformed)`
+							)
 					})
 				if (transformedIndex.length === 1) {
 					return js.if(
@@ -1210,7 +1277,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			`${keys.map(k => `!(${js.serialize(k)} in data) && `).join("")}${this.jsShapeCheck(js)}Object.getPrototypeOf(data) === Object.prototype`,
 			() => {
 				js.const("out", "{ ...data }")
-				for (const prop of this.defaultable) compileDefault(js, prop, "out")
+				for (const prop of this.defaultable)
+					compileDefault(js, prop, "out", true)
 				return this.jsDeclaredCopy(js, keys).return("out")
 			}
 		)
@@ -1223,7 +1291,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		let first = options?.first === true
 		for (const node of this.defaultable) {
 			js.if(`!(${node.jsHoldsValue(js, "data")})`, () =>
-				compileDefault(this.jsCopy(js, { first }), node, "out")
+				compileDefault(
+					this.jsCopy(js, { first }),
+					node,
+					"out",
+					!node.defaultsUndefined
+				)
 			)
 			first = false
 		}
@@ -1268,7 +1341,10 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			for (const prop of this.protoProps) {
 				js.if(
 					`!Object.prototype.hasOwnProperty.call(out, ${js.serialize(prop.key)}) && Object.prototype.hasOwnProperty.call(data, ${js.serialize(prop.key)})`,
-					() => js.line(`out${js.prop(prop.key)} = data${js.prop(prop.key)}`)
+					() =>
+						js.line(
+							jsSetOwnProp(js, "out", prop.key, `data${js.prop(prop.key)}`)
+						)
 				)
 			}
 			return js
@@ -1283,9 +1359,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		to: string
 	): NodeCompiler {
 		for (const prop of this.inOrder) {
-			const store = `${to}${js.prop(prop.key)} = ${from}${js.prop(prop.key)}`
-			if (prop.required) js.line(store)
-			else js.if(`${js.serialize(prop.key)} in data`, () => js.line(store))
+			js.if(
+				`Object.prototype.hasOwnProperty.call(${from}, ${js.serialize(prop.key)})`,
+				() =>
+					js.line(jsSetOwnProp(js, to, prop.key, `${from}${js.prop(prop.key)}`))
+			)
 		}
 		return js
 	}
@@ -1295,23 +1373,37 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		const sequence = this.sequence
 		if (!sequence?.defaultables) return
 		const defaultables = sequence.defaultables
-		js.if(`data.length < ${sequence.preLen + sequence.defLen}`, () => {
-			this.jsCopy(js)
+		const writeDefault = (i: number) => {
+			const [node, defaultValue] = defaultables[i]
+			const morph = sequence.defMorphs[i]
+			return typeof defaultValue !== "function" && !node.tfs ?
+					js.line(
+						`out[${sequence.preLen + i}] = ${serializeDefault(js, defaultValue)}`
+					)
+				:	compileDefaultMorph(
+						js,
+						sequence,
+						`${js.ref(morph)}(out${morph.length === 2 ? ", ctx" : ""})`,
+						"out"
+					)
+		}
+		// an undefined element is replaced too, so each is checked on its own
+		if (sequence.defaultsUndefined) {
 			for (let i = 0; i < defaultables.length; i++) {
-				const [node, defaultValue] = defaultables[i]
-				const index = sequence.preLen + i
-				const morph = sequence.defMorphs[i]
-				js.if(`data.length <= ${index}`, () =>
-					typeof defaultValue !== "function" && !node.tfs ?
-						js.line(`out[${index}] = ${serializeDefault(js, defaultValue)}`)
-					:	compileDefaultMorph(
-							js,
-							sequence,
-							`${js.ref(morph)}(out${morph.length === 2 ? ", ctx" : ""})`,
-							"out"
-						)
+				js.if(
+					`!(${sequence.jsHoldsElement(true, sequence.preLen + i)})`,
+					() => {
+						this.jsCopy(js)
+						return writeDefault(i)
+					}
 				)
 			}
+			return
+		}
+		js.if(`data.length < ${sequence.preLen + sequence.defLen}`, () => {
+			this.jsCopy(js)
+			for (let i = 0; i < defaultables.length; i++)
+				js.if(`data.length <= ${sequence.preLen + i}`, () => writeDefault(i))
 			return js
 		})
 	}
@@ -1319,8 +1411,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	/** writes the deletion of undeclared keys from a copy of data, after its transforms and defaults */
 	private jsDeleteFromCopy(
 		js: NodeCompiler,
-		transformedProps: Prop.Node[],
-		outMayBeCopied: boolean
+		transformedProps: Prop.Node[]
 	): NodeCompiler {
 		for (let i = 0; i < transformedProps.length; i++) {
 			const prop = transformedProps[i]
@@ -1331,13 +1422,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				`value${i}`
 			)
 			js.if(changed, () =>
-				this.jsCopy(js).line(`out${js.prop(prop.key)} = transformed${i}`)
+				this.jsCopy(js).line(
+					jsSetOwnProp(js, "out", prop.key, `transformed${i}`)
+				)
 			)
 		}
 		this.jsDefaults(js)
-		// out can differ from data only after a transform or a default
-		if (outMayBeCopied || transformedProps.length || this.defaultable.length)
-			this.jsDeclaredCopy(js)
 		const deletes = () =>
 			this.jsForOwnKeys(
 				js,
@@ -1353,6 +1443,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			)
 		if (this.sequence) js.if("!indexed", deletes)
 		else deletes()
+		this.jsDeclaredCopy(js)
 		return js.return("out")
 	}
 
@@ -1363,7 +1454,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		outMayBeCopied: boolean
 	): void {
 		const deleteFromCopy = (js: NodeCompiler) =>
-			this.jsDeleteFromCopy(js, transformedProps, outMayBeCopied)
+			this.jsDeleteFromCopy(js, transformedProps)
 		if (this.sequence) {
 			// only an array with non-index keys is scanned for undeclared ones
 			js.const(
@@ -1384,32 +1475,61 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			}
 			for (const node of this.defaultable)
 				unchanged.push(node.jsHoldsValue(js, "data"))
-			if (this.sequence.defaultables) {
-				unchanged.push(
-					`data.length >= ${this.sequence.preLen + this.sequence.defLen}`
-				)
-			}
+			const sequence = this.sequence
+			if (sequence.defaultsUndefined) {
+				// an undefined element is replaced too, so each is checked on its own
+				for (let i = 0; i < sequence.defLen; i++) {
+					unchanged.push(
+						`(${sequence.jsHoldsElement(true, sequence.preLen + i)})`
+					)
+				}
+			} else if (sequence.defaultables)
+				unchanged.push(`data.length >= ${sequence.preLen + sequence.defLen}`)
 			js.if(unchanged.join(" && "), () => js.return("data"))
 			deleteFromCopy(js)
 			return
 		}
+		// out is data unless an index signature's value changed, when it's a
+		// spread of data, which skips a declared key data holds as a
+		// non-enumerable own prop. Nothing has written a declared key to it
+		const unchanged = outMayBeCopied ? "data" : "out"
 		const outputOf = (prop: Prop.Node) => {
 			const i = transformedProps.indexOf(prop)
-			return i === -1 ? `out${js.prop(prop.key)}` : `transformed${i}`
+			return i === -1 ? `${unchanged}${js.prop(prop.key)}` : `transformed${i}`
 		}
 		const [literal, added] = this.resultLayout
-		const literalOf = (valueOf: (prop: Prop.Node) => string) =>
-			`{ ${literal.map(prop => `${typeof prop.key === "symbol" ? `[${js.ref(prop.key)}]` : prop.serializedKey}: ${valueOf(prop)}`).join(", ")} }`
+		const literalOf = (
+			props: array<Prop.Node>,
+			valueOf: (prop: Prop.Node) => string
+		) =>
+			`{ ${props
+				.map(
+					prop =>
+						`${
+							typeof prop.key === "symbol" ? `[${js.ref(prop.key)}]`
+							: prop.key === "__proto__" ? '["__proto__"]'
+							: prop.serializedKey
+						}: ${valueOf(prop)}`
+				)
+				.join(", ")} }`
 		// a literal's __proto__ is its prototype, which null would make null
 		if (js.copiesValues || this.declaresKey("__proto__"))
-			js.const("result", literalOf(outputOf))
+			js.const("result", literalOf(literal, outputOf))
 		else {
+			// a key with a plain default is written whether data holds it or not,
+			// so where it follows the literal's keys it has a slot there too:
+			// added after, it's the key each result grows a store to hold
+			const slots = [...literal]
+			for (const prop of added) {
+				if (!hasPlainDefault(prop)) break
+				slots.push(prop)
+			}
 			js.const(
 				"result",
-				literalOf(() => "null")
+				literalOf(slots, () => "null")
 			)
 			for (const prop of literal)
-				js.line(`result${js.prop(prop.key)} = ${outputOf(prop)}`)
+				js.line(jsSetOwnProp(js, "result", prop.key, outputOf(prop), true))
 		}
 		const copies =
 			this.declaresKey("__proto__") ?
@@ -1439,11 +1559,12 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		)
 		for (const prop of added) {
 			const store = () =>
-				js.line(`result${js.prop(prop.key)} = ${outputOf(prop)}`)
+				js.line(jsSetOwnProp(js, "result", prop.key, outputOf(prop), true))
 			if (prop.is("required")) store()
 			else {
 				js.if(prop.jsHoldsValue(js, "data"), store)
-				if (prop.hasDef()) js.else(() => compileDefault(js, prop, "result"))
+				if (prop.hasDef())
+					js.else(() => compileDefault(js, prop, "result", true))
 			}
 		}
 		for (const prop of this.protoProps) {
@@ -1460,7 +1581,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				() =>
 					js.if(
 						`!(k in ${js.ref(this.byKey)}) && (${this._jsDeclaresKey(js)})`,
-						() => js.line("result[k] = out[k]")
+						() => js.line(`${js.ref(setOwnValue)}(result, k, out[k])`)
 					),
 				"outKeys",
 				"outSymbols"
@@ -1506,7 +1627,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.index) {
 			for (const node of this.index) {
 				js.if(js.allows(node.signature, "k"), () =>
-					js.travKey("k", "data[k]", node.value)
+					js.travKey(
+						keyDomain === "string" ? jsArrayPathKey(js) : "k",
+						"data[k]",
+						node.value
+					)
 				)
 			}
 		}
@@ -1536,6 +1661,54 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	}
 }
 
+// a structure's props of the other kind as this one, all of them or those at
+// keys. A prop changing kind would move to its kind's canonical place
+const withKind = (
+	structure: StructureNode,
+	to: Prop.Kind,
+	keys: KeyOrKeyNode[]
+): StructureNode => {
+	const from = to === "required" ? "optional" : "required"
+	const convert = (prop: Prop.Node): Prop.Node =>
+		prop.is("optional") ?
+			structure.$.node("required", { key: prop.key, value: prop.requiredValue })
+		:	structure.$.node("optional", prop.inner)
+	const { required: _, optional: __, ...inner } = structure.inner
+	const next: dict = {}
+	if (keys.length) {
+		structure.assertHasKeys(keys)
+		const moved: Prop.Node[] = []
+		const kept: Prop.Node[] = []
+		for (const prop of structure[from] ?? []) {
+			;(keys.some(k => typeOrTermExtends(prop.key, k)) ? moved : kept).push(
+				prop
+			)
+		}
+		if (!moved.length) return structure
+		if (kept.length) next[from] = kept
+		next[to] = [...(structure[to] ?? []), ...moved.map(convert)]
+	} else {
+		if (inner.sequence) {
+			next.sequence =
+				to === "required" ?
+					inner.sequence.require()
+				:	inner.sequence.optionalize()
+		}
+		next[to] = structure.props.map(prop =>
+			prop.is(from) ? convert(prop) : prop
+		)
+	}
+	return structure.$.node("structure", {
+		...inner,
+		...next,
+		order: structure.keyOrder
+	})
+}
+
+// `k` as its path names it, where a loop over data's keys has declared isArray
+const jsArrayPathKey = (js: NodeCompiler): string =>
+	`(isArray ? ${js.ref(arrayPathKeyOf)}(k) : k)`
+
 const defaultableMorphsCache = new WeakCache<Morph>()
 
 type PartiallyInitializedStructure = attachmentsOf<Structure.Declaration> &
@@ -1561,7 +1734,7 @@ const constructStructuralMorphCacheKey = (
 			for (const index of node.index) cacheKey += index.signature.id + " | "
 		if (node.sequence) {
 			if (node.sequence.maxLength === null)
-				cacheKey += intrinsic.nonNegativeIntegerString.id
+				cacheKey += $ark.kw.nonNegativeIntegerString.id
 			else {
 				for (let i = 0; i < node.sequence.tuple.length; i++)
 					cacheKey += i + " | "
@@ -1572,6 +1745,14 @@ const constructStructuralMorphCacheKey = (
 
 	return cacheKey
 }
+
+// a node compiled to write in place keeps the transform that copies as its
+// own, which is what a method reading the node would call
+const writingInPlace = (node: BaseNode): BaseNode =>
+	node.c.transformInPlace ?
+		// defined, since a frozen node's own can't be assigned over
+		Object.create(node, { tTransform: { value: node.c.transformInPlace } })
+	:	node
 
 const getPossibleMorph = (
 	node: PartiallyInitializedStructure
@@ -1588,14 +1769,37 @@ const getPossibleMorph = (
 	return defaultableMorphsCache.set(cacheKey, $arkStructuralMorph)
 }
 
+// assigning "__proto__" or an inherited accessor/read-only property invokes
+// prototype setters or throws instead of defining an own key
+const jsSetOwnProp = (
+	js: NodeCompiler,
+	target: string,
+	key: Key,
+	value: string,
+	isPlain = false
+): string =>
+	key === "__proto__" ?
+		`Object.defineProperty(${target}, "__proto__", { value: ${value}, writable: true, enumerable: true, configurable: true })`
+	: key in Object.prototype ?
+		`${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
+	: isPlain ? `${target}${js.prop(key)} = ${value}`
+	: `Object.getPrototypeOf(${target}) === Object.prototype ? (${target}${js.prop(key)} = ${value}) : ${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
+
 export const compileDefault = (
 	js: NodeCompiler,
 	node: Optional.Node.withDefault,
-	out: string
+	out: string,
+	isPlain = false
 ): NodeCompiler => {
-	if (typeof node.default !== "function" && !node.value.tfs) {
+	if (hasPlainDefault(node)) {
 		return js.line(
-			`${out}${js.prop(node.key)} = ${serializeDefault(js, node.default)}`
+			jsSetOwnProp(
+				js,
+				out,
+				node.key,
+				serializeDefault(js, node.default),
+				isPlain
+			)
 		)
 	}
 	return compileDefaultMorph(
@@ -1605,6 +1809,10 @@ export const compileDefault = (
 		out
 	)
 }
+
+// one compileDefault writes as a value, calling nothing
+const hasPlainDefault = (node: Prop.Node): boolean =>
+	node.hasDef() && typeof node.default !== "function" && !node.value.tfs
 
 // -0 would serialize as 0
 const serializeDefault = (js: NodeCompiler, value: unknown): string =>
@@ -1720,6 +1928,20 @@ export const normalizeIndex = (
 		k => k.is("unit")
 	)
 
+	for (const n of enumerableBranches) {
+		if (typeof n.unit !== "string" && typeof n.unit !== "symbol")
+			throwParseError(writeInvalidPropertyKeyMessage(signature.expression))
+	}
+
+	if (
+		nonEnumerableBranches.length &&
+		!signature.equals($ark.kw.string) &&
+		!signature.equals($ark.kw.symbol) &&
+		!signature.equals($ark.kw.key) &&
+		!signature.extends($ark.kw.key)
+	)
+		throwParseError(writeInvalidPropertyKeyMessage(signature.expression))
+
 	if (!enumerableBranches.length) {
 		return {
 			index: $.node("index", { signature: signature as Index.KeyNode, value })
@@ -1765,4 +1987,4 @@ export const writeDuplicateKeyMessage = <key extends Key>(
 ): writeDuplicateKeyMessage<key> => `Duplicate key ${printable(key) as never}`
 
 export type writeDuplicateKeyMessage<key extends Key> =
-	`Duplicate key '${describe<key>}'`
+	`Duplicate key ${describe<key>}`

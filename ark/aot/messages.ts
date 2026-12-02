@@ -1,5 +1,5 @@
-import type { ErrorDetail, MutatesInput } from "@ark/schema"
-import { capitalize, printable } from "@ark/util"
+import type { ErrorDetail, MutatesInput } from "arktype/schema"
+import { capitalize, printable } from "./util.ts"
 import type { PrecompilePluginOptions } from "./driver.ts"
 import {
 	packageNameOf,
@@ -10,11 +10,17 @@ import {
 } from "./host.ts"
 import type { Rule } from "./diagnostics.ts"
 
+export const droppedNarrowHint =
+	"Derive from the base properties and apply .narrow() to the result, or put // @ark-allow-drop-narrow on the line before it if dropping it is intended."
+
 export const writeUnreadableConfigMessage = (path: string): string =>
 	`The config module ${path} can't be read. Name a module that exists as the build's config.`
 
 export const writeUnreproducedScanMessage = (): string =>
 	"@ark/aot scanned this build's program unlike an earlier build did, whose modules its cache already gave the bundler, so it can't write the rest to match them. The next build scans it anew. Report this at https://github.com/arktypeio/arktype/issues, as a program should be written alike each time."
+
+export const writeChangedScanMessage = (): string =>
+	"Files @ark/aot read for this build's program changed while it built, as a package install relinking node_modules changes them, so it can't write the rest to match the modules its cache already gave the bundler. Build again once nothing is changing them."
 
 export const writeChangedSettingsMessage = (path: string): string =>
 	`The precompile settings in ${path} changed while Next ran, and arktype keeps what it compiled under the earlier ones for the process. Restart \`next dev\` to build with the new settings.`
@@ -81,7 +87,7 @@ export const writeVariantImportMessage = (
 	specifier: string,
 	variant: RuntimeVariant
 ): string =>
-	`${importer} imports ${specifier}, which a build with ${writeVariantOption(variant)} can't load beside its runtime, a copy of @ark/schema's whose errors are a class of their own. Import what it reads from arktype, which a standalone build resolves to that runtime, or build ${writeWithoutVariant(variant)}.`
+	`${importer} imports ${specifier}, which a build with ${writeVariantOption(variant)} can't load beside its runtime, a copy of arktype/schema's whose errors are a class of their own. Import what it reads from arktype, which a standalone build resolves to that runtime, or build ${writeWithoutVariant(variant)}.`
 
 export const writeTextlessMessage = (path: string): string =>
 	`${path} imports arktype but was loaded without @ark/aot/node's hooks, before register() ran or by a loader that compiles it itself, as tsx does in a CommonJS package, so a standalone build can't precompile it. Register them first, as with \`node --import ./register.ts\`, and let Node run the TypeScript rather than a loader like tsx.`
@@ -101,8 +107,24 @@ export const writeExternalizedMessage = (
 ): string =>
 	`The build's \`${option}\` option leaves ${specifier} ${loadedAtRuntime}. Remove ${packageNameOf(specifier)} from \`${option}\`.`
 
-export const writeNextExternalMessage = (specifier: string): string =>
-	`Next.js leaves the pages router's dependencies external on the server, so it leaves ${specifier} ${loadedAtRuntime}. Add \`bundlePagesRouterDependencies: true\` to next.config.js, so Next.js bundles them as it does the app router's, and leave ${packageNameOf(specifier)} out of \`serverExternalPackages\`.`
+// each package arktype loads, which Next.js bundles one by one
+const arktypePackages = ["arktype"]
+
+export const writeNextExternalMessage = (
+	specifier: string,
+	// whether the build reads each module Next.js leaves external, as
+	// webpack's does, so it fails one that still loads arktype
+	readsExternals = false
+): string => {
+	const name = packageNameOf(specifier)
+	const transpiled = [
+		...(arktypePackages.includes(name) ? [] : [name]),
+		...arktypePackages
+	]
+		.map(name => JSON.stringify(name))
+		.join(", ")
+	return `Next.js leaves the pages router's dependencies external on the server, so it leaves ${specifier} ${loadedAtRuntime}. Add \`bundlePagesRouterDependencies: true\` to next.config.js, so Next.js bundles them as it does the app router's, ${readsExternals ? `or add ${transpiled} to \`transpilePackages\`, so it bundles only those, ` : ""}and leave ${name} out of \`serverExternalPackages\`.`
+}
 
 // a Turbopack build's read of the project, which it needn't have to be right
 export const writeUnreadProgramMessage = (reason: string): string =>
@@ -161,7 +183,7 @@ export const writeAliasMessage = (
 // `resolved` is where @ark/schema/runtime resolves other than to the module
 // the loader writes as the build's copy
 export const writeRuntimeAliasMessage = (resolved: string): string =>
-	`@ark/schema/runtime resolves to ${resolved} rather than ${runtimeShimSpecifier}, which the loader writes as the runtime the build's options load. Add to turbopack.resolveAlias: ${JSON.stringify({ "@ark/schema/runtime": runtimeShimSpecifier })}.`
+	`arktype/schema/runtime resolves to ${resolved} rather than ${runtimeShimSpecifier}, which the loader writes as the runtime the build's options load. Add to turbopack.resolveAlias: ${JSON.stringify({ "arktype/schema/runtime": runtimeShimSpecifier })}.`
 
 export const runtimeShimSpecifier = "@ark/aot/turbopack/runtime"
 
@@ -247,14 +269,18 @@ export const derivedHint = `If it isn't a Type, read it off a value the build ca
 
 export const hintsByRule: Record<Exclude<Rule, "syntax">, string> = {
 	R1: "Standalone builds construct every Type at build time. Make it static, or put // @ark-runtime on the line before it, so arktype defines it at runtime.",
-	R2: "arktype runs this callback while defining the type, so the build computes its result. Make it a static helper: one expression, or consts and one `return`, in the static subset.",
+	R2: "arktype runs this callback while defining the type, so the build computes its result. Make it a static helper: one expression, or consts, `if`s that return and a final `return`, in the static subset.",
 	R3: "The configuration is fixed before the first Type is created. Call configure() once, with a static argument, in the build's `config` module.",
 	R4: `Standalone builds do not ship arktype. Use it inside a precompiled definition, or build with runtime: "arktype".`,
 	unsupported:
 		"Standalone builds can't precompile every definition yet. Put // @ark-runtime on the line before it, so arktype defines it at runtime.",
 	parse: "Fix the definition, which throws the same ParseError at runtime.",
-	copies: copiesHint
+	copies: copiesHint,
+	"dropped-narrow": droppedNarrowHint
 }
+
+export const codecsImportHint =
+	'Import "arktype/codecs" in this module or one it imports, as arktype throws reading .encode before it loads.'
 
 const opaqueSchemaNote =
 	"A Standard Schema other than a Type, like a Zod schema, needs no change."
@@ -316,22 +342,26 @@ export const writeStaticHint = (
 	dynamic &&
 	`Replace \`${dynamic}\` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime.`
 
+// a refused definition an island can't take over, as arktype would be handed
+// the validators the build wrote for the Types it composes
+const composedIslandNote =
+	"A // @ark-runtime island can't define this one alone, as what it composes is precompiled."
+
+const islandClause =
+	", or put // @ark-runtime on the line before the definition, so arktype defines it at runtime."
+
+// the hint for it, from one that offers an island
+export const writeComposedRuntimeHint = (hint: string): string =>
+	hint.endsWith(islandClause) ?
+		`${hint.slice(0, -islandClause.length)}, or build with runtime: "arktype", so arktype defines it at runtime. ${composedIslandNote}`
+	:	`Build with runtime: "arktype", so arktype defines it at runtime, or define it from values the build can read, moving what varies into a narrow or morph, which runs as data is validated. ${composedIslandNote}`
+
+// e.g. `User.array()` where `User`'s own definition is refused
+export const composedRefusalHint =
+	"Fix the definition it composes, as that one's report says, and the build precompiles this one with it."
+
 export const writeNoConfigHint = (path: string): string =>
 	`Name this module as the build's config in ark.json: { "precompile": { "config": ${JSON.stringify(/^\.{0,2}\//.test(path) ? path : `./${path}`)} } }`
-
-// a standalone validator's issues stay apart at one path, where arktype
-// merges them into an intersection, so only these have an exact rewrite
-const errorReaderRewrites: Record<string, (errors: string) => string> = {
-	byPath: errors =>
-		`Object.fromEntries(${errors}.issues.map(issue => [issue.path.join("."), issue]))`,
-	flatByPath: errors =>
-		`Object.groupBy(${errors}.issues, issue => issue.path.join("."))`
-}
-
-export const writeErrorReaderHint = (name: string, errors: string): string =>
-	name in errorReaderRewrites ?
-		`Write it as \`${errorReaderRewrites[name](errors)}\`, whose keys join each path with ".", where arktype writes an index as [0], or build with runtime: "arktype".`
-	:	`Read \`${errors}.issues\`, each with its path and message, as in \`for (const { path, message } of ${errors}.issues)\`, or build with runtime: "arktype".`
 
 // a standalone validator writes its errors only in English
 export const writeMessageInHint = (issue: string): string =>
@@ -381,7 +411,7 @@ export const isUnstaticHelperReason = (reason: string): boolean =>
 	unstaticHelperPattern.test(reason)
 
 const writeHelperBodyFix = (fn: string): string =>
-	`write ${fn} as one expression, or as consts and one \`return\`, so the build precompiles each call with the values it's passed`
+	`write ${fn} as one expression, or as consts, \`if\`s that return and a final \`return\`, so the build precompiles each call with the values it's passed`
 
 export const writeOpaqueHelperHint = (reasons: string[]): string => {
 	const fn = reasons
@@ -427,7 +457,7 @@ const textHints: [
 			`Precompile ${name} with the program: in ark.json (or package.json's "ark" key), set "precompile": { "dependencies": { "${name}": "aot" } }, or "arktype" in place of "aot" where it defines Types from values known only at runtime.`
 	],
 	[
-		/^`(.+)` is a package --emit leaves to Node, though (?:it|(.+)) imports arktype$/,
+		/^`(.+)` is a package ark emit leaves to Node, though (?:it|(.+)) imports arktype$/,
 		(specifier, name = specifier) =>
 			`Bundle the program with arktype's plugin, which precompiles ${name} with it where it opts in, or put // @ark-runtime on the line before this definition, so arktype defines it at runtime.`
 	],
@@ -442,6 +472,10 @@ const textHints: [
 	[
 		/^a configured predicate \w+ that a narrow or morph raises/,
 		`A standalone validator writes what a narrow or morph raises from what it passes to ctx.reject(). Pass the text there, or build with runtime: "arktype".`
+	],
+	[
+		/^the `.+` keys? `.+` passes to ctx\.\w+\(\)/,
+		`A standalone validator's error keeps only the code, path, data, expected and message a narrow or morph raises. Read what the program needs from those, or put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so its errors keep every key.`
 	],
 	[
 		/^`(.+)` is a runtime island's Type, which a precompiled site can't receive$/,
@@ -460,6 +494,10 @@ const textHints: [
 	[
 		/^the Standard Schema .+ can't be precompiled to a standalone validator$/,
 		"Define the schema with ArkType, which the build precompiles, or put // @ark-runtime on the line before this definition, so arktype defines it at runtime."
+	],
+	[
+		/^fromJsonSchema's .+ can't be precompiled to a standalone validator$/,
+		`Put // @ark-runtime on the line before this definition, or build with runtime: "arktype", so arktype defines it at runtime.`
 	],
 	[
 		/writer, which reads each branch's errors/,
@@ -507,3 +545,41 @@ export const writeLaterLoaderCommonJsMessage = (
 	loaders: string[]
 ): string =>
 	`${loaders.length ? loaders.join(", ") : "A loader"} ${loaders.length > 1 ? "compile" : "compiles"} ${module} to CommonJS after arktype's loader read it, so the build can't check what the program as built reads of its validators. Have ${loaders.length > 1 ? "them" : "it"} emit ES modules, as TypeScript's module: "esnext" does, or set prune: false to build each validator whole.`
+
+const listOf = (plugins: string[]): string =>
+	plugins.length ? plugins.join(", ") : "A plugin"
+
+const themOf = (plugins: string[]): string =>
+	plugins.length > 1 ? "them" : "it"
+
+// a read a transform after the plugin's adds to a module, which a Rollup,
+// Rolldown or Vite build reads only once it's built, with what's left out
+// already written. No order of plugins has the build keep what such a read
+// needs, as it reads each module from its file, so the fix is a setting
+// `members` are those that, set true, have a build keep all the read needs
+export const writeLaterTransformReadMessage = (
+	module: string | undefined,
+	read: string,
+	plugins: string[],
+	members: string[] = []
+): string =>
+	`${listOf(plugins)} transformed ${module ?? "a module"} after arktype's plugin read it, and the program as built reads what the build left out of its validators: ${read}. Set ${members.length ? `${members.join(" and ")} true in members, or ` : ""}prune: false to build each validator whole.`
+
+// a module a transform after the plugin's compiles to CommonJS, whose reads
+// of a validator the build can't follow
+export const writeLaterTransformCommonJsMessage = (
+	module: string,
+	plugins: string[]
+): string =>
+	`${listOf(plugins)} ${plugins.length > 1 ? "compile" : "compiles"} ${module} to CommonJS after arktype's plugin read it, so the build can't check what the program as built reads of its validators. Have ${themOf(plugins)} emit ES modules, or set prune: false to build each validator whole.`
+
+// a module whose precompiled code a transform after the plugin's changed, so
+// what it reads of each validator there can't be told from what the plugin
+// wrote. `ahead` writes how to run a plugin ahead of arktype's, which then
+// reads what that plugin wrote
+export const writeLaterTransformRewroteMessage = (
+	module: string,
+	plugins: string[],
+	ahead: (it: string) => string
+): string =>
+	`${listOf(plugins)} changed the validators arktype's plugin wrote in ${module}, so the build can't check what the program as built reads of them. ${ahead(themOf(plugins))}, or set prune: false to build each validator whole.`

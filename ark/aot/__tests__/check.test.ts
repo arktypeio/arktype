@@ -1,8 +1,13 @@
 import { attest, contextualize } from "@ark/attest"
 import { fromHere } from "@ark/fs"
-import { check } from "@ark/aot/internal/check.ts"
+import {
+	check,
+	writeMissingTsconfigMessage,
+	writeNoSourcesMessage,
+	writeSkippedSourcesMessage
+} from "@ark/aot/internal/check.ts"
 import { spawnSync } from "node:child_process"
-import { readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { runCli, tempDir, writeFixture } from "./utils.ts"
 
@@ -30,6 +35,74 @@ contextualize(function (this: Mocha.Suite) {
 			"main.ts:2:18  accepted",
 			"main.ts:3:18  accepted",
 			"2 sites in 1 file: 2 accepted (100.0%)"
+		])
+	})
+
+	it("accepts a tuple expression spread as declare<X>().type's arguments", () => {
+		const root = writeFixture({
+			"main.ts": `import { type } from "arktype"
+const A = type({ kind: "'a'" })
+const B = type({ kind: "'b'" })
+export const Letter = type.declare<"a" | "b">().type("===", "a", "b")
+export const Kind = type.declare<{ kind: "a" } | { kind: "b" }>().type(A, "|", B)
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:11  accepted",
+			"main.ts:3:11  accepted",
+			"main.ts:4:23  accepted",
+			"main.ts:5:21  accepted",
+			"4 sites in 1 file: 4 accepted (100.0%)"
+		])
+	})
+
+	it("accepts reading a validator's errors by path", () => {
+		const root = writeFixture({
+			"main.ts": `import { byAncestorPath, byPath, flatByPath, flatMessagesByPath, lineOf, messageIn, type } from "arktype"
+const User = type({ name: "string" })
+export const read = (data: unknown) => {
+	const out = User(data)
+	return out instanceof type.errors ?
+			[byPath(out), flatByPath(out), flatMessagesByPath(out), byAncestorPath(out), out.issues.map(lineOf)]
+		:	out
+}
+export const translate = (data: unknown) => {
+	const out = User(data)
+	return out instanceof type.errors ? messageIn(out.issues[0], {} as never) : out
+}
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:14  accepted",
+			'main.ts:11:38  messageIn(out.issues[0], {} as never) calls messageIn, which arktype/runtime doesn\'t export\n  Read `out.issues[0].message`, which a standalone validator writes in English, or build with runtime: "arktype" to write it in a locale.',
+			"1 site in 1 file: 1 accepted (100.0%), 1 error outside a site"
+		])
+	})
+
+	it("reads errors off a Type chained from a keyword of type", () => {
+		const root = writeFixture({
+			"main.ts": `import { type } from "arktype"
+const Digits = type.string.matching(/^\\d+$/, "Digits only")
+const Amount = type.number.moreThan(0, "Enter an amount")
+export const digits = (data: unknown) => {
+	const out = Digits(data)
+	return out instanceof type.errors ? out.issues[0]?.message : out
+}
+export const amount = (data: unknown) => {
+	const out = Amount(data)
+	return out instanceof type.errors ? out.issues[0]?.message : out
+}
+export const name = (data: unknown) => {
+	const out = type.string(data)
+	return out instanceof type.errors ? out.issues[0]?.message : out
+}
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:16  accepted",
+			"main.ts:3:16  accepted",
+			"main.ts:13:14  accepted",
+			"3 sites in 1 file: 3 accepted (100.0%)"
 		])
 	})
 
@@ -80,6 +153,81 @@ contextualize(function (this: Mocha.Suite) {
 		attest(check([], { cwd: fromHere("unloadableTsconfig") }).lines).snap([
 			"site.ts:4:21  accepted",
 			"1 site in 2 files: 1 accepted (100.0%)"
+		])
+	})
+
+	it("applies a tsconfig's paths to a file its include leaves out", () => {
+		// as esbuild, Bun and a bundler's alias for the same names do, though
+		// TypeScript applies them only to what the tsconfig includes
+		const root = writeFixture({
+			"tsconfig.json": `{ "compilerOptions": { "paths": { "@app/*": ["./src/*"] } }, "include": ["src"] }`,
+			"src/user.ts": `import { type } from "arktype"\nexport const User = type({ name: "string" })\n`,
+			"tests/user.test.ts": `import { type } from "arktype"\nimport { User } from "@app/user.ts"\nexport const Users = type({ users: User.array() })\n`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"src/user.ts:2:21  accepted",
+			"tests/user.test.ts:3:22  accepted",
+			"2 sites in 2 files: 2 accepted (100.0%)"
+		])
+	})
+
+	it("reports a refused definition once, naming it where another composes it", () => {
+		const root = writeFixture({
+			"limits.ts": `import { type } from "arktype"\nexport const Limited = type(\`string <= \${Number(process.env.MAX)}\`)\n`,
+			"main.ts": `import { type } from "arktype"\nimport { Limited } from "./limits.ts"\nexport const A = Limited.array()\nexport const B = type({ b: Limited })\n`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"limits.ts:2:24  type(`string <= ${Number(process.env.MAX)}`) cannot be precompiled\n  `process` is a global the build does not read\n  Replace `process.env.MAX` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime.",
+			"main.ts:3:18  Limited.array composes `Limited`, which can't be precompiled\n  `Limited` is imported from limits.ts\n  `process` is a global the build does not read\n  Fix the definition it composes, as that one's report says, and the build precompiles this one with it.",
+			"main.ts:4:18  type({ b: Limited }) cannot be precompiled\n  `Limited` is imported from limits.ts\n  `process` is a global the build does not read\n  Fix the definition it composes, as that one's report says, and the build precompiles this one with it.",
+			"2 sites in 2 files: 0 accepted (0.0%), 1 error outside a site"
+		])
+	})
+
+	it("says where an island can't define what a runtime value defines", () => {
+		const root = writeFixture({
+			"main.ts": `import { type } from "arktype"
+const Address = type({ line1: "string" })
+declare const useSaved: () => string
+const useLimit = () => {
+	const limit = useSaved()
+	if (!limit) throw new Error("no limit")
+	return limit.length
+}
+export const Form = () => {
+	const limit = useLimit()
+	return type({ address: Address, note: \`string <= \${limit}\` })
+}
+export const Field = () => type(\`string <= \${useLimit()}\`)
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:17  accepted",
+			'main.ts:11:9  type({ address: Address, note: `string <= ${limit}` }) cannot be precompiled\n  `limit` is `useLimit()` (main.ts:10:8)\n  `useLimit()` calls a hook, whose result is known only as a component renders\n  Replace `useLimit()` with a value the build can read, like a literal or a const holding one, or build with runtime: "arktype", so arktype defines it at runtime. A // @ark-runtime island can\'t define this one alone, as what it composes is precompiled.',
+			"main.ts:13:28  type(`string <= ${useLimit()}`) cannot be precompiled\n  `useLimit()` calls a hook, whose result is known only as a component renders\n  Replace `useLimit()` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime.",
+			"3 sites in 1 file: 1 accepted (33.3%)"
+		])
+	})
+
+	it("reads what only types a value as data", () => {
+		// a Type reads undefined for \`infer\` as a validator does, and what's
+		// typed by it is data however deep the path
+		const root = writeFixture({
+			"main.ts": `import { type } from "arktype"
+export const Group = type({ name: "string", cards: type({ id: "string" }).array() })
+export const defaults = { values: Group.infer }
+interface Props {
+	name: typeof Group.infer.name
+	cards: typeof Group.infer.cards
+}
+export const idsOf = ({ cards }: Props) => cards.map(card => card.id)
+type Cards = typeof Group.inferIn.cards
+export const firstOf = (cards: Cards) => cards.filter(card => card.id)[0]
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:22  accepted",
+			"1 site in 1 file: 1 accepted (100.0%)"
 		])
 	})
 
@@ -186,7 +334,7 @@ contextualize(function (this: Mocha.Suite) {
 		)
 		attest([status, stderr]).equals([
 			1,
-			"arktype-precompile needs Node 22.12 or later (this is 22.11.0)\n"
+			"@ark/aot needs Node 22.12 or later (this is 22.11.0)\n"
 		])
 	})
 
@@ -344,6 +492,66 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 		attest(check(["src", "src/**/*.ts"], { cwd: root }).lines).equals(expected)
 	})
 
+	it("checks a script outside cwd that a checked one imports, as the build transforms it", () => {
+		const helpers = `import { type Type, type } from "arktype"\n\nexport const checked = (base: Type, match?: Type) =>\n\t(match ?? type.unknown).narrow(data => base.allows(data))\n`
+		const root = writeFixture({
+			"lib/package.json": `{ "name": "lib", "exports": "./helpers.ts" }`,
+			"lib/helpers.ts": helpers,
+			"shared/helpers.ts": helpers,
+			"app/package.json": `{ "dependencies": { "lib": "workspace:*" } }`,
+			"app/main.ts": `import { type } from "arktype"\nimport { checked } from "lib"\nimport { checked as shared } from "../shared/helpers.ts"\n\nexport const A = checked(type("string"))\nexport const B = shared(type("number"))\n`
+		})
+		// as a workspace links it
+		mkdirSync(join(root, "app", "node_modules"))
+		symlinkSync(join(root, "lib"), join(root, "app", "node_modules", "lib"))
+		attest(
+			check([], { cwd: join(root, "app") }).lines.map(
+				line => line.split("\n")[0]
+			)
+		).snap([
+			"main.ts:5:26  accepted",
+			"main.ts:6:25  accepted",
+			"../lib/helpers.ts:4:2  (match ?? type.unknown).narrow reads narrow, which a standalone validator lacks",
+			"../lib/helpers.ts:4:12  accepted",
+			"../shared/helpers.ts:4:2  (match ?? type.unknown).narrow reads narrow, which a standalone validator lacks",
+			"../shared/helpers.ts:4:12  accepted",
+			"4 sites in 3 files: 4 accepted (100.0%), 2 errors outside a site"
+		])
+	})
+
+	it("fails the patterns among several that name no script, naming only them", () => {
+		const root = writeFixture({
+			"package.json": "{}",
+			"src/main.ts": `import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n`
+		})
+		attest(() => check(["src", "srcc"], { cwd: root })).throws(
+			writeNoSourcesMessage(["srcc"], root)
+		)
+		attest(() => check(["srcc", "src", "nope/*.ts"], { cwd: root })).throws(
+			writeNoSourcesMessage(["srcc", "nope/*.ts"], root)
+		)
+	})
+
+	it("says a path holding scripts only in directories it skips isn't a typo", () => {
+		const root = writeFixture({
+			"package.json": "{}",
+			"src/main.ts": `import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n`,
+			"scripts/build/make.ts": "export {}\n",
+			"scripts/out/emit.ts": "export {}\n",
+			"types/index.d.ts": "export {}\n",
+			"empty/readme.md": "# nothing to check\n"
+		})
+		attest(() => check(["src", "scripts"], { cwd: root })).throws(
+			writeSkippedSourcesMessage(["scripts"])
+		)
+		attest(() => check(["types", "scripts"], { cwd: root })).throws(
+			writeSkippedSourcesMessage(["types", "scripts"])
+		)
+		attest(() => check(["empty", "scripts"], { cwd: root })).throws(
+			`${writeNoSourcesMessage(["empty"], root)}\n${writeSkippedSourcesMessage(["scripts"])}`
+		)
+	})
+
 	it("reads the options a plugin call passes", () => {
 		const root = writeFixture({
 			"package.json": "{}",
@@ -352,7 +560,7 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 			"src/main.ts": `import "./config.ts"\nimport { type } from "arktype"\n\nexport const User = type({ name: "string" })\n`
 		})
 		attest(check(["src/**/*.ts"], { cwd: root }).lines).snap([
-			"vite.config.ts:5:12  precompile.vite() sets config, so --check does too",
+			"vite.config.ts:5:12  precompile.vite() sets config, so ark check does too",
 			"src/main.ts:4:21  accepted",
 			"1 site in 2 files: 1 accepted (100.0%)"
 		])
@@ -367,12 +575,12 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 		})
 		const result = runCli(root, "--check", "config.ts")
 		attest(`${result.status} ${result.stderr}`).snap(
-			'1 build.ts:5:25  --check can\'t read the `config` precompile.esbuild() is passed, so it can\'t check what the build does\n  Set config in ark.json (or package.json\'s "ark" key), as { "precompile": { "config": ... } }, which precompile.esbuild() reads too, or pass it to --check as --config.\n'
+			'1 build.ts:5:25  ark check can\'t read the `config` precompile.esbuild() is passed, so it can\'t check what the build does\n  Set config in ark.json (or package.json\'s "ark" key), as { "precompile": { "config": ... } }, which precompile.esbuild() reads too, or pass it to ark check as --config.\n'
 		)
 		attest(() =>
 			check(["config.ts"], { cwd: root, config: "config.ts" })
 		).throws.snap(
-			"Error: vitest.config.ts:3:28  precompile.vite() sets errors other than precompile.esbuild() at build.ts:5:25, so --check can't tell which build to check\n  Pass the one to check as --errors, or set it once in ark.json (or package.json's \"ark\" key)."
+			"Error: vitest.config.ts:3:28  precompile.vite() sets errors other than precompile.esbuild() at build.ts:5:25, so ark check can't tell which build to check\n  Pass the one to check as --errors, or set it once in ark.json (or package.json's \"ark\" key)."
 		)
 		attest(
 			check(["config.ts"], { cwd: root, config: "config.ts", errors: "first" })
@@ -401,7 +609,7 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 			"src/main.ts": `import { User } from "./schemas.ts"\nimport "./config.ts"\n\nconsole.log(User({ name: "a", extra: 1 }))\n`
 		})
 		attest(check(["src/**/*.ts"], { cwd: root }).lines).snap([
-			"vite.config.ts:3:28  precompile.vite() sets config, so --check does too",
+			"vite.config.ts:3:28  precompile.vite() sets config, so ark check does too",
 			'src/main.ts:1:1  import { User } from "./schemas.ts" loads src/schemas.ts, which creates a Type, before the config module src/config.ts runs configure()\n  unless the program loaded src/config.ts earlier, creating the Type throws\n  Import src/config.ts first, before any module that creates a Type, or set allowUnsafe: true to build anyway, with a warning.',
 			"src/schemas.ts:3:21  accepted",
 			"1 site in 3 files: 1 accepted (100.0%), 1 error outside a site"
@@ -449,12 +657,12 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 				`import { precompile } from "@ark/aot/unplugin"\n\nconst plugins = [precompile.vite]\n\nexport default { plugins: [plugins[0](${options})] }\n`
 			)
 		]).snap([
-			"webpack.config.cjs:3:30  precompile.webpack() sets config, errors, so --check does too",
-			"next.config.js:3:40  aot.precompile.webpack() sets config, errors, so --check does too",
-			"vite.config.ts:3:28  aot.precompile.vite() sets config, errors, so --check does too",
-			"vite.config.ts:3:21  precompile.vite() sets config, errors, so --check does too",
-			"next.config.js:2:44  the @ark/aot/turbopack loader sets config, errors, so --check does too",
-			'Error: vite.config.ts:1:1  --check can\'t read the options the plugin is passed, so it can\'t check what the build does\n  Set the options in ark.json (or package.json\'s "ark" key), as { "precompile": { ... } }, which the plugin reads too, or pass each to --check as a flag.'
+			"webpack.config.cjs:3:30  precompile.webpack() sets config, errors, so ark check does too",
+			"next.config.js:3:40  aot.precompile.webpack() sets config, errors, so ark check does too",
+			"vite.config.ts:3:28  aot.precompile.vite() sets config, errors, so ark check does too",
+			"vite.config.ts:3:21  precompile.vite() sets config, errors, so ark check does too",
+			"next.config.js:2:44  the @ark/aot/turbopack loader sets config, errors, so ark check does too",
+			'Error: vite.config.ts:1:1  ark check can\'t read the options the plugin is passed, so it can\'t check what the build does\n  Set the options in ark.json (or package.json\'s "ark" key), as { "precompile": { ... } }, which the plugin reads too, or pass each to ark check as a flag.'
 		])
 	})
 
@@ -481,5 +689,287 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 			'2 creationChecks must be "helpers", "none" or "types" (was "bogus")',
 			'2 creationChecks chooses what a standalone build writes, which runtime: "arktype" doesn\'t. Remove runtime: "arktype" to precompile, or remove creationChecks.'
 		])
+	})
+
+	it("fails a path, glob or tsconfig that names nothing", () => {
+		attest(
+			[
+				["nope.ts"],
+				["src/*.nothing", "also-nope.ts"],
+				["--tsconfig", "nope.json"]
+			].map(args => {
+				const result = runCli(cwd, "--check", ...args)
+				return [result.status, result.stdout, result.stderr]
+			})
+		).equals([
+			[1, "", `${writeNoSourcesMessage(["nope.ts"], cwd)}\n`],
+			[
+				1,
+				"",
+				`${writeNoSourcesMessage(["src/*.nothing", "also-nope.ts"], cwd)}\n`
+			],
+			[1, "", `${writeMissingTsconfigMessage(join(cwd, "nope.json"))}\n`]
+		])
+	})
+
+	it("reads an option that takes a number as one", () => {
+		// as the same check without the flag exits
+		attest(
+			runCli(cwd, "--check", "--fail-under", "50", "--baked-limit", "500")
+				.status
+		).equals(0)
+		attest(
+			["many", "0"].map(limit => {
+				const result = runCli(cwd, "--check", "--baked-limit", limit)
+				return `${result.status} ${result.stderr.split("\n")[0]}`
+			})
+		).equals([
+			"2 --baked-limit must be a number (was many)",
+			"2 bakedLimit must be the characters a site's baked introspection may total (was 0)"
+		])
+		attest(
+			runCli(cwd, "--help").stdout.match(/\[--baked-limit [^\]]+]/)?.[0]
+		).equals("[--baked-limit <number>]")
+	})
+
+	it("accepts a BOM in package.json and exits 1 without usage for invalid JSON manifests", () => {
+		const bomRoot = writeFixture({
+			"package.json": `\uFEFF{"name":"bom-cli","type":"module"}`,
+			"main.ts": `import { type } from "arktype"\nexport const A = type("string")\n`
+		})
+		const ok = runCli(bomRoot, "--check")
+		attest([ok.status, ok.stderr]).equals([0, ""])
+
+		const badRoot = writeFixture({
+			"package.json": `{not json`,
+			"main.ts": `import { type } from "arktype"\nexport const A = type("string")\n`
+		})
+		const bad = runCli(badRoot, "--check")
+		attest(bad.status).equals(1)
+		// the parse error is the runtime's own wording, and no usage follows it
+		attest(
+			bad.stderr.replace(/isn't JSON: .*/, "isn't JSON: <parse error>")
+		).equals(`${join(badRoot, "package.json")} isn't JSON: <parse error>\n`)
+	})
+
+	it("prints --version and emits structured JSON with --check --json", () => {
+		const aotVersion: string = JSON.parse(
+			readFileSync(fromHere("..", "package.json"), "utf8")
+		).version
+		const ver = runCli(cwd, "--version")
+		attest([ver.status, ver.stdout, ver.stderr]).equals([
+			0,
+			`${aotVersion}\n`,
+			""
+		])
+
+		const okRoot = writeFixture({
+			"main.ts": `import { type } from "arktype"\nexport const User = type({ name: "string" })\n`
+		})
+		const ok = runCli(okRoot, "--check", "--json")
+		attest(ok.status).equals(0)
+		attest(ok.stderr).equals("")
+		attest(JSON.parse(ok.stdout)).snap({
+			files: 1,
+			sites: 1,
+			accepted: 1,
+			islands: 0,
+			rate: 100,
+			errors: 0,
+			errorsOutsideSites: 0,
+			diagnostics: []
+		})
+
+		const failRoot = writeFixture({
+			"main.ts": `import { type } from "arktype"\nexport const Bad = type("string & number")\nexport const Good = type("string")\n`
+		})
+		const failed = runCli(failRoot, "--check", "--json")
+		attest(failed.status).equals(1)
+		attest(failed.stderr).equals("")
+		attest(JSON.parse(failed.stdout)).snap({
+			files: 1,
+			sites: 2,
+			accepted: 1,
+			islands: 0,
+			rate: 50,
+			errors: 1,
+			errorsOutsideSites: 0,
+			diagnostics: [
+				{
+					severity: "error",
+					rule: "parse",
+					file: "main.ts",
+					line: 2,
+					column: 20,
+					start: 50,
+					end: 73,
+					message: 'type("string & number") throws a ParseError',
+					reasons: [
+						"Intersection of string and number results in an unsatisfiable type"
+					],
+					hint: "Fix the definition, which throws the same ParseError at runtime, or set allowUnsafe: true to build anyway, with a warning."
+				}
+			]
+		})
+
+		// --fail-under works with --json too
+		const passUnder = runCli(
+			failRoot,
+			"--check",
+			"--json",
+			"--fail-under",
+			"50"
+		)
+		attest(passUnder.status).equals(0)
+		attest(JSON.parse(passUnder.stdout).rate).equals(50)
+
+		// --emit rejects --json
+		const emitJson = runCli(okRoot, "--emit", "--json")
+		attest(emitJson.status).equals(2)
+		attest(emitJson.stderr.split("\n")[0]).equals(
+			"ark emit does not take --json"
+		)
+	})
+
+	it("emits structured JSON on stdout for pre-check failures under --check --json", () => {
+		const okRoot = writeFixture({
+			"package.json": "{}",
+			"main.ts": `import { type } from "arktype"\nexport const User = type({ name: "string" })\n`
+		})
+
+		const noSources = runCli(okRoot, "--check", "nothing/*.ts", "--json")
+		attest([noSources.status, noSources.stderr]).equals([1, ""])
+		attest(JSON.parse(noSources.stdout)).equals({
+			files: 0,
+			sites: 0,
+			accepted: 0,
+			islands: 0,
+			rate: 0,
+			errors: 1,
+			errorsOutsideSites: 1,
+			diagnostics: [
+				{
+					severity: "error",
+					message: writeNoSourcesMessage(["nothing/*.ts"], okRoot)
+				}
+			]
+		})
+
+		const missingTsconfig = runCli(
+			okRoot,
+			"--check",
+			"--tsconfig",
+			"nope.json",
+			"--json"
+		)
+		attest([missingTsconfig.status, missingTsconfig.stderr]).equals([1, ""])
+		attest(JSON.parse(missingTsconfig.stdout)).equals({
+			files: 0,
+			sites: 0,
+			accepted: 0,
+			islands: 0,
+			rate: 0,
+			errors: 1,
+			errorsOutsideSites: 1,
+			diagnostics: [
+				{
+					severity: "error",
+					message: writeMissingTsconfigMessage(join(okRoot, "nope.json"))
+				}
+			]
+		})
+
+		const badFlag = runCli(okRoot, "--check", "--fail-under", "most", "--json")
+		attest([badFlag.status, badFlag.stderr]).equals([2, ""])
+		attest(JSON.parse(badFlag.stdout)).equals({
+			files: 0,
+			sites: 0,
+			accepted: 0,
+			islands: 0,
+			rate: 0,
+			errors: 1,
+			errorsOutsideSites: 1,
+			diagnostics: [
+				{
+					severity: "error",
+					message: "--fail-under must be a percentage (was most)"
+				}
+			]
+		})
+
+		const brokenJsonRoot = writeFixture({
+			"package.json": "{}",
+			"ark.json": "{not json",
+			"main.ts": `import { type } from "arktype"\nexport const A = type("string")\n`
+		})
+		const brokenJson = runCli(brokenJsonRoot, "--check", "--json")
+		attest([brokenJson.status, brokenJson.stderr]).equals([1, ""])
+		const brokenParsed = JSON.parse(brokenJson.stdout)
+		attest({
+			...brokenParsed,
+			diagnostics: brokenParsed.diagnostics.map(
+				(d: { severity: string; message: string }) => ({
+					...d,
+					message: d.message.replace(
+						/isn't JSON: .*/,
+						"isn't JSON: <parse error>"
+					)
+				})
+			)
+		}).equals({
+			files: 0,
+			sites: 0,
+			accepted: 0,
+			islands: 0,
+			rate: 0,
+			errors: 1,
+			errorsOutsideSites: 1,
+			diagnostics: [
+				{
+					severity: "error",
+					message: `${join(brokenJsonRoot, "ark.json")} isn't JSON: <parse error>`
+				}
+			]
+		})
+
+		const invalidArkJsonRoot = writeFixture({
+			"package.json": "{}",
+			"ark.json": JSON.stringify({ precompile: { runtime: "bogus" } }),
+			"main.ts": `import { type } from "arktype"\nexport const A = type("string")\n`
+		})
+		const invalidArkJson = runCli(invalidArkJsonRoot, "--check", "--json")
+		attest([invalidArkJson.status, invalidArkJson.stderr]).equals([2, ""])
+		attest(JSON.parse(invalidArkJson.stdout)).equals({
+			files: 0,
+			sites: 0,
+			accepted: 0,
+			islands: 0,
+			rate: 0,
+			errors: 1,
+			errorsOutsideSites: 1,
+			diagnostics: [
+				{
+					severity: "error",
+					message: `${join(invalidArkJsonRoot, "ark.json")}: precompile.runtime must be "arktype" (was "bogus")`
+				}
+			]
+		})
+	})
+
+	it("skips dangling symlinks and rejects empty --fail-under", () => {
+		const dir = writeFixture({
+			"package.json": "{}",
+			"main.ts": `import { type } from "arktype"\nexport const A = type("string")\n`
+		})
+		symlinkSync(join(dir, "missing.ts"), join(dir, "dangling.ts"))
+		const report = check([], { cwd: dir })
+		attest(report.errors).equals(0)
+		attest(report.accepted).equals(1)
+
+		const emptyFailUnder = runCli(dir, "--check", "--fail-under", "")
+		attest(emptyFailUnder.status).equals(2)
+		attest(
+			emptyFailUnder.stderr.includes("--fail-under must be a percentage")
+		).equals(true)
 	})
 })

@@ -1,10 +1,10 @@
-import { Callable, includes } from "@ark/util"
-import * as arkregex from "arkregex"
+import { Callable, hasDomain, includes } from "arktype/util"
+import * as arkregex from "arktype/regex"
 import * as arktype from "arktype"
 import * as arktypeCodecs from "arktype/codecs"
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import * as arktypeConfig from "arktype/config"
-import type { BaseRoot, GenericRoot } from "@ark/schema"
+import type { BaseRoot, GenericRoot } from "arktype/schema"
 import type { Generic } from "arktype/internal/generic.ts"
 import type {
 	IntrospectionMember,
@@ -20,34 +20,39 @@ import type { DateType } from "arktype/internal/variants/date.ts"
 import type { NumberType } from "arktype/internal/variants/number.ts"
 import type { ObjectType } from "arktype/internal/variants/object.ts"
 import type { StringType } from "arktype/internal/variants/string.ts"
-import type {
-	ArrowFunctionExpression,
-	CallExpression,
-	Class,
-	ClassElement,
-	Function,
-	FunctionBody,
-	ImportDeclaration,
-	ImportSpecifier,
-	MemberExpression,
-	NewExpression,
-	Node,
-	ObjectPropertyKind,
-	ParamPattern,
-	TSInterfaceDeclaration,
-	TaggedTemplateExpression,
-	ThisExpression,
-	TSIntersectionType,
-	TSSignature,
-	TSTupleElement,
-	TSType,
-	TSTypeAnnotation,
-	TSTypeQuery,
-	TSTypeReference,
-	TSTypeParameter,
-	TSTypeAliasDeclaration,
-	Span,
-	VariableDeclarator
+import {
+	visitorKeys,
+	type ArrowFunctionExpression,
+	type CallExpression,
+	type Class,
+	type ClassElement,
+	type Function,
+	type FunctionBody,
+	type ImportDeclaration,
+	type ImportSpecifier,
+	type JSXOpeningElement,
+	type MemberExpression,
+	type NewExpression,
+	type Node,
+	type ObjectPropertyKind,
+	type ParamPattern,
+	type TSFunctionType,
+	type TSInterfaceDeclaration,
+	type TSInterfaceHeritage,
+	type TSMethodSignature,
+	type TaggedTemplateExpression,
+	type ThisExpression,
+	type TSIntersectionType,
+	type TSSignature,
+	type TSTupleElement,
+	type TSType,
+	type TSTypeAnnotation,
+	type TSTypeQuery,
+	type TSTypeReference,
+	type TSTypeParameter,
+	type TSTypeAliasDeclaration,
+	type Span,
+	type VariableDeclarator
 } from "oxc-parser"
 import { dirname, join } from "node:path"
 import { isArkValue } from "./builtins.ts"
@@ -55,7 +60,9 @@ import {
 	dependencyOf,
 	optsIn,
 	printablePathOf,
+	runsOnArktype,
 	type DependencyModes,
+	type PackageNamesByDir,
 	type PrecompileHost
 } from "./host.ts"
 import { SourceModule } from "./module.ts"
@@ -73,6 +80,7 @@ import {
 	type Reference
 } from "./scope.ts"
 import { isTransparent, runtimeParamsOf } from "./proofs.ts"
+import { hasOwn, parseJsonText, parsePackageManifest } from "./util.ts"
 
 export type FunctionNode = Function | ArrowFunctionExpression
 
@@ -94,6 +102,7 @@ const arktypeNamespacesBySpecifier: Record<string, object> =
 			arktype,
 			"arktype/codecs": arktypeCodecs,
 			"arktype/config": arktypeConfig,
+			"arktype/regex": arkregex,
 			arkregex
 		},
 		null
@@ -102,23 +111,25 @@ const arktypeNamespacesBySpecifier: Record<string, object> =
 export const runtimeExports: Record<string, 1> = Object.setPrototypeOf(
 	{
 		ArkErrors: 1,
+		byAncestorPath: 1,
+		byPath: 1,
 		firstIssue: 1,
+		flatByPath: 1,
+		flatMessagesByPath: 1,
+		lineOf: 1,
 		ParseError: 1,
+		regex: 1,
+		ToJsonSchemaError: 1,
 		Traversal: 1,
 		TraversalError: 1
 	} satisfies { [name in ArkExportName]?: 1 },
 	null
 )
 
-// functions reading errors that arktype/runtime doesn't export
+// functions reading errors that arktype/runtime doesn't export: messageIn
+// writes a locale, which only arktype/i18n can
 export const errorReaders: Record<string, 1> = Object.setPrototypeOf(
-	{
-		byAncestorPath: 1,
-		byPath: 1,
-		flatByPath: 1,
-		flatProblemsByPath: 1,
-		messageIn: 1
-	} satisfies { [name in ArkExportName]?: 1 },
+	{ messageIn: 1 } satisfies { [name in ArkExportName]?: 1 },
 	null
 )
 
@@ -142,6 +153,7 @@ export const runtimeMembers: Record<string, 1> = Object.setPrototypeOf(
 		assert: 1,
 		allows: 1,
 		from: 1,
+		withContext: 1,
 		traverse: 1,
 		tAllows: 1,
 		tApply: 1,
@@ -158,6 +170,7 @@ export const validatorMembers: Record<string, 1> = Object.setPrototypeOf(
 		assert: 1,
 		traverse: 1,
 		from: 1,
+		withContext: 1,
 		"~standard": 1
 	} satisfies Record<
 		Exclude<keyof Validator, keyof globalThis.Function | IntrospectionMember>,
@@ -181,6 +194,7 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		assert: 1,
 		allows: 1,
 		from: 1,
+		withContext: 1,
 		traverse: 1,
 		"~standard": 1,
 		t: 1,
@@ -191,6 +205,8 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		toJsonSchema: 1,
 		configure: 1,
 		describe: 1,
+		message: 1,
+		label: 1,
 		onUndeclaredKey: 1,
 		onDeepUndeclaredKey: 1,
 		in: 1,
@@ -363,7 +379,9 @@ const kinds = {
 	// data the build has no source for, like an exported function's parameter
 	opaque: 256,
 	// data whose members the build has no source for, like one annotated `unknown`
-	opaqueHolder: 512
+	opaqueHolder: 512,
+	// a function whose call may return what the build has no source for
+	returnsOpaque: 1024
 } as const
 
 type KindBits = number
@@ -395,6 +413,33 @@ const typeParserTypes: Record<string, 1> = Object.setPrototypeOf(
 	null
 )
 
+// the Types arktype's `type` holds as properties, e.g. `type.string`, so
+// `type.string.matching(...)` is a Type and what calling it returns is data,
+// rather than a member of a Module, which may be any arktype value. `Record`
+// is a Generic, so it isn't one
+const typeParserKeywords: Record<string, 1> = Object.setPrototypeOf(
+	{
+		string: 1,
+		number: 1,
+		bigint: 1,
+		boolean: 1,
+		symbol: 1,
+		undefined: 1,
+		null: 1,
+		object: 1,
+		unknown: 1,
+		false: 1,
+		true: 1,
+		never: 1,
+		arrayIndex: 1,
+		Key: 1,
+		Array: 1,
+		Date: 1
+		// a literal without `valueOf` has Object's, which isn't 1
+	} satisfies Partial<Record<Exclude<keyof TypeParser, keyof Object>, 1>>,
+	null
+)
+
 const arkBits: KindBits =
 	kinds.type | kinds.otherArk | kinds.returnsType | kinds.returnsArk
 
@@ -404,10 +449,12 @@ const opaque: KindBits = kinds.data | kinds.opaque
 
 const opaqueBits: KindBits = kinds.opaque | kinds.opaqueHolder
 
+const opaqueValueBits: KindBits = opaqueBits | kinds.returnsOpaque
+
 // a literal holding a Type passed to a parameter is a holder
 const holderOf = (held: KindBits): KindBits =>
-	held & ~(kinds.data | opaqueBits) ? kinds.data | kinds.holder
-	: held & opaqueBits ? opaque
+	held & ~(kinds.data | opaqueValueBits) ? kinds.data | kinds.holder
+	: held & opaqueValueBits ? opaque
 	: kinds.data
 
 const unsureOf = (kind: KindBits): KindBits =>
@@ -416,8 +463,8 @@ const unsureOf = (kind: KindBits): KindBits =>
 	: 0
 
 const lostOf = (kind: KindBits): KindBits =>
-	kind & ~(kinds.data | opaqueBits) ? unsure
-	: kind & opaqueBits ? opaque
+	kind & ~(kinds.data | opaqueValueBits) ? unsure
+	: kind & opaqueValueBits ? opaque
 	: kinds.data
 
 // e.g. `User` in `_unref(User)`, as Vue compiles a script setup binding its template reads
@@ -470,7 +517,13 @@ const readingMembersByGlobal: Record<string, string[]> = Object.setPrototypeOf(
 		JSON: ["stringify"],
 		Number: ["parseInt", "parseFloat", "isInteger", "isSafeInteger"],
 		// not is, which compares identity, as equal Types share one in arktype
-		Object: ["keys", "isFrozen", "isSealed", "getOwnPropertyNames"],
+		Object: [
+			"keys",
+			"isFrozen",
+			"isSealed",
+			"isExtensible",
+			"getOwnPropertyNames"
+		],
 		Array: ["isArray"]
 	},
 	null
@@ -798,12 +851,48 @@ const heldByMethod: Record<string, [result: Relation, callback?: Relation[]]> =
 const heldByGlobal: Record<string, Relation> = Object.setPrototypeOf(
 	{
 		"Object.freeze": "self",
+		"Object.seal": "self",
+		"Object.preventExtensions": "self",
 		"Object.values": "copy",
 		"Object.entries": "pairs",
 		"Object.getOwnPropertyDescriptor": "copy",
 		"Object.getOwnPropertyDescriptors": "pairs",
 		"Array.from": "copy",
 		"Reflect.get": "element"
+	},
+	null
+)
+
+// Object methods that return their first argument unchanged without reflecting on its properties
+const identityObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		"Object.freeze": 1,
+		"Object.seal": 1,
+		"Object.preventExtensions": 1
+	},
+	null
+)
+
+// Object methods that test identity or extensibility without reflecting on properties
+const predicateObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		"Object.is": 1,
+		"Object.isFrozen": 1,
+		"Object.isSealed": 1,
+		"Object.isExtensible": 1
+	},
+	null
+)
+
+const nonReflectingObjectMethods: Record<string, 1> = Object.setPrototypeOf(
+	{
+		is: 1,
+		freeze: 1,
+		seal: 1,
+		preventExtensions: 1,
+		isFrozen: 1,
+		isSealed: 1,
+		isExtensible: 1
 	},
 	null
 )
@@ -840,6 +929,8 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		brand: typeMethod,
 		configure: typeMethod,
 		describe: typeMethod,
+		message: typeMethod,
+		label: typeMethod,
 		onUndeclaredKey: typeMethod,
 		onDeepUndeclaredKey: typeMethod,
 		keyof: typeMethod,
@@ -894,7 +985,7 @@ const inferenceMembers: Record<string, 1> = Object.setPrototypeOf(
 const exportKindOf = (name: ArkExportName): KindBits =>
 	isRuntimeExport(name) || name in errorReaders ? kinds.data
 	: name === "type" ? kinds.otherArk | kinds.returnsType | kinds.returnsArk
-	: name === "codec" ? typeMethod
+	: name === "codec" || name === "fromJsonSchema" ? typeMethod
 	: kinds.otherArk | kinds.returnsArk
 
 // e.g. a Type for `T.in`, a method for `T.and`, data for `T.expression`
@@ -920,15 +1011,17 @@ const callKindOf = (callee: KindBits): KindBits =>
 	(callee & kinds.returnsType ? kinds.type : 0) |
 	(callee & kinds.returnsArk ? anyKind : 0) |
 	(callee & kinds.returnsUnsure ? unsure : 0) |
+	(callee & kinds.returnsOpaque ? opaque : 0) |
 	unsureOf(callee)
 
 const functionKindOf = (returned: KindBits): KindBits =>
 	kinds.data |
 	(returned & kinds.type ? kinds.returnsType : 0) |
 	(returned & (anyKind & ~kinds.type & ~kinds.data) ? kinds.returnsArk : 0) |
-	(returned & (kinds.unknown | kinds.holder | opaqueBits) ?
-		kinds.returnsUnsure
-	:	0)
+	(returned & (kinds.unknown | kinds.holder) ? kinds.returnsUnsure : 0) |
+	// e.g. a hook returning `context as State<T>`, whose call is no more
+	// lost than what it returns, as one the build follows to the function is
+	(returned & opaqueBits ? kinds.returnsOpaque : 0)
 
 export const isArk = (kind: KindBits): boolean =>
 	(kind & (kinds.type | kinds.otherArk)) !== 0
@@ -970,7 +1063,7 @@ const isFactory = (kind: KindBits): boolean =>
 	(kind & (kinds.returnsType | kinds.returnsArk)) !== 0
 
 export const mayReturnArk = (kind: KindBits): boolean =>
-	isFactory(kind) || (kind & kinds.returnsUnsure) !== 0
+	isFactory(kind) || (kind & (kinds.returnsUnsure | kinds.returnsOpaque)) !== 0
 
 interface Application {
 	fn: FunctionNode
@@ -1007,14 +1100,13 @@ interface Located {
 export interface ProgramView {
 	ids: readonly string[]
 	resolve: (specifier: string, importer: string) => string | undefined
-	// why code the build doesn't read may import each module, e.g. an import()
-	loose: ReadonlyMap<string, string>
 }
 
-// where a value another module may write is written, or why it may be
-export type Elsewhere =
-	| { kind: "written"; node: Node; module: SourceModule }
-	| { kind: "loose"; exporter: SourceModule; why: string }
+// where another module writes a value, or may
+export interface Elsewhere {
+	node: Node
+	module: SourceModule
+}
 
 // what holds a value its binding holds, as an alias or a default export
 type Holding =
@@ -1042,8 +1134,10 @@ export type ImportTarget =
 	| { kind: "arktypeNamespace"; specifier: string; value: object }
 	| { kind: "binding"; module: SourceModule; binding: Binding; name: string }
 	| { kind: "namespace"; module: SourceModule }
-	| { kind: "expression"; module: SourceModule; node: Node }
-	| { kind: "json"; id: string; value: unknown }
+	// `name` is what a module exports an expression as, where it isn't its
+	// default export: e.g. `exports.a = { b: 1 }`, as tsc writes CommonJS
+	| { kind: "expression"; module: SourceModule; node: Node; name?: string }
+	| { kind: "json"; id: string; value: unknown; name?: string }
 	| { kind: "unresolved"; message: string }
 	| { kind: "package"; message: string }
 
@@ -1079,6 +1173,14 @@ export class ModuleGraph {
 		SourceModule,
 		Record<string, LocalType | null>
 	>()
+	private exportedTypesByModule = new WeakMap<
+		SourceModule,
+		Map<string, ExportedType>
+	>()
+	private declaredTypeKinds = new Map<
+		LocalType,
+		Map<string, KindBits | undefined>
+	>()
 	// a helper's parameters as one call passes them
 	// the .d.ts beside each JS module, or null where its build wrote none
 	private declarationsById: Record<string, SourceModule | null> =
@@ -1106,7 +1208,7 @@ export class ModuleGraph {
 	private importersById: Map<string, ImporterEdge[]> | undefined
 	private elsewhereByHolder = new WeakMap<
 		object,
-		Map<number, Elsewhere | null>
+		Map<number | string, Elsewhere | null>
 	>()
 	private importsById: Record<string, string[]> = Object.create(null)
 	private optsInByPackage: Record<string, boolean> = Object.create(null)
@@ -1115,6 +1217,7 @@ export class ModuleGraph {
 	leavesDependencies = false
 	private packageNamesByDir: Record<string, string | undefined> =
 		Object.create(null)
+	private workspaceNamesByDir: PackageNamesByDir = Object.create(null)
 
 	constructor(
 		host: PrecompileHost,
@@ -1168,6 +1271,8 @@ export class ModuleGraph {
 				)
 			}
 		}
+		this.exportedTypesByModule = new WeakMap()
+		this.declaredTypeKinds.clear()
 		return forgotten
 	}
 
@@ -1203,7 +1308,7 @@ export class ModuleGraph {
 					!name || !this.importsArktype(id) || this.readsOnlyRuntime(id) ?
 						`\`${specifier}\` is a package the build does not read`
 					: this.leavesDependencies ?
-						`\`${specifier}\` is a package --emit leaves to Node, though ${specifier === name ? "it" : name} imports arktype`
+						`\`${specifier}\` is a package ark emit leaves to Node, though ${specifier === name ? "it" : name} imports arktype`
 					:	`\`${specifier}\` is a package the build does not read, though ${specifier === name ? "it" : name} imports arktype`
 			}
 		}
@@ -1263,25 +1368,39 @@ export class ModuleGraph {
 		)
 	}
 
-	// outside node_modules, or in a package that opts in or the settings precompile
+	// outside node_modules, or in a package that opts in or the settings
+	// precompile, but not a workspace package the settings run on arktype
 	isFollowed(id: string): boolean {
 		const [root, name] = dependencyOf(id) ?? []
-		return (
-			root === undefined ||
-			(!this.leavesDependencies &&
-				(this.optsInByPackage[root] ??=
-					this.dependencies[name!] === "aot" ||
-					optsIn(this.host.readFile(join(root, "package.json")))))
-		)
+		const manifestPath = root && join(root, "package.json")
+		return root === undefined ?
+				!runsOnArktype(id, this.dependencies, this.workspaceNamesByDir)
+			:	!this.leavesDependencies &&
+					(this.optsInByPackage[root] ??=
+						this.dependencies[name!] === "aot" ||
+						optsIn(
+							this.host.readFile(manifestPath!),
+							manifestPath,
+							console.warn
+						))
 	}
 
 	// e.g. `arksets` for a module a workspace links from its source
 	packageNameOf(id: string): string | undefined {
 		const dir = dirname(id)
 		if (dir in this.packageNamesByDir) return this.packageNamesByDir[dir]
-		const manifest = this.host.readFile(join(dir, "package.json"))
+		const manifestPath = join(dir, "package.json")
+		const manifest = this.host.readFile(manifestPath)
+		let name: string | undefined
+		if (manifest !== undefined) {
+			try {
+				name = parsePackageManifest(manifest, manifestPath).name
+			} catch {
+				// one that doesn't parse names nothing
+			}
+		}
 		return (this.packageNamesByDir[dir] =
-			manifest !== undefined ? JSON.parse(manifest).name
+			manifest !== undefined ? name
 			: dir === dirname(dir) ? undefined
 			: this.packageNameOf(dir))
 	}
@@ -1296,7 +1415,11 @@ export class ModuleGraph {
 		}
 		if (id.endsWith(".json")) {
 			try {
-				return { kind: "json", id, value: JSON.parse(source) }
+				return {
+					kind: "json",
+					id,
+					value: parseJsonText(source, this.pathOf(id))
+				}
 			} catch {
 				return {
 					kind: "unresolved",
@@ -1314,12 +1437,14 @@ export class ModuleGraph {
 	}
 
 	dependenciesOf(id: string): string[] {
-		const result = [id]
-		for (let i = 0; i < result.length; i++) {
-			for (const dependency of this.importsById[result[i]] ?? [])
-				if (!result.includes(dependency)) result.push(dependency)
+		// a Set iterates in insertion order, entries added as it goes included,
+		// and a program read whole reaches thousands
+		const result = new Set([id])
+		for (const reached of result) {
+			for (const dependency of this.importsById[reached] ?? [])
+				result.add(dependency)
 		}
-		return result
+		return [...result]
 	}
 
 	// whether an import's module resolves without asking a bundler
@@ -1349,6 +1474,18 @@ export class ModuleGraph {
 		}
 		const target = this.resolve(source, module)
 		if (!(target instanceof SourceModule)) {
+			if (target.kind === "json") {
+				return (
+					declaration.type === "ImportNamespaceSpecifier" ?
+						{ ...target, name: "*" }
+					: declaration.type === "ImportDefaultSpecifier" ?
+						{ ...target, name: "default" }
+					:	this.jsonExportOf(
+							target,
+							exportNameOf((declaration as ImportSpecifier).imported)
+						)
+				)
+			}
 			return (
 					target.kind !== "arktypeNamespace" ||
 						declaration.type === "ImportNamespaceSpecifier"
@@ -1386,16 +1523,20 @@ export class ModuleGraph {
 							this.importOf(entry.binding, module)
 						:	{ kind: "binding", module, binding: entry.binding, name }
 				case "expression":
-					return { kind: "expression", module, node: entry.node }
+					return { kind: "expression", module, node: entry.node, name }
 				case "reexport":
 				case "namespace": {
 					const target = this.resolve(entry.specifier, module)
 					if (!(target instanceof SourceModule)) {
 						return (
-								target.kind === "arktypeNamespace" && entry.kind === "reexport"
-							) ?
+							target.kind === "arktypeNamespace" && entry.kind === "reexport" ?
 								arktypeExportOf(target, entry.name)
+							: target.kind === "json" ?
+								entry.kind === "namespace" ?
+									{ ...target, name: "*" }
+								:	this.jsonExportOf(target, entry.name)
 							:	target
+						)
 					}
 					return entry.kind === "namespace" ?
 							{ kind: "namespace", module: target }
@@ -1412,6 +1553,7 @@ export class ModuleGraph {
 				const result =
 					target instanceof SourceModule ? this.exportOf(target, name, seen)
 					: target.kind === "arktypeNamespace" ? arktypeExportOf(target, name)
+					: target.kind === "json" ? this.jsonExportOf(target, name)
 					: target.kind === "package" ? target
 					: undefined
 				if (result?.kind === "package") packageExport ??= result
@@ -1421,8 +1563,35 @@ export class ModuleGraph {
 		}
 		return {
 			kind: "unresolved",
-			message: `${module.path} has no export \`${name}\``
+			message:
+				module.scopes.isCommonJs ?
+					writeUnreadCommonJsMessage(module.path, name)
+				:	`${module.path} has no export \`${name}\``
 		}
+	}
+
+	private jsonExportOf(
+		target: Extract<ImportTarget, { kind: "json" }>,
+		name: string
+	): ImportTarget {
+		return (
+			name === "default" ? { ...target, name }
+			: (
+				hasDomain(target.value, "object") &&
+				!Array.isArray(target.value) &&
+				hasOwn(target.value, name)
+			) ?
+				{
+					kind: "json",
+					id: target.id,
+					name,
+					value: Reflect.get(target.value, name)
+				}
+			:	{
+					kind: "unresolved",
+					message: `${this.pathOf(target.id)} has no export \`${name}\``
+				}
+		)
 	}
 
 	arkExportOf(
@@ -1778,7 +1947,9 @@ export class ModuleGraph {
 				param.type === "AssignmentPattern" ? param.left : param,
 				module,
 				kindOfKey
-			) ?? this.declaredParamKindOf(fn, index, module, kindOfKey)
+			) ??
+			this.declaredParamKindOf(fn, index, module, kindOfKey) ??
+			this.jsxCallbackParamKindOf(fn, index, module, kindOfKey)
 		let result = 0
 		for (const call of calls ?? [undefined]) {
 			result |= this.patternKindOf(
@@ -1918,23 +2089,41 @@ export class ModuleGraph {
 
 	private typeKindOf(
 		type: TSType | TSTypeAnnotation,
-		context: Node,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth = 0
+		depth = 0,
+		typeArgs?: TypeArgs,
+		state: TypeEvalState = newTypeEvalState()
 	): KindBits | undefined {
+		if (state.aborted || ++state.steps > maxTypeSteps) {
+			state.aborted = true
+			return
+		}
 		const union = (
 			types: (TSType | TSTypeAnnotation | null)[],
 			depth: number
-		) => this.unionKindOf(types, context, module, kindOfKey, depth)
+		) =>
+			this.unionKindOf(
+				types,
+				context,
+				module,
+				kindOfKey,
+				depth,
+				typeArgs,
+				state
+			)
 		switch (type.type) {
 			case "TSTypeAnnotation":
+			case "TSParenthesizedType":
 				return this.typeKindOf(
 					type.typeAnnotation,
 					context,
 					module,
 					kindOfKey,
-					depth
+					depth,
+					typeArgs,
+					state
 				)
 			case "TSAnyKeyword":
 				return
@@ -1944,19 +2133,56 @@ export class ModuleGraph {
 				return depth < 2 ? undefined : kinds.data
 			case "TSUnionType":
 				return union(type.types, depth)
+			case "TSConditionalType":
+				return hasInferType(type.extendsType) ? undefined : (
+						union([type.trueType, type.falseType], depth)
+					)
 			case "TSIntersectionType":
-				return this.intersectionKindOf(type, context, module, kindOfKey, depth)
+				return this.intersectionKindOf(
+					type,
+					context,
+					module,
+					kindOfKey,
+					depth,
+					typeArgs,
+					state
+				)
 			case "TSArrayType":
 				return union([type.elementType], depth + 1)
+			// e.g. `readonly ArkError[]`, whose elements are as `ArkError[]`'s
+			case "TSTypeOperator":
+				return type.operator === "readonly" ?
+						this.typeKindOf(
+							type.typeAnnotation,
+							context,
+							module,
+							kindOfKey,
+							depth,
+							typeArgs,
+							state
+						)
+					:	kinds.data
 			// e.g. data for `(typeof names)[number]`, but not `Parameters<typeof f>[0]`
 			case "TSIndexedAccessType": {
-				const object = type.objectType
+				const object =
+					type.objectType.type === "TSParenthesizedType" ?
+						type.objectType.typeAnnotation
+					:	type.objectType
 				if (
 					object.type !== "TSTypeQuery" &&
+					object.type !== "TSIndexedAccessType" &&
 					(object.type !== "TSTypeReference" || object.typeArguments)
 				)
 					return
-				const kind = this.typeKindOf(object, context, module, kindOfKey, depth)
+				const kind = this.typeKindOf(
+					object,
+					context,
+					module,
+					kindOfKey,
+					depth,
+					typeArgs,
+					state
+				)
 				return kind === undefined || isArk(kind) ?
 						undefined
 					:	memberKindOf(kind, undefined)
@@ -1967,10 +2193,13 @@ export class ModuleGraph {
 					context,
 					module,
 					kindOfKey,
-					depth
+					depth,
+					typeArgs,
+					state
 				)
 			case "TSTypeQuery":
-				return this.queryKindOf(type, module, kindOfKey)
+				state.queried = true
+				return this.queryKindOf(type, context, module, kindOfKey)
 			case "TSTupleType":
 				return union(type.elementTypes.map(tupleElementTypeOf), depth + 1)
 			// e.g. data for `() => void`, a function returning a Type for
@@ -1979,12 +2208,18 @@ export class ModuleGraph {
 			// `codec: { era: string; parse: () => unknown }` is still opaque
 			case "TSFunctionType":
 			case "TSConstructorType": {
+				const fnContext =
+					type.typeParameters?.params.length ?
+						{ node: type, parent: context }
+					:	context
 				const returned = this.typeKindOf(
 					type.returnType,
-					context,
+					fnContext,
 					module,
 					kindOfKey,
-					depth + 1
+					depth + 1,
+					typeArgs,
+					state
 				)
 				if (returned === undefined) return
 				const fn = functionKindOf(returned)
@@ -1995,7 +2230,15 @@ export class ModuleGraph {
 				)
 			}
 			case "TSTypeReference":
-				return this.referenceKindOf(type, context, module, kindOfKey, depth)
+				return this.referenceKindOf(
+					type,
+					context,
+					module,
+					kindOfKey,
+					depth,
+					typeArgs,
+					state
+				)
 			case "TSLiteralType":
 			case "TSTemplateLiteralType":
 				return kinds.data
@@ -2005,49 +2248,72 @@ export class ModuleGraph {
 	}
 
 	private unionKindOf(
-		types: (TSType | TSTypeAnnotation | null)[],
-		context: Node,
+		types: readonly (TSType | TSTypeAnnotation | null)[],
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth: number
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
 	): KindBits | undefined {
-		return types.reduce<KindBits | undefined>((result, t) => {
-			const kind =
-				t ? this.typeKindOf(t, context, module, kindOfKey, depth) : kinds.data
-			return result === undefined || kind === undefined ?
-					undefined
-				:	result | kind
-		}, kinds.data)
+		let result: KindBits = kinds.data
+		for (const t of types) {
+			if (!t) continue
+			const kind = this.typeKindOf(
+				t,
+				context,
+				module,
+				kindOfKey,
+				depth,
+				typeArgs,
+				state
+			)
+			if (kind === undefined) return
+			result |= kind
+		}
+		return result
 	}
 
 	// e.g. `typeof def & { in: unknown }`, a Type only if some part says so
 	private intersectionKindOf(
 		type: TSIntersectionType,
-		context: Node,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth: number
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
 	): KindBits | undefined {
-		const parts = type.types.map(t =>
-			this.typeKindOf(t, context, module, kindOfKey, depth)
-		)
+		const parts: (KindBits | undefined)[] = []
+		for (const t of type.types) {
+			parts.push(
+				this.typeKindOf(t, context, module, kindOfKey, depth, typeArgs, state)
+			)
+			if (state.aborted) return
+		}
 		const declared = parts.filter(
 			kind =>
 				kind !== undefined && !(kind & (kinds.unknown | kinds.opaque | arkBits))
 		)
-		return (
-				declared.length &&
-					parts.every(
-						kind => kind === undefined || !(kind & (kinds.unknown | arkBits))
-					)
-			) ?
-				declared.reduce<KindBits>((result, kind) => result | kind!, 0)
-			:	this.unionKindOf(type.types, context, module, kindOfKey, depth)
+		if (
+			declared.length &&
+			parts.every(
+				kind => kind === undefined || !(kind & (kinds.unknown | arkBits))
+			)
+		)
+			return declared.reduce<KindBits>((result, kind) => result | kind!, 0)
+		let result: KindBits = kinds.data
+		for (const kind of parts) {
+			if (kind === undefined) return
+			result |= kind
+		}
+		return result
 	}
 
 	// e.g. `typeof names`, or `typeof User.infer`, data whatever `User` is
 	private queryKindOf(
 		type: TSTypeQuery,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey
 	): KindBits | undefined {
@@ -2058,12 +2324,12 @@ export class ModuleGraph {
 			root = root.left
 		}
 		if (root.type !== "Identifier") return
-		const queried = this.queriedOf(root.name, module, kindOfKey)
+		const queried = this.queriedOf(root.name, context, module, kindOfKey)
 		if (!queried) return
 		let [kind, value] = queried
-		for (const [i, name] of names.entries()) {
-			if (i === names.length - 1 && isArk(kind) && name in inferenceMembers)
-				return kinds.data
+		for (const name of names) {
+			// e.g. `typeof User.infer.address`, as much data as `typeof User.infer`
+			if (isArk(kind) && name in inferenceMembers) return kinds.data
 			// e.g. the Type `schemas.User` for `typeof schemas.User.infer`
 			const literal =
 				value && this.literalOf(value.node, value.module, value.kindOfKey)
@@ -2086,81 +2352,238 @@ export class ModuleGraph {
 	// local or imported alias, or a container holding what its arguments say
 	private referenceKindOf(
 		type: TSTypeReference,
-		context: Node,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth: number
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
 	): KindBits | undefined {
 		const name = type.typeName
 		let root = name
 		while (root.type === "TSQualifiedName") root = root.left
 		if (root.type !== "Identifier") return
+		return this.namedTypeKindOf(
+			root.name,
+			name.type === "TSQualifiedName" && name.left === root ? name.right.name
+			: name.type === "Identifier" ? undefined
+			: null,
+			type.typeArguments?.params,
+			context,
+			module,
+			kindOfKey,
+			depth,
+			typeArgs,
+			state
+		)
+	}
+
+	// qualified: undefined for bare `Foo`, string for `NS.Foo`, null for deeper
+	private namedTypeKindOf(
+		rootName: string,
+		qualified: string | undefined | null,
+		argNodes: readonly TSType[] | undefined,
+		context: TypeContext,
+		module: SourceModule,
+		kindOfKey: KindOfKey,
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
+	): KindBits | undefined {
 		// e.g. `T` in `<T extends Type>(t: T) => ...`
-		const parameter = typeParameterOf(context, root.name)
-		if (parameter) {
-			return parameter.constraint ?
-					this.typeKindOf(
-						parameter.constraint,
-						context,
-						module,
-						kindOfKey,
-						depth
-					)
-				:	undefined
+		if (qualified === undefined) {
+			const parameter = typeParameterOf(context, rootName)
+			if (parameter) {
+				if (typeArgs?.has(parameter)) return typeArgs.get(parameter)
+				return parameter.constraint ?
+						this.typeKindOf(
+							parameter.constraint,
+							context,
+							module,
+							kindOfKey,
+							depth,
+							typeArgs,
+							state
+						)
+					:	undefined
+			}
 		}
-		const imported = importedNameOf(module, root.name)
+		const imported = importedNameOf(module, rootName)
 		if (imported) {
 			const [specifier, importedName] = imported
 			if (localSpecifier.test(specifier)) {
 				// e.g. `T.Options` for `import type * as T from "./types.ts"`
 				const exportName =
-					name.type === "Identifier" ? importedName
-					: (
-						name.type === "TSQualifiedName" &&
-						importedName === "*" &&
-						name.left === root
-					) ?
-						name.right.name
-					:	undefined
+					qualified === undefined ? importedName
+					: typeof qualified === "string" && importedName === "*" ? qualified
+					: undefined
 				return exportName === undefined ? undefined : (
-						(this.exportedTypeKindOf(
+						this.exportedTypeKindOf(
 							specifier,
 							exportName,
 							context,
 							module,
 							kindOfKey,
-							depth
-						) ?? undefined)
+							depth,
+							argNodes,
+							module,
+							typeArgs,
+							state
+						)
 					)
 			}
 			const isArkTypeName =
-				name.type === "TSQualifiedName" ?
-					importedName === "*" ?
-						name.right.name in arkTypeNames
-					:	importedName === "type" && name.right.name === "Any"
+				qualified !== undefined ?
+					typeof qualified === "string" &&
+					(importedName === "*" ?
+						qualified in arkTypeNames
+					:	importedName === "type" && qualified === "Any")
 				:	importedName in arkTypeNames
 			if (!arkTypesSpecifier.test(specifier) || !isArkTypeName)
 				return kinds.data
 			return arkTypeKindOf(
-				name.type === "TSQualifiedName" ? name.right.name : importedName
+				typeof qualified === "string" ? qualified : importedName
 			)
 		}
-		const local = this.localTypeOf(module, root.name)
-		if (local)
-			return this.declaredTypeKindOf(local, context, module, kindOfKey, depth)
-		const args = type.typeArguments?.params ?? []
+		if (qualified === undefined) {
+			const local = this.localTypeOf(module, rootName)
+			if (local) {
+				return this.declaredTypeKindOf(
+					local,
+					context,
+					module,
+					kindOfKey,
+					depth,
+					argNodes,
+					module,
+					typeArgs,
+					state
+				)
+			}
+		}
+		const args = argNodes ?? []
 		// e.g. `Awaited<unknown>`, which is what its argument is
-		if (name.type !== "Identifier" || !(root.name in containerTypes))
-			return this.unionKindOf(args, context, module, kindOfKey, depth + 1)
+		if (qualified !== undefined || !(rootName in containerTypes)) {
+			return this.unionKindOf(
+				args,
+				context,
+				module,
+				kindOfKey,
+				depth + 1,
+				typeArgs,
+				state
+			)
+		}
 		// e.g. `Record<string, unknown>`, holding what its arguments say,
 		// as a type literal holds its members
 		let held: KindBits = kinds.data
 		for (const arg of args) {
 			held |=
-				this.typeKindOf(arg, context, module, kindOfKey, depth + 1) ??
-				kinds.opaqueHolder
+				this.typeKindOf(
+					arg,
+					context,
+					module,
+					kindOfKey,
+					depth + 1,
+					typeArgs,
+					state
+				) ?? kinds.opaqueHolder
+			if (state.aborted) return
 		}
 		return held
+	}
+
+	private heritageKindOf(
+		heritage: TSInterfaceHeritage,
+		context: TypeContext,
+		module: SourceModule,
+		kindOfKey: KindOfKey,
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
+	): KindBits | undefined {
+		const expr = heritage.expression
+		if (expr.type === "Identifier") {
+			return this.namedTypeKindOf(
+				expr.name,
+				undefined,
+				heritage.typeArguments?.params,
+				context,
+				module,
+				kindOfKey,
+				depth,
+				typeArgs,
+				state
+			)
+		}
+		if (expr.type === "MemberExpression" && !expr.computed) {
+			const root = expr.object
+			const property = expr.property
+			if (root.type === "Identifier" && property.type === "Identifier") {
+				return this.namedTypeKindOf(
+					root.name,
+					property.name,
+					heritage.typeArguments?.params,
+					context,
+					module,
+					kindOfKey,
+					depth,
+					typeArgs,
+					state
+				)
+			}
+		}
+	}
+
+	private bindTypeArgs(
+		params: readonly TSTypeParameter[] | undefined,
+		argNodes: readonly TSType[] | undefined,
+		argContext: TypeContext,
+		argModule: SourceModule,
+		declContext: TypeContext,
+		declModule: SourceModule,
+		kindOfKey: KindOfKey,
+		depth: number,
+		callerTypeArgs: TypeArgs | undefined,
+		topLevel: boolean,
+		state: TypeEvalState
+	): TypeArgs | undefined {
+		if (!params?.length) return topLevel ? undefined : callerTypeArgs
+		let bound: Map<TSTypeParameter, KindBits | undefined> | undefined
+		const ensureBound = () =>
+			(bound ??= new Map(topLevel ? undefined : callerTypeArgs))
+		for (let i = 0; i < params.length; i++) {
+			const param = params[i]
+			if (argNodes?.[i]) {
+				ensureBound().set(
+					param,
+					this.typeKindOf(
+						argNodes[i],
+						argContext,
+						argModule,
+						kindOfKey,
+						depth,
+						callerTypeArgs,
+						state
+					)
+				)
+			} else if (param.default) {
+				ensureBound().set(
+					param,
+					this.typeKindOf(
+						param.default,
+						declContext,
+						declModule,
+						kindOfKey,
+						depth,
+						bound ?? (topLevel ? undefined : callerTypeArgs),
+						state
+					)
+				)
+			}
+			if (state.aborted) return
+		}
+		return bound ?? (topLevel ? undefined : callerTypeArgs)
 	}
 
 	// what a `typeof` names, with its value where a const or an export
@@ -2168,10 +2591,11 @@ export class ModuleGraph {
 	// module's scopes don't bind
 	private queriedOf(
 		name: string,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey
 	): [kind: KindBits, value: Located | undefined] | undefined {
-		const binding = module.scopes.root.bindings[name]
+		const binding = module.scopes.bindingIn(contextNodeOf(context), name)
 		const target =
 			binding ?
 				binding.kind === "import" ?
@@ -2255,18 +2679,60 @@ export class ModuleGraph {
 	// `unknown` may hold one, which reads off it are as off a parameter
 	private signaturesKindOf(
 		signatures: TSSignature[],
-		context: Node,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth: number
+		depth: number,
+		typeArgs: TypeArgs | undefined,
+		state: TypeEvalState
 	): KindBits {
 		let result: KindBits = kinds.data
 		for (const signature of signatures) {
+			if (state.aborted) return result
+			if (
+				signature.type === "TSMethodSignature" ||
+				signature.type === "TSCallSignatureDeclaration" ||
+				signature.type === "TSConstructSignatureDeclaration"
+			) {
+				const sigContext =
+					signature.typeParameters?.params.length ?
+						{ node: signature, parent: context }
+					:	context
+				const returned =
+					signature.returnType ?
+						this.typeKindOf(
+							signature.returnType,
+							sigContext,
+							module,
+							kindOfKey,
+							depth + 2,
+							typeArgs,
+							state
+						)
+					:	undefined
+				if (returned === undefined) result |= kinds.opaqueHolder
+				else {
+					const fn = functionKindOf(returned)
+					result |=
+						signature.type !== "TSMethodSignature" && depth === 0 ? fn
+						: fn & ~kinds.data ? kinds.opaqueHolder
+						: kinds.data
+				}
+				continue
+			}
 			const annotation =
 				"typeAnnotation" in signature ? signature.typeAnnotation : null
 			result |=
 				(annotation &&
-					this.typeKindOf(annotation, context, module, kindOfKey, depth + 1)) ??
+					this.typeKindOf(
+						annotation,
+						context,
+						module,
+						kindOfKey,
+						depth + 1,
+						typeArgs,
+						state
+					)) ??
 				kinds.opaqueHolder
 		}
 		return result
@@ -2274,49 +2740,212 @@ export class ModuleGraph {
 
 	private declaredTypeKindOf(
 		declaration: LocalType,
-		context: Node,
+		context: TypeContext,
 		module: SourceModule,
 		kindOfKey: KindOfKey,
-		depth: number
+		depth: number,
+		argNodes: readonly TSType[] | undefined,
+		argModule: SourceModule | undefined,
+		callerTypeArgs: TypeArgs | undefined,
+		state: TypeEvalState
 	): KindBits | undefined {
-		if (this.resolving.has(declaration)) return kinds.data
-		this.resolving.add(declaration)
+		if (this.resolving.has(declaration)) {
+			const activeDepth = state.active.get(declaration)
+			state.minCycle = Math.min(
+				state.minCycle,
+				activeDepth === undefined ? -1 : activeDepth
+			)
+			return kinds.data
+		}
+		if (state.recursion >= maxTypeRecursion) {
+			state.aborted = true
+			return
+		}
+		state.recursion++
+		const topLevel = isTopLevelType(declaration)
 		try {
-			return declaration.type === "TSInterfaceDeclaration" ?
-					this.signaturesKindOf(
+			const params = declaration.typeParameters?.params
+			const boundArgs = this.bindTypeArgs(
+				params,
+				argNodes,
+				context,
+				argModule ?? module,
+				declaration,
+				module,
+				kindOfKey,
+				depth,
+				callerTypeArgs,
+				topLevel,
+				state
+			)
+			if (state.aborted) return
+			let cacheKey: string | undefined
+			let byKey: Map<string, KindBits | undefined> | undefined
+			if (topLevel) {
+				cacheKey = typeCacheKeyOf(depth, params, boundArgs)
+				byKey = this.declaredTypeKinds.get(declaration)
+				if (byKey?.has(cacheKey)) return byKey.get(cacheKey)
+			}
+			const myDepth = state.active.size
+			const outerMinCycle = state.minCycle
+			const outerQueried = state.queried
+			state.minCycle = Infinity
+			state.queried = false
+			this.resolving.add(declaration)
+			state.active.set(declaration, myDepth)
+			let result: KindBits | undefined
+			try {
+				if (declaration.type === "TSInterfaceDeclaration") {
+					result = this.signaturesKindOf(
 						declaration.body.body,
-						context,
+						declaration,
 						module,
 						kindOfKey,
-						depth
+						depth,
+						boundArgs,
+						state
 					)
-				:	this.typeKindOf(
+					for (const heritage of declaration.extends ?? []) {
+						if (state.aborted) return
+						result |=
+							this.heritageKindOf(
+								heritage,
+								declaration,
+								module,
+								kindOfKey,
+								depth,
+								boundArgs,
+								state
+							) ?? kinds.opaqueHolder
+					}
+				} else {
+					result = this.typeKindOf(
 						declaration.typeAnnotation,
 						declaration,
 						module,
 						kindOfKey,
-						depth
+						depth,
+						boundArgs,
+						state
 					)
+				}
+			} finally {
+				this.resolving.delete(declaration)
+				state.active.delete(declaration)
+			}
+			const selfContained = state.minCycle >= myDepth
+			const queried = state.queried
+			state.minCycle = Math.min(
+				outerMinCycle,
+				selfContained ? Infinity : state.minCycle
+			)
+			state.queried = outerQueried || queried
+			if (
+				topLevel &&
+				cacheKey !== undefined &&
+				selfContained &&
+				!state.aborted &&
+				(!queried || kindOfKey === this.finalKindOfKey)
+			) {
+				if (!byKey) {
+					byKey = new Map()
+					this.declaredTypeKinds.set(declaration, byKey)
+				}
+				byKey.set(cacheKey, result)
+			}
+			return state.aborted ? undefined : result
 		} finally {
-			this.resolving.delete(declaration)
+			state.recursion--
 		}
 	}
 
-	// null where the module exports no type by the name
 	private exportedTypeKindOf(
 		specifier: string,
 		name: string,
-		context: Node,
+		context: TypeContext,
 		importer: SourceModule,
 		kindOfKey: KindOfKey,
 		depth: number,
-		seen: Set<string> = new Set()
-	): KindBits | undefined | null {
-		if (!localSpecifier.test(specifier)) {
-			return arkTypesSpecifier.test(specifier) && name in arkTypeNames ?
-					arkTypeKindOf(name)
-				:	kinds.data
+		argNodes: readonly TSType[] | undefined,
+		argModule: SourceModule | undefined,
+		callerTypeArgs: TypeArgs | undefined,
+		state: TypeEvalState
+	): KindBits | undefined {
+		const resolved = this.resolveExportedType(specifier, name, importer, true)
+		if (resolved.kind === "local") {
+			return this.declaredTypeKindOf(
+				resolved.declaration,
+				context,
+				resolved.module,
+				kindOfKey,
+				depth,
+				argNodes,
+				argModule,
+				callerTypeArgs,
+				state
+			)
 		}
+		return resolved.kind === "kind" ? resolved.value : undefined
+	}
+
+	private exportedLocalTypeOf(
+		specifier: string,
+		name: string,
+		importer: SourceModule
+	): [LocalType, SourceModule] | undefined {
+		const resolved = this.resolveExportedType(specifier, name, importer, false)
+		return resolved.kind === "local" ?
+				[resolved.declaration, resolved.module]
+			:	undefined
+	}
+
+	private resolveExportedType(
+		specifier: string,
+		name: string,
+		importer: SourceModule,
+		localOnly: boolean,
+		seen?: Set<string>
+	): ExportedType {
+		if (localOnly && !localSpecifier.test(specifier)) {
+			return {
+				kind: "kind",
+				value:
+					arkTypesSpecifier.test(specifier) && name in arkTypeNames ?
+						arkTypeKindOf(name)
+					:	kinds.data
+			}
+		}
+		if (!localOnly && arkTypesSpecifier.test(specifier))
+			return { kind: "opaque" }
+		const cacheKey = `${localOnly ? "1" : "0"}\0${specifier}\0${name}`
+		let bySpec = this.exportedTypesByModule.get(importer)
+		const cached = bySpec?.get(cacheKey)
+		if (cached) return cached
+		const isRoot = !seen
+		const result = this.findExportedType(
+			specifier,
+			name,
+			importer,
+			localOnly,
+			seen ?? new Set()
+		)
+		if (isRoot) {
+			if (!bySpec) {
+				bySpec = new Map()
+				this.exportedTypesByModule.set(importer, bySpec)
+			}
+			bySpec.set(cacheKey, result)
+		}
+		return result
+	}
+
+	private findExportedType(
+		specifier: string,
+		name: string,
+		importer: SourceModule,
+		localOnly: boolean,
+		seen: Set<string>
+	): ExportedType {
 		// a type carries no value, so a host asks no bundler to resolve it
 		const resolved = this.resolve(specifier, importer, () => false)
 		// a JS module's types are in the .d.ts beside it
@@ -2324,19 +2953,9 @@ export class ModuleGraph {
 			resolved instanceof SourceModule ?
 				(this.declarationsOf(resolved) ?? resolved)
 			:	resolved
-		if (!(target instanceof SourceModule)) return
-		if (seen.has(target.id)) return null
+		if (!(target instanceof SourceModule)) return { kind: "opaque" }
+		if (seen.has(target.id)) return { kind: "missing" }
 		seen.add(target.id)
-		const fromTarget = (specifier: string, name: string) =>
-			this.exportedTypeKindOf(
-				specifier,
-				name,
-				context,
-				target,
-				kindOfKey,
-				depth,
-				seen
-			)
 		for (const statement of target.program.body) {
 			if (statement.type === "ExportNamedDeclaration") {
 				const declaration = statement.declaration
@@ -2344,44 +2963,592 @@ export class ModuleGraph {
 					(declaration?.type === "TSInterfaceDeclaration" ||
 						declaration?.type === "TSTypeAliasDeclaration") &&
 					declaration.id.name === name
-				) {
-					return this.declaredTypeKindOf(
-						declaration,
-						context,
-						target,
-						kindOfKey,
-						depth
-					)
-				}
+				)
+					return { kind: "local", declaration, module: target }
 				for (const exported of statement.specifiers) {
 					if (exportNameOf(exported.exported) !== name) continue
 					const localName = exportNameOf(exported.local)
-					if (statement.source)
-						return fromTarget(statement.source.value, localName)
-					const local = this.localTypeOf(target, localName)
-					if (local) {
-						return this.declaredTypeKindOf(
-							local,
-							context,
+					if (statement.source) {
+						return this.resolveExportedType(
+							statement.source.value,
+							localName,
 							target,
-							kindOfKey,
-							depth
+							localOnly,
+							seen
 						)
 					}
+					const local = this.localTypeOf(target, localName)
+					if (local)
+						return { kind: "local", declaration: local, module: target }
 					const imported = importedNameOf(target, localName)
 					return imported && imported[1] !== "*" ?
-							fromTarget(...imported)
-						:	undefined
+							this.resolveExportedType(
+								imported[0],
+								imported[1],
+								target,
+								localOnly,
+								seen
+							)
+						:	{ kind: "opaque" }
 				}
 			} else if (
 				statement.type === "ExportAllDeclaration" &&
 				!statement.exported
 			) {
-				const kind = fromTarget(statement.source.value, name)
-				if (kind !== null) return kind
+				const found = this.resolveExportedType(
+					statement.source.value,
+					name,
+					target,
+					localOnly,
+					seen
+				)
+				if (found.kind !== "missing") return found
 			}
 		}
-		return null
+		return { kind: "missing" }
+	}
+
+	// e.g. `item` in `<SearchableSelect.Root items={opts} getSearchFields={item => [item.label]} />`
+	// or `<SearchableSelect.EachItem<Opt>>{({ item }) => item.label}</SearchableSelect.EachItem>`
+	private jsxCallbackParamKindOf(
+		fn: FunctionNode,
+		index: number,
+		module: SourceModule,
+		kindOfKey: KindOfKey
+	): KindBits | undefined {
+		let [operand, container] = operatorOf(fn)
+		while (
+			(container?.type === "ConditionalExpression" &&
+				(container.consequent === operand ||
+					container.alternate === operand)) ||
+			(container?.type === "LogicalExpression" && container.right === operand)
+		)
+			[operand, container] = operatorOf(container)
+		if (container?.type !== "JSXExpressionContainer") return
+		const parent = container.parent
+		let opening: JSXOpeningElement | undefined
+		let propName: string | undefined
+		if (
+			parent?.type === "JSXAttribute" &&
+			parent.name.type === "JSXIdentifier" &&
+			parent.parent?.type === "JSXOpeningElement"
+		) {
+			opening = parent.parent
+			propName = parent.name.name
+		} else if (parent?.type === "JSXElement") {
+			opening = parent.openingElement
+			propName = "children"
+		}
+		if (!opening || !propName) return
+		const component = this.jsxComponentOf(opening.name, module, kindOfKey)
+		if (!component) return
+		const [compFn, compModule] = component
+		const propsParam = this.componentPropsParamOf(compFn, compModule)
+		if (!propsParam) return
+		const [propsNode, propsContext, propsModule] = propsParam
+		const typeParams = compFn.typeParameters?.params ?? []
+		const compTypeArgs = new Map<TSTypeParameter, KindBits | undefined>()
+		const explicitArgs = opening.typeArguments?.params ?? []
+		for (let i = 0; i < typeParams.length; i++) {
+			if (explicitArgs[i]) {
+				compTypeArgs.set(
+					typeParams[i],
+					this.typeKindOf(explicitArgs[i], opening, module, kindOfKey, 0)
+				)
+			}
+		}
+		const unbound = new Set(
+			typeParams.filter(param => !compTypeArgs.has(param))
+		)
+		if (unbound.size) {
+			const hasUnsafeSpread = opening.attributes.some(
+				attr =>
+					attr.type === "JSXSpreadAttribute" &&
+					this.transfer(attr.argument, module, kindOfKey) !== kinds.data
+			)
+			if (!hasUnsafeSpread) {
+				const inferred = new Map<TSTypeParameter, KindBits>()
+				for (const attr of opening.attributes) {
+					if (
+						attr.type !== "JSXAttribute" ||
+						attr.name.type !== "JSXIdentifier" ||
+						attr.name.name === propName
+					)
+						continue
+					const attrKind =
+						!attr.value || attr.value.type === "Literal" ? kinds.data
+						: (
+							attr.value.type === "JSXExpressionContainer" &&
+							attr.value.expression.type !== "JSXEmptyExpression"
+						) ?
+							this.transfer(attr.value.expression, module, kindOfKey)
+						:	kinds.data
+					const entries = this.propTypesOf(
+						propsNode,
+						attr.name.name,
+						propsContext,
+						propsModule,
+						compTypeArgs,
+						undefined,
+						kindOfKey,
+						new Set()
+					)
+					if (!entries) continue
+					for (const entry of entries) {
+						if (entry.type.type === "TSMethodSignature") continue
+						collectInferredTypeParams(
+							entry.type,
+							attrKind,
+							entry.context,
+							unbound,
+							entry.paramAliases,
+							inferred
+						)
+					}
+				}
+				for (const [param, kind] of inferred) compTypeArgs.set(param, kind)
+			}
+		}
+		const entries = this.propTypesOf(
+			propsNode,
+			propName,
+			propsContext,
+			propsModule,
+			compTypeArgs,
+			undefined,
+			kindOfKey,
+			new Set()
+		)
+		if (!entries?.length) return
+		let result: KindBits = 0
+		let matched = false
+		for (const entry of entries) {
+			const callables = callableBranchesOf(entry.type)
+			if (!callables) return
+			for (const callable of callables) {
+				const paramType = paramTypeAt(callable, index)
+				if (!paramType) return
+				const callContext =
+					callable.typeParameters?.params.length ?
+						{ node: callable, parent: entry.context }
+					:	entry.context
+				const kind = this.typeKindOf(
+					paramType,
+					callContext,
+					entry.module,
+					kindOfKey,
+					0,
+					entry.typeArgs
+				)
+				if (kind === undefined) return
+				result |= kind
+				matched = true
+			}
+		}
+		return matched ? result : undefined
+	}
+
+	private componentPropsParamOf(
+		compFn: FunctionNode,
+		compModule: SourceModule
+	): [type: TSType, context: Node, module: SourceModule] | undefined {
+		const param = runtimeParamsOf(compFn)[0]
+		const target = param?.type === "AssignmentPattern" ? param.left : param
+		if (target && "typeAnnotation" in target && target.typeAnnotation)
+			return [target.typeAnnotation.typeAnnotation, compFn, compModule]
+		const declarations = this.declarationsOf(compModule)
+		if (!declarations) return
+		const name = exportedFunctionNameOf(compFn, compModule)
+		if (name === undefined) return
+		const declParam = declaredParamsOf(declarations, name)?.[0]
+		const declTarget =
+			declParam?.type === "AssignmentPattern" ? declParam.left : declParam
+		if (
+			declTarget &&
+			"typeAnnotation" in declTarget &&
+			declTarget.typeAnnotation
+		) {
+			return [
+				declTarget.typeAnnotation.typeAnnotation,
+				declTarget,
+				declarations
+			]
+		}
+	}
+
+	private jsxComponentOf(
+		name: Node,
+		module: SourceModule,
+		kindOfKey: KindOfKey
+	): [FunctionNode, SourceModule] | undefined {
+		const props: string[] = []
+		let root = name
+		while (root.type === "JSXMemberExpression") {
+			props.unshift(root.property.name)
+			root = root.object
+		}
+		if (root.type !== "JSXIdentifier" || /^[a-z]/.test(root.name)) return
+		const binding = module.scopes.byId.get(root)?.binding
+		if (!binding) return
+		if (!props.length) return this.componentFunctionOfBinding(binding, module)
+		let target: ImportTarget =
+			binding.kind === "import" ?
+				this.importOf(binding, module)
+			:	{ kind: "binding", module, binding, name: binding.name }
+		for (const prop of props) {
+			if (target.kind === "namespace")
+				target = this.exportOf(target.module, prop)
+			else if (target.kind === "binding" || target.kind === "expression") {
+				const literal = this.targetLiteralOf(target, kindOfKey, new Set())
+				const value = literal && this.valueIn(literal, prop)
+				if (!value) return
+				const vNode = unwrapChain(value.node)
+				if (vNode.type === "Identifier") {
+					const vb = value.module.scopes.byId.get(vNode)?.binding
+					if (!vb) return
+					target =
+						vb.kind === "import" ?
+							this.importOf(vb, value.module)
+						:	{
+								kind: "binding",
+								module: value.module,
+								binding: vb,
+								name: vb.name
+							}
+				} else
+					target = { kind: "expression", module: value.module, node: vNode }
+			} else return
+		}
+		return (
+			target.kind === "binding" ?
+				this.componentFunctionOfBinding(target.binding, target.module)
+			: target.kind === "expression" ?
+				this.componentFunctionOfNode(target.node, target.module)
+			:	undefined
+		)
+	}
+
+	private componentFunctionOfBinding(
+		binding: Binding,
+		module: SourceModule
+	): [FunctionNode, SourceModule] | undefined {
+		const direct = this.boundFunctionOf(binding, module)
+		if (direct) return direct
+		if (binding.kind === "import") {
+			const target = this.importOf(binding, module)
+			return (
+				target.kind === "binding" ?
+					this.componentFunctionOfBinding(target.binding, target.module)
+				: target.kind === "expression" ?
+					this.componentFunctionOfNode(target.node, target.module)
+				:	undefined
+			)
+		}
+		if (
+			!binding.writes.length &&
+			binding.declaration.type === "VariableDeclarator" &&
+			binding.declaration.init
+		)
+			return this.componentFunctionOfNode(binding.declaration.init, module)
+	}
+
+	private componentFunctionOfNode(
+		node: Node,
+		module: SourceModule
+	): [FunctionNode, SourceModule] | undefined {
+		const unwrapped = namedFunctionOf(unwrapChain(node), module)
+		if (isFunctionNode(unwrapped)) return [unwrapped, module]
+		// e.g. `React.memo(Comp)` or `forwardRef((props, ref) => ...)`
+		if (
+			unwrapped.type === "CallExpression" &&
+			unwrapped.arguments.length >= 1 &&
+			unwrapped.arguments[0].type !== "SpreadElement"
+		) {
+			const callee = unwrapChain(unwrapped.callee)
+			const calleeName =
+				callee.type === "Identifier" ? callee.name
+				: callee.type === "MemberExpression" ? memberNameOf(callee)
+				: undefined
+			if (calleeName === "memo" || calleeName === "forwardRef") {
+				const arg = unwrapChain(unwrapped.arguments[0])
+				if (arg.type === "Identifier") {
+					const binding = module.scopes.byId.get(arg)?.binding
+					return binding && this.componentFunctionOfBinding(binding, module)
+				}
+				return this.componentFunctionOfNode(arg, module)
+			}
+		}
+	}
+
+	private propTypesOf(
+		type: TSType,
+		propName: string,
+		context: TypeContext,
+		module: SourceModule,
+		typeArgs: TypeArgs | undefined,
+		paramAliases: ReadonlyMap<TSTypeParameter, TSTypeParameter> | undefined,
+		kindOfKey: KindOfKey,
+		seen: Set<Node>
+	): PropTypeEntry[] | undefined {
+		switch (type.type) {
+			case "TSParenthesizedType":
+				return this.propTypesOf(
+					type.typeAnnotation,
+					propName,
+					context,
+					module,
+					typeArgs,
+					paramAliases,
+					kindOfKey,
+					seen
+				)
+			case "TSAnyKeyword":
+				return
+			case "TSTypeLiteral":
+				return this.signaturePropTypesOf(
+					type.members,
+					propName,
+					context,
+					module,
+					typeArgs,
+					paramAliases
+				)
+			case "TSIntersectionType": {
+				const result: PropTypeEntry[] = []
+				for (const part of type.types) {
+					if (part.type === "TSAnyKeyword") return
+					const entries = this.propTypesOf(
+						part,
+						propName,
+						context,
+						module,
+						typeArgs,
+						paramAliases,
+						kindOfKey,
+						seen
+					)
+					if (entries) result.push(...entries)
+				}
+				return result
+			}
+			case "TSUnionType": {
+				const result: PropTypeEntry[] = []
+				for (const part of type.types) {
+					if (part.type === "TSAnyKeyword") return
+					const entries = this.propTypesOf(
+						part,
+						propName,
+						context,
+						module,
+						typeArgs,
+						paramAliases,
+						kindOfKey,
+						seen
+					)
+					if (entries) result.push(...entries)
+				}
+				return result
+			}
+			case "TSTypeReference": {
+				const name = type.typeName
+				let root = name
+				while (root.type === "TSQualifiedName") root = root.left
+				if (root.type !== "Identifier") return []
+				const qualified =
+					name.type === "TSQualifiedName" && name.left === root ?
+						name.right.name
+					: name.type === "Identifier" ? undefined
+					: null
+				const utility =
+					qualified === undefined ? root.name
+					: typeof qualified === "string" && root.name === "React" ? qualified
+					: undefined
+				const args = type.typeArguments?.params ?? []
+				if (
+					utility &&
+					args[0] &&
+					(utility === "PropsWithChildren" ||
+						utility === "Partial" ||
+						utility === "Required" ||
+						utility === "Readonly" ||
+						utility === "NonNullable" ||
+						utility === "Pick" ||
+						utility === "Omit")
+				) {
+					if (
+						utility === "Omit" &&
+						args[1] &&
+						matchesKeyLiteral(args[1], propName) === true
+					)
+						return []
+					if (
+						utility === "Pick" &&
+						args[1] &&
+						matchesKeyLiteral(args[1], propName) === false
+					)
+						return []
+					return this.propTypesOf(
+						args[0],
+						propName,
+						context,
+						module,
+						typeArgs,
+						paramAliases,
+						kindOfKey,
+						seen
+					)
+				}
+				let resolved: [LocalType, SourceModule] | undefined
+				const imported = importedNameOf(module, root.name)
+				if (imported) {
+					const [specifier, importedName] = imported
+					const exportName =
+						qualified === undefined ? importedName
+						: typeof qualified === "string" && importedName === "*" ? qualified
+						: undefined
+					if (exportName !== undefined)
+						resolved = this.exportedLocalTypeOf(specifier, exportName, module)
+				} else if (qualified === undefined) {
+					const local = this.localTypeOf(module, root.name)
+					if (local) resolved = [local, module]
+				}
+				if (!resolved) return []
+				const [decl, declModule] = resolved
+				if (seen.has(decl)) return []
+				const declParams = decl.typeParameters?.params ?? []
+				const boundArgs = this.bindTypeArgs(
+					declParams,
+					args,
+					context,
+					module,
+					decl,
+					declModule,
+					kindOfKey,
+					0,
+					typeArgs,
+					isTopLevelType(decl),
+					newTypeEvalState()
+				)
+				let nextAliasesMap: Map<TSTypeParameter, TSTypeParameter> | undefined
+				for (let i = 0; i < declParams.length; i++) {
+					const arg = args[i]
+					if (
+						arg?.type === "TSTypeReference" &&
+						arg.typeName.type === "Identifier" &&
+						!arg.typeArguments
+					) {
+						const outer = typeParameterOf(context, arg.typeName.name)
+						if (outer) {
+							const rootParam = paramAliases?.get(outer) ?? outer
+							if (!typeArgs?.has(rootParam)) {
+								nextAliasesMap ??= new Map(paramAliases)
+								nextAliasesMap.set(declParams[i], rootParam)
+							}
+						}
+					}
+				}
+				const nextAliases = nextAliasesMap ?? paramAliases
+				seen.add(decl)
+				try {
+					if (decl.type === "TSTypeAliasDeclaration") {
+						return this.propTypesOf(
+							decl.typeAnnotation,
+							propName,
+							decl,
+							declModule,
+							boundArgs,
+							nextAliases,
+							kindOfKey,
+							seen
+						)
+					}
+					const own = this.signaturePropTypesOf(
+						decl.body.body,
+						propName,
+						decl,
+						declModule,
+						boundArgs,
+						nextAliases
+					)
+					if (!own) return
+					const result = [...own]
+					for (const heritage of decl.extends ?? []) {
+						const expr = heritage.expression
+						const typeName =
+							expr.type === "Identifier" ? expr
+							: (
+								expr.type === "MemberExpression" &&
+								!expr.computed &&
+								expr.object.type === "Identifier" &&
+								expr.property.type === "Identifier"
+							) ?
+								({
+									type: "TSQualifiedName",
+									left: expr.object,
+									right: expr.property,
+									start: expr.start,
+									end: expr.end
+								} as const)
+							:	undefined
+						if (!typeName) continue
+						const baseRef: TSTypeReference = {
+							type: "TSTypeReference",
+							typeName,
+							typeArguments: heritage.typeArguments,
+							start: heritage.start,
+							end: heritage.end
+						}
+						const baseEntries = this.propTypesOf(
+							baseRef,
+							propName,
+							decl,
+							declModule,
+							boundArgs,
+							nextAliases,
+							kindOfKey,
+							seen
+						)
+						if (baseEntries) result.push(...baseEntries)
+					}
+					return result
+				} finally {
+					seen.delete(decl)
+				}
+			}
+			default:
+				return []
+		}
+	}
+
+	private signaturePropTypesOf(
+		signatures: TSSignature[],
+		propName: string,
+		context: TypeContext,
+		module: SourceModule,
+		typeArgs: TypeArgs | undefined,
+		paramAliases: ReadonlyMap<TSTypeParameter, TSTypeParameter> | undefined
+	): PropTypeEntry[] | undefined {
+		for (const sig of signatures) {
+			if (
+				sig.type !== "TSPropertySignature" &&
+				sig.type !== "TSMethodSignature"
+			)
+				continue
+			if (keyNameOf(sig) !== propName) continue
+			if (sig.type === "TSMethodSignature")
+				return [{ type: sig, context, module, typeArgs, paramAliases }]
+			if (!sig.typeAnnotation) return
+			return [
+				{
+					type: sig.typeAnnotation.typeAnnotation,
+					context,
+					module,
+					typeArgs,
+					paramAliases
+				}
+			]
+		}
+		return []
 	}
 
 	// e.g. `type Schemas = { user: Type }`, unless the module declares two
@@ -2725,13 +3892,14 @@ export class ModuleGraph {
 			this.arkExportNameOf(callee.object, module) === "type"
 		)
 			return kinds.type
-		// e.g. `$.type("User")`, with `$` a Scope
+		// e.g. `$.type("User")`, with `$` a Scope, or `type.declare<User>().type(def)`
 		if (
 			node.type === "CallExpression" &&
 			definesType(node) &&
 			callee.type === "MemberExpression" &&
 			memberNameOf(callee) === "type" &&
-			this.scopeCallOf(callee.object, module, kindOfKey)
+			(this.scopeCallOf(callee.object, module, kindOfKey) ||
+				this.isDeclaration(callee.object, module, kindOfKey))
 		)
 			return kinds.type
 		if (
@@ -2745,6 +3913,17 @@ export class ModuleGraph {
 		if (!fn) {
 			const unrefed = node.type === "CallExpression" && unrefedOf(node, module)
 			if (unrefed) return this.transfer(unrefed, module, kindOfKey)
+			if (node.type === "CallExpression") {
+				const global = this.globalMemberOf(callee, module)
+				if (
+					global &&
+					global in identityObjectMethods &&
+					node.arguments[0] &&
+					node.arguments[0].type !== "SpreadElement"
+				)
+					return this.transfer(node.arguments[0], module, kindOfKey)
+				if (global && global in predicateObjectMethods) return kinds.data
+			}
 			return (
 				callKindOf(this.transfer(callee, module, kindOfKey)) |
 				(node.type === "CallExpression" ?
@@ -2841,6 +4020,12 @@ export class ModuleGraph {
 			this.arkExportNameOf(object.node, module) === "type"
 		)
 			return kinds.data
+		if (
+			typeof name === "string" &&
+			name in typeParserKeywords &&
+			this.arkExportNameOf(object.node, module) === "type"
+		)
+			return kinds.type
 		return (
 			memberKindOf(this.transfer(object.node, module, kindOfKey), name) |
 			this.exposedKindOf(node, module, kindOfKey)
@@ -3346,6 +4531,26 @@ export class ModuleGraph {
 		)
 	}
 
+	// e.g. `type.declare<User>()` or `$.declare<User>()`, which returns `{ type }`
+	// holding the parser it's read off. Read as a member of a Type parser, it
+	// would be any arktype value, so the Type its `type` defines would be one a
+	// call returning it loses track of
+	private isDeclaration(
+		node: Node,
+		module: SourceModule,
+		kindOfKey: KindOfKey
+	): boolean {
+		node = unwrapChain(node)
+		if (node.type !== "CallExpression") return false
+		const callee = unwrapChain(node.callee)
+		return (
+			callee.type === "MemberExpression" &&
+			memberNameOf(callee) === "declare" &&
+			(this.arkExportNameOf(callee.object, module) === "type" ||
+				!!this.scopeCallOf(callee.object, module, kindOfKey))
+		)
+	}
+
 	private scopeCallOf(
 		node: Node,
 		module: SourceModule,
@@ -3610,15 +4815,24 @@ export class ModuleGraph {
 		return this.namespaceExportOf(member.object, memberNameOf(member), module)
 	}
 
+	// e.g. `Caches.Entities.Report` given `export * as Caches from "./stores"`
+	// and `export * as Entities from "./entities"` there: a module namespace
+	// object is frozen, so each step reads one module's export
 	private namespaceExportOf(
 		object: Node,
 		name: unknown,
 		module: SourceModule
 	): ImportTarget | undefined {
+		if (typeof name !== "string") return
 		object = unwrapChain(object)
-		const binding = module.scopes.byId.get(object)?.binding
-		if (binding?.kind !== "import" || typeof name !== "string") return
-		const target = this.importOf(binding, module)
+		let target: ImportTarget | undefined
+		if (object.type === "MemberExpression")
+			target = this.namespaceMemberOf(object, module)
+		else {
+			const binding = module.scopes.byId.get(object)?.binding
+			if (binding?.kind === "import") target = this.importOf(binding, module)
+		}
+		if (!target) return
 		return (
 			target.kind === "namespace" ? this.exportOf(target.module, name)
 			: target.kind === "arktypeNamespace" ? arktypeExportOf(target, name)
@@ -3685,15 +4899,22 @@ export class ModuleGraph {
 					)
 			}
 		} else [read, objects] = this.reflectionOf(node, module) ?? [undefined, []]
+		// e.g. `User.infer`, which only types a value: a Type reads undefined
+		// for it, as a validator does
+		if (typeof read === "string" && read in inferenceMembers) return
 		// a validator prints its expression as its string
 		if (read === "toString" && !lacked.has(read)) read = "expression"
-		const object = objects.find(object => isOnlyType(kindOf(object)))
+		// every Type and standalone validator is callable (`typeof === "function"`)
+		const candidates = objects.filter(
+			object => !isProvenNotFunction(object, module)
+		)
+		const object = candidates.find(object => isOnlyType(kindOf(object)))
 		// e.g. `t.or`, `${t}` or `Object.keys(t)`, where `t` may be a Type
 		const unsure =
 			!object &&
 			(node.type === "MemberExpression" || typeof read === "string" ?
-				objects.find(object => isUnsureRead(read, kindOf(object), lacked))
-			:	objects.find(object => kindOf(object) & kinds.type))
+				candidates.find(object => isUnsureRead(read, kindOf(object), lacked))
+			:	candidates.find(object => kindOf(object) & kinds.type))
 		if (unsure) return [read as string, unsure, true]
 		return (
 				object &&
@@ -3730,13 +4951,7 @@ export class ModuleGraph {
 			return ["toString", [node.right]]
 		if (node.type === "BinaryExpression" && node.operator === "in") {
 			const key = node.left.type === "Literal" ? node.left.value : undefined
-			// e.g. `"and" in T`, which a validator answers with a throwing member
-			return (
-					typeof key === "string" &&
-						(key in typeMemberKinds || includes(introspectionMembers, key))
-				) ?
-					undefined
-				:	[key, [node.right]]
+			return [key, [node.right]]
 		}
 		if (node.type !== "CallExpression") return
 		const callee = unwrapChain(node.callee)
@@ -3764,7 +4979,9 @@ export class ModuleGraph {
 			) ?
 				[key.value, [object]]
 			: (
-				(global.name === "Object" && name !== "is") || global.name === "Reflect"
+				(global.name === "Object" &&
+					!(typeof name === "string" && name in nonReflectingObjectMethods)) ||
+				global.name === "Reflect"
 			) ?
 				[undefined, args]
 			:	undefined
@@ -3789,18 +5006,21 @@ export class ModuleGraph {
 	): [read: string, kind: StandInKind] | undefined {
 		if (node.type !== "MemberExpression") return
 		const name = memberNameOf(node)
-		if (typeof name !== "string" || name in typeMemberKinds) return
-		const kind =
-			name in scopeMembers ? "Scope"
-			: name in genericMembers ? "Generic"
-			: undefined
-		return (
-				kind &&
-					mayBeOtherArk(this.kindOf(node.object, module)) &&
-					!this.isArktypeImport(node.object, module)
-			) ?
-				[name, kind]
-			:	undefined
+		if (typeof name !== "string") return
+		const inScope = name in scopeMembers
+		const inGeneric = name in genericMembers
+		if (!inScope && !inGeneric) return
+		const objectKind = this.kindOf(node.object, module)
+		if (
+			!mayBeOtherArk(objectKind) ||
+			(name in typeMemberKinds && (objectKind & kinds.type) !== 0) ||
+			this.isArktypeImport(node.object, module)
+		)
+			return
+		const isGeneric =
+			(objectKind & kinds.returnsType) !== 0 &&
+			(objectKind & kinds.returnsArk) === 0
+		return [name, inScope && (!inGeneric || !isGeneric) ? "Scope" : "Generic"]
 	}
 
 	// e.g. `getG()("string")` or `(flag ? G : G2)("string")`, instantiating what
@@ -4164,28 +5384,32 @@ export class ModuleGraph {
 		this.elsewhereByHolder = new WeakMap()
 	}
 
-	// where another module of the program may write the value a binding, or a
-	// module's default export, holds `depth` levels down: through an import of
-	// it, of an alias exported in its place or of a module re-exporting it
+	// where another module of the program may write the value a binding, or an
+	// expression a module exports under a name (its default export, or what
+	// CommonJS sets `exports.name` to), holds `depth` levels down: through an
+	// import of it, of an alias exported in its place or of a module
+	// re-exporting it
 	elsewhereOf(
 		module: SourceModule,
-		holder: Binding | "default",
+		holder: Binding | string,
 		depth: number
 	): Elsewhere | undefined {
 		if (!this.view) return
-		const key = holder === "default" ? module : holder
+		const isName = typeof holder === "string"
+		const key = isName ? module : holder
 		let byDepth = this.elsewhereByHolder.get(key)
 		if (!byDepth) this.elsewhereByHolder.set(key, (byDepth = new Map()))
-		let result = byDepth.get(depth)
+		const depthKey = isName ? `${depth}:${holder}` : depth
+		let result = byDepth.get(depthKey)
 		if (result === undefined) {
 			const held = heldAs(depth)
 			result =
 				this.findElsewhere(
-					holder === "default" ?
-						[[module, "default", held]]
+					isName ?
+						[[module, holder, held]]
 					:	this.exportsHolding(holder, module, held)
 				) ?? null
-			byDepth.set(depth, result)
+			byDepth.set(depthKey, result)
 		}
 		return result ?? undefined
 	}
@@ -4197,8 +5421,12 @@ export class ModuleGraph {
 			const key = `${exporter.id}\0${name}\0${held.depth}:${held.copied}`
 			if (seen.has(key)) continue
 			seen.add(key)
-			const why = this.view!.loose.get(exporter.id)
-			if (why) return { kind: "loose", exporter, why }
+			// code the build doesn't follow may write it too: what loads its
+			// module with require() or import(), as tsc's CommonJS does every
+			// import, a dependency, or a read of a namespace re-exporting it.
+			// The site's factory checks each value it read as it creates the
+			// validator, as a build reading one module at a time relies on, so
+			// only a write the build sees refuses the site
 			for (const edge of this.importersOf(exporter.id)) {
 				switch (edge.kind) {
 					case "reexport":
@@ -4207,12 +5435,6 @@ export class ModuleGraph {
 					case "star":
 						if (name !== "default") exports.push([edge.module, name, held])
 						break
-					case "whole":
-						return {
-							kind: "loose",
-							exporter,
-							why: `${edge.module.positionOf(edge.node)} re-exports as a namespace`
-						}
 					case "import": {
 						if (edge.name !== "*" && edge.name !== name) break
 						const write =
@@ -4227,7 +5449,6 @@ export class ModuleGraph {
 							:	this.mayWritesOf(edge.binding, edge.module, held)[0]
 						if (write) {
 							return {
-								kind: "written",
 								node: write,
 								module: this.moduleOfNode(write) ?? edge.module
 							}
@@ -5141,6 +6362,14 @@ const tupleElementTypeOf = (element: TSTupleElement): TSType =>
 		tupleElementTypeOf(element.elementType)
 	:	element
 
+const isUnavailableTypeMember = (
+	read: string,
+	lacked: ReadonlySet<string>
+): boolean =>
+	read in typeMemberKinds ||
+	(read in runtimeMembers && !isValidatorMember(read)) ||
+	lacked.has(read)
+
 // e.g. `t.or` where `t` may be a Type, but not `list.map`. Off a value the
 // build has no source for, like `res.json`, only what composes a Type or a
 // build drops is read
@@ -5150,7 +6379,7 @@ const isUnsureRead = (
 	lacked: ReadonlySet<string>
 ): boolean =>
 	typeof read === "string" &&
-	(read in typeMemberKinds || lacked.has(read)) &&
+	isUnavailableTypeMember(read, lacked) &&
 	(kind & kinds.type ? !isOnlyType(kind)
 	: kind & kinds.unknown ? !isContainerMethod(read)
 	: !!(kind & kinds.opaque) &&
@@ -5165,8 +6394,7 @@ export const isTypeOnlyMember = (name: PropertyKey): boolean =>
 export const isTypeMemberRead = (
 	read: string,
 	lacked: ReadonlySet<string>
-): boolean =>
-	(read in typeMemberKinds || lacked.has(read)) && !isContainerMethod(read)
+): boolean => isUnavailableTypeMember(read, lacked) && !isContainerMethod(read)
 
 // e.g. `or`, which returns a Type built from the one it's read off
 export const isComposingMember = (name: string): boolean =>
@@ -5312,15 +6540,43 @@ export const writeOf = (target: Node): Node => {
 	return writeOf(parent)
 }
 
+type TypeContext = Node | { node: Node; parent: TypeContext }
+
+const contextNodeOf = (context: TypeContext): Node =>
+	"node" in context ? contextNodeOf(context.parent) : context
+
+const hasInferType = (node: Node): boolean => {
+	if (node.type === "TSInferType") return true
+	for (const k of visitorKeys[node.type]) {
+		const child = (node as never)[k] as Node | (Node | null)[] | null
+		if (!child) continue
+		if (Array.isArray(child)) {
+			for (const item of child) if (item && hasInferType(item)) return true
+		} else if (hasInferType(child)) return true
+	}
+	return false
+}
+
 const typeParameterOf = (
-	node: Node | null | undefined,
+	context: TypeContext | null | undefined,
 	name: string
-): TSTypeParameter | undefined =>
-	!node ? undefined : (
-		("typeParameters" in node &&
-			node.typeParameters?.params.find(param => param.name.name === name)) ||
-		typeParameterOf(node.parent, name)
+): TSTypeParameter | undefined => {
+	if (!context) return
+	if ("node" in context) {
+		return (
+			("typeParameters" in context.node &&
+				context.node.typeParameters?.params.find(
+					param => param.name.name === name
+				)) ||
+			typeParameterOf(context.parent, name)
+		)
+	}
+	return (
+		("typeParameters" in context &&
+			context.typeParameters?.params.find(param => param.name.name === name)) ||
+		typeParameterOf(context.parent, name)
 	)
+}
 
 const castOf = (node: Node): Node | undefined => {
 	for (; isTransparent(node); node = node.expression) {
@@ -5348,6 +6604,473 @@ const arkTypeKindOf = (name: string): KindBits =>
 	name === "Scope" || name === "Generic" ? unsure | kinds.otherArk : unsure
 
 type LocalType = TSInterfaceDeclaration | TSTypeAliasDeclaration
+
+type TypeArgs = ReadonlyMap<TSTypeParameter, KindBits | undefined>
+
+type ExportedType =
+	| { kind: "local"; declaration: LocalType; module: SourceModule }
+	| { kind: "kind"; value: KindBits }
+	| { kind: "opaque" }
+	| { kind: "missing" }
+
+type TypeEvalState = {
+	steps: number
+	recursion: number
+	active: Map<LocalType, number>
+	minCycle: number
+	queried: boolean
+	aborted: boolean
+}
+
+const maxTypeSteps = 1024
+const maxTypeRecursion = 24
+
+const newTypeEvalState = (): TypeEvalState => ({
+	steps: 0,
+	recursion: 0,
+	active: new Map(),
+	minCycle: Infinity,
+	queried: false,
+	aborted: false
+})
+
+const isTopLevelType = (declaration: LocalType): boolean =>
+	declaration.parent?.type === "Program" ||
+	(declaration.parent?.type === "ExportNamedDeclaration" &&
+		declaration.parent.parent?.type === "Program")
+
+const typeCacheKeyOf = (
+	depth: number,
+	params: readonly TSTypeParameter[] | undefined,
+	boundArgs: TypeArgs | undefined
+): string => {
+	const clamped = depth < 2 ? depth : 2
+	if (!params?.length) return String(clamped)
+	let key = `${clamped}|`
+	for (let i = 0; i < params.length; i++) {
+		if (i) key += ","
+		const param = params[i]
+		if (!boundArgs?.has(param)) key += "-"
+		else {
+			const val = boundArgs.get(param)
+			key += val === undefined ? "u" : val
+		}
+	}
+	return key
+}
+
+type PropTypeEntry = {
+	type: TSType | TSMethodSignature
+	context: TypeContext
+	module: SourceModule
+	typeArgs: TypeArgs | undefined
+	paramAliases: ReadonlyMap<TSTypeParameter, TSTypeParameter> | undefined
+}
+
+const nonFunctionTypeofs: Record<string, 1> = Object.setPrototypeOf(
+	{
+		object: 1,
+		string: 1,
+		number: 1,
+		boolean: 1,
+		bigint: 1,
+		symbol: 1,
+		undefined: 1
+	},
+	null
+)
+
+// e.g. `issue` inside `if (typeof issue === "object" && ...)`, which cannot
+// hold a Type or standalone validator since both are callable functions
+const isProvenNotFunction = (node: Node, module: SourceModule): boolean => {
+	const id = unwrapChain(node)
+	if (id.type !== "Identifier") return false
+	const binding = module.scopes.byId.get(id)?.binding
+	if (!binding || binding.writes.length) return false
+	let child: Node = id
+	for (let parent = id.parent; parent; child = parent, parent = parent.parent) {
+		if (isFunctionNode(parent) || parent.type === "ClassBody") break
+		if (parent.type === "LogicalExpression" && parent.right === child) {
+			if (
+				parent.operator === "&&" &&
+				testProvesNotFunction(parent.left, true, binding, module)
+			)
+				return true
+			if (
+				parent.operator === "||" &&
+				testProvesNotFunction(parent.left, false, binding, module)
+			)
+				return true
+		} else if (parent.type === "ConditionalExpression") {
+			if (
+				parent.consequent === child &&
+				testProvesNotFunction(parent.test, true, binding, module)
+			)
+				return true
+			if (
+				parent.alternate === child &&
+				testProvesNotFunction(parent.test, false, binding, module)
+			)
+				return true
+		} else if (parent.type === "IfStatement") {
+			if (
+				parent.consequent === child &&
+				testProvesNotFunction(parent.test, true, binding, module)
+			)
+				return true
+			if (
+				parent.alternate === child &&
+				testProvesNotFunction(parent.test, false, binding, module)
+			)
+				return true
+		} else if (
+			parent.type === "BlockStatement" ||
+			parent.type === "SwitchCase" ||
+			parent.type === "Program"
+		) {
+			const list =
+				parent.type === "SwitchCase" ? parent.consequent : parent.body
+			const index = list.indexOf(child as never)
+			for (let i = index - 1; i >= 0; i--) {
+				const stmt = list[i]
+				if (stmt.type !== "IfStatement") continue
+				const cExits = alwaysExits(stmt.consequent)
+				const aExits = stmt.alternate ? alwaysExits(stmt.alternate) : false
+				if (
+					cExits &&
+					!aExits &&
+					testProvesNotFunction(stmt.test, false, binding, module)
+				)
+					return true
+				if (
+					aExits &&
+					!cExits &&
+					testProvesNotFunction(stmt.test, true, binding, module)
+				)
+					return true
+			}
+			if (parent.type === "Program") break
+		}
+	}
+	return false
+}
+
+const alwaysExits = (node: Node): boolean => {
+	switch (node.type) {
+		case "ReturnStatement":
+		case "ThrowStatement":
+		case "ContinueStatement":
+		case "BreakStatement":
+			return true
+		case "BlockStatement":
+			return node.body.some(alwaysExits)
+		case "IfStatement":
+			return (
+				!!node.alternate &&
+				alwaysExits(node.consequent) &&
+				alwaysExits(node.alternate)
+			)
+		default:
+			return false
+	}
+}
+
+const isBoundId = (
+	node: Node,
+	binding: Binding,
+	module: SourceModule
+): boolean => {
+	const unwrapped = unwrapExpression(node)
+	return (
+		unwrapped.type === "Identifier" &&
+		module.scopes.byId.get(unwrapped)?.binding === binding
+	)
+}
+
+const isNullishLiteral = (node: Node, module: SourceModule): boolean => {
+	const unwrapped = unwrapExpression(node)
+	return (
+		(unwrapped.type === "Literal" && unwrapped.value === null) ||
+		(unwrapped.type === "Identifier" &&
+			unwrapped.name === "undefined" &&
+			!module.scopes.byId.get(unwrapped)?.binding)
+	)
+}
+
+const testProvesNotFunction = (
+	node: Node,
+	expectTruthy: boolean,
+	binding: Binding,
+	module: SourceModule
+): boolean => {
+	const test = unwrapExpression(node)
+	if (test.type === "UnaryExpression" && test.operator === "!")
+		return testProvesNotFunction(test.argument, !expectTruthy, binding, module)
+	if (test.type === "LogicalExpression") {
+		if (test.operator === "&&") {
+			return expectTruthy ?
+					testProvesNotFunction(test.left, true, binding, module) ||
+						testProvesNotFunction(test.right, true, binding, module)
+				:	testProvesNotFunction(test.left, false, binding, module) &&
+						testProvesNotFunction(test.right, false, binding, module)
+		}
+		if (test.operator === "||") {
+			return expectTruthy ?
+					testProvesNotFunction(test.left, true, binding, module) &&
+						testProvesNotFunction(test.right, true, binding, module)
+				:	testProvesNotFunction(test.left, false, binding, module) ||
+						testProvesNotFunction(test.right, false, binding, module)
+		}
+	}
+	if (!expectTruthy && isBoundId(test, binding, module)) return true
+	if (
+		test.type === "BinaryExpression" &&
+		(test.operator === "===" ||
+			test.operator === "==" ||
+			test.operator === "!==" ||
+			test.operator === "!=")
+	) {
+		const isEq = test.operator === "===" || test.operator === "=="
+		const holdsEq = expectTruthy ? isEq : !isEq
+		const checkTypeof = (a: Node, b: Node): boolean => {
+			const ua = unwrapExpression(a)
+			const ub = unwrapExpression(b)
+			if (
+				ua.type === "UnaryExpression" &&
+				ua.operator === "typeof" &&
+				isBoundId(ua.argument, binding, module) &&
+				ub.type === "Literal" &&
+				typeof ub.value === "string"
+			) {
+				return holdsEq ?
+						ub.value in nonFunctionTypeofs
+					:	ub.value === "function"
+			}
+			return false
+		}
+		if (
+			checkTypeof(test.left, test.right) ||
+			checkTypeof(test.right, test.left)
+		)
+			return true
+		if (
+			holdsEq &&
+			((isBoundId(test.left, binding, module) &&
+				isNullishLiteral(test.right, module)) ||
+				(isBoundId(test.right, binding, module) &&
+					isNullishLiteral(test.left, module)))
+		)
+			return true
+	}
+	if (
+		expectTruthy &&
+		test.type === "CallExpression" &&
+		test.arguments.length >= 1
+	) {
+		const callee = unwrapChain(test.callee)
+		if (
+			callee.type === "MemberExpression" &&
+			memberNameOf(callee) === "isArray"
+		) {
+			const obj = unwrapChain(callee.object)
+			if (
+				obj.type === "Identifier" &&
+				obj.name === "Array" &&
+				!module.scopes.byId.get(obj)?.binding &&
+				isBoundId(test.arguments[0], binding, module)
+			)
+				return true
+		}
+	}
+	return false
+}
+
+const iterableTypeNames: Record<string, 1> = Object.setPrototypeOf(
+	{
+		Array: 1,
+		ReadonlyArray: 1,
+		ArrayLike: 1,
+		Iterable: 1,
+		Set: 1,
+		ReadonlySet: 1
+	},
+	null
+)
+
+const collectInferredTypeParams = (
+	type: TSType,
+	attrKind: KindBits,
+	context: TypeContext,
+	unbound: ReadonlySet<TSTypeParameter>,
+	paramAliases: ReadonlyMap<TSTypeParameter, TSTypeParameter> | undefined,
+	inferred: Map<TSTypeParameter, KindBits>
+): void => {
+	switch (type.type) {
+		case "TSParenthesizedType":
+			return collectInferredTypeParams(
+				type.typeAnnotation,
+				attrKind,
+				context,
+				unbound,
+				paramAliases,
+				inferred
+			)
+		case "TSTypeOperator":
+			if (type.operator === "readonly") {
+				collectInferredTypeParams(
+					type.typeAnnotation,
+					attrKind,
+					context,
+					unbound,
+					paramAliases,
+					inferred
+				)
+			}
+			return
+		case "TSUnionType":
+		case "TSIntersectionType":
+			for (const part of type.types) {
+				if (
+					part.type === "TSNeverKeyword" ||
+					part.type === "TSUndefinedKeyword" ||
+					part.type === "TSNullKeyword"
+				)
+					continue
+				collectInferredTypeParams(
+					part,
+					attrKind,
+					context,
+					unbound,
+					paramAliases,
+					inferred
+				)
+			}
+			return
+		case "TSArrayType":
+			return collectInferredTypeParams(
+				type.elementType,
+				memberKindOf(attrKind, undefined),
+				context,
+				unbound,
+				paramAliases,
+				inferred
+			)
+		case "TSTupleType": {
+			const elemKind = memberKindOf(attrKind, undefined)
+			for (const elem of type.elementTypes) {
+				collectInferredTypeParams(
+					tupleElementTypeOf(elem),
+					elemKind,
+					context,
+					unbound,
+					paramAliases,
+					inferred
+				)
+			}
+			return
+		}
+		case "TSTypeReference": {
+			const name = type.typeName
+			if (name.type === "Identifier" && !type.typeArguments) {
+				const param = typeParameterOf(context, name.name)
+				const rootParam = param && (paramAliases?.get(param) ?? param)
+				if (rootParam && unbound.has(rootParam)) {
+					inferred.set(rootParam, (inferred.get(rootParam) ?? 0) | attrKind)
+					return
+				}
+			}
+			const args = type.typeArguments?.params
+			if (!args?.length) return
+			const nextKind =
+				name.type === "Identifier" && name.name in iterableTypeNames ?
+					memberKindOf(attrKind, undefined)
+				:	lostOf(attrKind)
+			for (const arg of args) {
+				collectInferredTypeParams(
+					arg,
+					nextKind,
+					context,
+					unbound,
+					paramAliases,
+					inferred
+				)
+			}
+			return
+		}
+		// do not infer covariant type arguments from callback parameter positions
+		case "TSFunctionType":
+		case "TSConstructorType":
+			return
+	}
+}
+
+const callableBranchesOf = (
+	type: TSType | TSMethodSignature
+): (TSFunctionType | TSMethodSignature)[] | undefined => {
+	if (type.type === "TSMethodSignature" || type.type === "TSFunctionType")
+		return [type]
+	if (type.type === "TSParenthesizedType")
+		return callableBranchesOf(type.typeAnnotation)
+	if (
+		type.type === "TSUndefinedKeyword" ||
+		type.type === "TSNullKeyword" ||
+		type.type === "TSNeverKeyword"
+	)
+		return []
+	if (type.type === "TSUnionType") {
+		const result: (TSFunctionType | TSMethodSignature)[] = []
+		for (const part of type.types) {
+			const branches = callableBranchesOf(part)
+			if (!branches) return
+			result.push(...branches)
+		}
+		return result
+	}
+}
+
+const paramTypeAt = (
+	callable: TSFunctionType | TSMethodSignature,
+	index: number
+): TSType | undefined => {
+	const params = callable.params.filter(
+		(param, i) =>
+			!(i === 0 && param.type === "Identifier" && param.name === "this")
+	)
+	const param = params[index]
+	if (param) {
+		const target = param.type === "AssignmentPattern" ? param.left : param
+		if (target.type === "RestElement") {
+			const restType = target.typeAnnotation?.typeAnnotation
+			return restType?.type === "TSArrayType" ? restType.elementType : undefined
+		}
+		return "typeAnnotation" in target ?
+				target.typeAnnotation?.typeAnnotation
+			:	undefined
+	}
+	const last = params[params.length - 1]
+	if (last?.type === "RestElement") {
+		const restType = last.typeAnnotation?.typeAnnotation
+		return restType?.type === "TSArrayType" ? restType.elementType : undefined
+	}
+}
+
+// true if every literal key in `type` includes `name`, false if none does,
+// undefined if `type` is not a string literal or union of string literals
+const matchesKeyLiteral = (type: TSType, name: string): boolean | undefined => {
+	if (type.type === "TSParenthesizedType")
+		return matchesKeyLiteral(type.typeAnnotation, name)
+	if (type.type === "TSLiteralType" && type.literal.type === "Literal")
+		return String(type.literal.value) === name
+	if (type.type === "TSUnionType") {
+		let matched = false
+		for (const part of type.types) {
+			const hit = matchesKeyLiteral(part, name)
+			if (hit === undefined) return
+			if (hit) matched = true
+		}
+		return matched
+	}
+}
 
 // globals holding what their arguments describe, rather than being it
 const containerTypes: Record<string, 1> = Object.setPrototypeOf(
@@ -5382,6 +7105,14 @@ const arkTypeNames: Record<string, 1> = Object.setPrototypeOf(
 	},
 	null
 )
+
+// a module tsc didn't write, or an export it writes as statements that run,
+// like an enum's
+export const writeUnreadCommonJsMessage = (
+	path: string,
+	name: string
+): string =>
+	`${path} is CommonJS, which the build reads only where it sets \`exports.${name}\` once, to a value, as tsc writes \`export const ${name} = ...\``
 
 const importedNameOf = (
 	module: SourceModule,
@@ -5418,35 +7149,138 @@ export const isFunctionNode = (node: Node): node is FunctionNode =>
 export const staticBodyOf = (fn: FunctionNode): Node | undefined => {
 	if (fn.async || fn.generator || !fn.body) return
 	if (fn.body.type !== "BlockStatement") return fn.body
-	const statements = statementsOf(fn.body)
-	const last = statements[statements.length - 1]
-	return last?.type === "ReturnStatement" && !unstaticStatementOf(fn) ?
-			(last.argument ?? undefined)
-		:	undefined
+	const body = blockBodyOf(fn.body)
+	return isNode(body) ? body : undefined
 }
 
-// e.g. `if (max > 10)`, where a static helper declares only consts before it returns
+// e.g. `let max = 10`, where a static helper declares consts, then returns,
+// from `if`s too
 export const unstaticStatementOf = (fn: FunctionNode): Node | undefined => {
 	if (fn.body?.type !== "BlockStatement") return
-	const statements = statementsOf(fn.body)
-	return statements.find((statement, i) =>
-		i === statements.length - 1 ?
-			statement.type !== "ReturnStatement"
-		:	!isDeclaredBeforeReturn(statement)
-	)
+	const body = blockBodyOf(fn.body)
+	return isNode(body) ? undefined : body.unstatic
 }
 
-export const staticConstsOf = (fn: FunctionNode): VariableDeclarator[] =>
-	fn.body?.type === "BlockStatement" ?
-		fn.body.body.flatMap(statement =>
+// its consts, each declared before the first `if` or `return`
+export const staticConstsOf = (fn: FunctionNode): VariableDeclarator[] => {
+	if (fn.body?.type !== "BlockStatement") return []
+	const statements = statementsOf(fn.body)
+	const first = statements.findIndex(
+		statement => !isDeclaredBeforeReturn(statement)
+	)
+	return statements
+		.slice(0, first === -1 ? undefined : first)
+		.flatMap(statement =>
 			statement.type === "VariableDeclaration" ? statement.declarations : []
 		)
-	:	[]
+}
+
+// the statement keeping a body from being static, if one does
+type Unstatic = { unstatic: Node | undefined }
+
+const isNode = (body: Node | Unstatic): body is Node => "type" in body
+
+// each conditional written for a body's `if`s, which is no node of its module
+const guardedBodies = new WeakSet<Node>()
+
+const blockBodies = new WeakMap<FunctionBody, Node | Unstatic>()
+
+const blockBodyOf = (block: FunctionBody): Node | Unstatic => {
+	let body = blockBodies.get(block)
+	if (!body) {
+		const statements = statementsOf(block)
+		const first = statements.findIndex(
+			statement => !isDeclaredBeforeReturn(statement)
+		)
+		const last = statements[statements.length - 1]
+		body =
+			first === -1 ?
+				{ unstatic: last }
+				// a body ending without a `return` returns undefined
+			:	returnedFrom(statements, first, () => ({ unstatic: last }))
+		blockBodies.set(block, body)
+	}
+	return body
+}
+
+// what the statements from `i` return: the argument of a `return`, or, for
+// `if (test) return a` ahead of it, the conditional `test ? a : rest` those
+// statements are another way to write, which the build evaluates as one.
+// `rest` is what follows them, where they end without returning
+const returnedFrom = (
+	statements: readonly Node[],
+	i: number,
+	rest: () => Node | Unstatic
+): Node | Unstatic => {
+	if (i === statements.length) return rest()
+	const statement = statements[i]
+	if (statement.type === "ReturnStatement") {
+		return (
+			!statement.argument ? { unstatic: statement }
+				// what follows a `return` never runs, so it's not what the author meant
+			: i < statements.length - 1 ? { unstatic: statements[i + 1] }
+			: statement.argument
+		)
+	}
+	if (statement.type !== "IfStatement") return { unstatic: statement }
+	let following: Node | Unstatic | undefined
+	const follow = () => (following ??= returnedFrom(statements, i + 1, rest))
+	const consequent = returnedBy(statement.consequent, follow)
+	if (!isNode(consequent)) return consequent
+	const alternate =
+		statement.alternate ? returnedBy(statement.alternate, follow) : follow()
+	if (!isNode(alternate)) return alternate
+	// each branch returned, so what follows never runs
+	if (!following && i < statements.length - 1)
+		return { unstatic: statements[i + 1] }
+	const guarded = {
+		type: "ConditionalExpression",
+		test: statement.test,
+		consequent,
+		alternate,
+		start: statement.start,
+		end: statement.end
+	} as Node
+	guardedBodies.add(guarded)
+	return guarded
+}
+
+// what an `if`'s branch returns, which declares nothing of its own
+const returnedBy = (
+	branch: Node,
+	rest: () => Node | Unstatic
+): Node | Unstatic =>
+	returnedFrom(
+		branch.type === "BlockStatement" ? branch.body : [branch],
+		0,
+		rest
+	)
 
 const statementsOf = (body: FunctionBody) =>
 	body.body.filter(
-		statement => !("directive" in statement && statement.directive)
+		statement =>
+			!("directive" in statement && statement.directive) &&
+			!isInferenceCheck(statement)
 	)
+
+// e.g. `schema.infer satisfies User;`, which checks what a Type infers as
+// TypeScript reads it and does nothing as it runs: `infer` is undefined on a
+// Type and on a validator alike
+const isInferenceCheck = (statement: Node): boolean => {
+	if (statement.type !== "ExpressionStatement") return false
+	let checked: Node = statement.expression
+	while (checked.type === "ParenthesizedExpression")
+		checked = checked.expression
+	if (checked.type !== "TSSatisfiesExpression") return false
+	const read: Node = checked.expression
+	return (
+		read.type === "MemberExpression" &&
+		!read.computed &&
+		read.object.type === "Identifier" &&
+		read.property.type === "Identifier" &&
+		read.property.name in inferenceMembers
+	)
+}
 
 const isDeclaredBeforeReturn = (statement: Node): boolean =>
 	statement.type === "VariableDeclaration" ?
@@ -5454,8 +7288,12 @@ const isDeclaredBeforeReturn = (statement: Node): boolean =>
 	:	statement.type === "TSTypeAliasDeclaration" ||
 		statement.type === "TSInterfaceDeclaration"
 
-const returnedOf = (fn: FunctionNode): Node | undefined =>
-	isStatic(fn) ? staticBodyOf(fn) : onlyReturnOf(fn)
+// the one expression it returns, which what its `if`s choose among isn't
+const returnedOf = (fn: FunctionNode): Node | undefined => {
+	if (!isStatic(fn)) return onlyReturnOf(fn)
+	const body = staticBodyOf(fn)!
+	return guardedBodies.has(body) ? undefined : body
+}
 
 const membersOf = (literal: Node): (ObjectPropertyKind | ClassElement)[] =>
 	literal.type === "ObjectExpression" ? literal.properties

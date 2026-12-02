@@ -63,17 +63,18 @@ import {
 import { rspack } from "@rspack/core"
 import { startVitest } from "vitest/node"
 import webpack, { type Stats } from "webpack"
-import { configureAfterTypeMessage } from "@ark/schema"
+import { configureAfterTypeMessage } from "arktype/schema"
 import {
 	writeCreatedBeforeConfigureMessage,
 	writtenConfigMessage
-} from "@ark/schema/runtime"
+} from "arktype/schema/runtime"
 import {
 	packageFiles,
 	run,
 	runBundle,
 	runPlain,
 	tempDir,
+	tempPath,
 	undetailedOutput,
 	writeFixture,
 	writeLibrary,
@@ -493,7 +494,7 @@ console.log(
 )
 `
 			},
-			fromHere("temp", "fallback")
+			tempPath("fallback")
 		)
 		const standalone = await bundlers.esbuild(
 			{ cwd: root, members: { toJsonSchema: true } },
@@ -502,10 +503,184 @@ console.log(
 		attest(run(standalone)).equals(runPlain(root))
 	})
 
+	it("esbuild encodes where an import loads arktype/codecs, as arktype does", async () => {
+		const root = writeFixture(
+			{
+				"codecs.ts": `import { codec } from "arktype/codecs"
+export const EpochMs = codec("number.integer", "Date", {
+	decode: n => new Date(n),
+	encode: d => d.getTime()
+})
+`,
+				"main.ts": `import { type } from "arktype"
+import { EpochMs } from "./codecs.ts"
+
+const Event = type({ at: EpochMs, day: "string.date.iso.parse" })
+const encode = (event: unknown) => Event.encode(event)
+const encoded = encode({ at: new Date(5), day: new Date(0) })
+const refused = encode({ at: 5, day: new Date(0) })
+console.log(JSON.stringify(encoded), refused instanceof type.errors && refused.summary)
+`
+			},
+			tempPath("codecsImported")
+		)
+		const plain = runPlain(root)
+		attest(plain)
+			.snap(`{"at":5,"day":"1970-01-01T00:00:00.000Z"} at must be a Date
+`)
+		attest(run(await bundlers.esbuild({ cwd: root }, root))).equals(plain)
+	})
+
 	it("esbuild writes no NUL into its output", async () => {
 		const standalone = await bundlers.esbuild({}, app, false)
 		attest(standalone.includes("~arktype/")).equals(true)
 		attest(standalone.includes("\0")).equals(false)
+	})
+
+	it("esbuild validates a user class instanceOf union at runtime", async () => {
+		const root = writeFixture(
+			{
+				"package.json": `{"type":"module"}`,
+				"main.ts": `import { type } from "arktype"
+class Local { x = 1 }
+export const A = type.instanceOf(Local).or("null")
+const inst = new Local()
+const badObj = A({})
+const badNum = A(1)
+console.log(JSON.stringify({
+	instOk: A(inst) === inst,
+	nullOk: A(null) === null,
+	badObjSummary: badObj instanceof type.errors ? badObj.summary : "",
+	badNumSummary: badNum instanceof type.errors ? badNum.summary : ""
+}))
+`
+			},
+			fromHere("temp", "instanceOfUnion")
+		)
+		attest(
+			JSON.parse(run(await bundlers.esbuild({ cwd: root }, root, false)))
+		).equals({
+			instOk: true,
+			nullOk: true,
+			badObjSummary: "must be an instance of Local",
+			badNumSummary: "must be an object or null"
+		})
+	})
+
+	it("esbuild validates through default and named JSON imports", async () => {
+		const root = writeFixture(
+			{
+				"package.json": `{"type":"module"}`,
+				"data.json": `{"values":["a","b"],"kind":"string"}`,
+				"main.ts": `import { type } from "arktype"
+import data from "./data.json" with { type: "json" }
+import { kind, values } from "./data.json"
+export const E = type.enumerated(...data.values)
+export const K = type({ k: kind })
+export const N = type.enumerated(...values)
+console.log(JSON.stringify({
+	eOk: E("a"),
+	eBad: E("c") instanceof type.errors,
+	kOk: K({ k: "hi" }),
+	kBad: K({ k: 1 }) instanceof type.errors,
+	nOk: N("b")
+}))
+`
+			},
+			fromHere("temp", "jsonImports")
+		)
+		attest(JSON.parse(run(await bundlers.esbuild({ cwd: root }, root)))).equals(
+			{
+				eOk: "a",
+				eBad: true,
+				kOk: { k: "hi" },
+				kBad: true,
+				nOk: "b"
+			}
+		)
+	})
+
+	it("esbuild reads a .js module as JSX where its build's loader says to", async () => {
+		const root = writeFixture(
+			{
+				"package.json": `{"type":"module"}`,
+				"main.js": `import { type } from "arktype"
+export const User = type({ name: "string" })
+export const View = () => <div>{User.expression}</div>
+`
+			},
+			fromHere("temp", "jsxInJs")
+		)
+		for (const prune of [false, true]) {
+			const { outputFiles } = await esbuild({
+				entryPoints: [join(root, "main.js")],
+				absWorkingDir: root,
+				bundle: true,
+				write: false,
+				format: "esm",
+				conditions,
+				logLevel: "silent",
+				loader: { ".js": "jsx" },
+				jsx: "automatic",
+				external: ["react/jsx-runtime"],
+				plugins: [
+					precompile.esbuild({
+						cwd: root,
+						conditions,
+						prune,
+						members: { expression: true }
+					})
+				]
+			})
+			attest(
+				outputFiles[0].text
+					.split("\n")
+					.filter(line => line.includes("{ name: string }"))
+			).snap(['  return "{ name: string }";'])
+		}
+	})
+
+	it("esbuild reads a BOM in package.json, and warns where a dependency's isn't JSON", async () => {
+		const root = writeFixture(
+			{
+				"package.json": `\uFEFF${JSON.stringify({
+					name: "bom-bundle",
+					type: "module",
+					dependencies: { "bom-dep": "1.0.0", "bad-dep": "1.0.0" }
+				})}`,
+				"node_modules/bom-dep/package.json": `\uFEFF${JSON.stringify({
+					name: "bom-dep",
+					type: "module"
+				})}`,
+				"node_modules/bad-dep/package.json": `{not valid json`,
+				"main.ts": `import { type } from "arktype"
+const User = type({ name: "string" })
+console.log(JSON.stringify(User({ name: "ada" })))
+`
+			},
+			fromHere("temp", "bomManifests")
+		)
+		const originalWarn = console.warn
+		const warnings: string[] = []
+		console.warn = (...args: unknown[]) => warnings.push(args.join(" "))
+		let code: string
+		try {
+			code = await bundlers.esbuild({ cwd: root }, root)
+		} finally {
+			console.warn = originalWarn
+		}
+		attest(JSON.parse(run(code))).equals({ name: "ada" })
+		// the parse error is the runtime's own wording
+		attest(
+			warnings.map(warning =>
+				warning.replace(
+					/isn't JSON: .*; ignoring/,
+					"isn't JSON: <parse error>; ignoring"
+				)
+			)
+		).equals([
+			`precompile: ${join(root, "node_modules", "bad-dep", "package.json")} isn't JSON: <parse error>; ignoring it for dependency precompilation`
+		])
 	})
 
 	it("vite standalone for SSR", async () => {
@@ -573,15 +748,15 @@ export const describe = (t: { description: string }) => t.description
 		attest(results).snap([
 			[
 				true,
-				"[\n  {\n    code: 'domain',\n    path: [ 'a' ],\n    data: 1,\n    expected: 'a string',\n    message: 'a must be a string'\n  }\n]",
+				"ArkErrors {\n  summary: 'a must be a string',\n  issues: [\n    {\n      code: 'domain',\n      path: [ 'a' ],\n      data: 1,\n      expected: 'a string',\n      message: 'must be a string'\n    }\n  ]\n}",
 				"TraversalError: a must be a string",
 				// a build reading one module at a time bakes each member into its exports
 				""
 			],
 			[
 				true,
-				"[\n  {\n    code: 'predicate',\n    path: [],\n    data: { a: 1 },\n    message: 'is invalid'\n  }\n]",
-				"Error: is invalid",
+				"ArkErrors {\n  summary: 'is invalid',\n  issues: [\n    {\n      code: 'predicate',\n      path: [],\n      data: { a: 1 },\n      expected: 'valid',\n      message: 'is invalid'\n    }\n  ]\n}",
+				"TraversalError: is invalid",
 				""
 			]
 		])
@@ -643,6 +818,138 @@ export const allows = (n: number) => !(Search({ q: "", n }) instanceof type.erro
 		}
 	})
 
+	it("vite's development server with hmr off rewrites the importers of a changed module", async () => {
+		const limitSource = (n: number) => `export const L = ${n}\n`
+		const root = writeFixture({
+			"limit.ts": limitSource(5),
+			"main.ts": `import { type } from "arktype"
+import { L } from "./limit.ts"
+export const N = type(\`number <= \${L}\`)
+export const check = (v: number) => !(N(v) instanceof type.errors)
+`
+		})
+		mkdirSync(join(root, "node_modules"))
+		symlinkSync(
+			fromHere("..", "..", "type"),
+			join(root, "node_modules/arktype")
+		)
+		const config = viteConfig({}, root)
+		const server = await withNodeEnv("development", () =>
+			createServer({
+				...config,
+				server: { hmr: false },
+				resolve: { ...config.resolve, preserveSymlinks: true },
+				ssr: { resolve: { ...config.ssr!.resolve, externalConditions: [] } }
+			})
+		)
+		try {
+			const before = (await server.ssrLoadModule("/main.ts")).check(9)
+			const file = join(root, "limit.ts")
+			writeFileSync(file, limitSource(9))
+			const limitModule = server.environments.ssr.moduleGraph.getModuleById(
+				normalizePath(file)
+			)!
+			server.watcher.emit("change", file)
+			for (let waited = 0; limitModule.transformResult; waited += 10) {
+				if (waited > 10_000) throw new Error("limit.ts was never invalidated")
+				await new Promise(resolve => setTimeout(resolve, 10))
+			}
+			attest([
+				before,
+				(await server.ssrLoadModule("/main.ts")).check(9)
+			]).equals([false, true])
+		} finally {
+			await server.close()
+		}
+	})
+
+	it("vitest in watch mode reruns a test whose Type's module changed", async () => {
+		const shapeSource = (fieldType: string) =>
+			`import { type } from "arktype"\nexport const Shape = type({ a: "${fieldType}" })\n`
+		const root = writeFixture({
+			"b.ts": shapeSource("string"),
+			"main.ts": `import { type } from "arktype"
+import { Shape } from "./b.ts"
+export const U = type({ inner: Shape })
+`,
+			"main.test.ts": `import { expect, test } from "vitest"
+import { type } from "arktype"
+import { U } from "./main.ts"
+test("validates", () => {
+	const out = U({ inner: { a: 42 } })
+	expect(out instanceof type.errors ? out.summary : "ok").toBe("ok")
+})
+`
+		})
+		mkdirSync(join(root, "node_modules"))
+		symlinkSync(
+			fromHere("..", "..", "type"),
+			join(root, "node_modules/arktype")
+		)
+		const previousExitCode = process.exitCode
+		let runs = 0
+		let resolveRerun: (() => void) | undefined
+		const rerunDone = new Promise<void>(resolve => {
+			resolveRerun = resolve
+		})
+		await withNodeEnv("test", async () => {
+			const vitest = await startVitest(
+				[],
+				{
+					root,
+					config: false,
+					include: ["main.test.ts"],
+					watch: true,
+					reporters: [
+						{
+							onTestRunEnd() {
+								runs++
+								if (runs >= 2) resolveRerun?.()
+							}
+						}
+					],
+					testTimeout: 30_000
+				},
+				viteConfig({}, root)
+			)
+			try {
+				// Shape expects a string, not 42
+				const initial = vitest.state.getFiles()[0]?.tasks[0]?.result
+				attest([initial?.state, initial?.errors?.[0]?.message]).equals([
+					"fail",
+					"expected 'inner.a must be a string' to be 'ok' // Object.is equality"
+				])
+				const shapeFile = join(root, "b.ts")
+				writeFileSync(shapeFile, shapeSource("number"))
+				vitest.vite.watcher.emit("change", shapeFile)
+				let timer: ReturnType<typeof setTimeout> | undefined
+				try {
+					await Promise.race([
+						rerunDone,
+						new Promise<never>((_, reject) => {
+							timer = setTimeout(
+								() => reject(new Error("Vitest watch rerun timed out")),
+								20_000
+							)
+						})
+					])
+				} finally {
+					clearTimeout(timer)
+				}
+				attest([
+					vitest.state.getFiles()[0]?.tasks[0]?.result?.state,
+					vitest.state.getCountOfFailedTests()
+				]).equals(["pass", 0])
+			} finally {
+				await vitest.close()
+				// watch mode attaches a stdin listener and sets exitCode on failures
+				process.stdin.pause()
+				process.stdin.unref?.()
+				process.exitCode = previousExitCode
+			}
+		})
+	})
+
 	it("fails a build whose external option takes arktype from the bundle", async () => {
 		const thrownBy = (build: () => Promise<unknown>) =>
 			build().then(
@@ -665,13 +972,13 @@ export const allows = (n: number) => !(Search({ q: "", n }) instanceof type.erro
 				(
 					await createServer({
 						...config,
-						ssr: { ...config.ssr, external: ["@ark/schema"] }
+						ssr: { ...config.ssr, external: ["arktype"] }
 					})
 				).close()
 			)
 		]).equals([
 			withAllowUnsafe(writeExternalizedMessage("arktype", "external")),
-			withAllowUnsafe(writeExternalizedMessage("@ark/schema", "ssr.external"))
+			withAllowUnsafe(writeExternalizedMessage("arktype", "ssr.external"))
 		])
 	})
 
@@ -683,7 +990,7 @@ export const allows = (n: number) => !(Search({ q: "", n }) instanceof type.erro
 					"main.js":
 						'import { type } from "arktype"\n\nconsole.log(type("string")("a"))\n'
 				},
-				fromHere("temp", "webpackExternals", name)
+				tempPath("webpackExternals", name)
 			)
 			const compiler = webpack({
 				mode: "production",
@@ -710,8 +1017,17 @@ export const allows = (n: number) => !(Search({ q: "", n }) instanceof type.erro
 			})
 		]).equals([
 			[withAllowUnsafe(writeExternalizedMessage("arktype", "externals"))],
-			[withAllowUnsafe(writeNextExternalMessage("arktype"))]
+			[withAllowUnsafe(writeNextExternalMessage("arktype", true))]
 		])
+		// webpack reads what Next.js leaves external, so bundling arktype alone is checked too
+		attest(writeNextExternalMessage("arktype", true)).snap(
+			"Next.js leaves the pages router's dependencies external on the server, so it leaves arktype to be loaded at runtime rather than bundled with the runtime the program's precompiled validators use, so the program can load a copy of arktype that isn't theirs, e.g. one whose `type.errors` isn't the class of their errors. Add `bundlePagesRouterDependencies: true` to next.config.js, so Next.js bundles them as it does the app router's, or add \"arktype\" to `transpilePackages`, so it bundles only those, and leave arktype out of `serverExternalPackages`."
+		)
+		// a dependency that loads arktype is bundled with it
+		const forDependency = writeNextExternalMessage("my-forms", true)
+		attest(forDependency.slice(forDependency.indexOf("Add "))).snap(
+			'Add `bundlePagesRouterDependencies: true` to next.config.js, so Next.js bundles them as it does the app router\'s, or add "my-forms", "arktype" to `transpilePackages`, so it bundles only those, and leave my-forms out of `serverExternalPackages`.'
+		)
 	})
 
 	const readsErrors = `import { type } from "arktype"
@@ -758,10 +1074,21 @@ export const failed = out => out instanceof type.errors
 							name: "nested",
 							peerDependencies: { arktype: "*" }
 						}),
-					"node_modules/bundled/node_modules/nested/index.js": readsErrors
+					"node_modules/bundled/node_modules/nested/index.js": readsErrors,
+					// a workspace package its exports name the source of
+					"packages/ts-errors/package.json": JSON.stringify({
+						name: "ts-errors",
+						type: "module",
+						exports: "./src/index.ts",
+						dependencies: { arktype: "*" }
+					}),
+					"packages/ts-errors/src/index.ts": readsErrors
 				},
-				fromHere("temp", "webpackReachingExternals", name)
+				tempPath("webpackReachingExternals", name)
 			)
+			// linked from its own directory, as a workspace links it
+			rmSync(join(root, "node_modules/ts-errors"), { force: true })
+			symlinkSync("../packages/ts-errors", join(root, "node_modules/ts-errors"))
 			const compiler = (build as typeof webpack)({
 				mode: "production",
 				context: root,
@@ -800,6 +1127,14 @@ export const failed = out => out instanceof type.errors
 					"wraps-errors"
 				])
 			).equals(leaves("wraps-errors"))
+		})
+
+		it("as a workspace package shipping its TypeScript source", async () => {
+			attest(
+				await errorsOf(webpack, precompile.webpack, "source", ["ts-errors"])
+			).equals([
+				withAllowUnsafe(writeExternalizedMessage("ts-errors", "externals"))
+			])
 		})
 
 		it("as the module importing it resolves it", async () => {
@@ -923,7 +1258,7 @@ console.log(failed)
 						}),
 					"node_modules/bundled/node_modules/nested/index.js": readsErrors
 				},
-				fromHere("temp", "bundledDependents", name)
+				tempPath("bundledDependents", name)
 			)
 		const ssrBuild = (
 			root: string,
@@ -1338,6 +1673,25 @@ console.log(failed)
 		).equals(true)
 	})
 
+	it("vite skips declare when the build already failed", async () => {
+		const layouts = fromHere("declaredLayouts")
+		const message = await viteBuild({
+			...viteConfig(
+				{ cwd: layouts, declare: true, tsconfig: "tsconfig.outside.json" },
+				layouts
+			),
+			build: {
+				write: false,
+				lib: { entry: "src/does-not-exist.ts", formats: ["es"] }
+			}
+		}).then(
+			() => "",
+			(e: Error) => e.message
+		)
+		attest(message.includes("does-not-exist")).equals(true)
+		attest(message.includes("outside")).equals(false)
+	})
+
 	it("esbuild refuses declare", () => {
 		attest(() => precompile.esbuild({ declare: true })).throws(
 			writeDeclareFrameworkMessage("esbuild")
@@ -1412,7 +1766,7 @@ export const User = type({ name: \`string <= \${settings.limit}\` })
 					'import { type } from "arktype"\n\nexport const T0 = type({ a: "string" })\n'
 				:	`import { type } from "arktype"\nimport { T${i - 1} } from "./m${i - 1}.ts"\n\nexport const T${i} = type({ a: "string", prev: T${i - 1}.pick("a") })\n`
 		}
-		const root = writeFixture(files, fromHere("temp", "watchedChain"))
+		const root = writeFixture(files, tempPath("watchedChain"))
 		const plugin = precompile.esbuild({ cwd: root, conditions })
 		const watchedBy: Record<string, string[]> = {}
 		const record = (path: string, watchFiles: string[] = []) => {
@@ -1486,7 +1840,7 @@ import { Other } from "./other.ts"
 console.log(Limited({ n: 2 }) instanceof type.errors, Other({ s: "" }) instanceof type.errors)
 `
 			},
-			fromHere("temp", "rebuilt")
+			tempPath("rebuilt")
 		)
 		const ctx = await context({
 			entryPoints: [join(root, "main.ts")],
@@ -1520,7 +1874,7 @@ import { Max } from "./max.js"
 console.log(type({ n: Max })({ n: 2 }) instanceof type.errors)
 `
 			},
-			fromHere("temp", "webpackRebuilt")
+			tempPath("webpackRebuilt")
 		)
 		const compiler = webpack({
 			mode: "development",
@@ -1550,7 +1904,7 @@ console.log(type({ n: Max })({ n: 2 }) instanceof type.errors)
 	})
 
 	it("keeps a configured worker until its config changes", async () => {
-		const root = fromHere("temp", "watched")
+		const root = tempPath("watched")
 		const write = (file: string, text: string) =>
 			writeFixture({ [file]: text }, root)
 		const configure = (onUndeclaredKey: string) =>
@@ -1783,12 +2137,14 @@ console.log(type({ n: Max })({ n: 2 }) instanceof type.errors)
 				output: { path: join(root, "out") },
 				plugins: [precompile.webpack({ cwd: root })]
 			})
-			// each build's errors, the last failing it whole
+			// each build's errors, as its compilation's: one rejected from the
+			// compiler's own hook fails the compiler, which Next's dev server
+			// then waits on for good instead of showing it
 			const errors: string[][] = []
 			const watching = compiler.watch({}, (error, stats) => {
 				errors.push(
 					error ?
-						[error.message]
+						[`the compiler failed: ${error.message}`]
 					:	stats!
 							.toJson({ all: false, errors: true })
 							.errors!.map(error => error.message)
@@ -1876,7 +2232,7 @@ console.log(type({ n: Max })({ n: 2 }) instanceof type.errors)
 					'from "untagged"'
 				)
 			},
-			fromHere("temp", "untagged")
+			tempPath("untagged")
 		)
 		const refused = await bundlers
 			.esbuild({ cwd: root }, root)
@@ -1920,7 +2276,7 @@ console.log(
 )
 `
 			},
-			fromHere("temp", "tables")
+			tempPath("tables")
 		)
 		const opts = {
 			cwd: root,
@@ -1942,6 +2298,49 @@ console.log(
 			attest(run(bundle)).equals(precompiled(expected))
 	})
 
+	it("runs a workspace package the program's settings name on arktype", async () => {
+		const root = writeFixture(
+			{
+				"package.json": '{ "type": "module" }',
+				// linked as a pnpm, npm or yarn workspace links it, from its own directory
+				...packageFiles(
+					"@acme/tables",
+					{
+						"index.js":
+							'import { type } from "arktype"\n\nexport const typeOf = columns => type(Object.fromEntries(columns.map(c => [c, "string"])))\n'
+					},
+					{},
+					"packages/tables"
+				),
+				"main.ts": `import { type } from "arktype"
+import { typeOf } from "@acme/tables"
+
+// columns the build can't know, as a table read from a database's schema
+const Row = typeOf(JSON.parse(process.env.COLUMNS ?? '["name"]'))
+console.log(JSON.stringify([Row({ name: "Ada" }), Row({ name: 1 }) instanceof type.errors]))
+`
+			},
+			tempPath("workspaceTables")
+		)
+		rmSync(join(root, "node_modules"), { recursive: true, force: true })
+		mkdirSync(join(root, "node_modules", "@acme"), { recursive: true })
+		symlinkSync(
+			"../../packages/tables",
+			join(root, "node_modules", "@acme", "tables")
+		)
+		const opts = {
+			cwd: root,
+			dependencies: { "@acme/tables": "arktype" }
+		} as const
+		const expected = runPlain(root)
+		attest(JSON.parse(expected)).snap([{ name: "Ada" }, true])
+		for (const bundle of [
+			await bundlers.esbuild(opts, root),
+			await withNodeEnv("production", () => bundlers.vite(opts, root))
+		])
+			attest(run(bundle)).equals(expected)
+	})
+
 	it("builds a dependency reading only what arktype's runtime exports", async () => {
 		attest(await buildDependency("adapter.ts")).equals({
 			errors: [],
@@ -1957,7 +2356,7 @@ console.log(
 				"main.ts":
 					'import "./config.ts"\nimport { type } from "arktype"\n\nexport const User = type({ name: "string" })\n'
 			},
-			fromHere("temp", "transformedConfig")
+			tempPath("transformedConfig")
 		)
 		const rewrite: VitePlugin = {
 			name: "rewrite-config",
@@ -2000,7 +2399,7 @@ console.log(
 					'<script>\nimport { type } from "arktype"\nexport const Login = type({ user: "string" })\n</script>\n',
 				"main.js": 'import { Login } from "./Form.svelte"\nconsole.log(Login)\n'
 			},
-			fromHere("temp", "untransformed")
+			tempPath("untransformed")
 		)
 		// loads a component's script, as Svelte's plugin compiles it
 		const svelte: Plugin = {
@@ -2063,7 +2462,7 @@ console.log(
 					'import { configure } from "arktype/config"\nimport { describe } from "#shared/describe"\n\nconfigure({ domain: { description: describe } })\n',
 				"shared/describe.ts": 'export const describe = () => "a numeral"\n'
 			},
-			fromHere("temp", "aliased")
+			tempPath("aliased")
 		)
 		const shared = join(root, "shared")
 		const failure =
@@ -2174,7 +2573,7 @@ console.log(
 				"main.ts":
 					'import { type } from "arktype"\n\nconst User = type({ name: "string" })\nconst out = User({ name: 5 })\n\nconsole.log(out instanceof type.errors ? out.summary : out)\n'
 			},
-			fromHere("temp", "leftToNode")
+			tempPath("leftToNode")
 		)
 		// leaves dependencies to Node, as Nitro's development build does, resolving
 		// a relative import of one to false, whose path Rollup then writes from
@@ -2214,7 +2613,7 @@ console.log(
 				"Form.svelte": "<script>\n</script>\n",
 				"main.js": 'import read from "./Form.svelte"\n\nconsole.log(read)\n'
 			},
-			fromHere("temp", "unwritten")
+			tempPath("unwritten")
 		)
 		// compiles a component reading User as `read` does, as Svelte's does
 		const svelte = (read: string): VitePlugin => ({
@@ -2322,7 +2721,7 @@ console.log(
 					'import { text } from "./fields.ts"\nexport const Bio = text(500)\nconsole.log(Bio)\n',
 				"form.js": 'import { Name } from "./Form.svelte"\nconsole.log(Name)\n'
 			},
-			fromHere("temp", "unfolded")
+			tempPath("unfolded")
 		)
 		const scriptOf = (path: string) =>
 			/<script>([\S\s]*)<\/script>/.exec(readFileSync(path, "utf8"))![1]
@@ -2404,7 +2803,7 @@ console.log(
 				"svelte.cjs":
 					"module.exports = source => /<script>([\\S\\s]*)<\\/script>/.exec(source)[1]\n"
 			},
-			fromHere("temp", "unfoldedWebpack")
+			tempPath("unfoldedWebpack")
 		)
 		for (const name of Object.keys(compilers) as (keyof typeof compilers)[]) {
 			it(name, async () => {
@@ -2445,7 +2844,7 @@ console.log(
 		const url = `data:text/javascript,${encodeURIComponent(source)}`
 		const root = writeFixture(
 			{ "main.js": `export { User } from ${JSON.stringify(url)}\n` },
-			fromHere("temp", "fileless")
+			tempPath("fileless")
 		)
 		const failure = (id: string) => writeFilelessImportMessage(id, "arktype")
 
@@ -2548,7 +2947,7 @@ console.log(
 				"main.ts":
 					'import { type } from "arktype"\nexport const User = type({ name: "string" })\n'
 			},
-			fromHere("temp", "loadedFirst")
+			tempPath("loadedFirst")
 		)
 		const loader: Plugin = {
 			name: "loader",
@@ -2596,10 +2995,6 @@ console.log(
 			if (runtime) continue
 			// its copy is also a version other than the build's own
 			attest(errors.filter(text => text.includes("@ark/aot runs on"))).equals([
-				`@ark/schema resolves to 0.1.0, but @ark/aot runs on ${schemaVersion}
-  0.1.0 at node_modules/@ark/schema, reached from node_modules/forked/node_modules/arktype/index.js
-  ${schemaVersion} at ${ownPath("schema")}, which @ark/aot imports
-  ${versionHint}`,
 				`arktype resolves to 2.1.0, but @ark/aot runs on ${arktypeVersion}
   2.1.0 at node_modules/forked/node_modules/arktype, reached from node_modules/forked/index.js
   ${arktypeVersion} at ${ownPath("type")}, which @ark/aot imports
@@ -2617,28 +3012,7 @@ console.log(
 			`upgraded/main.ts:1:22  arktype resolves to 9.0.0, but @ark/aot runs on ${arktypeVersion}
   9.0.0 at upgraded/node_modules/arktype, reached from upgraded/main.ts
   ${arktypeVersion} at ${ownPath("type")}, which @ark/aot imports
-  A precompiled validator is written for the arktype it was built with. Install the @ark/aot released with arktype 9.0.0, so it imports what the program does: npm i -D @ark/aot@9.1.0
-upgraded/main.ts:1:22  @ark/schema resolves to 0.1.0, but @ark/aot runs on ${schemaVersion}
-  0.1.0 at node_modules/@ark/schema, reached from upgraded/node_modules/arktype/index.js
-  ${schemaVersion} at ${ownPath("schema")}, which @ark/aot imports
-  ${versionHint}`
-		])
-	})
-
-	it("fails for a second copy of a package arktype runs on", async () => {
-		attest(
-			(await buildDependency("schema.ts")).errors.filter(text =>
-				text.includes("more than one copy")
-			)
-		).equals([
-			`schema.ts:1:8  @ark/schema resolves to 0.1.0, but @ark/aot runs on ${schemaVersion}
-  0.1.0 at node_modules/@ark/schema, reached from schema.ts
-  ${schemaVersion} at ${ownPath("schema")}, which @ark/aot imports
-  ${versionHint}
-schema.ts:2:22  @ark/schema resolves to more than one copy
-  0.1.0 at node_modules/@ark/schema, reached from schema.ts
-  ${schemaVersion} at node_modules/arktype/node_modules/@ark/schema, reached from node_modules/arktype/index.js
-  Types and errors from one copy aren't recognized by another. Install one version of each, e.g. with your package manager's dedupe or overrides.`
+  A precompiled validator is written for the arktype it was built with. Install the @ark/aot released with arktype 9.0.0, so it imports what the program does: npm i -D @ark/aot@9.1.0`
 		])
 	})
 
@@ -2663,7 +3037,7 @@ const out = User({ name: 1, age: 1 })
 console.log(out instanceof ArkErrors, out instanceof type.errors)
 `
 			},
-			fromHere("temp", "imported")
+			tempPath("imported")
 		)
 		const bundle = await bundlers.esbuild({ cwd: validated }, validated)
 		attest(run(bundle)).equals("user.ts\ntrue true\n")
@@ -2680,10 +3054,7 @@ console.log(JSON.stringify(User.toJsonSchema()))
 console.log(JSON.stringify(User.toJsonSchema()))
 `
 		})) {
-			const root = writeFixture(
-				{ ...files, "main.ts": main },
-				fromHere("temp", name)
-			)
+			const root = writeFixture({ ...files, "main.ts": main }, tempPath(name))
 			const introspected = await bundlers.esbuild({ cwd: root }, root)
 			attest(run(introspected)).equals(runPlain(root))
 			attest(introspected.includes("tAllows")).equals(false)
@@ -2707,7 +3078,7 @@ const T = type({ x: H.a })
 console.log(T.allows({ x: 1 }))
 `
 			},
-			fromHere("temp", "writtenElsewhere")
+			tempPath("writtenElsewhere")
 		)
 		// production's, which checks nothing at creation
 		const build = (opts: PrecompileUnpluginOptions) =>
@@ -2734,6 +3105,110 @@ console.log(T.allows({ x: 1 }))
 		)
 	})
 
+	it("a holder a module loads in a way the build doesn't follow", async () => {
+		const root = writeFixture(
+			{
+				"containers.ts": `export const H = { limit: 3 }
+`,
+				"main.ts": `import { type } from "arktype"
+import { H } from "./containers.ts"
+export const load = () => import("./containers.ts")
+const T = type({ x: \`string <= \${H.limit}\` })
+console.log(T.allows({ x: "abc" }), T.allows({ x: "abcd" }))
+`,
+				"written.ts": `import { type } from "arktype"
+import { H } from "./containers.ts"
+const { H: loaded } = await import("./containers.ts")
+loaded.limit = 4
+const T = type({ x: \`string <= \${H.limit}\` })
+console.log(T.allows({ x: "abc" }))
+`
+			},
+			tempPath("looseHolder")
+		)
+		const build = (opts: PrecompileUnpluginOptions, entry = "main.ts") =>
+			esbuild({
+				entryPoints: [join(root, entry)],
+				bundle: true,
+				write: false,
+				format: "esm",
+				conditions: [...conditions, "production"],
+				logLevel: "silent",
+				plugins: [precompile.esbuild({ cwd: root, conditions, ...opts })]
+			}).then(
+				({ outputFiles }) => outputFiles[0].text,
+				(e: { errors: { text: string }[] }) => e.errors.map(e => e.text)
+			)
+		// a pruned build reads the whole program, and where it can't tell that
+		// nothing writes the value, precompiles the site as a build reading one
+		// module does: its factory checks the value it read
+		attest(run((await build({})) as string)).equals("true false\n")
+		attest(run((await build({ prune: false })) as string)).equals(
+			"true false\n"
+		)
+		attest(thrownBy((await build({}, "written.ts")) as string)).equals(
+			"`H.limit` is 4, but was precompiled as 3"
+		)
+	})
+
+	it("a list a site reads whole, which a production build checks by a digest", async () => {
+		const site = `const T = type({ currency: type.enumerated(...currencies) })
+console.log(T.allows({ currency: "ALL" }), T.allows({ currency: "USD" }))
+`
+		const root = writeFixture(
+			{
+				"containers.ts": `export const currencies = ["AED", "AFN", "ALL", "AMD"]
+`,
+				"main.ts": `import { type } from "arktype"
+import { currencies } from "./containers.ts"
+${site}`,
+				"written.ts": `import { type } from "arktype"
+import { currencies } from "./containers.ts"
+const loaded = await import("./containers.ts")
+loaded.currencies[2] = "XXX"
+${site}`
+			},
+			tempPath("digestedHolder")
+		)
+		const build = (opts: PrecompileUnpluginOptions, entry = "main.ts") =>
+			esbuild({
+				entryPoints: [join(root, entry)],
+				bundle: true,
+				write: false,
+				format: "esm",
+				conditions: [...conditions, "production"],
+				logLevel: "silent",
+				plugins: [precompile.esbuild({ cwd: root, conditions, ...opts })]
+			}).then(({ outputFiles }) => outputFiles[0].text)
+		const checksOf = (js: string) =>
+			js
+				.match(/^ +check(?:Digest|Facts|Input)\(.*$/gm)
+				?.map(line => line.trim())
+		const js = await build({})
+		attest(checksOf(js)).snap([
+			'checkDigest(p0, "1cl1e3qjbc7", "`currencies`");'
+		])
+		attest(run(js)).equals("true false\n")
+		attest(thrownBy(await build({}, "written.ts"))).equals(
+			"`currencies` holds other keys or values than it was precompiled with"
+		)
+		// what checks each Type it receives names each value too
+		attest(checksOf(await build({ creationChecks: "types" }))).snap([
+			'checkFacts(describeShape(p0), "an array of length 4", "`currencies`");',
+			'checkInput(p0[0], "AED", "`currencies[0]`");',
+			'checkInput(p0[1], "AFN", "`currencies[1]`");',
+			'checkInput(p0[2], "ALL", "`currencies[2]`");',
+			'checkInput(p0[3], "AMD", "`currencies[3]`");'
+		])
+		// one written for size checks as much, and doesn't hold what names it
+		const small = await build({ optimize: "size" })
+		attest(checksOf(small)).snap(['checkDigest(p0, "1cl1e3qjbc7");'])
+		attest(run(small)).equals("true false\n")
+		attest(thrownBy(await build({ optimize: "size" }, "written.ts"))).equals(
+			"A value a validator reads holds other keys or values than it was precompiled with"
+		)
+	})
+
 	it("a Type read off a holder", async () => {
 		const root = writeFixture(
 			{
@@ -2752,7 +3227,7 @@ const T = type({ x: Other })
 console.log(T.allows({ x: 1 }))
 `
 			},
-			fromHere("temp", "readOffHolder")
+			tempPath("readOffHolder")
 		)
 		const build = (entry: string) =>
 			esbuild({
@@ -2777,7 +3252,7 @@ console.log(T.allows({ x: 1 }))
 
 	it("undetailed bundles", async () => {
 		const reads = join(undetailed, "reads")
-		const message = `${join(undetailed, "node_modules", "reads", "index.js")} imports @ark/schema, which a build with errors: "none" can't load beside its runtime, a copy of @ark/schema's whose errors are a class of their own. Import what it reads from arktype, which a standalone build resolves to that runtime, or build without errors: "none".`
+		const message = `${join(undetailed, "node_modules", "reads", "index.js")} imports arktype/schema, which a build with errors: "none" can't load beside its runtime, a copy of arktype/schema's whose errors are a class of their own. Import what it reads from arktype, which a standalone build resolves to that runtime, or build without errors: "none".`
 		for (const bundler of ["esbuild", "vite"] as const) {
 			attest(
 				run(
@@ -3142,7 +3617,7 @@ export const U = make()
 		}
 		const results: Record<string, unknown> = {}
 		for (const [name, program] of Object.entries(programs)) {
-			const root = writeFixture(program, fromHere("temp", `defaulted${name}`))
+			const root = writeFixture(program, tempPath(`defaulted${name}`))
 			if (name === "workspace") {
 				rmSync(join(root, "node_modules"), { recursive: true, force: true })
 				mkdirSync(join(root, "node_modules"))
@@ -3172,7 +3647,7 @@ export const U = make()
 					'import { type } from "arktype"\n\nconst schema = type({ dropped: "string" }).toJsonSchema()\n',
 				"main.ts": 'import "./unread.ts"\nimport "./config.ts"\n'
 			},
-			fromHere("temp", "dropped")
+			tempPath("dropped")
 		)
 		// Node on Windows ends each line it prints of an uncaught error with \r\n
 		const stderrOf = (args: string[], input?: string) =>
@@ -3212,7 +3687,7 @@ export const U = make()
 			files: Record<string, string>,
 			prune?: boolean
 		) => {
-			const root = writeFixture(files, fromHere("temp", "configFirst", name))
+			const root = writeFixture(files, tempPath("configFirst", name))
 			const bundle = await bundlers.esbuild(
 				{ cwd: root, config: "config.ts", preset: "smallest", prune },
 				root
@@ -3480,7 +3955,7 @@ try {
 				// esbuild adds the directive itself where a tsconfig implies it
 				"tsconfig.json": "{}"
 			},
-			fromHere("temp", "commonjs")
+			tempPath("commonjs")
 		)
 		// for size, a transforming traversal in its module is strict itself
 		for (const optimize of ["speed", "size"] as const) {
@@ -3541,6 +4016,87 @@ try {
 			"pass a mutated plain object",
 			"pass a polyfilled builtin"
 		])
+	})
+
+	// each held a worker thread, about 150 MB, until the process exited,
+	// so a CI shard running a few dozen ran out of memory
+	describe("releases the worker of a compiler that closes", () => {
+		const threadsStatus = "/proc/self/status"
+		const threads = () =>
+			Number(/^Threads:\s+(\d+)/m.exec(readFileSync(threadsStatus, "utf8"))![1])
+		// a worker exits once it answers the close, a moment after the compiler's
+		const settledThreads = async (atMost: number) => {
+			for (let waited = 0; threads() > atMost && waited < 10_000; waited += 50)
+				await new Promise(resolve => setTimeout(resolve, 50))
+			return threads()
+		}
+		for (const [name, compile, plugin] of [
+			["webpack", webpack, precompile.webpack],
+			["Rspack", rspack, precompile.rspack]
+		] as const) {
+			it(`a failing production build on ${name}`, async function () {
+				if (!existsSync(threadsStatus)) this.skip()
+				const root = writeFixture(
+					{
+						"main.ts": `import { type } from "arktype"\nexport const T = type(\`number < \${Math.random()}\`)\n`
+					},
+					tempPath("closedWorker", name)
+				)
+				const build = () => {
+					const compiler = (compile as typeof webpack)({
+						mode: "production",
+						context: root,
+						entry: "./main.ts",
+						target: "node",
+						cache: false,
+						output: { path: join(root, "out") },
+						plugins: [plugin({ cwd: root }) as never]
+					})
+					return new Promise<number>((resolve, reject) =>
+						compiler.run((error, stats) =>
+							compiler.close(() =>
+								error ?
+									reject(error)
+								:	resolve(
+										stats!.toJson({ all: false, errors: true }).errors!.length
+									)
+							)
+						)
+					)
+				}
+				// the first starts the threads every build shares
+				attest(await build()).equals(1)
+				const before = await settledThreads(Infinity)
+				for (let i = 0; i < 3; i++) attest(await build()).equals(1)
+				// threads left once the three closed, none of them a worker
+				const leaked = (await settledThreads(before)) - before
+				attest(Math.max(leaked, 0)).equals(0)
+			})
+		}
+
+		it("a Vite dev server", async function () {
+			if (!existsSync(threadsStatus)) this.skip()
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"\nexport const T = type({ a: "string" })\n`
+				},
+				tempPath("closedWorker", "vite")
+			)
+			const serve = async () => {
+				const server = await createServer(viteConfig({ cwd: root }, root))
+				try {
+					// a transform starts its worker
+					return (await server.transformRequest("/main.ts"))!.code.length > 0
+				} finally {
+					await server.close()
+				}
+			}
+			attest(await serve()).equals(true)
+			const before = await settledThreads(Infinity)
+			for (let i = 0; i < 3; i++) attest(await serve()).equals(true)
+			const leaked = (await settledThreads(before)) - before
+			attest(Math.max(leaked, 0)).equals(0)
+		})
 	})
 
 	// TypeScript compiling to CommonJS requires each import where it stands,
@@ -3722,7 +4278,7 @@ console.log(String(A({})), a, allowed, String(B({})), b, String(C({})), c, unall
 						const [files, opts, expected] = programs[reads]
 						const root = writeFixture(
 							{ ...files, "transpile.cjs": transpiler },
-							fromHere("temp", "commonJsLoader", name, reads.replace(/ /g, "-"))
+							tempPath("commonJsLoader", name, reads.replace(/ /g, "-"))
 						)
 						const [compile, plugin] = compilers[name]
 						const build = (opts: PrecompileUnpluginOptions) => {
@@ -3774,6 +4330,58 @@ console.log(String(A({})), a, allowed, String(B({})), b, String(C({})), c, unall
 				}
 			})
 		}
+
+		it("builds a module written as CommonJS, which a loader after the plugin's leaves as it reads", async () => {
+			const root = writeFixture(
+				{
+					// as tsc built a workspace package
+					"built/package.json": `{ "name": "built" }`,
+					"built/limits.js": `"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.max = void 0;
+exports.max = 5;
+`,
+					"touch.cjs": `module.exports = source => source + "\\n// built\\n"\n`,
+					"main.js": `import { type } from "arktype"
+import { max } from "./built/limits.js"
+
+const Name = type(\`string <= \${max}\`)
+console.log(Name.allows("abc"), Name.allows("abcdef"))
+`
+				},
+				tempPath("commonJsLoader", "written")
+			)
+			const compiler = webpack({
+				mode: "production",
+				context: root,
+				entry: "./main.js",
+				target: "node",
+				cache: false,
+				output: { path: join(root, "out"), filename: "main.cjs" },
+				module: {
+					rules: [
+						{
+							test: /\.js$/,
+							exclude: /node_modules/,
+							loader: join(root, "touch.cjs")
+						}
+					]
+				},
+				plugins: [precompile.webpack({ cwd: root }) as never]
+			})
+			const stats = await new Promise<Stats | undefined>((resolve, reject) =>
+				compiler.run((error, stats) =>
+					compiler.close(() => (error ? reject(error) : resolve(stats)))
+				)
+			)
+			attest(stats?.toJson().errors?.map(({ message }) => message)).equals([])
+			const { stdout, stderr } = spawnSync(
+				process.execPath,
+				[join(root, "out", "main.cjs")],
+				{ encoding: "utf8" }
+			)
+			attest([stdout, stderr]).equals(["true false\n", ""])
+		})
 	})
 
 	// as SWC's loader does on Next's webpack build, it drops the types that
@@ -3816,7 +4424,7 @@ console.log(header({ describe: "read" }), String(User({ name: 1 })), Title("t"))
 `,
 						"transpile.cjs": transpiler
 					},
-					fromHere("temp", "esmLoader", name)
+					tempPath("esmLoader", name)
 				)
 				const [compile, plugin] = compilers[name]
 				const compiler = (compile as typeof webpack)({

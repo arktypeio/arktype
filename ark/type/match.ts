@@ -17,20 +17,26 @@ import {
 	type Key,
 	type mutable,
 	type numericStringKeyOf,
-	type propValueOf,
+	printable,
 	type show,
-	type unionToTuple
+	type unionToTuple,
+	type unset
 } from "@ark/util"
-import type { distill, Out } from "./attributes.ts"
+import type { distill, isDistillableOn, Out } from "./attributes.ts"
 import type { type } from "./keywords/keywords.ts"
+import type {
+	inferDefinition,
+	validateDefinition
+} from "./parser/definition.ts"
 import type { BaseCompletions } from "./parser/string.ts"
-import type { InternalScope } from "./scope.ts"
+import type { bindThis, InternalScope } from "./scope.ts"
 import type { Inferred } from "./variants/base.ts"
 
 type MatchParserContext<input = unknown> = {
 	cases: Morph[]
 	$: unknown
 	input: input
+	callInput: unknown
 	checked: boolean
 	key: PropertyKey | null
 }
@@ -38,18 +44,35 @@ type MatchParserContext<input = unknown> = {
 declare namespace ctx {
 	export type from<ctx extends MatchParserContext> = ctx
 
-	export type init<$, input = unknown, checked extends boolean = false> = from<{
+	export type init<
+		$,
+		input = unknown,
+		checked extends boolean = false,
+		callInput = unset
+	> = from<{
 		cases: []
 		$: $
 		input: input
+		callInput: callInput
 		checked: checked
 		key: null
 	}>
+
+	// a definition's input is validated, then its output matched. They differ
+	// where it has a morph or a default, which is asked of its shape: a brand
+	// changes only its input side, so a branded input is called with its brand
+	export type initDef<$, def> =
+		inferDefinition<def, $> extends infer inferred ?
+			isDistillableOn<inferred, "out"> extends true ?
+				init<$, distill.Out<inferred>, true, distill.In<inferred>>
+			:	init<$, inferred, true>
+		:	never
 
 	export type atKey<ctx extends MatchParserContext, key extends string> = from<{
 		cases: ctx["cases"]
 		$: ctx["$"]
 		input: ctx["input"]
+		callInput: ctx["callInput"]
 		checked: ctx["checked"]
 		key: key
 	}>
@@ -58,7 +81,9 @@ declare namespace ctx {
 export interface MatchParser<$> extends CaseMatchParser<ctx.init<$>> {
 	in<const def>(
 		def: type.validate<def, $>
-	): ChainableMatchParser<ctx.init<$, type.infer<def, $>, true>>
+	): ctx.initDef<$, def> extends infer next extends MatchParserContext ?
+		ChainableMatchParser<next>
+	:	never
 	in<const typedInput = never>(
 		...args: [typedInput] extends [never] ?
 			[
@@ -69,7 +94,9 @@ export interface MatchParser<$> extends CaseMatchParser<ctx.init<$>> {
 	// include this signature a second time so that e.g. `match.in({ foo: "strin" })` shows the right error
 	in<const def>(
 		def: type.validate<def, $>
-	): ChainableMatchParser<ctx.init<$, type.infer<def, $>, true>>
+	): ctx.initDef<$, def> extends infer next extends MatchParserContext ?
+		ChainableMatchParser<next>
+	:	never
 
 	case: CaseParser<ctx.init<$>>
 
@@ -84,11 +111,15 @@ type addCasesToContext<
 		ctx.from<{
 			$: ctx["$"]
 			input: ctx["input"]
+			callInput: ctx["callInput"]
 			cases: [...ctx["cases"], ...cases]
 			checked: ctx["checked"]
 			key: ctx["key"]
 		}>
 	:	never
+
+type resolvedCallInput<ctx extends MatchParserContext> =
+	[ctx["callInput"]] extends [unset] ? ctx["input"] : ctx["callInput"]
 
 type addDefaultToContext<
 	ctx extends MatchParserContext,
@@ -96,15 +127,22 @@ type addDefaultToContext<
 > = ctx.from<{
 	$: ctx["$"]
 	input: defaultCase extends "never" ? Morph.In<ctx["cases"][number]>
-	:	ctx["input"]
+	:	resolvedCallInput<ctx>
+	callInput: ctx["callInput"]
 	cases: defaultCase extends "never" | "assert" ? ctx["cases"]
 	: defaultCase extends Morph ?
-		ctx["checked"] extends true ?
-			[(In: unknown) => ArkErrors, ...ctx["cases"], defaultCase]
-		:	[...ctx["cases"], defaultCase]
+		(
+			[ctx["callInput"]] extends [unset] ?
+				defaultCase
+			:	(In: ctx["callInput"]) => Morph.Out<defaultCase>
+		) extends infer normalizedDefault extends Morph ?
+			ctx["checked"] extends true ?
+				[(In: unknown) => ArkErrors, ...ctx["cases"], normalizedDefault]
+			:	[...ctx["cases"], normalizedDefault]
+		:	never
 	:	// we already are guaranteed ArkErrors as a possible output here
 		// so don't bother adding it as an input case
-		[...ctx["cases"], (In: ctx["input"]) => ArkErrors]
+		[...ctx["cases"], (In: resolvedCallInput<ctx>) => ArkErrors]
 	checked: ctx["checked"]
 	key: ctx["key"]
 }>
@@ -114,20 +152,36 @@ type CaseKeyKind = "def" | "string"
 type casesToMorphTuple<
 	cases,
 	ctx extends MatchParserContext,
-	kind extends CaseKeyKind
-> = unionToTuple<
-	propValueOf<{
-		[def in Exclude<keyof cases, "default">]: cases[def] extends (
-			Morph<never, infer o>
-		) ?
-			kind extends "def" ?
-				(
-					In: inferCaseArg<def extends number ? `${number}` : def, ctx, "in">
-				) => o
-			:	(In: maybeLiftToKey<def, ctx>) => o
-		:	never
-	}>
->
+	kind extends CaseKeyKind,
+	defs extends (keyof cases)[] = unionToTuple<Exclude<keyof cases, "default">>
+> = {
+	[i in keyof defs]: cases[defs[i]] extends Morph<never, infer o> ?
+		kind extends "def" ?
+			(
+				In: [ctx["callInput"]] extends [unset] ?
+					inferCaseArg<
+						defs[i] extends number ? `${defs[i]}` : defs[i],
+						ctx,
+						"in"
+					>
+				: [
+					inferCaseArg<
+						defs[i] extends number ? `${defs[i]}` : defs[i],
+						ctx,
+						"in"
+					>
+				] extends [never] ?
+					never
+				:	ctx["callInput"]
+			) => o
+		:	(
+				In: [ctx["callInput"]] extends [unset] ?
+					_finalizeCaseArg<defs[i], ctx, "in">
+				: [_finalizeCaseArg<defs[i], ctx, "in">] extends [never] ? never
+				: ctx["callInput"]
+			) => o
+	:	never
+}
 
 type addCasesToParser<
 	cases,
@@ -147,36 +201,88 @@ type inferCaseArg<
 	def,
 	ctx extends MatchParserContext,
 	endpoint extends "in" | "out"
-> = _finalizeCaseArg<
-	maybeLiftToKey<type.infer<def, ctx["$"]>, ctx>,
-	ctx,
-	endpoint
->
-
-type maybeLiftToKey<t, ctx extends MatchParserContext> =
-	ctx["key"] extends PropertyKey ? { [k in ctx["key"]]: t } : t
+> = _finalizeCaseArg<inferDefinition<def, ctx["$"]>, ctx, endpoint>
 
 type _finalizeCaseArg<
 	t,
 	ctx extends MatchParserContext,
-	endpoint extends "in" | "out",
-	ctxInput = ctx["input"]
+	endpoint extends "in" | "out"
 > =
-	ctxInput extends unknown ?
-		t extends unknown ?
-			distill<t, endpoint> extends infer result ?
-				ctxInput extends result ?
-					ctxInput
-				:	show<ctxInput & result>
+	distill<t, endpoint> extends infer val ?
+		unknown extends ctx["input"] ?
+			ctx["key"] extends PropertyKey ?
+				{ [k in ctx["key"]]: val }
+			:	val
+		: ctx["key"] extends PropertyKey ?
+			narrowAtKey<ctx["input"], ctx["key"], val>
+		:	narrowInput<ctx["input"], val>
+	:	never
+
+type narrowAtKey<ctxInput, key extends PropertyKey, val> =
+	ctxInput extends { [k in key]: infer v } ?
+		[v] extends [val] ? ctxInput
+		: [v & val] extends [never] ? never
+		: showIfSafelyMappable<ctxInput & { [k in key]: val }>
+	: key extends keyof ctxInput ?
+		[Exclude<ctxInput[key], undefined> & val] extends [never] ?
+			[undefined] extends [val] ?
+				showIfSafelyMappable<ctxInput & { [k in key]: val }>
 			:	never
+		:	showIfSafelyMappable<ctxInput & { [k in key]: val }>
+	:	showIfSafelyMappable<ctxInput & { [k in key]: val }>
+
+type narrowInput<ctxInput, result> =
+	Exclude<ctxInput, result> extends infer rest ?
+		[rest] extends [never] ?
+			ctxInput
+		:	Extract<ctxInput, result> | narrowInputRest<rest, result>
+	:	never
+
+type narrowInputRest<rest, result> =
+	rest extends unknown ?
+		result extends unknown ?
+			showIfSafelyMappable<rest & result>
 		:	never
 	:	never
 
-type CaseParser<ctx extends MatchParserContext> = <const def, ret>(
+type showIfSafelyMappable<t> =
+	[t] extends [never] ? never
+	: show<t> extends infer shown extends t ? shown
+	: t
+
+// the context a chain of .case() calls began with, with the cases added since
+type withCases<ctx extends MatchParserContext, cases extends Morph[]> = {
+	$: ctx["$"]
+	input: ctx["input"]
+	callInput: ctx["callInput"]
+	cases: cases
+	checked: ctx["checked"]
+	key: ctx["key"]
+}
+
+// a chained .case() leaves ctx as it is and adds to cases beside it. A context
+// rebuilt for each case would read every other key from the one before it, a
+// reference as deep as the chain is long once something resolves it (TS2589
+// from about 46 cases)
+type CaseParser<
+	ctx extends MatchParserContext,
+	cases extends Morph[] = ctx["cases"]
+> = <const def, ret>(
 	def: type.validate<def, ctx["$"]>,
 	resolve: (In: inferCaseArg<def, ctx, "out">) => ret
-) => ChainableMatchParser<
-	addCasesToContext<ctx, [(In: inferCaseArg<def, ctx, "in">) => ret]>
+) => ChainedCaseParser<
+	ctx,
+	[
+		...cases,
+		[ctx["callInput"]] extends [unset] ?
+			// inferring caseIn resolves it as the case is added, where written
+			// as the parameter's type it would wait for the matcher's first call
+			inferCaseArg<def, ctx, "in"> extends infer caseIn ?
+				(In: caseIn) => ret
+			:	never
+		: [inferCaseArg<def, ctx, "in">] extends [never] ? (In: never) => ret
+		: (In: ctx["callInput"]) => ret
+	]
 >
 
 type validateKey<key extends Key, ctx extends MatchParserContext> =
@@ -198,40 +304,38 @@ type validateStringCases<cases, ctx extends MatchParserContext> =
 	unknown extends ctx["input"] ?
 		{
 			[k in keyof cases]?: k extends "default" ? DefaultCase<ctx>
-			:	(In: _finalizeCaseArg<maybeLiftToKey<k, ctx>, ctx, "out">) => unknown
+			:	(In: _finalizeCaseArg<k, ctx, "out">) => unknown
 			// always autocomplete the "default" key
 		} & { default?: DefaultCase<ctx> }
 	:	{
 			[k in keyof cases]?: k extends "default" ? DefaultCase<ctx>
 			: k extends stringValue<ctx> ?
-				(In: _finalizeCaseArg<maybeLiftToKey<k, ctx>, ctx, "out">) => unknown
+				(In: _finalizeCaseArg<k, ctx, "out">) => unknown
 			:	ErrorType<`${k & string} must be a possible string value`>
 		} & { [k in stringValue<ctx>]?: unknown } & {
 			default?: DefaultCase<ctx>
 		}
 
 type stringValue<ctx extends MatchParserContext> =
-	ctx["input"] extends string ? ctx["input"]
+	ctx["key"] extends null ? Extract<ctx["input"], string>
 	: ctx["key"] extends keyof ctx["input"] ?
-		ctx["input"][ctx["key"]] extends infer s extends string ?
-			s
-		:	never
+		Extract<ctx["input"][ctx["key"]], string>
 	:	never
 
 interface AtParser<ctx extends MatchParserContext> {
 	<const key extends string>(
 		key: validateKey<key, ctx>
-	): ChainableMatchParser<ctx.atKey<ctx, key>>
+	): ctx.atKey<ctx, key> extends infer next extends MatchParserContext ?
+		ChainableMatchParser<next>
+	:	never
 
-	<
-		const key extends string,
-		const cases,
-		ctxAtKey extends MatchParserContext = ctx.atKey<ctx, key>
-	>(
+	<const key extends string, const cases>(
 		key: validateKey<key, ctx>,
-		cases: cases extends validateCases<cases, ctxAtKey> ? cases
-		:	errorCases<cases, ctxAtKey>
-	): addCasesToParser<cases, ctxAtKey, "def">
+		cases: cases &
+			atCases<cases, ctx.atKey<ctx, key>> &
+			(cases extends validateCases<cases, ctx.atKey<ctx, key>> ? unknown
+			:	caseCompletions<ctx.atKey<ctx, key>>)
+	): addCasesToParser<cases, ctx.atKey<ctx, key>, "def">
 }
 
 interface ChainableMatchParser<ctx extends MatchParserContext> {
@@ -242,7 +346,27 @@ interface ChainableMatchParser<ctx extends MatchParserContext> {
 	strings: StringsParser<ctx>
 }
 
+interface ChainedCaseParser<
+	in out ctx extends MatchParserContext,
+	in out cases extends Morph[]
+> {
+	case: CaseParser<ctx, cases>
+	match: CaseMatchParser<withCases<ctx, cases>>
+	default: DefaultMethod<withCases<ctx, cases>>
+	at: AtParser<withCases<ctx, cases>>
+	strings: StringsParser<withCases<ctx, cases>>
+}
+
 export type DefaultCaseKeyword = "never" | "assert" | "reject"
+
+const defaultCaseKeywords: readonly unknown[] = [
+	"never",
+	"assert",
+	"reject"
+] satisfies DefaultCaseKeyword[]
+
+export const writeInvalidDefaultCaseMessage = (defaultCase: unknown): string =>
+	`Default case must be a function, "never", "assert" or "reject" (was ${printable(defaultCase)})`
 
 type DefaultCase<ctx extends MatchParserContext = MatchParserContext<any>> =
 	| DefaultCaseKeyword
@@ -254,27 +378,40 @@ type DefaultMethod<ctx extends MatchParserContext> = <
 	def: def
 ) => finalizeMatchParser<ctx, def>
 
+// a case's definition is a key of match's parameter, not a parameter itself, so
+// it doesn't need type.validate, which costs 13 more instantiations
+type validateCase<def, ctx extends MatchParserContext> = validateDefinition<
+	def,
+	ctx["$"],
+	bindThis<def>
+>
+
 type validateCases<cases, ctx extends MatchParserContext> = {
 	[def in keyof cases]?: def extends "default" ? DefaultCase<ctx>
 	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out">) => unknown
-	: def extends type.validate<def, ctx["$"]> ?
+	: def extends validateCase<def, ctx> ?
 		(In: inferCaseArg<def, ctx, "out">) => unknown
-	:	type.validate<def, ctx["$"]>
+	:	validateCase<def, ctx>
 }
 
-type errorCases<cases, ctx extends MatchParserContext> = {
+type atCases<cases, ctx extends MatchParserContext> = {
 	[def in keyof cases]?: def extends "default" ? DefaultCase<ctx>
 	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out">) => unknown
-	: def extends type.validate<def, ctx["$"]> ?
+	: def extends validateCase<def, ctx> ?
 		(In: inferCaseArg<def, ctx, "out">) => unknown
-	:	ErrorType<type.validate<def, ctx["$"]>>
-} & {
+	:	ErrorType<validateCase<def, ctx>>
+}
+
+type caseCompletions<ctx extends MatchParserContext> = {
 	[k in BaseCompletions<ctx["$"], {}>]?: (
 		In: inferCaseArg<k, ctx, "out">
 	) => unknown
 } & {
 	default?: DefaultCase<ctx>
 }
+
+type errorCases<cases, ctx extends MatchParserContext> = atCases<cases, ctx> &
+	caseCompletions<ctx>
 
 export type CaseMatchParser<ctx extends MatchParserContext> = <const cases>(
 	def: cases extends validateCases<cases, ctx> ? cases : errorCases<cases, ctx>
@@ -359,7 +496,7 @@ export class InternalChainedMatchParser extends Callable<InternalCaseParserFn> {
 	}
 
 	at(key: Key, cases?: InternalCases): InternalChainedMatchParser | Match {
-		if (this.key) throwParseError(doubleAtMessage)
+		if (this.key !== undefined) throwParseError(doubleAtMessage)
 		if (this.branches.length) throwParseError(chainedAtMessage)
 		this.key = key
 		return cases ? this.match(cases) : this
@@ -373,7 +510,15 @@ export class InternalChainedMatchParser extends Callable<InternalCaseParserFn> {
 		node: BaseRoot,
 		resolver: Morph
 	): InternalChainedMatchParser {
-		const wrappableNode = this.key ? this.$.parse({ [this.key]: node }) : node
+		const wrappableNode =
+			this.key !== undefined ?
+				this.$.node("intersection", {
+					domain: this.$.node("domain", { domain: "object" }),
+					structure: this.$.node("structure", {
+						required: [this.$.node("required", { key: this.key, value: node })]
+					})
+				})
+			:	node
 		const branch = wrappableNode.pipe(resolver as never)
 		this.branches.push(branch)
 		return this
@@ -421,22 +566,29 @@ export class InternalChainedMatchParser extends Callable<InternalCaseParserFn> {
 	default(defaultCase: DefaultCase): Match {
 		if (typeof defaultCase === "function")
 			this.case(intrinsic.unknown, defaultCase)
+		else if (!defaultCaseKeywords.includes(defaultCase))
+			throwParseError(writeInvalidDefaultCaseMessage(defaultCase))
+
+		const shouldThrow = defaultCase === "never" || defaultCase === "assert"
 
 		const schema: mutable<Union.Input> = {
 			branches: this.branches,
 			ordered: true
 		}
 
-		if (defaultCase === "never" || defaultCase === "assert")
-			schema.meta = { onFail: throwOnDefault }
+		if (shouldThrow) schema.meta = { onFail: throwOnDefault }
 
-		const cases = this.$.node("union", schema)
+		let cases = this.$.node("union", schema)
+
+		// a single-branch union reduces directly to that branch without schema.meta
+		if (shouldThrow && cases.meta.onFail !== throwOnDefault)
+			cases = cases.configureRefs({ onFail: throwOnDefault }, "self")
 
 		if (!this.in) return this.$.fin(cases) as never
 
 		let inputValidatedCases = this.in.pipe(cases)
 
-		if (defaultCase === "never" || defaultCase === "assert") {
+		if (shouldThrow) {
 			inputValidatedCases = inputValidatedCases.configureRefs(
 				{
 					onFail: throwOnDefault

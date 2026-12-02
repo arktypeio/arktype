@@ -3,7 +3,7 @@ import type { Primitive } from "./domain.ts"
 import { noSuggest } from "./errors.ts"
 import { flatMorph } from "./flatMorph.ts"
 import type { Fn } from "./functions.ts"
-import type { defined, show } from "./generics.ts"
+import type { brand, defined, show } from "./generics.ts"
 import type { Key } from "./keys.ts"
 import type { intersectUnion } from "./unionToTuple.ts"
 
@@ -166,12 +166,23 @@ export type requiredKeyOf<o> =
 
 export type optionalKeyOf<o> = Exclude<keyof o, requiredKeyOf<o>>
 
+// a brand is an intersection with an object that records what it brands under
+// a key of its own (see Brand). Copied like a prop, that key would leave the
+// merged object branded as what one operand was before the merge, so it is
+// left out of both. It is tested for along with a shared key, in the one check
+// a merge of unbranded objects with no key in common makes
 export type merge<base, props> =
 	base extends unknown ?
 		props extends unknown ?
-			keyof base & keyof props extends never ?
+			| (keyof base & keyof props)
+			| (typeof brand & (keyof base | keyof props)) extends never ?
 				show<base & props>
-			:	show<omit<base, keyof props & keyof base> & props>
+			: typeof brand extends keyof props ?
+				show<
+					omit<base, (keyof props | typeof brand) & keyof base> &
+						omit<props, typeof brand & keyof props>
+				>
+			:	show<omit<base, (keyof props | typeof brand) & keyof base> & props>
 		:	never
 	:	never
 
@@ -184,21 +195,8 @@ export type propValueOf<o> = o[keyof o]
 
 export const InnerDynamicBase = class {} as new <t extends object>(base: t) => t
 
-export declare class Covariant<t> {
-	/**
-	 * Patterns of the form `interface Example<T> extends T {}` don't count as using `T`.
-	 * From tsc's point of view when calculating variance it may as well look like `interface Example<T> {}`.
-	 * Fundamentally this ordinarily means `Example<T>` will always be assignable to `Example<U>` and
-	 * vice versa.
-	 *
-	 * Obviously this is a problem, so `Covariant` exists to add an unobtrusive covariant usage of the type
-	 * parameter, making `Example<T>` assignable to `Example<U>` only if `T` is a subtype of `U`.
-	 */
-	private " covariant"?: t
-}
-
 /** @ts-ignore (needed to extend `t`) **/
-export interface DynamicBase<t extends object> extends t, Covariant<t> {}
+export interface DynamicBase<out t extends object> extends t {}
 export class DynamicBase<t extends object> {
 	constructor(properties: t) {
 		Object.assign(this, properties)
@@ -222,10 +220,8 @@ export const splitByKeys = <o extends object, leftKeys extends keySetOf<o>>(
 	const l: any = {}
 	const r: any = {}
 	let k: keyof o
-	for (k in o) {
-		if (k in leftKeys) l[k] = o[k]
-		else r[k] = o[k]
-	}
+	for (k in o)
+		if (hasOwn(o, k)) defineValue(hasOwn(leftKeys, k) ? l : r, k, o[k])
 	return [l, r]
 }
 
@@ -323,7 +319,7 @@ export const withAlphabetizedKeys: <o extends object>(o: o) => o = (o: any) => {
 	const keys = Object.keys(o).sort()
 	const result: any = {}
 
-	for (let i = 0; i < keys.length; i++) result[keys[i]] = o[keys[i]]
+	for (let i = 0; i < keys.length; i++) defineValue(result, keys[i], o[keys[i]])
 
 	return result
 }

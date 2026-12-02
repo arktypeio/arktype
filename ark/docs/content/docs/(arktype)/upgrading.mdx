@@ -3,23 +3,48 @@ title: Upgrading
 description: What to change when upgrading from ArkType 2.2, with each breaking change before and after.
 ---
 
-Each section is one change since 2.2.9, with code that behaves differently before and after it. The full list of changes, including fixes and new features, is in the CHANGELOGs of [arktype](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md), [@ark/aot](https://github.com/arktypeio/arktype/blob/main/ark/aot/CHANGELOG.md), [arksets](https://github.com/arktypeio/arktype/blob/main/ark/sets/CHANGELOG.md), [@ark/json-schema](https://github.com/arktypeio/arktype/blob/main/ark/json-schema/CHANGELOG.md), [@ark/fast-check](https://github.com/arktypeio/arktype/blob/main/ark/fast-check/CHANGELOG.md), [arkregex](https://github.com/arktypeio/arktype/blob/main/ark/regex/CHANGELOG.md) and [@ark/attest](https://github.com/arktypeio/arktype/blob/main/ark/attest/CHANGELOG.md).
+Each section is one change since 2.2.9, with code that behaves differently before and after it. With the [ArkType skill](/docs/agents#skill) installed, your agent can make them: ask it to `Upgrade this project to ArkType 3`.
+
+## At a glance
+
+The changes most code meets are to errors. The [checklist](#checklist) covers the rest.
+
+| 2.2                                                                                                  | 3.0                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `out[0]`, `out.length`, `out.map(fn)`                                                                | [the same on `out.issues`](#arkerrors-is-no-longer-an-array)                                                          |
+| `error.message`, for text that names its path                                                        | [`out.summary`](#message-leaves-out-the-path-and-problem-is-gone), a line per error                                   |
+| `error.problem`                                                                                      | [`error.message`](#message-leaves-out-the-path-and-problem-is-gone)                                                   |
+| `{ problem: "isn't allowed" }` in config or `ctx.reject()`                                           | [`{ message: "This key isn't allowed" }`](#custom-messages-are-written-after-their-path), a whole sentence            |
+| `out.byPath`, `out.flatByPath`, `out.flatProblemsByPath`                                             | [`byPath(out)`, `flatByPath(out)`, `flatMessagesByPath(out)`](#arkerrors-is-no-longer-an-array)                       |
+| `out.message`, `out.toTraversalError()`                                                              | [`out.summary`, `new TraversalError(out)`](#arkerrors-is-no-longer-an-array)                                          |
+| `error.hasCode("min")`, `error instanceof ArkError`                                                  | [`error.code === "min"`, and `ArkError` is only a type](#errors-are-plain-objects)                                    |
+| `ctx.errors.add(error)`                                                                              | [`ctx.error(...)` or `ctx.reject(...)`](#arkerrors-is-no-longer-an-array)                                             |
+| `ctx.reject("a future date")`                                                                        | [`ctx.mustBe("a future date")`, or a sentence as `ctx.reject({ message })`](#ctxreject-takes-no-string)               |
+| `message: ctx => ...`, reading `ctx.problem`                                                         | [`message: (error, locale) => ...`](#error-writers-receive-the-error-and-the-locale), from `error.expected`           |
+| a snapshot ending `(was a number)`                                                                   | [the same text without it](#messages-leave-out-the-value)                                                             |
+| `configure()` after a Type exists, `clone`                                                           | [a config file imported first](#configure-before-any-type-is-created); [remove `clone`](#the-clone-option-is-removed) |
+| `@hono/arktype-validator`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5 | [the library's Standard Schema entry point](#adapters-written-for-arktype-2), until the adapter is updated            |
 
 ## Checklist
 
-Go down the list. Each question your code answers yes to links to what to change.
+Go down the list. Each question your code answers yes to links to what to change. Fixes and new features are in each package's CHANGELOG: [arktype](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md), [@ark/aot](https://github.com/arktypeio/arktype/blob/main/ark/aot/CHANGELOG.md), [@ark/fast-check](https://github.com/arktypeio/arktype/blob/main/ark/fast-check/CHANGELOG.md), [arkregex](https://github.com/arktypeio/arktype/blob/main/ark/regex/CHANGELOG.md) and [@ark/attest](https://github.com/arktypeio/arktype/blob/main/ark/attest/CHANGELOG.md).
 
 - Do you install with npm, beside a package that peers on `arktype@^2`, like `@hookform/resolvers` or `@t3-oss/env-core`? [Override its peer](#npm-refuses-packages-that-peer-on-arktype-2).
-- Do you keep a package that depends on arktype 2 itself, like `@ark/json-schema@0.0.13`? [Its Types are Standard Schemas](#packages-that-depend-on-arktype-2).
+- Do you use `arktypeResolver` from `@hookform/resolvers` 3 or 4, `@hono/arktype-validator`, `sveltekit-superforms`, `@arkenv/core` or `@typeschema/arktype`? [Each fails on invalid input](#adapters-written-for-arktype-2), and all but ArkEnv have a replacement that works today.
+- Do you keep a package that depends on arktype 2 itself, like `@ark/json-schema@0.0.14`? [Its Types are Standard Schemas](#packages-that-depend-on-arktype-2).
 - Do you ship arktype to a browser without a build step that precompiles? [It's larger](#unprecompiled-arktype-is-larger).
-- Do you install `@ark/type`, `@ark/regex` or an `@arktype/*` package? [Rename it](#package-names).
+- Do you validate within Cloudflare Workers requests, or anywhere `new Function` is blocked once your app has loaded? [Types compile when they're first used](#types-compile-when-theyre-first-used).
+- Do you install `@ark/type`, `@ark/regex`, `@ark/schema`, `@ark/util` or an `@arktype/*` package? [Switch to `arktype` / `arkregex`](#package-names).
 - Do you read `ArkErrors` as an array, like `out[0]`, `out.length`, `out.map()` or `[...out]`? [Read `out.issues`](#arkerrors-is-no-longer-an-array).
 - Do you call methods on an error, like `hasCode()`, `toString()` or `instanceof ArkError`? [Errors are plain objects](#errors-are-plain-objects).
 - Do you switch on error `code`s, or configure text for `predicate`? See [undeclared](#undeclared-keys-have-the-undeclared-code), [discriminant](#union-misses-have-the-discriminant-code) and [notEqual](#excluded-values-have-the-notequal-codes).
+- Do you read an error's `message` or `problem`, or configure either, in `.configure()`, `configure()`, a Scope or `ctx.reject()`? [`message` leaves out the path, and `problem` is gone](#message-leaves-out-the-path-and-problem-is-gone), and [a message you configure is written after its path](#custom-messages-are-written-after-their-path).
+- Do you pass a string to `ctx.reject()`? [Pass it to `ctx.mustBe()`, or a sentence as `{ message }`](#ctxreject-takes-no-string).
 - Do you snapshot or assert error messages, or their order? See [Errors](#errors): messages leave out the value, each failed check is its own error, `assert` throws the errors' summary, dates and union misses print differently, errors follow the order keys are declared, configured messages apply to more errors, and [other messages changed](#other-messages-that-changed).
-- Do you show the messages of Standard Schema issues, as a form library does? [Each is its error's `problem`, which leaves out the path](#standard-schema-messages-leave-out-the-path).
+- Do you show the messages of Standard Schema issues, as a form library does? [Each leaves out the path](#standard-schema-messages-leave-out-the-path).
 - Do you configure an `expected`, `actual` or `message` writer? [Writers take the error](#error-writers-receive-the-error-and-the-locale).
 - Do you call `configure()` after a Type is created, or pass a global-only option to a Scope? See [Configuration](#configuration).
+- Do you declare `meta`, `onFail`, `context` or `prototypes` with `declare global { interface ArkEnv { ... } }`? [Declare them on the `arktype` module](#arkenv-is-arktypes-not-a-global).
 - Do you use `number` for data that can be `Infinity`? [Allow it](#number-rejects-infinity).
 - Do you write date literals or limits without a time zone, or parse ISO dates without an offset? See [date literals](#date-literals-need-a-time-zone) and [`string.date.iso.parse`](#stringdateisoparse-reads-dates-in-utc).
 - Do you use `"@"` or `"[k]?"` as a literal key? [Escape it](#-holds-an-objects-metadata).
@@ -28,18 +53,19 @@ Go down the list. Each question your code answers yes to links to what to change
 - Do you use function defaults, or morphs on defaults? [They run on each call](#defaults-run-each-time-theyre-applied).
 - Do you chain two right bounds, like `number < 5 < 6`? [Group them](#a-second-right-bound-throws).
 - Do you embed an async Standard Schema, like a Zod schema with an async refinement? [It throws](#standard-schemas-must-validate-synchronously).
-- Do you reflect on a Type's own keys or prototype, freeze a Type, compare `type.Record` to the generic, or compare Types written two ways with `===`? [Types are built when they're first read](#types-are-built-when-theyre-first-read).
+- Do you reflect on a Type's own keys or prototype, compare `type.Record` to the generic, or compare Types written two ways with `===`? [Types are built when they're first read](#types-are-built-when-theyre-first-read).
 - Do you store or snapshot `toJsonSchema()`, `.expression` or `.json`, or convert `NaN` or `Infinity` literals to JSON Schema? See [Output](#output).
 - Do you rely on what `.required()`, `.map()` or arkregex infer, or reference a Type allowing `undefined` at a key without `exactOptionalPropertyTypes`? See [Inference](#inference) and [ArkRegex](#arkregex).
-- Do you use `@ark/schema` without `arktype`? [Import `arksets`](#arkschema).
+- Do you use `arktype/schema` (previously `@ark/schema`) without `arktype`? [Import `arktype`](#arkschema).
 - Do you import from `@ark/schema`, `@ark/util` or a deep path like `arktype/internal/...`, or read `.internal`? See [@ark/schema](#arkschema), [@ark/util](#arkutil) and [Deep imports](#deep-imports).
-- Do you use `@ark/json-schema`, `@ark/fast-check` or attest, or run attest on TypeScript 7? See their sections below.
+- Do you use `@ark/json-schema`? [Import `fromJsonSchema` from `arktype`](#arkjson-schema).
+- Do you use `@ark/fast-check` or attest, or run attest on TypeScript 7? See their sections below.
 
 ## Installing
 
 ### npm refuses packages that peer on arktype 2
 
-Some packages list `arktype@^2` as a peer dependency, like `@hookform/resolvers`, `@t3-oss/env-core`, `@standard-community/standard-json`, `xsschema`, `@regle/schemas`, `@typeschema/arktype`, `@hono/arktype-validator` and `@arkenv/core`. npm won't install one beside a later major version of `arktype`, even where its peer is optional: `npm install arktype@latest` only warns, but each install after it, `npm ci` included, fails with `ERESOLVE`. Until a package widens its range, point its peer at your `arktype` in `package.json`, one entry for each package the error names:
+Some packages list `arktype@^2` as a peer dependency, like `@hookform/resolvers` (from 5.4.1), `@t3-oss/env-core`, `@t3-oss/env-nextjs`, `@t3-oss/env-nuxt`, `sveltekit-superforms`, `@standard-community/standard-json` and `@standard-community/standard-openapi` (which `hono-openapi` installs), `xsschema`, `@regle/schemas`, `@tanstack/arktype-adapter`, `@typeschema/arktype`, `@hono/arktype-validator` and `@arkenv/core`. npm won't install one beside a later major version of `arktype`, even where its peer is optional: `npm install arktype@latest` only warns, but each install after it, `npm ci` included, fails with `ERESOLVE`. Until a package widens its range, point its peer at your `arktype` in `package.json`, one entry for each package the error names:
 
 ```json title="package.json"
 {
@@ -60,9 +86,54 @@ peerDependencyRules:
     arktype: "3"
 ```
 
+An override only lets a package install. [Adapters written for arktype 2](#adapters-written-for-arktype-2) says which then work.
+
+### Adapters written for arktype 2
+
+An adapter that reads [`ArkErrors` as an array](#arkerrors-is-no-longer-an-array) still type-checks and still passes valid data, then fails on the first invalid input. One that validates through [Standard Schema](/docs/standard-schema) reads only `~standard`, so it is unaffected, and most of these libraries ship one. Each row but the last was run on the versions it names:
+
+| Package                                                                                                                | Beside arktype 3                                                                                                                                                                                          | Use                                                                                                                                                                                                    |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@hookform/resolvers` 5.0.0, 5.9.1, 6.0.2, 7.0.6                                                                       | works: `arktypeResolver` validates through Standard Schema                                                                                                                                                | `arktypeResolver` or `standardSchemaResolver`, which return the same errors                                                                                                                            |
+| `@hookform/resolvers` 4.1.3                                                                                            | `arktypeResolver` throws `TypeError: Cannot read properties of undefined (reading 'join')` on invalid values                                                                                              | `standardSchemaResolver` from `@hookform/resolvers/standard-schema`, there since 4.0.0, or upgrade to 5                                                                                                |
+| `@hookform/resolvers` 3.10.0                                                                                           | `arktypeResolver` throws a `TypeError` ending `forEach is not a function` on invalid values                                                                                                               | upgrade to 5 or later, which needs `react-hook-form@7.55`; version 3 has no `standardSchemaResolver`                                                                                                   |
+| `@hono/arktype-validator` 2.0.1                                                                                        | an invalid `header` is a 500, `TypeError: out.map is not a function`; `json` and `query` still respond 400                                                                                                | `sValidator` from [`@hono/standard-validator`](/docs/integrations#hono)                                                                                                                                |
+| `sveltekit-superforms` 3.1.0                                                                                           | `arktype()` and `arktypeClient()` report every error's message as `undefined` on an invalid form, since they read `problem`                                                                               | `standard(T, { jsonSchema: T.toJsonSchema() })` and `standardClient(T)` from `sveltekit-superforms/adapters`, with a [`fallback`](/docs/json-schema/to-json-schema#fallbacks) for a `Date` or `bigint` |
+| `@arkenv/core` 1.0.0-rc.4, `arkenv` 0.7.3                                                                              | an invalid environment throws `TypeError: Cannot convert undefined or null to object` in place of its report                                                                                              | nothing yet: a valid environment loads, so only the report of what's wrong is lost                                                                                                                     |
+| `@typeschema/arktype` 0.14.0                                                                                           | `validate` returns `{ success: false, issues: [] }`, and `assert` throws without saying why                                                                                                               | pass the Type itself wherever the library accepts a Standard Schema                                                                                                                                    |
+| `@t3-oss/env-core` 0.13.11, `@tanstack/arktype-adapter` 1.167.0                                                        | work, `presets-arktype` included                                                                                                                                                                          | as before                                                                                                                                                                                              |
+| `@standard-community/standard-json` 0.4.0, `xsschema` 1.0.0-beta.8                                                     | work: they call `toJsonSchema()` and `~standard`                                                                                                                                                          | as before                                                                                                                                                                                              |
+| `hono-openapi` 1.5.0, with `@standard-community/standard-json` 0.3.7 and `@standard-community/standard-openapi` 0.2.11 | works: `validator`, `resolver` and the generated document, except that a `ref` set with `.configure({ ref })` no longer names a component, since [meta is written only where it's an annotation](#output) | as before                                                                                                                                                                                              |
+| `@regle/schemas` 1.29.5, `@t3-oss/env-nextjs` and `@t3-oss/env-nuxt` 0.13.11                                           | untested; `@regle/schemas` has no code specific to arktype, and the other two wrap `@t3-oss/env-core`                                                                                                     | as before                                                                                                                                                                                              |
+
+The error text is V8's, as Node and Chrome write it. `@hookform/resolvers` 3, 4 and 5.0 to 5.4.0 don't peer on arktype, so npm installs them beside arktype 3 without an error. From version 5, and through `standardSchemaResolver`, a field error's `type` is `""`, where `arktypeResolver` 3 and 4 set it to the error's `code`. The `errors` a `@hono/arktype-validator` hook receives is the `ArkErrors`, so a hook that reads it as an array needs [`errors.issues`](#arkerrors-is-no-longer-an-array) too.
+
+`sValidator` answers an invalid request with `{ data, error, success }`, where `arktypeValidator` answered `{ success, errors }`. To keep that body for clients that read it, return it from the hook:
+
+```ts
+import { sValidator } from "@hono/standard-validator"
+import { type } from "arktype"
+import { Hono } from "hono"
+
+const User = type({ name: "string", age: "number.integer >= 0" })
+
+const app = new Hono()
+
+app.post(
+	"/users",
+	sValidator("json", User, (result, c) => {
+		if (!result.success)
+			return c.json({ success: false, errors: result.error }, 400)
+	}),
+	c => c.json(c.req.valid("json"))
+)
+```
+
 ### Packages that depend on arktype 2
 
-A package that depends on arktype 2 itself, like `@ark/json-schema@0.0.13`, installs its own copy. A Type it returns works in a definition, `.pipe()` or `.to()` as a [Standard Schema](/docs/standard-schema), validating with its own copy, and `toJsonSchema()` writes what that copy's converter does, throwing where that can't stand for the Type, as for one with a morph. A module or Generic from it used in a Scope, or a Type passed to `type.schema()`, throws a `ParseError`: upgrade the package, or override its `arktype`.
+A package that depends on arktype 2 itself, like `@ark/json-schema@0.0.14`, installs its own copy. A Type it returns works in a definition, `.pipe()` or `.to()` as a [Standard Schema](/docs/standard-schema), validating with its own copy, and `toJsonSchema()` writes what that copy's converter does, throwing where that can't stand for the Type, as for one with a morph. A module or Generic from it used in a Scope, or a Type passed to `type.schema()`, throws a `ParseError`: upgrade the package, or override its `arktype`.
+
+Each copy resolves strings against its own keywords and reads only the [`ArkEnv`](#arkenv-is-arktypes-not-a-global) declared for it, so the package's Types keep arktype 2's keywords, and an `onFail` you configure types and runs only your copy's calls.
 
 ## Bundle size
 
@@ -76,58 +147,138 @@ To ship less than before, [precompile](/docs/intro/setup#add-the-plugin). Each T
 
 ### ArkErrors is no longer an array
 
-`ArkErrors` was an `Array` subclass. It's now a plain class whose `issues` is a plain array with an error for each failed check. Indexing, iteration, `length` and array methods move to `issues`:
+`ArkErrors` was an `Array` subclass. It's now a plain class whose `issues` is a plain array with an error for each failed check. Indexing, `length` and array methods move to `issues`. Iterating still works, as `for (const e of out)` and `[...out]` read `issues`:
 
 ```ts
 const out = type({ name: "string" })({ name: 5 })
 
 if (out instanceof type.errors) {
-	// before: out[0], out.map(e => e.message), for (const e of out), out.length
+	// before: out[0], out.map(e => e.code), out.length
 	out.issues[0]
-	out.issues.map(e => e.message)
-	for (const error of out.issues) console.log(error.message)
+	out.issues.map(e => e.code)
 	out.issues.length
+	// iterating still works; note error.message leaves out the path (below)
+	for (const error of out) console.log(error.message)
 }
 ```
 
 `Array.isArray(out)` is now `false`, and `[].concat(out)` nests the errors instead of spreading them, so pass `out.issues`. A [Standard Schema](/docs/standard-schema) failure is no longer the `ArkErrors`, but `{ issues }`, as [below](#standard-schema-messages-leave-out-the-path).
 
-`ArkErrors` keeps `issues`, `count`, `summary`, `throw()`, `toJSON()`, `toString()` and `toLocaleString(locale)`. `message` and `toTraversalError()` are gone: read `summary`, and call `throw()`. `byPath`, `flatByPath`, `flatProblemsByPath` and `byAncestorPath` are functions `arktype` exports:
+`ArkErrors` keeps `issues`, `count`, `summary`, `throw()`, `toJSON()` and `toString()`, and gains [`summaryIn(locale)`](/docs/i18n#rendering-in-a-locale). `toJSON()`, `JSON.stringify(out)`, `JSON.stringify(out.issues)`, and a Standard Schema failure's `JSON.stringify(result)` and `JSON.stringify(result.issues)` all emit `{ code, path, expected, message, errors? }` (matching precompiled validators), leaving out `data`, `actual`, `propString`, and internal or non-JSON fields like `meta`, `rule`, `unit`, `proto` and `cause`, so a rejected password isn't serialized and a bigint or circular value doesn't throw: read those off `out.issues[i]` in JavaScript. `message` and `toTraversalError()` are gone: read `summary`, and call `throw()`, or construct the error with `new TraversalError(out)`. `byPath`, `flatByPath` and `byAncestorPath` are functions `arktype` exports, as is `flatProblemsByPath`, now named `flatMessagesByPath`:
 
 ```ts
-import { flatProblemsByPath, type } from "arktype"
+import { flatMessagesByPath, type } from "arktype"
 
 const out = type({ name: "string" })({ name: 5 })
 
 if (out instanceof type.errors) {
 	// before: out.flatProblemsByPath
-	flatProblemsByPath(out)
+	flatMessagesByPath(out)
 }
 ```
 
-A [precompiled](/docs/precompile/validators#errors) build's `arktype/runtime` doesn't export them, and its errors have no `propString` or `problem`, so there group `out.issues` by `issue.path` instead.
+It lists each error's `message`, so a key with a `message` you configured holds that text, where `flatProblemsByPath` held what ArkType would have written.
+
+A [precompiled](/docs/precompile/validators#errors) build's `arktype/runtime` exports `byPath`, `flatByPath`, `flatMessagesByPath`, `byAncestorPath`, `firstIssue` and `lineOf` as well (though its errors still have no `propString`); only `messageIn` is unsupported.
 
 A callback adds an error with `ctx.error` or `ctx.reject` rather than `ctx.errors.add`.
 
+### message leaves out the path, and problem is gone
+
+An error's `problem` held its text without its path, like `must be a string`, and its `message` wrote the path before it. `message` is now that text, and `problem` is gone from errors, `.configure()`, `configure()`, Scope configs, `ctx.reject()` and `ctx.error()`. An `ArkErrors`' `summary` still names each error's path:
+
+```ts
+const out = type({ name: "string" })({ name: 5 })
+
+if (out instanceof type.errors) {
+	// "must be a string"
+	// before: "name must be a string (was a number)", with "must be a string (was a number)" as its problem
+	out.issues[0].message
+
+	// "name must be a string"
+	out.summary
+}
+```
+
+- Read `message` where you read `problem`.
+- Where you read `message` for text naming its path, read `summary`, which has a line for each error. Prefer it to joining `error.propString` and `error.message`: a line has a colon after the path of a `message` you configured, and no path at the root.
+- Rename each `problem` you configure or pass to `ctx.reject()` to `message`, then check how it reads [after its path](#custom-messages-are-written-after-their-path). One TypeScript can't see, in JavaScript or behind a cast, throws `problem was removed in 3.0; write message`.
+
+### Custom messages are written after their path
+
+A `message` you configure, or pass to `ctx.reject()`, was the error's whole text, replacing its path too. It's still the error's `message` as you wrote it, but its line of a `summary`, and of what `assert` throws, now writes the path and a colon before it:
+
+```ts
+const Signup = type({
+	email: type("string.email").configure({ message: "Enter a valid email" })
+})
+
+const out = Signup({ email: "x" })
+
+if (out instanceof type.errors) {
+	// "Enter a valid email", as before
+	out.issues[0].message
+
+	// "email: Enter a valid email", before: "Enter a valid email"
+	out.summary
+}
+```
+
+An error at the root has no path, so its line is still its message alone, and a message that begins with `must be` and what the error expected [reads on from its path](/docs/errors#summary-lines) with no colon.
+
+- Text that was a `problem`, written to follow the path, like `isn't allowed`, reads `age: isn't allowed` as a `message`. Write it as a sentence, like `This key isn't allowed`, or configure [`expected`](/docs/configuration#expected) instead, which reads `age must be ...`.
+- A `message` function no longer receives `problem`. It writes one sentence from the error's `expected` and `actual`, without the path.
+- How a line places a path is no longer a Type's or a code's to configure. A function like `` ctx => `${ctx.propString}: ${ctx.problem}` `` becomes the `line` of a [locale](/docs/i18n#writing-a-locale), which writes every error's line:
+
+```ts title="config.ts"
+import { configure } from "arktype/config"
+import "arktype/i18n"
+import { en } from "arktype/locales/en"
+
+configure({
+	// name → must be a string
+	locale: { ...en, line: ctx => `${ctx.propString} → ${ctx.message}` }
+})
+```
+
 ### Standard Schema messages leave out the path
 
-A [Standard Schema](/docs/standard-schema) failure is `{ issues }`, a plain array with a copy of each error whose `message` is the error's `problem`, which leaves its path out, since a consumer like a form library shows it beside the field or prints the path before it:
+A [Standard Schema](/docs/standard-schema) failure is `{ issues }`, a plain array of the errors rather than the `ArkErrors`. Each issue's `message` [leaves its path out](#message-leaves-out-the-path-and-problem-is-gone), since a consumer like a form library shows it beside the field or prints the path before it:
 
 ```ts
 const T = type({ name: "string > 1" })
 
-// [{ message: "must be at least length 2", path: ["name"], ... }]
+// [{ message: "must be at least 2 characters", path: ["name"], ... }]
 // before: "name must be at least length 2 (was 1)"
 T["~standard"].validate({ name: "x" })
 ```
 
-A union's or an intersection's `problem` writes the path of each error it lists from its own, like `b must be a string (was missing) or c must be a number (was missing)`, while its `message` still writes them whole. A configured `message` no longer reaches the issues, so move a `message` writer that customized them to [`problem`](/docs/configuration#problem).
+A union's `message` writes the path of each error it lists from its own, like `b must be a string or c must be a number`. A `message` you configure, or pass to `ctx.reject()`, reaches the issues as you wrote it, as before. Pass a sentence to a narrow as `ctx.reject({ message: "Choose a future date" })`.
 
 Update snapshots of those messages, and read `summary` from the errors calling the Type returns for one line naming each path.
 
+### ctx.reject takes no string
+
+A string passed to `ctx.reject()` was what the value must be, as one passed to `ctx.mustBe()` is, so a sentence read `must be Choose a future date`. Now that a form shows each issue's `message`, `ctx.reject()` takes only an object, and TypeScript flags a string:
+
+```ts
+const Deadline = type("Date").narrow(
+	(d, ctx) => d > new Date() || ctx.reject({ message: "Choose a future date" })
+)
+
+// before: ctx.reject("a future date"), or with a sentence, which read "must be Choose a future date"
+const FutureDate = type("Date").narrow(
+	(d, ctx) => d > new Date() || ctx.mustBe("a future date")
+)
+```
+
+- Pass a sentence as `{ message }`, and what the value must be to `ctx.mustBe()`.
+- At runtime, a string still says what the value must be, so JavaScript or a cast reads as before.
+- `ctx.error()`, which a morph returns, still takes either.
+
 ### Errors are plain objects
 
-The errors in `issues` are plain objects without getters or methods, holding the keys their JSON had plus `propString`, before `expected`, so serialized issues, like the `errors` `@hono/arktype-validator` responds with, include it. `ArkError` is exported only as a type, which comparing `code` narrows as `hasCode` did, and `messageIn` writes one in a locale:
+The errors in `issues` are plain objects without getters or methods, holding their fields directly without `problem` and with `propString` before `expected` (while serializing `out`, `out.issues`, or a Standard Schema failure emits `{ code, path, expected, message, errors? }` without `data` or internal fields). `ArkError` is exported only as a type, which comparing `code` narrows as `hasCode` did, and `messageIn` writes one's `message` in a locale:
 
 ```ts
 import { messageIn, type } from "arktype"
@@ -139,17 +290,17 @@ if (out instanceof type.errors) {
 	for (const error of out.issues) {
 		// before: error.hasCode("divisor")
 		if (error.code === "divisor") console.log(error.rule)
-		// before: error.toLocaleString(de)
+		// new: this error's message, in German
 		messageIn(error, de)
 	}
 }
 ```
 
-`hasCode`, `flat`, `throw`, `toString`, `toJSON` and `toLocaleString` are gone from errors, so `error instanceof ArkError` is false and `` `${error}` `` is `[object Object]`. `path` is a plain array. An error's text is written when its `ArkErrors`' issues are first read, so a configured writer is called once per error. A Type that calls no narrow or morph may also find the issues themselves at that read, so [read them before the data you validated changes](/docs/errors#arkerrors).
+`hasCode`, `transform`, `flat`, `throw`, `toString` and `toJSON` are gone from errors, so `error instanceof ArkError` is false and `` `${error}` `` is `[object Object]`. `path` is a plain array. An error's text is written when its `ArkErrors`' issues are first read, so a configured writer is called once per error. A Type that calls no narrow or morph may also find the issues themselves at that read, so [read them before the data you validated changes](/docs/errors#read-errors-before-the-data-changes).
 
 ### Messages leave out the value
 
-A message no longer says what the value was. An error's `actual` still describes its data, and a `problem` or `message` you configure still reads it, but only a missing key's message writes it, so a message ends with what was expected, and a missing key still says it was missing. A message no longer grows with the data, nothing the data holds reaches a log through it, and a Type's messages read as a [precompiled validator's](/docs/precompile/validators#errors) do:
+A message no longer says what the value was. An error's `actual` still describes its data, and a `message` you configure still reads it, but only a missing key's message writes it, so a message ends with what was expected, and a missing key still says it was missing. A message no longer grows with the data, nothing the data holds reaches a log through it, and a Type's messages read as a [precompiled validator's](/docs/precompile/validators#errors) do:
 
 ```ts
 // ArkErrors: must be "a" or "b", before: must be "a" or "b" (was {"x":1})
@@ -184,7 +335,7 @@ Checks failing at one path were one `intersection` error listing them. Each is n
 type("string > 0 & /^a/")("")
 ```
 
-`issues.length` counts failed checks, so count paths with `flatByPath`, which lists each error at a path, or `byPath`, which keeps the first. Code switching on the `intersection` code, or reading an error's `errors` for an intersection's, reads each error instead.
+`issues.length` counts failed checks, so count paths with `flatByPath`, which lists each error at a path, or `byPath`, which keeps the first. `intersection` is no longer an error code, so code switching on it, or reading an error's `errors` for an intersection's, reads each error instead.
 
 ### assert throws the errors' summary
 
@@ -266,7 +417,7 @@ A discriminated union whose discriminant can't place the data, because the data 
 
 ```ts
 // ArkErrors: must be an object
-// before: kind must be "circle" or "square" (was missing)
+// before: kind must be "circle" or "square" (was undefined)
 type({ kind: "'circle'", r: "number" }).or({
 	kind: "'square'",
 	side: "number"
@@ -291,9 +442,8 @@ const User = type({ name: "string", age: "number", "nick?": "string" })
 const out = User({ nick: 0 })
 
 if (out instanceof type.errors) {
-	// "name must be a string (was missing)"
-	// before: "age must be a number (was missing)"
-	firstIssue(out).message
+	// ["name"], before: ["age"]
+	firstIssue(out).path
 }
 ```
 
@@ -301,7 +451,7 @@ Declared keys are still checked before an index signature's and undeclared keys,
 
 ### Configured messages apply to more errors
 
-A `message` configured on a pipe applies to errors validating its output, and a union whose failing branches were all configured with one `message` reports it:
+A `message` configured on a pipe applies to errors validating its output, a union whose failing branches were all configured with one `message` reports it, and a missing key says the `message` its value is configured with, if it's a string:
 
 ```ts
 const Port = type("string.numeric.parse | number")
@@ -320,13 +470,21 @@ const Contact = type("string.email")
 // ArkErrors: Enter an email or a phone number
 // before: what each branch expected
 Contact("x")
+
+const Signup = type({
+	name: type("string > 0").configure({ message: "Name is required" })
+})
+
+// ArkErrors: name: Name is required
+// before: name must be a string (was missing)
+Signup({})
 ```
 
 `Port.out` keeps its own errors. Each constraint an intersection fails is [its own error](#each-failed-check-is-its-own-error), with its own message, so `type("string.email > 0").configure({ message: "Email is not valid" })("")` says `Email is not valid` twice.
 
 ### Error writers receive the error and the locale
 
-An `expected` writer receives the error rather than its context, an `actual` writer receives `(data, error, locale)`, and every writer receives the [locale](/docs/i18n) last. In an `expected` writer, `meta` may be `undefined`, since an error from `ctx.reject` has none:
+An `expected` or `message` writer receives the error rather than its context, an `actual` writer receives `(data, error, locale)`, and every writer receives the [locale](/docs/i18n) last. In an `expected` writer, `meta` may be `undefined`, since an error from `ctx.reject` has none, and [keyword parse errors](#keyword-parse-errors-are-data) reach `predicate` writers too:
 
 ```ts title="config.ts"
 import { configure } from "arktype/config"
@@ -334,7 +492,10 @@ import { configure } from "arktype/config"
 configure({
 	predicate: {
 		// before: ctx => ctx.meta.title!
-		expected: error => error.meta?.title ?? "valid"
+		expected: error =>
+			error.meta?.title ??
+			(error.meta?.keyword ? error.description : undefined) ??
+			"valid"
 	}
 })
 ```
@@ -343,7 +504,7 @@ A writer's argument no longer has `toJSON`, `toString` or the text getters that 
 
 ### pipe.try errors reference the morph
 
-An error from a `pipe.try` morph that threw has the function as `morph` and what it threw as `cause`. Before, it had them as `predicate` and its own `actual`. Its `code` is still `predicate`, and its message is unchanged:
+An error from a `pipe.try` morph that threw has the function as `morph` and what it threw as `cause`. Before, it had them as `predicate` and its own `actual`. Its `code` is still `predicate`, and the text after the predicate is now `(<cause>)` on one line, before: `(was aborted due to error:\n    <cause>\n)`:
 
 ```ts
 const Parse = type("string").pipe.try((s): object => JSON.parse(s))
@@ -359,7 +520,7 @@ if (out instanceof type.errors) {
 
 ### Keyword parse errors are data
 
-The errors `string.integer.parse`, `string.date.parse`, `string.url.parse`, `string.json`, `string.json.parse` and `string.regex` raise while parsing carry `meta.keyword`, a `description` and what was thrown as `cause`, instead of their own English `expected` text. Their messages are unchanged, and `predicate` config now applies to them:
+The errors `string.integer.parse`, `string.date.parse`, `string.url.parse`, `string.json`, `string.json.parse` and `string.regex` raise while parsing carry `meta.keyword`, a `description` and what was thrown as `cause`, instead of their own English `expected` text. `predicate` config now applies to all of them, and `string.json`, `string.json.parse` and `string.regex` omit the engine's `SyntaxError` text from `message` (which echoed the rejected input) while keeping the `SyntaxError` on `error.cause`:
 
 ```ts
 const out = type("string.json.parse")("{")
@@ -400,7 +561,10 @@ T(new Date("2001-06-01"))
 
 Each was wrong or unclear, but a snapshot or message assertion may hold it:
 
-- `string.regex`: `must be a regex pattern (SyntaxError: Invalid regular expression: /(/: Unterminated group)`, before: the bare `SyntaxError: ...`.
+- `string.date.iso` and `string.date.iso.parse`: `must be an ISO 8601 date or date-time`, before: `must be an ISO 8601 (YYYY-MM-DDTHH:mm:ss.sssZ) date`.
+- A missing `string.uuid` key: `id must be a string (was missing)`, before: `id must be a string or a UUID (was missing)`.
+- `string.json` and `string.json.parse`: `must be a JSON string`, before: `must be a JSON string (SyntaxError: ...)`, which echoed the rejected input. `error.cause` still holds the `SyntaxError`.
+- `string.regex`: `must be a regex pattern`, before: the bare `SyntaxError: ...`, which echoed the rejected input. `error.cause` still holds the `SyntaxError`.
 - `{ foo: string } | { foo: number } | { foo: Function }` given `{ foo: null }`: `foo must be a number, a string or an object`, before: `foo must be an object, a number or a string (was null)`.
 - A key that must be `never`: `files must be never`, before: `never`.
 - A described union: `must be a shape`, where it listed its cases or its branches' errors.
@@ -409,6 +573,8 @@ Each was wrong or unclear, but a snapshot or message assertion may hold it:
 - `number.safe` and other ranges given `Infinity`: `must be a number`, before: their range error.
 - An arktype Type embedded through `~standard`: `user.age must be an integer`, before: `user.age age must be ...`.
 - Keyword descriptions: `string.url` is `a URL string` (before: `a string and a URL string`), `string.creditCard` is `a credit card number` (before: repeated), and `string.lower` and `string.upper`'s outputs are `lowercase` and `uppercase` (before: `only lowercase letters`).
+- `""` and a length of `0` read as `empty`, mirroring `non-empty`: `"string.email | ''"` reads `must be an email address or empty` (before: `must be an email address or ""`), and `"string == 0"` reads `must be empty` (before: `must be exactly length 0`).
+- Length bounds on strings and arrays include their unit: `"string >= 5"` reads `must be at least 5 characters` (before: `must be at least length 5`), and `"string[] <= 10"` reads `must be at most 10 items` (before: `must be at most length 10`). Custom units can also be configured on length and numeric bound schemas via `unit`.
 - A `ToJsonSchemaError` starts with a sentence: `Can't convert "date" at user.createdAt to JSON Schema. Configure fallback.date to write it:`, then the context it printed before.
 - A default a morph's input rejects throws `ParseError: Default for flag must be "false" or "true"`, written from the input, where it threw `TraversalError: must be boolean (was false)` from the morph's description.
 - `ParseError`s for an indeterminate union or intersection of morphs end with a line saying how to fix it, and one for an intersection adding a key the other side deletes or rejects names that key on two more lines.
@@ -592,7 +758,7 @@ type({ "\\[k]?": "string" })
 
 ### The clone option is removed
 
-Transforming no longer clones the input first. Output shares every value nothing transformed with the input, and a morph receives the validated value itself, so a morph that mutates its argument mutates your data. Remove `clone` from your config.
+Transforming no longer clones the input first. Output shares every value nothing transformed with the input, and a morph receives the validated value itself, so a morph that mutates its argument mutates your data. Remove `clone` from your config: `configure()` now throws for an option it doesn't have, here `configure() has no option 'clone'`.
 
 ```ts
 const T = type({ a: "string.trim", b: { c: "string" } })
@@ -643,10 +809,13 @@ Each was a bug, but code may depend on it:
 - Intersecting an object that rejects or deletes undeclared keys with an index signature keeps its optional keys optional: `type({ "+": "reject", "a?": "number" }).and({ "[string]": "number" })` accepts `{}`, before: rejected it.
 - With `jitless`, a `g` or `y` pattern checks from the start of the string every time, where the same input alternated between valid and invalid.
 - An optional key in an intersection allows `undefined` only where both sides do, so a Scope configured with `exactOptionalPropertyTypes: false` no longer loosens a Type from one that isn't.
-- With `exactOptionalPropertyTypes: false`, a defaulted key given `undefined` gets the default, before: kept `undefined`.
-- A tuple expression's `:` after a morph throws `ParseError: Predicate operand must be unknown (was a morph)`, where it threw a TypeError.
+- With `exactOptionalPropertyTypes: false`, a defaulted key given `undefined` gets the default, before: kept `undefined`. A default of `undefined` throws a ParseError.
+- With `exactOptionalPropertyTypes: false`, `.required()`, `.out` and `.encode` drop the `undefined` an optional or defaulted key allowed, as TypeScript's `Required` does: `type({ "a?": "string" }).required()` is `{ a: string }`, before: `{ a: string | undefined }`.
+- With `exactOptionalPropertyTypes: false`, a tuple's optional and defaultable elements allow `undefined` as optional keys do, and a default replaces it, where they rejected it.
+- A tuple expression's `:` is a `.narrow()`, so its predicate sees the output: `type({ a: "number = 5" }, ":", o => o.a > 0)` reads `{ a: 5 }` from `{}`, before: `{}`, which it rejected. After a morph, it narrows the morph's output, where it threw a TypeError.
 - `Exclude` and `Extract` over a definition still being defined throw `ParseError: Extract can't filter a type still being defined`.
 - `type(["string", "toString"])` throws that `'toString'` is unresolvable, where it threw an internal TypeError.
+- A class as a definition, like `{ createdAt: Date }`, is a type error, as it already threw: write `type.instanceOf(MyClass)` or a keyword like `"Date"`.
 
 ### Shallow cycles throw
 
@@ -685,9 +854,9 @@ import { type } from "arktype"
 scope({}, { numberAllowsInfinity: true } as never)
 ```
 
-### onUndeclaredKey: "delete" rejects overlapping object unions
+### "delete" keeps each key an overlapping union's branches declare
 
-With `onUndeclaredKey: "delete"` configured, a union of objects whose inputs overlap throws a `ParseError`, as it already did with `"+": "delete"` in each object. Before, data both allowed came out as whichever branch sorted first:
+Where objects that delete undeclared keys overlap in a union, data more than one of them allows keeps each key any of them declares. Before, with `onUndeclaredKey: "delete"` configured it came out as whichever branch sorted first, and with `"+": "delete"` in each object the union threw a `ParseError`:
 
 ```ts title="config.ts"
 import { configure } from "arktype/config"
@@ -696,12 +865,16 @@ configure({ onUndeclaredKey: "delete" })
 ```
 
 ```ts
-// throws ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate
-// before: { uri: "u", blob: "b" } for { uri: "u", text: "t", blob: "b" }
-type({ uri: "string", text: "string" }).or({ uri: "string", blob: "string" })
+const Contents = type({ uri: "string", text: "string" }).or({
+	uri: "string",
+	blob: "string"
+})
+
+// { uri: "u", blob: "b", text: "t" }, before: { uri: "u", blob: "b" }
+Contents({ uri: "u", text: "t", blob: "b", extra: 1 })
 ```
 
-Give the branches a key that tells them apart, like a literal `kind`, or delete outside the union.
+A union still throws that `ParseError` where an overlapping object also has a default or another morph at a key, or holds a recursive type. Give those branches a key that tells them apart, like a literal `kind`, or choose the branch in a `.pipe()`.
 
 ### meta.keyword is reserved
 
@@ -713,7 +886,43 @@ Built-in keywords set `meta.keyword` on the constraints they add, so a [locale](
 type("string.email").json
 ```
 
+### ArkEnv is arktype's, not a global
+
+`ArkEnv` is the `arktype` module's interface instead of a global one, so each copy of arktype in a program, like a dependency's arktype 2, reads only what was declared for it. Before, every copy merged into one `ArkEnv`, so one copy's keywords typed the other's strings and your `onFail` typed a copy `configure()` never reached. Move what you declared from `declare global` to `declare module "arktype"`, in a file that imports or exports something:
+
+```ts
+import { configure } from "arktype/config"
+
+const config = configure({ onFail: errors => errors.throw() })
+
+class MySpecialClass {}
+
+// before: declare global {
+declare module "arktype" {
+	interface ArkEnv {
+		meta(): { secretIngredient?: string }
+		onFail: typeof config.onFail
+		context(): { savedStreet?: string }
+		prototypes(): MySpecialClass
+	}
+}
+```
+
+A declaration left in `declare global` no longer reaches arktype 3, and says nothing unless a copy of arktype 2 in the program, which still reads the global, rejects it:
+
+| declared globally                                      | now                                           |
+| ------------------------------------------------------ | --------------------------------------------- |
+| `meta()`                                               | `.configure()` rejects your keys              |
+| `onFail`                                               | calls are typed to return `ArkErrors` again   |
+| `context()`                                            | `ctx.context` is typed `{}`                   |
+| `prototypes()`                                         | `.infer` no longer treats the class as opaque |
+| `$()`, overriding the keywords strings resolve against | arktype's keywords are used                   |
+
 ## Introspection
+
+### Types compile when they're first used
+
+A Type compiles the second time it's called or its `allows` is, rather than when it's defined. Where a host refuses code generation once it has loaded, as Cloudflare Workers do within a request, a Type first used there is checked without compiling, which is many times slower per call. [Precompile](/docs/precompile), or read a hot Type's `precompilation` where it's defined, which compiles it as the Worker loads.
 
 ### Types are built when they're first read
 
@@ -729,7 +938,7 @@ Object.keys(User) // its node's keys
 
 - `Object.keys()`, `Object.hasOwn()`, `Object.getOwnPropertyDescriptor()`, `Reflect.ownKeys()`, `for...in` and spreading see only a function's `length` and `name`, and `key in User` answers for a key the Type holds itself as it would for `type.object`.
 - `Object.getPrototypeOf()` returns a prototype every unread Type shares. `instanceof` builds the Type, so it answers as before.
-- `Object.freeze()`, `Object.seal()` and `Object.preventExtensions()` make the first read throw a `TypeError`, where they made the Type throw once it compiled.
+- `Object.freeze()`, `Object.seal()` and `Object.preventExtensions()` work on unread, eager and `@ark/aot` precompiled Types without throwing on first read or compilation. Freezing an unread Type leaves it the function it is — it's called and read as the Type it builds, while its own keys and prototype stay an unread Type's — and a Type frozen after its first read but before compiling is checked without compiling.
 - `type.Record` is a function that calls and reads through to the `Record` generic, so `type.Record === type.keywords.Record` is `false`.
 - Two spellings of one Type can be two equal Types, depending on which is created and read first, as with `type("string")` and `type.keywords.string.root`, or `type("'b'")` and `type('"b"')`, and `/a/` and `"string & /a/"` always are. Definitions written alike are still one Type, as are union order, `.array()` and `[]`, and `type.string` and `"string"`.
 
@@ -738,26 +947,33 @@ Object.keys(User) // its node's keys
 These change what `toJsonSchema()`, `.expression` and `.json` return, which matters if you store or snapshot them.
 
 - `jsonSchema` meta is the Type's JSON Schema, replacing what its constraints imply, where it was written into the schema as an ordinary `jsonSchema` key. See [Your own schema](/docs/json-schema/to-json-schema#your-own-schema).
+- Meta is written only where it's a JSON Schema annotation, like `title` or `description`, or a key starting with `x-`, where every key was written: `type("string").configure({ ref: "Id" }).toJsonSchema()` is `{ type: "string" }`, before: `{ type: "string", ref: "Id" }`. A tool that read its own key from the JSON Schema can read it from the Type's `meta`, or the key can be written through `jsonSchema` or renamed with an `x-` prefix. See [Meta](/docs/json-schema/to-json-schema#meta).
 - Unions of ranges that overlap, meet or leave out one value, and of objects alike but for one key's value, are one range or object: `1 < number < 10 | 10 <= number < 100` is `1 < number < 100`, `number < 0 | number > 0` is `number != 0`, and `{ kind: "a", x: string } | { kind: "b", x: string }` is `{ kind: "a" | "b", x: string }`.
+- `string.uuid` is one pattern, so its JSON Schema is `{ type: "string", format: "uuid", pattern: "..." }`, before: an `anyOf` of the pattern and the nil and max UUIDs as `const`s.
 - `string.date.iso` writes `format: "date-time"` beside its `pattern`, whose groups no longer capture, and a format keyword constrained further keeps its `format`: `"string.email < 255"` writes `format: "email"`, before: none. The [CHANGELOG](https://github.com/arktypeio/arktype/blob/main/ark/type/CHANGELOG.md#write-string-keywords-formats-in-json-schema) lists each keyword's.
 - A union of literals with configured meta becomes `enum`: `type("'a' | 'b'").configure({ title: "Letter" }).toJsonSchema()` is `{ type: "string", enum: ["a", "b"], title: "Letter" }` instead of an `anyOf` of `const`s.
 - A literal's JSON Schema has its `type` beside its `const` or `enum`: `'a' | 'b'` is `{ type: "string", enum: ["a", "b"] }`, and `'a' | 'b' | null` is `{ anyOf: [{ type: "string", enum: ["a", "b"] }, { type: "null" }] }`.
 - A cyclic Type's `$defs` hold only its cyclic aliases, named by the alias, like `user`, with everything else inline, where every object, array and union was a def named like `user1` or `intersection1`.
-- A string index signature beside declared keys becomes `patternProperties: { "": ... }` instead of `additionalProperties`.
+- A string index signature beside a declared key whose value it doesn't include, like `{ a: "unknown", "[string]": "string" }`, becomes `patternProperties: { "": ... }` instead of `additionalProperties`, so it checks that key too.
 - `toJsonSchema()` throws for a regex flag JSON Schema can't express, instead of leaving it out: `type(/^a/i).toJsonSchema()` throws (code `patternFlags`), before: `{ type: "string", pattern: "^a" }`, which rejects `"A"`.
 - `toJsonSchema()` throws for an index signature key it can't express, instead of leaving out the index signature: `type({ "[string <= 3]": "number" }).toJsonSchema()` throws (code `indexKey`), before: `{ type: "object" }`. See [JSON Schema](/docs/json-schema/to-json-schema#how-types-map) for the keys it can write.
 - `toJsonSchema()` throws for a `NaN`, `Infinity` or `-Infinity` literal, like `number.NaN` or `number.Infinity`, since JSON can't hold one, where it wrote `const: Infinity`, which serializes as `null`. [Handle the `unit` code](/docs/json-schema/to-json-schema#fallback-codes), e.g. `unit: ctx => (typeof ctx.unit === "number" ? { type: "number" } : ctx.base)`.
-- `toJsonSchema()` throws for `object.json` and the Types it's part of, like `string.json.parse`'s output, since its check that an object is plain is a `predicate`. [Handle that code](/docs/json-schema/to-json-schema#fallback-codes) to write it as before.
-- `toJsonSchema()` throws a `ParseError` for a `target` other than `"draft-2020-12"`, `"draft-07"` or `"openapi-3.0"`, where it wrote draft 2020-12: `type("string").toJsonSchema({ target: "draft-04" })`, before: `{ type: "string" }`.
+- `object.json`, and the Types it's part of, like `string.json.parse`'s output, are written `{ anyOf: [{ type: "object" }, { type: "array", items: {} }] }`, leaving out its check that an object is plain, which JSON Schema can't express.
+- `never` is `{ not: {} }`, before: `{ enum: [] }`, which OpenAPI 3.0 rejects.
+- Only JSON Schema's annotations (`title`, `description`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `contentEncoding` and `contentMediaType`) and `x-` keys of a Type's meta reach its JSON Schema, where every key did, a configured `expected`, `actual` or `message` string included. Write anything else with [`jsonSchema` meta](/docs/json-schema/to-json-schema#your-own-schema).
+- An object declaring no keys is `{ type: "object", properties: {} }`, before: `{ type: "object" }`.
+- `"+": "delete"` no longer writes `additionalProperties: false`, since input may hold the keys it deletes. Call `.out.toJsonSchema()` for the output's schema, which writes it.
+- A keyword's `pattern` has no lookahead or backreference, so RE2 reads it: `string.integer` is `^(?:0|-?[1-9]\d*)$`, and `string.numeric` and `string.date.iso` match what they did.
+- `toJsonSchema()` throws a `ParseError` for a `target` other than `"draft-2020-12"`, `"draft-07"`, `"openapi-3.0"` or `"openapi-3.1"`, where it wrote draft 2020-12: `type("string").toJsonSchema({ target: "draft-04" })`, before: `{ type: "string" }`.
 - Expressions keep length bounds and protos beside a structure: `type("number[] > 1").expression` is `number[] >= 2`, before: `number[]`.
 - Expressions parse back: `type("1 <= number <= 5").expression` is `1 <= number <= 5`, before: `number <= 5 & >= 1`, and a Date is an ISO literal, `Date >= d'2000-01-01T00:00:00.000Z'`, before: its `toString()` in the local time zone.
+- A predicate is written: `type("string").narrow(isLong).expression` is `string & isLong`, before: `string`, and `string.date` and `string.creditCard` are their own expressions, before: `string` and the credit card pattern.
 - A cyclic Type's `json` names an alias it references by its registered resolution, like `"$ark.tree2"`, before: `"$tree"`, and its `expression` prints another alias of its cycle by name: `{ b: $b }`, before: `{ b: { a?: $a } }`. A `this` reference prints as `this`, before: an id like `type64`.
 - In an `expression` or `description`, a nested Type whose own string would be longer than 1000 characters prints as `...`, as `list<...>` already did. Before, it was written in full at each reference.
-- `object.json`'s `expression` and `description` are `{ [string]: $jsonData }`, before: its alias's branches.
+- `object.json`'s `description` is `{ [string]: $jsonData }` and its `expression` `{ [string]: $jsonData } & isPlainObjectOrArray`, before: its alias's branches.
 - Functions and symbols print by name: `{ Symbol(tag): string }`, before: `{ $ark.tag: string }`. In `json`, a repeated name is counted as `isLong$1`, before: `isLong1`, and keyword morphs are named by what they do, like `$ark.trimString`, before: `$ark.morphs12`.
 - Optional keys are listed by name, whether or not they have a default: `{ bar?: number, foo: string = "foo" }`, before: `{ foo: string = "foo", bar?: number }`.
 - The `$ark.x` names that functions get in `.json` and `.expression` are names only and no longer resolve through `$ark`.
-
 - Keys are ordered by code unit, where they were ordered as `JSON.stringify` writes them, which moves only keys that first differ at a character JSON escapes or where one ends: `"a"` now precedes `"a b"`.
 
 ## Inference
@@ -767,11 +983,12 @@ These change what `toJsonSchema()`, `.expression` and `.json` return, which matt
 - A morph that returns `any` infers `any` as its output: `type({ a: ["string", "=>", s => JSON.parse(s)] }).infer` is `{ a: any }`, before: `{ a: (In: string) => Out<any> }`.
 - Without TypeScript's `exactOptionalPropertyTypes`, a key or index signature whose value is a Type allowing `undefined` infers it: `type({ "[string]": Settings.or("undefined") }).infer` is `{ [k: string]: Settings | undefined }`, before: `{ [k: string]: Settings }`, so `settings[k].isHidden` needs a check, as TypeScript's "Object is possibly 'undefined'" says.
 - A defaulted key beside an index signature is optional in `inferIn`: `type({ a: "number = 5", "[string]": "number" })` infers `a?: number` as input, before: `a: number`.
-- `toJsonSchema()`'s `JsonSchema` no longer declares `exclusiveMinimum` and `exclusiveMaximum`, since `target: "openapi-3.0"` writes `true` for them, so they read as `unknown`.
 
 ## @ark/schema
 
-- The set algebra that intersects nodes, reduces unions and writes JSON Schema moved to `arksets`, which `arktype` imports. Using `@ark/schema` alone, `import "arksets"` first, or `.and()` and `toJsonSchema()` throw `Set algebra is not installed` and unions aren't reduced. Its functions, like `intersectNodesRoot` and `reduceBranches`, are exported by `arksets/internal`, as is `discriminantJsonOf(union)`, which replaces a union's `discriminantJson`.
+- `@ark/schema` is no longer published separately; import from `arktype/schema` (and `arktype/schema/internal` for internals).
+- `arktype` no longer exports `ArkSchemaConfig` or `ArkSchemaScopeConfig`, which `arktype/schema` does, or `ArkAmbient`: read `ArkEnv` instead.
+- The set algebra that intersects nodes, reduces unions and writes JSON Schema is installed by `arktype`. Using `arktype/schema` alone, `import "arktype"` first, or `.and()` and `toJsonSchema()` throw `Set algebra is not installed` and unions aren't reduced.
 - `BaseNode.compiledMeta` is removed, and `BaseScope.res` (before: `resolutions`) holds an unresolved alias's parse context instead of its id.
 - `$.node(kind, input)` takes a node's inner, with children already nodes: `$.node("min", 5)` is now `$.node("min", { rule: 5 })`. Parse the schema format with `rootSchema` or `$.schema`.
 - A node's `traverseAllows` and `traverseApply` are `tAllows` and `tApply`. Call them on the node, as in `node.tAllows(data, ctx)`, not detached, as in `[x].every(node.tAllows)`, until the JIT compiles it.
@@ -784,13 +1001,14 @@ These change what `toJsonSchema()`, `.expression` and `.json` return, which matt
 
 ## @ark/util
 
+- `@ark/util` is no longer published separately; import from `arktype/util`.
 - `Scanner`'s `jumpToIndex` is removed.
 - `isNumericString` and `isWellFormedInteger` read only strings: `isNumericString(5)` throws, before: `true`.
-- `$ark.filename` is removed. `$ark.version` still names the `@ark/util` version that created the registry.
+- `$ark.filename` is removed. `$ark.version` names the `arktype` version that created the registry.
 
 ## Deep imports
 
-A deep import like `arktype/internal/parser/string.ts` keeps its module's types but loads `arktype/internal` at runtime, which exports the names of every arktype module. Import from `arktype/internal` itself. `@ark/schema`, `@ark/util`, `arkregex` and `arksets` each have an `./internal` entry like it.
+A deep import like `arktype/internal/parser/string.ts` keeps its module's types but loads `arktype/internal` at runtime, which exports the names of every arktype module. Import from `arktype/internal` itself. `arktype/schema/internal` and `arkregex/internal` work the same way.
 
 ## ArkRegex
 
@@ -813,7 +1031,16 @@ Other patterns infer what they match more exactly, which can widen or narrow an 
 
 ## @ark/json-schema
 
-`arktype` is a peer dependency at the version released with `@ark/json-schema`, where it was a dependency, so install the two together. `jsonSchemaToType` reads a schema as a 2020-12 validator does, which changes what some schemas accept:
+`@ark/json-schema` is no longer published. Import [`fromJsonSchema`](/docs/json-schema/from-json-schema) from `arktype` where you imported `jsonSchemaToType`. It checks and infers a schema written in the call as `jsonSchemaToType` did, and reads a Standard JSON Schema, like a Zod schema, too:
+
+| Before                                      | Now                                                                    |
+| ------------------------------------------- | ---------------------------------------------------------------------- |
+| `jsonSchemaToType(schema)`                  | `fromJsonSchema(schema)`                                               |
+| `jsonSchema({ ... })`, to declare one apart | `{ ... } as const`, which `fromJsonSchema` checks and infers           |
+| `jsonSchema.as<User>(schema)`               | `const User: Type<User> = fromJsonSchema(schema) as never`             |
+| `StringSchema`, `JsonSchemaScope`           | `JsonSchema.String` and the other `JsonSchema` types, with `satisfies` |
+
+It reads a schema as a 2020-12 validator does, which changes what some schemas accept:
 
 - `prefixItems` makes its elements optional: `{ type: "array", prefixItems: [{ type: "string" }, { type: "number" }] }` is `[string?, number?, ...unknown[]]` and accepts `[]`, before: `[string, number, ...unknown[]]`.
 - `{ type: "object" }` rejects arrays.
@@ -826,6 +1053,8 @@ Other patterns infer what they match more exactly, which can widen or narrow an 
 
 ## Attest
 
+`arktype` is a peer dependency at the version released with `@ark/attest`, where it was a dependency, so install the two together.
+
 If you're upgrading attest from before 0.57: under TypeScript 7, attest analyzes with its native API, which needs 7.1 or later, so 7.0.x throws `@ark/attest requires TypeScript 7.1+`. Where attest runs, install TypeScript 7.1 or later, or keep TypeScript 6, which it analyzes with its JS API as before.
 
 Runtime benches run in a loop compiled for each bench, after a warmup, so their times don't compare with earlier versions'. Re-record stored runtime baselines.
@@ -837,10 +1066,12 @@ Runtime benches run in a loop compiled for each bench, after a warmup, so their 
 
 ## Package names
 
-Each package publishes under one name. The others, which published the same code, are no longer published, and `@ark/type` and `@ark/regex` are deprecated on npm, so installing one warns with the name to use:
+`arktype` and `arkregex` have zero runtime dependencies; `@ark/schema` and `@ark/util` are bundled into `arktype` and exposed as subpaths (`arktype/schema`, `arktype/util`, `arktype/regex`), and `@ark/json-schema` is `arktype`'s `fromJsonSchema`. Each remaining package publishes under one name. The others are no longer published, and `@ark/type` and `@ark/regex` are deprecated on npm, so installing one warns with the name to use:
 
-| Install       | Instead of                                |
-| ------------- | ----------------------------------------- |
-| `arktype`     | `@ark/type`, `@arktype/type`              |
-| `arkregex`    | `@ark/regex`, `@arktype/regex`            |
-| `@ark/<name>` | `@arktype/<name>`, e.g. `@arktype/schema` |
+| Install / Import                 | Instead of                                    |
+| -------------------------------- | --------------------------------------------- |
+| `arktype`                        | `@ark/type`, `@arktype/type`                  |
+| `arktype/schema`, `arktype/util` | `@ark/schema`, `@ark/util`                    |
+| `fromJsonSchema` from `arktype`  | `@ark/json-schema`, `arktype/sets`, `arksets` |
+| `arkregex` (or `arktype/regex`)  | `@ark/regex`, `@arktype/regex`                |
+| `@ark/<name>`                    | `@arktype/<name>`, e.g. `@arktype/attest`     |

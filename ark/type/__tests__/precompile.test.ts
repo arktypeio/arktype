@@ -20,6 +20,7 @@ import {
 } from "@ark/util"
 import { keywords, scope, type } from "arktype"
 import * as keywordFunctions from "arktype/internal/keywords/functions.ts"
+import "arktype/mutatesInput"
 import {
 	precompileStandalone,
 	runtimeKeyOf
@@ -115,6 +116,31 @@ contextualize(() => {
 		attest(precompileStandalone({ tree }).code).equals(artifact)
 	})
 
+	it("writes a cyclic node an alias resolves to as one equal to it that none does", () => {
+		const nodesOf = (t: type.Any): Record<string, string> =>
+			Object.fromEntries(
+				[
+					...precompileStandalone({ T: t }).code.matchAll(
+						/^const (\w+)Node = .*\n(?:\t.*\n)*}\)\)\(\)$/gm
+					)
+				].map(([declaration, name]) => [name, declaration])
+			)
+		// the case a union reads the keyword's root as is equal to it without
+		// being the node its aliases resolve to, and both are named, so
+		// written, as one unit
+		const resolved = nodesOf(type("object.json"))
+		const equal = nodesOf(type("object.json").or("ArrayBuffer").or("string"))
+		attest(Object.keys(resolved).length).equals(1)
+		attest(flatMorph(resolved, name => [name, equal[name]])).equals(resolved)
+		// what tells them apart is read only by a transform, which still holds it
+		const { Tree } = scope({
+			Tree: { name: "string.trim", "next?": "Tree" }
+		}).export()
+		attest(
+			precompileStandalone({ Tree }).code.includes("tfsById: true")
+		).equals(true)
+	})
+
 	it("writes a global pattern the same after it matches", () => {
 		const T = type({ s: /a/g })
 		const write = () => [
@@ -136,6 +162,24 @@ contextualize(() => {
 				`if ((typeof data === "object" ? data !== null : typeof data === "function"))`
 			)
 		).equals(true)
+	})
+
+	it("reports a key holding a union of units at the key, not through the union's Apply", () => {
+		const { code } = precompileStandalone({
+			T: type({ flag: "boolean", kind: "'a' | 'b'", "maybe?": "boolean" })
+		})
+		attest(
+			code.includes(
+				`data.flag === false || data.flag === true || !runtime.failsKey(ctx, data, "flag", "discriminant", "boolean")`
+			)
+		).equals(true)
+		attest(
+			code.includes(
+				`!runtime.failsKey(ctx, data, "kind", "discriminant", "\\"a\\" or \\"b\\"")`
+			)
+		).equals(true)
+		// an optional key's is still applied
+		attest(code.match(/ctx\._k\(/g)?.length).equals(1)
 	})
 
 	it("transforms an array whose items alone transform as its items", () => {
@@ -278,13 +322,22 @@ contextualize(() => {
 		)
 	})
 
+	it("misses a unit for a key that reads like another registered name", async () => {
+		// only the count differs, which the key drops from a registered name
+		const units = await precompileUnits([type({ '"$ark.is$1': "string" })])
+		const T = type({ '"$ark.is$2': "string" })
+		attest(isPrecompiled(units, T.internal)).equals(false)
+		attest(T.allows({ '"$ark.is$2': "" })).equals(true)
+		attest(T.allows({ '"$ark.is$1': "" })).equals(false)
+	})
+
 	it("binds a unit for a function a minifier renamed, unless its arity changed", async () => {
 		const units = await precompileUnits([
 			type("number").narrow(named("isPositivePrecompiled", n => n > 0))
 		])
 		const T = type("number").narrow(named("a", (n: number) => n > 0))
 		const Contextual = type("number").narrow(
-			named("a", (n: number, ctx) => n > 0 || ctx.reject("positive"))
+			named("a", (n: number, ctx) => n > 0 || ctx.mustBe("positive"))
 		)
 		attest(isPrecompiled(units, T.internal)).equals(true)
 		attest(T(-1).toString()).snap("must be valid according to a")
@@ -297,13 +350,13 @@ contextualize(() => {
 			type("number").narrow(
 				named(
 					"isPositiveReporting",
-					(n: number, ctx) => n > 0 || ctx.reject("positive")
+					(n: number, ctx) => n > 0 || ctx.mustBe("positive")
 				)
 			)
 		])
 		const isPositive = named(
 			"a",
-			(n: number, ctx: Traversal) => n > 0 || ctx.reject("positive")
+			(n: number, ctx: Traversal) => n > 0 || ctx.mustBe("positive")
 		)
 		// as a standalone build records it, so its node allows without a ctx
 		returnsReports.add(isPositive)
@@ -397,6 +450,56 @@ contextualize(() => {
 		attest(
 			T({ precompiledValue: "a", next: { precompiledValue: 1 } }).toString()
 		).snap("next.precompiledValue must be a string")
+	})
+
+	it("misses a type piping through a cyclic type", async () => {
+		const piped = () =>
+			scope({})
+				.type("string.json.parse")
+				.pipe(
+					scope({ pipedCycle: { a: "string", "b?": "pipedCycle" } }).export()
+						.pipedCycle,
+					o => o
+				)
+		const units = await precompileUnits([piped()])
+		attest(units).equals({})
+		attest(piped()('{ "a": "x", "b": { "a": 1 } }').toString()).snap(
+			"b.a must be a string"
+		)
+	})
+
+	it("leaves a jitless Type writing in place unbound, as it does one holding it", async () => {
+		const define = (config: { jitless?: true; mutatesInput?: true }) => {
+			const $ = scope({}, config)
+			const Inner = $.type({ n: "string.numeric.parse" })
+			// held at two keys, so it copies what Inner alone writes in place
+			const Outer = $.type({ a: Inner, b: Inner })
+			// deletes undeclared keys, so it copies and holds nothing that writes
+			const Copied = $.type({ "+": "delete", s: "string.trim" })
+			return { Inner, Outer, Copied }
+		}
+		const jit = define({})
+		const units = await precompileUnits([jit.Outer, jit.Copied])
+		const { Inner, Outer, Copied } = define({
+			jitless: true,
+			mutatesInput: true
+		})
+		// Outer's unit calls Inner's, so binding it would bind Inner to a copy
+		attest([
+			isPrecompiled(units, Inner.internal),
+			isPrecompiled(units, Outer.internal),
+			isPrecompiled(units, Copied.internal)
+		]).equals([false, false, true])
+		const input = { n: "1" }
+		attest(Inner(input) as object).is(input)
+		attest(input as object).equals({ n: 1 })
+		const shared = { n: "2" }
+		const held = { a: shared, b: shared }
+		attest(Outer(held)).equals({ a: { n: 2 }, b: { n: 2 } })
+		attest(held as object).equals({ a: { n: "2" }, b: { n: "2" } })
+		const copied = { s: " a ", extra: 1 }
+		attest(Copied(copied)).equals({ s: "a" })
+		attest(copied as object).equals({ s: " a ", extra: 1 })
 	})
 
 	it("a definition resolving aliases leaves a union's cases until it's used", () => {

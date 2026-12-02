@@ -1,11 +1,14 @@
-import { en, type Locale } from "@ark/schema"
+import { en, type KeywordPhraseAlias, type Locale } from "@ark/schema"
 import type { KeywordConfig } from "../config.ts"
 import { raisedErrorPhrases } from "./functions.ts"
+
+export type { KeywordPhraseAlias }
 
 const epoch = "an integer representing a safe Unix timestamp"
 
 /** the English phrase of each builtin keyword whose nodes carry one */
 export const keywordPhrases = {
+	"Array.index": "an array index",
 	"FormData.parsed": "an object representing parsed form data",
 	"number.epoch": {
 		noun: epoch,
@@ -17,6 +20,7 @@ export const keywordPhrases = {
 			: epoch
 	},
 	"object.json": "a plain object or array",
+	"object.json.stringify": raisedErrorPhrases["object.json.stringify"],
 	"string.alpha": "only letters",
 	"string.alphanumeric": "only letters and digits 0-9",
 	"string.base58": "base58-encoded",
@@ -27,6 +31,7 @@ export const keywordPhrases = {
 	"string.date": "a parsable date",
 	"string.date.epoch": "an integer string representing a safe Unix timestamp",
 	"string.date.iso": "an ISO 8601 date or date-time",
+	"string.date.iso.date": "an ISO 8601 date",
 	"string.date.parse": "a parsable date",
 	"string.digits": "only digits 0-9",
 	"string.email": "an email address",
@@ -44,6 +49,7 @@ export const keywordPhrases = {
 	"string.normalize.NFD.preformatted": "NFD-normalized unicode",
 	"string.normalize.NFKC.preformatted": "NFKC-normalized unicode",
 	"string.normalize.NFKD.preformatted": "NFKD-normalized unicode",
+	"string.nonblank": "non-blank",
 	"string.numeric": "a well-formed numeric string",
 	"string.numeric.parse": "finite",
 	"string.regex": raisedErrorPhrases["string.regex"],
@@ -51,6 +57,7 @@ export const keywordPhrases = {
 	"string.trim.preformatted": "trimmed",
 	"string.upper.preformatted": "uppercase",
 	"string.url": "a URL string",
+	"string.url.http": "an HTTP or HTTPS URL",
 	"string.url.parse": "a URL string",
 	"string.uuid": "a UUID",
 	"string.uuid.v1": "a UUIDv1",
@@ -62,10 +69,9 @@ export const keywordPhrases = {
 	"string.uuid.v7": "a UUIDv7",
 	"string.uuid.v8": "a UUIDv8"
 } as const satisfies {
-	readonly [alias in keyof KeywordConfig]?: Locale.KeywordPhrase
+	readonly [alias in keyof KeywordConfig &
+		KeywordPhraseAlias]: Locale.KeywordPhrase
 }
-
-export type KeywordPhraseAlias = keyof typeof keywordPhrases
 
 // every resolved config shares schema's en, so it gains the phrases in place
 Object.assign(en.keywordPhrases, keywordPhrases)

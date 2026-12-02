@@ -1,16 +1,22 @@
 import type { array } from "@ark/util"
+import type { ArkErrorCode } from "./errors.ts"
 import type {
 	ArkIssue,
 	CompactApply,
 	FailureContext,
 	FailureSite,
+	IssueJson,
+	MissingText,
+	ReadableIssue,
 	SiteContext
 } from "./issues.ts"
 import {
 	bracketsKeys,
+	callsSiteText,
+	labelsValues,
 	listsUnions,
+	namesTraversalError,
 	readsErrors,
-	readsKeySites,
 	readsSummary,
 	reportsIndices,
 	writesText
@@ -19,6 +25,15 @@ import {
 type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
+
+// as errors.ts's summaryIn, which writes a locale other than the configured
+// one only where arktype/i18n is imported, so a build without it fails the same way
+const refuseLocale = (locale: unknown): void => {
+	if (locale === undefined) return
+	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
+		throw Error("Expected a Locale object")
+	throw Error('import "arktype/i18n" to write errors in locales other than en')
+}
 
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
 class ReadIssues implements FailureContext {
@@ -38,73 +53,151 @@ class ReadIssues implements FailureContext {
 	 * Each issue, its message written when they are first read.
 	 */
 	get issues(): readonly WrittenIssue[] {
-		for (const issue of this._) issue.message ??= messageOf(issue)
-		return this._ as WrittenIssue[]
+		return serializableIssues(this._)
 	}
 
-	/** @internal */
-	_at(site: FailureSite, data: unknown, key?: PropertyKey): true | undefined {
-		const path = this._p
-		let context = (readsKeySites ? site.v : undefined) ?? (site as SiteContext)
-		if (key !== undefined) {
-			path.push(key)
-			if (site.m && !(key in (data as object))) context = site.m
-			else data = (data as Keyed)[key]
-		}
-		const issue: ArkIssue = {
-			code: context.code,
-			path: path.slice(),
-			data,
-			expected: context.description,
-			message: context.x
-		}
-		if (writesText) context.text?.(issue)
-		if (key !== undefined) path.pop()
-		this._.push(issue)
+	/** @internal takes neither a key nor a site, as issues.ts's */
+	_e(
+		data: unknown,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): true | undefined {
+		this._.push({ code, path: this._p.slice(), data, expected, message })
+		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
 		return undefined
 	}
 
 	/** @internal */
-	_in(
+	_k(
 		apply: CompactApply,
 		data: unknown,
 		key: PropertyKey,
-		missing?: FailureSite
+		...missing: MissingText
 	): boolean | undefined {
-		if (missing && !(key in (data as object)))
-			return this._at(missing, data, key)
 		this._p.push(key)
-		const continues = apply((data as Keyed)[key], this)
+		const stops =
+			missing.length && !(key in (data as object)) ?
+				this._e(data, "required", ...missing)
+			:	!apply((data as Keyed)[key], this)
 		this._p.pop()
-		return !continues
+		return stops
 	}
 }
 
-// one class where errors are read, as they read the summary too
+// as issues.ts's failsKey, failsSite, failsKeySite and missingTextOf
+export const failsKey = (
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey,
+	code: ArkErrorCode,
+	expected?: string,
+	missing = expected
+): boolean | undefined =>
+	ctx._k((value, ctx) => !ctx._e(value, code, expected), data, key, missing)
+
+export const failsSite = (
+	ctx: FailureContext,
+	context: SiteContext,
+	data: unknown
+): boolean | undefined =>
+	ctx._e(data, context.code, context.description, context.x, context.text)
+
+export const failsKeySite = (
+	ctx: FailureContext,
+	site: FailureSite,
+	data: unknown,
+	key: PropertyKey
+): boolean | undefined =>
+	ctx._k(
+		(value, ctx) => !failsSite(ctx, (site.v ?? site) as SiteContext, value),
+		data,
+		key,
+		...missingTextOf(site.m)
+	)
+
+export const missingTextOf = (missing: SiteContext | undefined): MissingText =>
+	missing ? [missing.description, missing.x, missing.text] : []
+
+// one class where errors are read, as they read the summary too, and as
+// issues.ts's one extending none, with ReadIssues's members written again
 const Issues: new () => Issues = (
 	readsErrors ?
-		class ArkErrors extends ReadIssues {
+		class ArkErrors implements FailureContext {
+			_: ArkIssue[] = []
+			_p: PropertyKey[] = []
+
+			get count(): number {
+				return this._.length
+			}
+
+			get issues(): readonly WrittenIssue[] {
+				return serializableIssues(this._)
+			}
+
+			_e(
+				data: unknown,
+				code: ArkErrorCode,
+				expected?: string,
+				message?: string,
+				text?: SiteContext["text"]
+			): true | undefined {
+				this._.push({ code, path: this._p.slice(), data, expected, message })
+				if (callsSiteText) text?.(this._[this._.length - 1])
+				return undefined
+			}
+
+			_k(
+				apply: CompactApply,
+				data: unknown,
+				key: PropertyKey,
+				...missing: MissingText
+			): boolean | undefined {
+				this._p.push(key)
+				const stops =
+					missing.length && !(key in (data as object)) ?
+						this._e(data, "required", ...missing)
+					:	!apply((data as Keyed)[key], this)
+				this._p.pop()
+				return stops
+			}
+
 			get summary(): string {
-				return this.issues.map(issue => issue.message).join("\n")
+				return this._.map(lineOf).join("\n")
 			}
 
+			summaryIn(locale?: unknown): string {
+				refuseLocale(locale)
+				return this.summary
+			}
+
+			// as issues.ts's, an instance of TraversalError wherever it's kept
 			throw(): never {
-				throw new ThrownIssues(this as never)
+				if (namesTraversalError) throw new ThrownIssues(this as never)
+				if (definedThrown) throw new definedThrown(this as never)
+				const thrown = Error(this.summary)
+				thrown.name = "TraversalError"
+				throw Object.defineProperty(thrown, "arkErrors", { value: this })
 			}
 
-			toJSON(): readonly unknown[] {
-				return this.issues
+			toJSON(): readonly IssueJson[] {
+				return this.issues.map(jsonIssueOf)
 			}
 
 			toString(): string {
 				return this.summary
 			}
+
+			[Symbol.iterator](): IterableIterator<WrittenIssue> {
+				return this.issues[Symbol.iterator]()
+			}
 		}
 	: readsSummary ?
 		class extends ReadIssues {
 			get summary(): string {
-				return this.issues.map(issue => issue.message).join("\n")
+				return this._.map(lineOf).join("\n")
 			}
 		}
 	:	ReadIssues) as never
@@ -115,11 +208,16 @@ interface Issues extends ReadIssues {
 	 */
 	readonly summary: string
 	/**
+	 * The summary in `locale`, or as configured without one.
+	 */
+	summaryIn(locale?: unknown): string
+	/**
 	 * Throw a TraversalError based on these errors.
 	 */
 	throw(): never
 	toJSON(): readonly unknown[]
 	toString(): string
+	[Symbol.iterator](): IterableIterator<this["issues"][number]>
 	/** @internal set by a build asking for only the first issue */
 	failFast?: true
 	/** @internal arktype's errors, which copy their contexts when merged */
@@ -128,13 +226,39 @@ interface Issues extends ReadIssues {
 
 export { Issues as ArkErrors }
 
+// an issue as JSON, without its data, as issues.ts's jsonIssueOf
+const jsonIssueOf = (issue: ArkIssue): IssueJson => ({
+	code: issue.code,
+	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	...(issue.expected !== undefined && { expected: issue.expected }),
+	message: issue.message ?? messageOf(issue),
+	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+})
+
+const issuesToJson: PropertyDescriptor & ThisType<readonly ArkIssue[]> = {
+	value() {
+		return this.map(jsonIssueOf)
+	},
+	writable: true,
+	configurable: true
+}
+
+type IssuesWithToJson = ArkIssue[] & { toJSON?: () => readonly IssueJson[] }
+
+const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
+	for (const issue of issues) issue.message ??= messageOf(issue)
+	return (issues as IssuesWithToJson).toJSON ?
+			(issues as WrittenIssue[])
+		:	(Object.defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
+}
+
 export class FirstIssues extends Issues {
 	override get failFast(): true {
 		return true
 	}
 
-	override _at(site: FailureSite, data: unknown, key?: PropertyKey): true {
-		super._at(site, data, key)
+	override _e(...failure: Parameters<Issues["_e"]>): true {
+		super._e(...failure)
 		return true
 	}
 }
@@ -145,7 +269,7 @@ export const issueAt = (
 	data: unknown,
 	key: PropertyKey | undefined
 ): ArkIssue => {
-	let context = (readsKeySites ? site.v : undefined) ?? (site as SiteContext)
+	let context = site.v ?? (site as SiteContext)
 	if (key !== undefined) {
 		path.push(key)
 		if (site.m && !(key in (data as object))) context = site.m
@@ -158,7 +282,7 @@ export const issueAt = (
 		expected: context.description,
 		message: context.x
 	}
-	if (writesText) context.text?.(issue)
+	if (callsSiteText) context.text?.(issue)
 	if (key !== undefined) path.pop()
 	return issue
 }
@@ -170,7 +294,7 @@ export const issuesOf = (
 ): ArkIssue[] => {
 	apply(data, errors)
 	// data a write or a getter has made valid since fails as a whole
-	if (!errors._.length) errors._at({ code: "predicate" }, data)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
 	return errors._
 }
 
@@ -183,7 +307,7 @@ export const foundErrors = (
 	const errors = new Ctx()
 	// as issuesOf, which a program of these never ships
 	apply(data, errors)
-	if (!errors._.length) errors._at({ code: "predicate" }, data)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
 	return onFail ? onFail(errors) : errors
 }
 
@@ -220,21 +344,44 @@ export const mergeIssues = (
 		errors._.push(
 			listsUnions && issue._m ?
 				issue._m(prefix)
-			:	{
-					code: issue.code,
-					path: [...prefix, ...issue.path],
-					data: issue.data,
-					expected: issue.expected,
-					problem: issue.problem,
-					message:
-						issue.message === messageOf(issue) ? undefined : issue.message
-				}
+			:	movedIssue(issue, [...prefix, ...issue.path])
 		)
 	}
 }
 
+// whether an issue's message is a sentence of its own, as issues.ts's isCustomIssue
+export const isCustomIssue = (issue: ArkIssue): boolean =>
+	(
+		(listsUnions && issue._l !== undefined) ||
+		(labelsValues && issue._n !== undefined)
+	) ?
+		false
+	:	writesText &&
+		issue.message !== undefined &&
+		!issue.message.startsWith(messageOf(issue))
+
+// as issues.ts's codedIssue, labeledIssue, notedAs and movedIssue
+export const codedIssue = <issue extends ArkIssue>(issue: issue): issue =>
+	Object.defineProperty(issue, "_c", { value: 2 })
+
+export const notedAs = (issue: ArkIssue, copy: ArkIssue): ArkIssue =>
+	labelsValues && issue._n !== undefined ? labeledIssue(copy, issue._n)
+	: listsUnions && writesText && issue._c ? codedIssue(copy)
+	: copy
+
+export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
+	notedAs(issue, {
+		code: issue.code,
+		path,
+		data: issue.data,
+		expected: issue.expected,
+		message: issue.message
+	})
+
 // the path as issues.ts writes it
-export const messageOf = (issue: ArkIssue): string => {
+export const pathOf = (issue: {
+	readonly path: readonly PropertyKey[]
+}): string => {
 	let path = ""
 	for (const k of issue.path) {
 		path +=
@@ -243,27 +390,97 @@ export const messageOf = (issue: ArkIssue): string => {
 				`[${JSON.stringify(k) ?? String(k)}]`
 			:	(path && ".") + String(k)
 	}
-	return (path && path + " ") + problemOf(issue)
+	return path
 }
 
-// an undeclared key's site says what's expected, as issues.ts's problemOf
-export const problemOf = (issue: ArkIssue): string =>
-	(writesText ? issue.problem : undefined) ??
-	(issue.expected !== undefined ?
+let formatArkError: ((error: ReadableIssue) => string | undefined) | undefined
+
+export const registerErrorLineFormatter = (
+	formatter: (error: ReadableIssue) => string | undefined
+): void => {
+	formatArkError = formatter
+}
+
+const isLabeledIssue = (
+	issue: ReadableIssue,
+	message: string,
+	defaultMessage: string
+): boolean => {
+	if ((issue as ArkIssue)._n !== undefined) return true
+	const meta =
+		issue.code === "required" ?
+			(issue as { valueMeta?: { label?: unknown; message?: unknown } })
+				.valueMeta
+		:	(issue as { meta?: { label?: unknown; message?: unknown } }).meta
+	if (
+		typeof meta?.label === "string" &&
+		meta.message === undefined &&
+		message.startsWith(meta.label + " ")
+	)
+		return true
+	return (
+		!("data" in issue) &&
+		(issue.expected !== undefined || issue.code === "required") &&
+		message.length > defaultMessage.length + 1 &&
+		(message.endsWith(" " + defaultMessage) ||
+			message.includes(" " + defaultMessage + " "))
+	)
+}
+
+// an issue's line of a summary, as issues.ts's lineOf
+export const lineOf = (issue: ReadableIssue): string => {
+	if (formatArkError) {
+		const formatted = formatArkError(issue)
+		if (formatted !== undefined) return formatted
+	}
+	const defaultMessage = messageOf(issue)
+	const message = issue.message ?? defaultMessage
+	// as issues.ts's, joined where every key is an identifier
+	const path =
+		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
+	return (
+		listsUnions && (issue as ArkIssue)._l !== undefined ?
+			(issue as ArkIssue)._l!
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+			labeledPathOf(issue) + message
+		: path ?
+			path +
+			((
+				writesText &&
+				!(message === "is invalid" && issue.expected === "valid") &&
+				!message.startsWith(defaultMessage)
+			) ?
+				": "
+			:	" ") +
+			message
+		:	message
+	)
+}
+
+// an undeclared key's site says what's expected, as issues.ts's messageOf
+export const messageOf = (issue: {
+	readonly code?: ArkErrorCode | undefined
+	readonly expected?: string | undefined
+}): string =>
+	issue.expected !== undefined ?
 		"must be " +
 		issue.expected +
 		(issue.code === "required" ? " (was missing)" : "")
 	: issue.code === "required" ? "is missing"
-	: "is invalid")
+	: "is invalid"
 
 interface ThrownIssues extends Error {
 	readonly name: "TraversalError"
 	arkErrors: Issues
 }
 
-const ThrownIssues: new (errors: Issues) => ThrownIssues = (
-	readsErrors ?
-		class TraversalError extends Error {
+// defined as its module loads, and dropped where nothing imports it, as
+// issues.ts's
+let definedThrown: (new (errors: Issues) => ThrownIssues) | undefined
+
+const ThrownIssues: new (errors: Issues) => ThrownIssues =
+	/* @__PURE__ */ (() =>
+		(definedThrown = class TraversalError extends Error {
 			declare readonly name: "TraversalError"
 			declare arkErrors: Issues
 
@@ -275,7 +492,28 @@ const ThrownIssues: new (errors: Issues) => ThrownIssues = (
 				// defined, so it's neither enumerable nor writable
 				Object.defineProperty(this, "arkErrors", { value: errors })
 			}
-		}
-	:	undefined) as never
+		}))()
 
 export { ThrownIssues as TraversalError }
+
+// declared last, so a build labeling nothing drops them without splitting the
+// declarations around them in two, which costs it bytes
+
+export const labeledIssue = <issue extends ArkIssue>(
+	issue: issue,
+	label: string
+): issue =>
+	Object.defineProperty(issue, "_n", { value: label, configurable: true })
+
+// as issues.ts's labeledPathOf
+export const labeledPathOf = (issue: {
+	readonly path: readonly PropertyKey[]
+}): string => {
+	const { path } = issue
+	const prefix = pathOf(
+		typeof path[path.length - 1] === "string" ?
+			{ path: path.slice(0, -1) }
+		:	issue
+	)
+	return prefix && prefix + ": "
+}

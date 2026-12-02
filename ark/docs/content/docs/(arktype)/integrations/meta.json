@@ -1,12 +1,19 @@
 {
 	"title": "Integrations",
 	"pages": [
+		"[TanStack](/docs/integrations#tanstack)",
 		"[tRPC](/docs/integrations#trpc)",
 		"[oRPC](/docs/integrations#orpc)",
 		"[Drizzle](/docs/integrations#drizzle)",
 		"[React Hook Form](/docs/integrations#react-hook-form)",
 		"[Hono](/docs/integrations#hono)",
+		"[Elysia](/docs/integrations#elysia)",
+		"[Fastify](/docs/integrations#fastify)",
+		"[T3 Env](/docs/integrations#t3-env)",
 		"[MCP SDK](/docs/integrations#mcp-sdk)",
-		"[AI SDK](/docs/integrations#ai-sdk)"
+		"[AI SDK](/docs/integrations#ai-sdk)",
+		"[OpenAI SDK](/docs/integrations#openai-sdk)",
+		"[Anthropic SDK](/docs/integrations#anthropic-sdk)",
+		"[Precompiled validators](/docs/integrations#precompiled-validators)"
 	]
 }

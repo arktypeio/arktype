@@ -27,10 +27,14 @@ export interface SetEngine {
 	// orders a node's unordered children in place, so equal nodes share a key
 	sort(kind: NodeKind, inner: dict): void
 	discriminate(node: Union.Node): Discriminant | null
+	extract(l: BaseRoot, r: BaseRoot): BaseRoot
+	exclude(l: BaseRoot, r: BaseRoot): BaseRoot
 	toJsonSchema(node: BaseRoot, opts: ToJsonSchema.Options): JsonSchema
 	toJsonSchemaRecurse(node: BaseRoot, ctx: ToJsonSchema.Context): JsonSchema
 	// proves intersections empty; installed by readers that need it
 	disjointOf?(node: BaseNode): Disjoint | undefined
+	// the registry the engine was built against, to catch duplicate @ark/schema copies
+	registry?: unknown
 }
 
 export type InternalNodeIntersection<ctx> = <
@@ -47,6 +51,6 @@ export const sets = (): SetEngine =>
 	$ark.sets ?? throwParseError(missingSetEngineMessage)
 
 export const missingSetEngineMessage =
-	'Set algebra is not installed (import "arksets" to install it)'
+	'Set algebra is not installed (import "arktype" to install it)'
 
 export type missingSetEngineMessage = typeof missingSetEngineMessage

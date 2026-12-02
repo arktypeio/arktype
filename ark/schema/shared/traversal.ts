@@ -5,7 +5,7 @@ import {
 	isThunk,
 	noSuggest,
 	objectKindOf,
-	stringifyPath,
+	throwError,
 	type array
 } from "@ark/util"
 import type { ResolvedConfig } from "../config.ts"
@@ -17,22 +17,35 @@ import type {
 	ArkErrorCode,
 	ArkErrorInput,
 	ArkErrors,
-	NodeErrorContextInput
+	NodeErrorContextInput,
+	RejectInput
 } from "./errors.ts"
 import {
 	ArkErrors as BaseArkErrors,
 	issueAt,
+	labeledIssue,
 	mergeIssues,
 	messageOf,
+	notedAs,
+	pathOf,
 	type ArkIssue,
 	type CompactApply,
 	type FailureContext,
 	type FailureSite,
+	type MissingText,
+	type SiteContext,
 	type UnionSite
 } from "./issues.ts"
-import { listsUnions } from "./issueFeatures.ts"
-import { TransformErrors } from "./transform.ts"
-import { inProgress } from "./utils.ts"
+import {
+	callsSiteText,
+	findsOnRead,
+	labelsValues,
+	listsUnions
+} from "./issueFeatures.ts"
+import type { StandardSchemaV1 } from "./standardSchema.ts"
+import { setOwnValue, TransformErrors } from "./transform.ts"
+import { inProgress, removedProblemMessage } from "./utils.ts"
+import type { ArkEnv } from "./declare.ts"
 
 export type FailHandler = (errors: never) => unknown
 
@@ -41,6 +54,9 @@ export type BranchTraversal = {
 	/** the errors the branch has added */
 	errN: number
 }
+
+// what a traversal in no branch holds: every one's, so never written to
+const noBranches: BranchTraversal[] = []
 
 export class InternalTraversal implements FailureContext {
 	/**
@@ -69,8 +85,10 @@ export class InternalTraversal implements FailureContext {
 	declare config: ResolvedConfig
 
 	declare branches: BranchTraversal[]
-	/** what it tracks of the cyclic nodes it enters, once it enters one */
+	/** what it tracks of the cyclic nodes Apply enters, once it enters one */
 	declare res: Resolutions | undefined
+	/** what it tracks of the cyclic nodes Allows enters, kept separate from Apply's */
+	declare allowRes: Resolutions | undefined
 	/** whether data a root allowed within the bounds is a tree, so each path is transformed */
 	declare isTree: boolean
 	/** each cyclic node's transformed data, keyed by the input it transformed */
@@ -90,16 +108,35 @@ export class InternalTraversal implements FailureContext {
 	 * returning any error ctx.error adds after
 	 */
 	declare retFrom: number | undefined
+	/**
+	 * the label of the value a running narrow is about, which an error it
+	 * raises names it by. Set only by a labeled narrow, so a traversal of
+	 * none assigns it
+	 */
+	declare lbl?: string | undefined
 	// a valid input's transforms write into it
 	declare inPlace?: true
 
+	/**
+	 * #### the context this validation was called with
+	 *
+	 * ✅ the same object at every path, for predicates and morphs to read
+	 * ✅ `undefined` when a call passes none
+	 * ✅ typed as declared on `ArkEnv`: `interface ArkEnv { context(): {...} }`
+	 */
+	declare context: ArkEnv.context | undefined
+
 	constructor(root: unknown, config: ResolvedConfig) {
+		this.context = callContext
+		if (onContextRead)
+			Object.defineProperty(this, "context", { get: onContextRead })
 		this.path = []
 		this._errors = undefined
 		this.root = root
 		this.config = config
-		this.branches = []
+		this.branches = noBranches
 		this.res = undefined
+		this.allowRes = undefined
 		this.isTree = true
 		this.tfdById = undefined
 		this.recv = root
@@ -143,10 +180,11 @@ export class InternalTraversal implements FailureContext {
 
 	/** starts counting a union branch's errors */
 	pushBr(): void {
-		this.branches.push({
-			error: undefined,
-			errN: 0
-		})
+		const branch: BranchTraversal = { error: undefined, errN: 0 }
+		// its first is all most unions nest, and a push onto [] makes room for
+		// 17. Once popped, the array still has room for the next
+		if (this.branches === noBranches) this.branches = [branch]
+		else this.branches.push(branch)
 	}
 
 	/** stops counting the innermost union branch's errors, returning it */
@@ -183,25 +221,43 @@ export class InternalTraversal implements FailureContext {
 		}) as never
 	}
 
-	/** @internal */
-	_at(site: FailureSite, data: unknown, key?: PropertyKey): boolean {
-		this.addError(issueAt(this.path, site, data, key))
+	/** @internal a validator's failure, as its errors take one */
+	_e(
+		data: unknown,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): boolean {
+		const issue: ArkIssue = {
+			code,
+			path: this.path.slice(),
+			data,
+			expected,
+			message
+		}
+		if (callsSiteText) text?.(issue)
+		this.addError(issue)
 		return this.failFast
 	}
 
-	/** @internal */
-	_in(
+	/** @internal a validator's key, as its errors enter one */
+	_k(
 		apply: CompactApply,
 		data: unknown,
 		key: PropertyKey,
-		missing?: FailureSite
+		...missing: MissingText
 	): boolean | undefined {
-		if (missing && !(key in (data as object)))
-			return this._at(missing, data, key)
 		this.path.push(key)
-		const continues = apply((data as Record<PropertyKey, unknown>)[key], this)
+		// read first, as only a value that's undefined can be a missing key's,
+		// and whether a key any site passes is in data is a call
+		const value = (data as Record<PropertyKey, unknown>)[key]
+		const stops =
+			value === undefined && missing.length && !(key in (data as object)) ?
+				this._e(data, "required", ...missing)
+			:	!apply(value, this)
 		this.path.pop()
-		return !continues
+		return stops
 	}
 
 	/** @internal */
@@ -220,7 +276,9 @@ export class InternalTraversal implements FailureContext {
 		if (this.currentBranch) this.failBranch(error)
 		else {
 			const errors = errorsOf(this)
-			if (errors._.length) errors._.push(error)
+			// errors a build wrote to find their issues once read hold no field
+			// to assign: theirs is a getter's
+			if (findsOnRead || errors._.length) errors._.push(error)
 			else errors._ = [error]
 		}
 		return error
@@ -238,15 +296,8 @@ export class InternalTraversal implements FailureContext {
 				target._.push(
 					listsUnions && issue._m ?
 						issue._m(this.path)
-					:	{
-							...issue,
-							path: [...this.path, ...issue.path],
-							// read by a callback at the old path, so rewritten unless supplied
-							message:
-								issue.message && issue.message === messageOf(issue) ?
-									undefined
-								:	issue.message
-						}
+						// its message, which names no path, is as a callback read it
+					:	notedAs(issue, { ...issue, path: [...this.path, ...issue.path] })
 				)
 			}
 		}
@@ -294,15 +345,19 @@ export class Traversal extends InternalTraversal {
 	 * @propString
 	 */
 	get propString(): string {
-		return stringifyPath(this.path)
+		// as an issue's path is written, by what a build keeps to write one: a
+		// callback holding this is what has a build bracket keys and indices
+		return pathOf(this)
 	}
 
 	/**
 	 * #### add an {@link ArkError} and return `false`
 	 *
 	 * ✅ useful for predicates like `.narrow`
+	 * ✅ `{ message: "Enter a valid email" }` is the whole sentence an issue says
+	 * 🔗 to say what the value must be, as `must be even`, pass `"even"` to {@link mustBe}
 	 */
-	reject(input: ArkErrorInput): false {
+	reject(input: RejectInput): false {
 		this.raise(input)
 		return false
 	}
@@ -322,6 +377,7 @@ export class Traversal extends InternalTraversal {
 	 * #### add and return an {@link ArkError}
 	 *
 	 * ✅ useful for morphs like `.pipe`
+	 * ⚠️ a string is what the value must be: `error("valid JSON")` reads `must be valid JSON`, so pass a sentence as `{ message }`
 	 */
 	error<input extends ArkErrorInput>(
 		input: input
@@ -334,6 +390,7 @@ export class Traversal extends InternalTraversal {
 	}
 
 	protected raise(input: ArkErrorInput): ArkError {
+		throwOnProblem(input)
 		const supplied: SuppliedIssue =
 			typeof input === "object" ? (input as never) : { expected: input }
 		const code = supplied.code ?? "predicate"
@@ -354,25 +411,84 @@ export class Traversal extends InternalTraversal {
 					describePredicate(supplied)
 				:	"valid")
 		}
-		if (supplied.problem !== undefined) issue.problem = supplied.problem
-		// a keyword's phrase writes the SyntaxError it caught, as string.json's,
-		// and a pipe.try morph what it threw
-		else if (
-			supplied.cause !== undefined &&
-			(supplied.meta?.keyword || supplied.morph)
-		) {
+		// a message supplied is a sentence of its own, set apart from its path,
+		// unless it begins as what's written from what's expected would or is
+		// arktype's own invalidInput ({ expected: "valid", message: "is invalid" })
+		if (supplied.message !== undefined) issue.message = supplied.message
+		// a pipe.try morph writes what it threw beside what it expected
+		else if (supplied.cause !== undefined && supplied.morph) {
 			try {
-				issue.problem = `must be ${issue.expected} (${String(supplied.cause)})`
+				issue.message = `must be ${issue.expected} (${String(supplied.cause)})`
 			} catch {
 				// a cause String can't write, like a null-prototype object, is left out
 			}
 		}
 		// what the value was is written only where it's supplied
 		else if (supplied.actual)
-			issue.problem = `must be ${issue.expected} (was ${supplied.actual})`
-		if (supplied.message !== undefined) issue.message = supplied.message
+			issue.message = `must be ${issue.expected} (was ${supplied.actual})`
+		// as arktype labels its error in en, the only locale a standalone
+		// validator, whose traversal this is, writes
+		if (labelsValues && raisesLabeled(this, supplied)) {
+			issue.message = `${this.lbl} ${issue.message ?? messageOf(issue)}`
+			labeledIssue(issue, this.lbl)
+		}
 		return this.addError(issue) as never
 	}
+}
+
+/**
+ * @internal whether an error a narrow raises is what arktype writes of the
+ * value it narrows, which it names by the label of the narrow running: one
+ * saying what the value must be, not a message of its own or an error about
+ * another path
+ */
+export const raisesLabeled = (
+	ctx: InternalTraversal,
+	supplied: SuppliedIssue
+): ctx is InternalTraversal & { lbl: string } =>
+	ctx.lbl !== undefined &&
+	(supplied.code ?? "predicate") === "predicate" &&
+	supplied.message === undefined &&
+	supplied.path === undefined &&
+	supplied.relativePath === undefined &&
+	supplied.prefixPath === undefined
+
+/**
+ * @internal what the error a keyword raises says in place of the keyword's
+ * own text, where its node is configured with a message or described again
+ */
+export type Says = {
+	message?: string
+	description?: string
+	// described again, it's no longer its keyword's, whose phrase a locale writes
+	meta?: {}
+}
+
+/**
+ * @internal the keywords' narrows and morphs that raise the error their node
+ * would add, to hold what threw as its cause or to return what they parsed.
+ * raise builds that error from what it's passed, so the node calling one
+ * passes it what {@link saysOf} reads of its meta as a third argument. No
+ * callback of a program's is passed anything of the node it's on
+ */
+export const raisesAsNode: WeakSet<Function> = /* @__PURE__ */ new WeakSet()
+
+/**
+ * @internal what a node's meta has the error its keyword raises say: the
+ * message it's configured with, and what it's described as once that's no
+ * longer the keyword's phrase. Each a string, as compiled code writes them
+ * where it calls the keyword
+ */
+export const saysOf = (
+	meta: ArkEnv.meta,
+	callback: object
+): Says | undefined => {
+	if (!raisesAsNode.has(callback as never)) return
+	const says =
+		typeof meta.message === "string" ? { message: meta.message } : undefined
+	return meta.keyword === undefined && meta.description !== undefined ?
+			{ ...says, description: meta.description, meta: {} }
+		:	says
 }
 
 export class FirstIssueTraversal extends Traversal {
@@ -386,7 +502,11 @@ export class FirstIssueTraversal extends Traversal {
 	}
 }
 
-type SuppliedIssue = {
+// what raise reads of what ctx.reject() or ctx.error() is passed. A build
+// refuses a callback passing another key, which arktype's error would keep and
+// this one drops, so @ark/aot's list of them is checked against this
+/** @internal */
+export type SuppliedIssue = {
 	code?: ArkErrorCode
 	path?: array<PropertyKey>
 	relativePath?: array<PropertyKey>
@@ -395,11 +515,17 @@ type SuppliedIssue = {
 	expected?: string
 	description?: string
 	actual?: string
-	problem?: string
 	message?: string
 	morph?: Morph
 	cause?: unknown
-	meta?: { keyword?: string }
+	predicate?: Predicate
+}
+
+// 2.x's slot, which a cast or JavaScript still passes, throws in arktype and
+// in a precompiled validator alike rather than raising a predicate's error
+export const throwOnProblem = (input: ArkErrorInput): void => {
+	if (typeof input === "object" && "problem" in input)
+		throwError(removedProblemMessage)
 }
 
 export const errorsOf = (ctx: InternalTraversal): BaseArkErrors =>
@@ -448,14 +574,21 @@ export const execMorph =
 export const callMorph = (
 	ctx: InternalTraversal,
 	morph: Morph,
-	data: unknown
+	data: unknown,
+	label?: string
 ): unknown => {
-	const { recv, recvAt } = ctx
+	const { recv, recvAt, lbl } = ctx
 	receive(ctx, data)
 	ctx.retFrom = undefined
-	const result = morph(data as never, ctx as never)
-	ctx.recv = recv
-	ctx.recvAt = recvAt
+	if (label !== undefined) ctx.lbl = label
+	let result: unknown
+	try {
+		result = morph(data as never, ctx as never)
+	} finally {
+		ctx.recv = recv
+		ctx.recvAt = recvAt
+		if (label !== undefined) ctx.lbl = lbl
+	}
 	return ctx.retFrom === undefined ? result : returned(ctx, result)
 }
 
@@ -494,8 +627,13 @@ export const transformed = (
 }
 
 export const pipeOf = (node: BaseNode): TraversePipe =>
-	node.hasAlias ? pipe
-	: node.tfs ? pipeTransformed
+	node.hasAlias ? pipe : pipeAcyclicOf(node)
+
+// apart from pipeOf, so pipe needn't read what reads it: a minifier counting
+// references, as SWC does through a file holding a direct eval, keeps two
+// declarations reading each other, and with them all a cyclic node reaches
+const pipeAcyclicOf = (node: BaseNode): TraversePipe =>
+	node.tfs ? pipeTransformed
 	: node.allowsCtx || node.reportsPred ? pipeChecked
 	: pipeApplied
 
@@ -521,7 +659,7 @@ export const pipeTransformed: TraversePipe = (ctx, node, data) =>
 	:	errorsOf(ctx)
 
 export const pipe: TraversePipe = (ctx, node, data) => {
-	if (!node.hasAlias) return pipeOf(node)(ctx, node, data)
+	if (!node.hasAlias) return pipeAcyclicOf(node)(ctx, node, data)
 	if (!node.allows(data)) {
 		applyPipedResolution(ctx, node, data)
 		return errorsOf(ctx)
@@ -638,7 +776,85 @@ export const allowsInBranch = (
 // what a callback that only returns its reports is passed where they go unread
 export const silentCtx = {
 	mustBe: (): false => false,
-	reject: (): false => false
+	reject: (): false => false,
+	get context(): ArkEnv.context | undefined {
+		return onContextRead ? onContextRead() : callContext
+	}
+}
+
+/**
+ * the context of the validation in progress. Validation is synchronous, so
+ * one slot holds it, and every traversal the call creates reads it there:
+ * a root's, a union branch's or a cyclic continuation's, compiled or not
+ */
+let callContext: ArkEnv.context | undefined
+
+/** runs a validation, whose traversals each read `context` */
+export const inContext = <result>(
+	context: ArkEnv.context | undefined,
+	run: () => result
+): result => {
+	const outer = callContext
+	callContext = context
+	try {
+		return run()
+	} finally {
+		callContext = outer
+	}
+}
+
+// what reading ctx.context does where no call can pass one, as a Type checks
+// a literal while it's defined
+let onContextRead: (() => never) | undefined
+
+/** runs `run`, where each read of a traversal's context calls `onRead` */
+export const readingContextWith = <result>(
+	onRead: () => never,
+	run: () => result
+): result => {
+	const outer = onContextRead
+	onContextRead = onRead
+	try {
+		return run()
+	} finally {
+		onContextRead = outer
+	}
+}
+
+/** what `withContext` binds: a Type, or the validator a build precompiled from one */
+export interface ContextualTarget {
+	(data: unknown): unknown
+	assert(data: unknown): unknown
+	allows(data: unknown): boolean
+	"~standard": StandardSchemaV1.Props
+}
+
+/**
+ * a Type's validation, each run in `context`. As small as it is to create,
+ * so a form can bind what it has saved on each render to a Type that's
+ * defined, and precompiled, once
+ */
+export const withContextOf = (
+	t: ContextualTarget,
+	context: ArkEnv.context
+): ContextualTarget => {
+	const standard = t["~standard"]
+	return Object.assign((data: unknown) => inContext(context, () => t(data)), {
+		assert: (data: unknown) => inContext(context, () => t.assert(data)),
+		allows: (data: unknown) => inContext(context, () => t.allows(data)),
+		// as the Type's, with its vendor's own members like _c, but validating in context
+		"~standard": Object.defineProperties(
+			{},
+			{
+				...Object.getOwnPropertyDescriptors(standard),
+				validate: {
+					value: (value: unknown, options?: StandardSchemaV1.Options) =>
+						inContext(context, () => standard.validate(value, options)),
+					enumerable: true
+				}
+			}
+		) as StandardSchemaV1.Props
+	})
 }
 
 // takes Allows, since a precompiled validator has no node
@@ -649,11 +865,18 @@ export const allowsInBranchBy = (
 	node?: BaseNode
 ): boolean => {
 	const pathLength = ctx.path.length
+	const outerAllowRes = ctx.allowRes
 	ctx.pushBr()
-	const allowed = allows.call(node, data, ctx)
-	// compiled Allows returns false without popping the keys it pushed
-	ctx.path.length = pathLength
-	return ctx.popBr()!.errN === 0 && allowed
+	try {
+		const allowed = allows.call(node, data, ctx)
+		return ctx.currentBranch!.errN === 0 && allowed
+	} finally {
+		ctx.popBr()
+		// compiled Allows returns false without popping the keys it pushed. Set
+		// only then, as an array's length is set by a call
+		if (ctx.path.length !== pathLength) ctx.path.length = pathLength
+		if (!outerAllowRes) ctx.allowRes = undefined
+	}
 }
 
 // a call V8 can't inline until data fails, so a guarded transform compiles with its checks
@@ -786,13 +1009,23 @@ class Resolutions {
 const resolutionsOf = (ctx: InternalTraversal): Resolutions =>
 	(ctx.res ??= new Resolutions())
 
+const allowResolutionsOf = (ctx: InternalTraversal): Resolutions =>
+	(ctx.allowRes ??= new Resolutions())
+
 // undefined once entered, else whether data is known or assumed valid
 export const enterResolution = (
 	ctx: InternalTraversal,
 	id: string,
 	data: unknown
+): boolean | undefined =>
+	enterResolutionIn(allowResolutionsOf(ctx), ctx, id, data)
+
+const enterResolutionIn = (
+	res: Resolutions,
+	ctx: InternalTraversal,
+	id: string,
+	data: unknown
 ): boolean | undefined => {
-	const res = resolutionsOf(ctx)
 	// untracked, every state is a failure, so none is looked up
 	const states = res.tracked || res.hasFailed ? res.seen[id] : undefined
 	const state = states?.get(data)
@@ -843,13 +1076,18 @@ export const enterResolution = (
 export const exitResolution = (
 	ctx: InternalTraversal,
 	allowed?: boolean
+): boolean => exitResolutionIn(ctx.allowRes!, ctx, allowed)
+
+const exitResolutionIn = (
+	res: Resolutions,
+	ctx: InternalTraversal,
+	allowed?: boolean
 ): boolean => {
-	const res = ctx.res!
 	const frame = res.frames![--res.depth]
-	if (!res.tracked) return allowed ?? exitUntracked(ctx, frame)
+	if (!res.tracked) return allowed ?? exitUntracked(res, ctx, frame)
 	const invalid = res.invalid
 	res.invalid = frame.outerInvalid
-	const valid = allowed ?? (invalid === undefined && ctx.errN === frame.errN)
+	const valid = (allowed ?? invalid === undefined) && ctx.errN === frame.errN
 	const data = frame.data
 	const states = res.seen[frame.id]!
 	// a primitive has no identity, so each place reports its own errors
@@ -868,13 +1106,16 @@ export const exitResolution = (
 		if (assumedFrom < res.assumedFrom) res.assumedFrom = assumedFrom
 		return true
 	}
-	// settle each result that assumed this one
-	for (let i = frame.assumedLength; i < assumed.length; i += 2) {
-		const assumedStates = assumed[i] as Map<unknown, ResolutionState>
-		if (valid) assumedStates.set(assumed[i + 1], true)
-		else assumedStates.delete(assumed[i + 1])
+	// settle each result that assumed this one. Most data has none, and an
+	// array's length is set by a call even where it's the length it has
+	if (assumed.length !== frame.assumedLength) {
+		for (let i = frame.assumedLength; i < assumed.length; i += 2) {
+			const assumedStates = assumed[i] as Map<unknown, ResolutionState>
+			if (valid) assumedStates.set(assumed[i + 1], true)
+			else assumedStates.delete(assumed[i + 1])
+		}
+		assumed.length = frame.assumedLength
 	}
-	assumed.length = frame.assumedLength
 	states.set(data, state)
 	if (typeof state === "object" && state.reported) res.invalid ??= state
 	return valid
@@ -882,12 +1123,12 @@ export const exitResolution = (
 
 // a failed object is recorded so it isn't reported twice
 const exitUntracked = (
+	res: Resolutions,
 	ctx: InternalTraversal,
 	frame: ResolvingFrame
 ): boolean => {
 	if (ctx.errN === frame.errN) return true
 	if (!hasDomain(frame.data, "object")) return false
-	const res = ctx.res!
 	;(res.seen[frame.id] ??= new Map()).set(frame.data, invalidResolution(ctx))
 	res.hasFailed = true
 	return false
@@ -970,9 +1211,10 @@ export const applyResolution = (
 	data: unknown,
 	ctx: InternalTraversal
 ): void => {
-	if (enterResolution(ctx, id, data) !== undefined) return
+	const res = resolutionsOf(ctx)
+	if (enterResolutionIn(res, ctx, id, data) !== undefined) return
 	node.tApply(data, ctx)
-	exitResolution(ctx)
+	exitResolutionIn(res, ctx)
 }
 
 // undefined once entered, else whether traversal continues
@@ -981,7 +1223,7 @@ export const enterApplied = (
 	id: string,
 	data: unknown
 ): boolean | undefined => {
-	const entered = enterResolution(ctx, id, data)
+	const entered = enterResolutionIn(resolutionsOf(ctx), ctx, id, data)
 	return entered === undefined ? undefined : entered || !ctx.failFast
 }
 
@@ -989,7 +1231,7 @@ export const exitApplied = (
 	ctx: InternalTraversal,
 	continues: boolean
 ): boolean => {
-	exitResolution(ctx)
+	exitResolutionIn(ctx.res!, ctx)
 	return continues
 }
 
@@ -1018,6 +1260,22 @@ export const applyValue = (
 		return
 	if (node.entersAlias) applyResolution(node.id, node, data, ctx)
 	else node.tApply(data, ctx)
+}
+
+/**
+ * `node` as code compiled to write in place reaches it: with the traversals
+ * that write, which a node keeps apart from its own, which copy
+ */
+export const inPlaceShapeOf = (node: BaseNode): BaseNode => {
+	const { applyInPlace, transformInPlace } = node.c
+	if (!applyInPlace && !transformInPlace) return node
+	// defined, as a frozen node's own traversals can't be assigned over
+	const shape: BaseNode = Object.create(node)
+	if (applyInPlace)
+		Object.defineProperty(shape, "tApply", { value: applyInPlace })
+	if (transformInPlace)
+		Object.defineProperty(shape, "tTransform", { value: transformInPlace })
+	return shape
 }
 
 // past the visit bound data may be cyclic, which only a tracked traversal can tell
@@ -1151,36 +1409,31 @@ export const computeDefaultValueMorph = (
 	isThunkInput = isThunk(defaultInput)
 ): Morph<any> => {
 	const thunk = isThunkInput ? (defaultInput as () => unknown) : undefined
-	if (!thunk && !node.alters && !node.hasAlias) {
-		return data => {
-			data[key] = defaultInput
-			return data
-		}
+	const write = (data: Record<PropertyKey, unknown>, v: unknown) => {
+		setOwnValue(data, key, v)
+		return data
 	}
+	if (!thunk && !node.alters && !node.hasAlias)
+		return data => write(data, defaultInput)
 	if (!node.allowsCtx && !node.ctxMorph) {
 		return data => {
 			const input = thunk ? thunk() : defaultInput
 			const output = value.traverse(input)
 			if (output instanceof BaseArkErrors)
 				return new TransformErrors(output, input).addTo(undefined, key)
-			data[key] = output
-			return data
+			return write(data, output)
 		}
 	}
 	let transformingDefault = false
 	return (data, ctx) => {
 		// transforming a default through a cyclic value can reach this morph again
 		if (transformingDefault) return data
-		if (!thunk && !node.tfs) {
-			data[key] = defaultInput
-			return data
-		}
+		if (!thunk && !node.tfs) return write(data, defaultInput)
 		transformingDefault = true
 		try {
-			data[key] = travKey(
-				key,
-				() => value(thunk ? thunk() : defaultInput, ctx),
-				ctx
+			write(
+				data,
+				travKey(key, () => value(thunk ? thunk() : defaultInput, ctx), ctx)
 			)
 		} finally {
 			transformingDefault = false

@@ -6,6 +6,8 @@ import {
 	inferred,
 	isEmptyObject,
 	isInstanceOf,
+	omit,
+	printable,
 	throwInternalError,
 	throwParseError,
 	type Fn,
@@ -24,6 +26,9 @@ import {
 	flatMorphsAreEqual,
 	innerHashesMatch,
 	isMutuallySimulated,
+	referencesWithoutCases,
+	type DeepNodeTransformContext,
+	type DeepNodeTransformation,
 	type GettableKeyOrNode,
 	type KeyOrKeyNode,
 	type NodeSelector
@@ -40,13 +45,19 @@ import type {
 	LimitSchemaValue,
 	UnknownRangeSchema
 } from "../refinements/range.ts"
-import type { BaseNodeDeclaration, TypeMeta } from "../shared/declare.ts"
+import type {
+	ArkEnv,
+	BaseNodeDeclaration,
+	BaseNodeInput,
+	TypeMeta
+} from "../shared/declare.ts"
 import {
 	Disjoint,
 	writeUnsatisfiableExpressionError
 } from "../shared/disjoint.ts"
-import { standardIssuesOf } from "../shared/errors.ts"
+import { isCustomError, type MessageConfig } from "../shared/errors.ts"
 import { ArkErrors } from "../shared/issues.ts"
+import { standardFailureOf } from "../shared/standardFailure.ts"
 import {
 	structuralKinds,
 	type NodeKind,
@@ -64,10 +75,19 @@ import type {
 	StandardSchemaV1
 } from "../shared/standardSchema.ts"
 import { ToJsonSchema } from "../shared/toJsonSchema.ts"
-import { tryMorph } from "../shared/traversal.ts"
-import { hasArkKind, isNode } from "../shared/utils.ts"
-import { assertDefaultValueAssignability } from "../structure/optional.ts"
+import {
+	inContext,
+	tryMorph,
+	withContextOf,
+	type ContextualTarget
+} from "../shared/traversal.ts"
+import { hasArkKind, isNode, isResolutionFinal } from "../shared/utils.ts"
+import {
+	assertDefaultValueAssignability,
+	type Optional
+} from "../structure/optional.ts"
 import type { Prop } from "../structure/prop.ts"
+import type { Sequence } from "../structure/sequence.ts"
 import type {
 	PropFlatMapper,
 	Structure,
@@ -75,6 +95,10 @@ import type {
 } from "../structure/structure.ts"
 import type { Morph } from "./morph.ts"
 import type { Union } from "./union.ts"
+
+// arktype/codecs installs encoding, so an app that doesn't encode doesn't ship it
+export const encodeWithoutCodecsMessage =
+	'.encode requires import "arktype/codecs"'
 
 export interface InternalRootDeclaration extends BaseNodeDeclaration {
 	kind: RootKind
@@ -108,23 +132,36 @@ export abstract class BaseRoot<
 		return this
 	}
 
-	private _standard?: StandardSchemaV1.ArkTypeProps
 	get "~standard"(): StandardSchemaV1.ArkTypeProps {
-		return (this._standard ??= {
-			vendor: "arktype",
-			version: 1,
-			validate: input => {
-				const out = this(input)
-				if (out instanceof ArkErrors)
-					return { issues: standardIssuesOf(out as never) }
-				return { value: out }
-			},
-			jsonSchema: {
-				// _in has no defaults, so the input is this Type as it's accepted
-				input: opts => toStandardJsonSchema(this, opts, "in"),
-				output: opts => toStandardJsonSchema(this._out, opts)
-			}
-		})
+		return (this.c.standard ??=
+			Object.defineProperty<StandardSchemaV1.ArkTypeProps>(
+				{
+					vendor: "arktype",
+					version: 1,
+					validate: (input, options) => {
+						const context = options?.libraryOptions?.context
+						// Standard Schema returns its issues, so a configured onFail
+						// that throws or returns something else isn't called
+						const out =
+							context === undefined ?
+								this.traverse(input)
+							:	inContext(context as never, () => this.traverse(input))
+						return out instanceof ArkErrors ?
+								standardFailureOf(out as ArkErrors)
+							:	{ value: out }
+					},
+					jsonSchema: {
+						// _in has no defaults, so the input is this Type as it's accepted
+						input: opts => toStandardJsonSchema(this, opts, "in"),
+						output: opts => toStandardJsonSchema(this._out, opts, "out")
+					}
+				},
+				// whether an issue of its own is custom, which another copy of
+				// arktype asks as it reads one, since only this one's errors can
+				// tell. Not enumerable, so its props read as Standard Schema's
+				"_c",
+				{ value: isCustomError }
+			))
 	}
 
 	as(): this {
@@ -225,20 +262,20 @@ export abstract class BaseRoot<
 		return this.$.schema(this.applyStruct("omit", keys))
 	}
 
-	required(): BaseRoot {
-		return this.$.schema(this.applyStruct("required", []))
+	required(...keys: KeyOrKeyNode[]): BaseRoot {
+		return this.$.schema(this.applyStruct("required", keys))
 	}
 
-	partial(): BaseRoot {
-		return this.$.schema(this.applyStruct("partial", []))
+	partial(...keys: KeyOrKeyNode[]): BaseRoot {
+		return this.$.schema(this.applyStruct("partial", keys))
 	}
 
-	private _keyof?: BaseRoot
 	keyof(): BaseRoot {
-		if (this._keyof) return this._keyof
+		if (this.c.keyof) return this.c.keyof
+		// met in this scope, which parses what's chained from the result
 		const result = this.applyStruct("keyof", []).reduce(
 			(result, branch) => result.intersect(branch).toNeverIfDisjoint(),
-			$ark.kw.unknown.internal
+			this.$.bindRef($ark.kw.unknown.internal)
 		)
 
 		if (result.branches.length === 0) {
@@ -246,7 +283,7 @@ export abstract class BaseRoot<
 				writeUnsatisfiableExpressionError(`keyof ${this.expression}`)
 			)
 		}
-		return (this._keyof = this.$.fin(result))
+		return (this.c.keyof = this.$.fin(result))
 	}
 
 	get props(): Prop.Node[] {
@@ -326,9 +363,25 @@ export abstract class BaseRoot<
 			// preserved rather than reduced to a new object
 			if (isHomomorphic && transformed.equals(structure)) return branch
 
+			const isArrayBranch =
+				isHomomorphic &&
+				(transformed.sequence ||
+					(branch.is("intersection") &&
+						branch.basis?.is("proto") &&
+						branch.basis.proto === Array))
+
 			return this.$.node("intersection", {
-				...(isHomomorphic && transformed.sequence ?
-					{ proto: this.$.node("proto", { proto: Array }) }
+				...(isArrayBranch ?
+					{
+						proto: this.$.node("proto", { proto: Array }),
+						...((
+							branch.is("intersection") &&
+							!transformed.sequence &&
+							branch.inner.exactLength?.rule === 0
+						) ?
+							{ exactLength: branch.inner.exactLength }
+						:	{})
+					}
 				:	{ domain: this.$.node("domain", { domain: "object" }) }),
 				structure: transformed
 			})
@@ -343,16 +396,12 @@ export abstract class BaseRoot<
 
 	extract(r: unknown): BaseRoot {
 		const rNode = this.$.parseDef(r)
-		return this.$.schema(
-			this.branches.filter(branch => branch.extends(rNode))
-		) as never
+		return sets().extract(this, rNode)
 	}
 
 	exclude(r: unknown): BaseRoot {
 		const rNode = this.$.parseDef(r)
-		return this.$.schema(
-			this.branches.filter(branch => !branch.extends(rNode))
-		) as never
+		return sets().exclude(this, rNode)
 	}
 
 	array(): BaseRoot {
@@ -375,8 +424,12 @@ export abstract class BaseRoot<
 	}
 
 	overlaps(r: unknown): boolean {
-		const intersection = this.intersect(r, false)
-		return !(intersection instanceof Disjoint)
+		if (this.isNever()) return false
+		const l = withoutDefaults(this)
+		const rNode = withoutDefaults(this.$.parseDef(r))
+		if (rNode.isNever()) return false
+		const intersection = l.intersect(rNode, false)
+		return !(intersection instanceof Disjoint) && !intersection.isNever()
 	}
 
 	extends(r: unknown): boolean {
@@ -387,15 +440,29 @@ export abstract class BaseRoot<
 		)
 			return true
 
-		const intersection = this.intersect(r, false)
+		const l = withoutDefaults(this)
+		const rNode = withoutDefaults(this.$.parseDef(r))
+		if (l.kind === rNode.kind && innerHashesMatch(l, rNode)) return true
+		const intersection = l.intersect(rNode, false)
 		if (intersection instanceof Disjoint) return false
 		// meta like a description doesn't change the values a node allows
 		return (
-			this.equals(intersection) ||
-			(!this.hasAlias &&
+			l.equals(intersection) ||
+			(!l.hasAlias &&
 				!intersection.hasAlias &&
-				isMutuallySimulated(this, intersection))
+				isMutuallySimulated(l, intersection))
 		)
+	}
+
+	/** transforms this root inside an enclosing transform, sharing its cycle state */
+	transformWithin(
+		mapper: DeepNodeTransformation,
+		ctx: DeepNodeTransformContext
+	): BaseRoot | null {
+		return this._tf(mapper, {
+			...ctx,
+			undeclaredHandling: undefined
+		}) as BaseRoot | null
 	}
 
 	ifExtends(r: unknown): BaseRoot | undefined {
@@ -418,6 +485,14 @@ export abstract class BaseRoot<
 		return this.configure({ description }, selector)
 	}
 
+	message(message: MessageConfig, selector: NodeSelector = "shallow"): this {
+		return this.configure({ message }, selector)
+	}
+
+	label(label: string, selector: NodeSelector = "shallow"): this {
+		return this.configure({ label }, selector)
+	}
+
 	// these should ideally be implemented in arktype since they use its syntax
 	// https://github.com/arktypeio/arktype/issues/1223
 	optional(): [this, "?"] {
@@ -438,6 +513,10 @@ export abstract class BaseRoot<
 		return this.assert(input)
 	}
 
+	withContext(context: ArkEnv.context): ContextualTarget {
+		return withContextOf(this as never, context)
+	}
+
 	protected _pipe(...morphs: Morph[]): BaseRoot {
 		const result = morphs.reduce<BaseRoot>(
 			(acc, morph) => acc.rawPipeOnce(morph),
@@ -449,7 +528,9 @@ export abstract class BaseRoot<
 	protected tryPipe(...morphs: Morph[]): BaseRoot {
 		return this._pipe(
 			...morphs.map(morph =>
-				hasArkKind(morph, "root") ? morph : makeMorph(tryMorph, morph)
+				hasArkKind(morph, "root") ? morph
+				: typeof morph === "function" ? makeMorph(tryMorph, morph)
+				: throwParseError(writeInvalidPipeOperandMessage(morph))
 			)
 		)
 	}
@@ -474,23 +555,26 @@ export abstract class BaseRoot<
 	}
 
 	get encode(): BaseRoot {
-		return (
-			$ark.encode ?? throwParseError('.encode requires import "arktype/codecs"')
-		)(this)
+		return ($ark.encode ?? throwParseError(encodeWithoutCodecsMessage))(this)
 	}
 
 	rawPipeOnce(morph: Morph): BaseRoot {
 		if (hasArkKind(morph, "root")) {
 			return this.toNode(
-				isInstanceOf(morph, BaseRoot) ? morph : this.$.parseDef(morph)
+				isInstanceOf(morph, BaseRoot) ? morph.internal : this.$.parseDef(morph)
 			)
 		}
+		if (typeof morph !== "function")
+			return throwParseError(writeInvalidPipeOperandMessage(morph))
 
 		return this.distribute(
 			branch =>
 				this.$.node("morph", {
 					morphs:
-						branch.is("morph") ? [...branch.morphs, morph] : [branch, morph]
+						branch.is("morph") ? [...branch.morphs, morph] : [branch, morph],
+					...(branch.is("morph") && branch.declaredIn ?
+						{ declaredIn: branch.declaredIn }
+					:	{})
 				}),
 			branches => this.$.node("union", { branches })
 		)
@@ -528,6 +612,14 @@ export abstract class BaseRoot<
 		return this._constrain("root", kind, schema)
 	}
 
+	/** constrains its output, like constrainOut, without finalizing it */
+	rawConstrainOut<kind extends Constraint.PrimitiveKind>(
+		kind: kind,
+		schema: Constraint.Schema<kind>
+	): BaseRoot {
+		return this._constrain("out", kind, schema)
+	}
+
 	private _constrain(
 		io: "root" | "in" | "out",
 		kind: Constraint.PrimitiveKind,
@@ -536,10 +628,25 @@ export abstract class BaseRoot<
 		const constraint = this.$.node(kind, constraintInputOf(kind, schema))
 
 		if (constraint.isRoot()) {
-			// if the node reduces to `unknown`, nothing to do (e.g. minLength: 0)
-			return constraint.isUnknown() ? this : (
-					throwInternalError(`Unexpected constraint node ${constraint}`)
+			if (!constraint.isUnknown())
+				return throwInternalError(`Unexpected constraint node ${constraint}`)
+			// if the node reduces to `unknown`, nothing to do (e.g. minLength: 0),
+			// except that a morph can't be constrained even by that, as it can't be
+			// by anything else
+			if (
+				(io === "root" ? this
+				: io === "in" ? this._in
+				: this._out
+				).is("morph")
+			) {
+				return throwInvalidOperandError(
+					kind,
+					this.$.node(kind, constraintInputOf(kind, schema), { reduced: true })
+						.implied ?? ($ark.kw.unknown.internal as never),
+					this as never
 				)
+			}
+			return this
 		}
 
 		// an intersection's output is one too, so one that needn't meet a basis isn't written
@@ -606,9 +713,9 @@ export abstract class BaseRoot<
 			this.transform(
 				(kind, inner) =>
 					kind === "structure" ? { ...inner, undeclared: rule } : inner,
-				deep ? undefined : (
-					{ shouldTf: node => !includes(structuralKinds, node.kind) }
-				)
+				deep ?
+					{ throughMorphs: true }
+				:	{ shouldTf: node => !includes(structuralKinds, node.kind) }
 			)
 		)
 	}
@@ -630,6 +737,11 @@ export abstract class BaseRoot<
 		return true
 	}
 
+	/** whether deleting undeclared keys is all it does to the data it allows, if it does anything */
+	get deletesOnly(): boolean {
+		return !this.hasAlias && !this.hasMorph && !reachesDefault(this)
+	}
+
 	onDeepUndeclaredKey(behavior: UndeclaredKeyBehavior): BaseRoot {
 		return this.onUndeclaredKey({ rule: behavior, deep: true })
 	}
@@ -638,64 +750,127 @@ export abstract class BaseRoot<
 		return this.constrainIn("predicate", predicate)
 	}
 
-	divisibleBy(schema: Divisor.Schema): BaseRoot {
-		return this.constrain("divisor", schema)
+	divisibleBy(schema: Divisor.Schema, message?: MessageConfig): BaseRoot {
+		return this.constrain("divisor", withMessage("divisor", schema, message))
 	}
 
-	matching(schema: Pattern.Schema): BaseRoot {
-		return this.constrain("pattern", schema)
+	matching(schema: Pattern.Schema, message?: MessageConfig): BaseRoot {
+		return this.constrain("pattern", withMessage("pattern", schema, message))
 	}
 
-	atLeast(schema: InclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("min", schema)
+	atLeast(
+		schema: InclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain("min", withMessage("min", schema, message))
 	}
 
-	atMost(schema: InclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("max", schema)
+	atMost(
+		schema: InclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain("max", withMessage("max", schema, message))
 	}
 
-	moreThan(schema: ExclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("min", exclusivizeRangeSchema(schema))
+	moreThan(
+		schema: ExclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"min",
+			withMessage("min", exclusivizeRangeSchema(schema), message)
+		)
 	}
 
-	lessThan(schema: ExclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("max", exclusivizeRangeSchema(schema))
+	lessThan(
+		schema: ExclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"max",
+			withMessage("max", exclusivizeRangeSchema(schema), message)
+		)
 	}
 
-	atLeastLength(schema: InclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("minLength", schema)
+	atLeastLength(
+		schema: InclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"minLength",
+			withMessage("minLength", schema, message)
+		)
 	}
 
-	atMostLength(schema: InclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("maxLength", schema)
+	atMostLength(
+		schema: InclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"maxLength",
+			withMessage("maxLength", schema, message)
+		)
 	}
 
-	moreThanLength(schema: ExclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("minLength", exclusivizeRangeSchema(schema))
+	moreThanLength(
+		schema: ExclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"minLength",
+			withMessage("minLength", exclusivizeRangeSchema(schema), message)
+		)
 	}
 
-	lessThanLength(schema: ExclusiveNumericRangeSchema): BaseRoot {
-		return this.constrain("maxLength", exclusivizeRangeSchema(schema))
+	lessThanLength(
+		schema: ExclusiveNumericRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"maxLength",
+			withMessage("maxLength", exclusivizeRangeSchema(schema), message)
+		)
 	}
 
-	exactlyLength(schema: ExactLength.Schema): BaseRoot {
-		return this.constrain("exactLength", schema)
+	exactlyLength(schema: ExactLength.Schema, message?: MessageConfig): BaseRoot {
+		return this.constrain(
+			"exactLength",
+			withMessage("exactLength", schema, message)
+		)
 	}
 
-	atOrAfter(schema: InclusiveDateRangeSchema): BaseRoot {
-		return this.constrain("after", schema)
+	atOrAfter(
+		schema: InclusiveDateRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain("after", withMessage("after", schema, message))
 	}
 
-	atOrBefore(schema: InclusiveDateRangeSchema): BaseRoot {
-		return this.constrain("before", schema)
+	atOrBefore(
+		schema: InclusiveDateRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain("before", withMessage("before", schema, message))
 	}
 
-	laterThan(schema: ExclusiveDateRangeSchema): BaseRoot {
-		return this.constrain("after", exclusivizeRangeSchema(schema))
+	laterThan(
+		schema: ExclusiveDateRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"after",
+			withMessage("after", exclusivizeRangeSchema(schema), message)
+		)
 	}
 
-	earlierThan(schema: ExclusiveDateRangeSchema): BaseRoot {
-		return this.constrain("before", exclusivizeRangeSchema(schema))
+	earlierThan(
+		schema: ExclusiveDateRangeSchema,
+		message?: MessageConfig
+	): BaseRoot {
+		return this.constrain(
+			"before",
+			withMessage("before", exclusivizeRangeSchema(schema), message)
+		)
 	}
 }
 
@@ -721,6 +896,79 @@ export type UndeclaredKeyConfig = {
 	deep?: boolean
 }
 
+const isDefaultedNode = (node: BaseNode): boolean =>
+	(node.is("optional") && node.hasDef()) ||
+	(node.is("sequence") && node.defLen !== 0)
+
+const reachesDefaultCache = /* @__PURE__ */ new WeakMap<BaseRoot, boolean>()
+const withoutDefaultsCache = /* @__PURE__ */ new WeakMap<BaseRoot, BaseRoot>()
+
+const computeReachesDefault = (root: BaseRoot, final: boolean): boolean => {
+	if (!root.alters && !(final && root.tfs)) return false
+	const followAliases = root.hasAlias && final
+	const visited = new Set<BaseNode>()
+	const queue: BaseNode[] = [root]
+	for (let i = 0; i < queue.length; i++) {
+		for (const ref of referencesWithoutCases(queue[i])) {
+			if (visited.has(ref)) continue
+			visited.add(ref)
+			if (isDefaultedNode(ref)) return true
+			if (followAliases && ref.is("alias")) queue.push(ref.resolution)
+		}
+	}
+	return false
+}
+
+export const reachesDefault = (root: BaseRoot): boolean => {
+	if (!root.alters && !root.hasAlias) return false
+	const final = isResolutionFinal()
+	const cacheable = final || !root.hasAlias
+	if (cacheable) {
+		const cached = reachesDefaultCache.get(root)
+		if (cached !== undefined) return cached
+	}
+	const result = computeReachesDefault(root, final)
+	if (cacheable) reachesDefaultCache.set(root, result)
+	return result
+}
+
+// defaults are input-side annotations, not constraints on which inputs a type allows
+const withoutDefaults = (node: BaseRoot): BaseRoot => {
+	if (!node.alters && !node.hasAlias) return node
+	const final = isResolutionFinal()
+	const cacheable = final || !node.hasAlias
+	if (cacheable) {
+		const cached = withoutDefaultsCache.get(node)
+		if (cached !== undefined) return cached
+	}
+	const result =
+		reachesDefault(node) ?
+			(node.transform(
+				(kind, inner) => {
+					if (kind === "optional" && "default" in inner)
+						return omit(inner as Optional.Inner, { default: 1 })
+					if (kind === "sequence" && (inner as Sequence.Inner).defaultables) {
+						const { defaultables, optionals, ...rest } = inner as Sequence.Inner
+						return {
+							...rest,
+							optionals: [
+								...defaultables!.map(([element]) => element),
+								...(optionals ?? [])
+							]
+						}
+					}
+					return inner
+				},
+				{
+					shouldTf: n =>
+						n.alters || (n.is("optional") && n.hasDef()) || (final && n.tfs)
+				}
+			) as BaseRoot)
+		:	node
+	if (cacheable) withoutDefaultsCache.set(node, result)
+	return result
+}
+
 export const emptyBrandNameMessage = `Expected a non-empty brand name after #`
 
 export type emptyBrandNameMessage = typeof emptyBrandNameMessage
@@ -728,11 +976,12 @@ export type emptyBrandNameMessage = typeof emptyBrandNameMessage
 const toStandardJsonSchema = (
 	node: BaseRoot,
 	opts: StandardJSONSchemaV1.Options,
-	io?: "in"
+	io: "in" | "out"
 ): Record<string, unknown> => {
+	const target = validateStandardJsonSchemaTarget(opts.target)
 	const ctx = mergeToJsonSchemaConfigs(node.$.cfg.toJsonSchema, {
-		target: validateStandardJsonSchemaTarget(opts.target),
-		...opts.libraryOptions
+		...opts.libraryOptions,
+		target
 	})
 	const fallback = flatMorph(ctx.fallback, (code, handler) => [
 		code,
@@ -740,9 +989,21 @@ const toStandardJsonSchema = (
 			ToJsonSchema.standardFallback[code]
 		:	handler
 	]) as ToJsonSchema.HandlerByCode
-	const standardCtx: ToJsonSchema.Context = { ...ctx, fallback }
-	if (io) standardCtx.io = io
-	return node.toJsonSchema(standardCtx) as never
+	return node.toJsonSchema({ ...ctx, fallback, io }) as never
+}
+
+// a constraint's schema, with the message passed beside it configured on that
+// constraint alone, as its own meta, so another of its kind keeps its text
+const withMessage = <kind extends Constraint.PrimitiveKind>(
+	kind: kind,
+	schema: Constraint.Schema<kind>,
+	message: MessageConfig | undefined
+): Constraint.Schema<kind> => {
+	if (message === undefined) return schema
+	const input = constraintInputOf(kind, schema) as BaseNodeInput
+	const meta: object | undefined =
+		typeof input.meta === "string" ? { description: input.meta } : input.meta
+	return { ...input, meta: { ...meta, message } } as never
 }
 
 export const exclusivizeRangeSchema = <schema extends UnknownRangeSchema>(
@@ -856,3 +1117,6 @@ export type writeNonStructuralOperandMessage<
 	operation extends StructuralOperationName,
 	operand extends string
 > = `${operation} operand must be an object (was ${operand})`
+
+const writeInvalidPipeOperandMessage = (operand: unknown): string =>
+	`pipe operand must be a function or Type (was ${printable(operand)}). To pipe to a definition, use .to() instead.`

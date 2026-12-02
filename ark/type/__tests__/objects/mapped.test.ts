@@ -93,8 +93,10 @@ contextualize(() => {
 			filter: Base,
 			get: Base,
 			keyof: Base,
+			label: Base,
 			map: Base,
 			merge: Base,
+			message: Base,
 			narrow: Base,
 			omit: Base,
 			onDeepUndeclaredKey: Base,
@@ -126,8 +128,10 @@ contextualize(() => {
 			filter: [Base, ":", filterFn],
 			get: "1",
 			keyof: "'base'",
+			label: Base.label(""),
 			map: { base: "2" },
 			merge: { base: "1", merge: "1" },
+			message: Base.message(""),
 			narrow: [Base, ":", narrowFn],
 			omit: {},
 			onDeepUndeclaredKey: { "+": "reject", base: "1" },
@@ -172,6 +176,16 @@ contextualize(() => {
 					return {
 						key: prop.key,
 						value: prop.value.describe("")
+					}
+				case "message":
+					return {
+						key: prop.key,
+						value: prop.value.message("")
+					}
+				case "label":
+					return {
+						key: prop.key,
+						value: prop.value.label("")
 					}
 				case "exclude":
 					return {
@@ -428,5 +442,46 @@ contextualize(() => {
 		// at runtime the union reduces to its wider branch, which the first covers
 		attest<{ a: string } | { a: string; b: number }>(T.t)
 		attest(T.expression).snap("{ a: string }")
+	})
+
+	it("preserves Array prototype and empty tuple length on partial/required with props", () => {
+		const PartialArr = type("unknown[]").and({ tag: "string" }).partial("tag")
+		attest(PartialArr.expression).snap("{ tag?: string } & Array")
+		attest(PartialArr.allows({ tag: "x" })).equals(false)
+		attest(PartialArr.allows(Object.assign([], { tag: "x" }))).equals(true)
+
+		const RequiredArr = type("unknown[]").and({ "tag?": "string" }).required()
+		attest(RequiredArr.expression).snap("{ tag: string } & Array")
+		attest(RequiredArr.allows({ tag: "x" })).equals(false)
+		attest(RequiredArr.allows(Object.assign([], { tag: "x" }))).equals(true)
+
+		const PartialEmpty = type([]).and({ tag: "string" }).partial("tag")
+		attest(PartialEmpty.expression).snap("{ tag?: string } & []")
+		attest(PartialEmpty.allows({ tag: "x" })).equals(false)
+		attest(PartialEmpty.allows([1])).equals(false)
+		attest(PartialEmpty.allows(Object.assign([], { tag: "x" }))).equals(true)
+	})
+
+	it("partial and required type an array's props apart from its elements", () => {
+		const Tagged = type(["string", "number?"]).and({
+			"tag?": "string",
+			id: "number"
+		})
+
+		const Required = Tagged.required()
+		attest<[string, number] & { tag: string; id: number }>(Required.t)
+		attest(Required.expression).snap(
+			"{ id: number, tag: string } & [string, number]"
+		)
+
+		const Partial = Tagged.partial()
+		attest<[string?, number?] & { tag?: string; id?: number }>(Partial.t)
+		attest(Partial.expression).snap(
+			"{ id?: number, tag?: string } & [string?, number?]"
+		)
+
+		const RequiredArr = type("string[]").and({ "tag?": "string" }).required()
+		attest<string[] & { tag: string }>(RequiredArr.t)
+		attest(RequiredArr.expression).snap("{ tag: string } & string[]")
 	})
 })

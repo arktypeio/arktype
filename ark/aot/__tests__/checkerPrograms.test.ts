@@ -4,7 +4,7 @@ import { precompile, type PrecompileUnpluginOptions } from "@ark/aot/unplugin"
 import { build } from "esbuild"
 import { spawnSync } from "node:child_process"
 import { join } from "node:path"
-import { writeFixture } from "./utils.ts"
+import { tempPath, writeFixture } from "./utils.ts"
 
 // programs a size build composes from checkers, each run as arktype runs it:
 // what's returned or reported, which callbacks run and in what order. Each theme
@@ -139,8 +139,8 @@ run(() => globalThis.calls)
 `
 
 const isLongKey = `function (k: string) { globalThis.calls.push("key:" + k); return k.length > 1 }`
-const ctxKey = `function (k: string, ctx: any) { globalThis.calls.push("ctxkey:" + k); return k.length > 1 || ctx.reject({ problem: "short key" }) }`
-const ctxValue = `function (v: number, ctx: any) { globalThis.calls.push("ctxvalue:" + v); return v > 0 || ctx.reject({ problem: "positive" }) }`
+const ctxKey = `function (k: string, ctx: any) { globalThis.calls.push("ctxkey:" + k); return k.length > 1 || ctx.reject({ message: "short key" }) }`
+const ctxValue = `function (v: number, ctx: any) { globalThis.calls.push("ctxvalue:" + v); return v > 0 || ctx.reject({ message: "positive" }) }`
 
 const discRows = (T: string, good: string) => `
 run(() => ${T}(${good}))
@@ -248,7 +248,7 @@ ${indexRows("T")}`,
 const T = type.Record(K, "number").onUndeclaredKey("reject")
 ${indexRows("T")}`,
 	indexCtxKeyRejectNarrow: `const K = type("string").narrow(${ctxKey})
-const T = type.Record(K, "number").onUndeclaredKey("reject").narrow(function (v, ctx) { globalThis.calls.push("whole"); return Object.keys(v).length < 3 || ctx.reject({ problem: "too many" }) })
+const T = type.Record(K, "number").onUndeclaredKey("reject").narrow(function (v, ctx) { globalThis.calls.push("whole"); return Object.keys(v).length < 3 || ctx.reject({ message: "too many" }) })
 ${indexRows("T")}`,
 	indexCtxValue: `const V = type("number").narrow(${ctxValue})
 const T = type({ "[string]": V })
@@ -604,6 +604,19 @@ run(() => { const out = type({ a: Trim })(d); return [out === d, out instanceof 
 const list = Object.assign([" a "], { extra: 1 })
 run(() => { const out = Trim.array()(list); return [out === list, out.extra, out[0]] })
 `,
+	joinedDeletes: `
+const Contents = type({ "+": "delete", uri: "string", "text?": "string" }).or({ "+": "delete", uri: "string", "blob?": "string" })
+for (const data of [{ uri: "a" }, { uri: "a", text: "t", blob: "b", z: 1 }, { uri: "a", text: 1, blob: "b" }, { uri: "a", z: 1 }, { uri: 1 }, 5]) {
+	run(() => Contents(data))
+	run(() => type({ k: Contents })({ k: data }))
+	run(() => Contents.array()([data, data]))
+	run(() => Contents.or("string")(data))
+	run(() => Contents.pipe(function (v) { return [v] })(data))
+}
+const thrown = () => Object.assign(new Error("m"), { uri: "a", text: "t", blob: "b", z: 1 })
+run(() => { const e = thrown(); return [Contents(e) === e, Object.keys(e)] })
+run(() => { const e = thrown(); const out: any = type({ k: Contents })({ k: e }); return [out.k === e, Object.keys(e)] })
+`,
 	unions: `
 const Nullable = Trim.or("null")
 run(() => Nullable(" a "))
@@ -671,7 +684,7 @@ run(() => Identity(data) === data)
 `,
 	ctxNarrows: `
 const note = function (tag: string, ctx: any, s: unknown) { globalThis.calls.push(tag + ":" + JSON.stringify(s) + "@" + ctx.path.join(".") + "#" + ctx.errors.count + "?" + ctx.hasError()) }
-const Rejecting = type("string").narrow(function (s, ctx) { note("rej", ctx, s); return s.length > 2 || ctx.reject({ expected: "long", problem: "short!" }) })
+const Rejecting = type("string").narrow(function (s, ctx) { note("rej", ctx, s); return s.length > 2 || ctx.reject({ expected: "long", message: "short!" }) })
 const MustBe = type("string").narrow(function (s, ctx) { note("must", ctx, s); return s.length > 2 || ctx.mustBe("long") })
 const AddsTrue = type("string").narrow(function (s, ctx) { note("adds", ctx, s); if (s === "x") ctx.error("no x"); return true })
 const FalseOnly = type("string").narrow(function (s, ctx) { note("false", ctx, s); return s.length > 1 })
@@ -1021,7 +1034,7 @@ cases.pipedReports = `
 ${morphFiller}
 const shown = (out: any) => out instanceof type.errors ? out.issues.map((issue: any) => [issue.code, issue.path, issue.data, issue.message]) : out
 const Handle = type("string").pipe(trim).narrow((s, ctx) => { globalThis.calls.push("h"); return /^@/.test(s) || ctx.mustBe("a handle") })
-const Piped = type("string").pipe(trim).to(type("string").narrow((s, ctx) => { globalThis.calls.push("p"); return /^@/.test(s) || ctx.reject({ expected: "a handle", problem: "bad" }) }))
+const Piped = type("string").pipe(trim).to(type("string").narrow((s, ctx) => { globalThis.calls.push("p"); return /^@/.test(s) || ctx.reject({ expected: "a handle", message: "bad" }) }))
 const Reporting = type("string").narrow((s, ctx) => s.length > 1 || ctx.mustBe("long"))
 const Transforming = type({ a: Trim, b: Reporting })
 const ToStructure = type("string").pipe(function (s) { return { a: s, b: s } }).to(Transforming)
@@ -1095,6 +1108,7 @@ const themes: Record<string, [marker: string, names: string[]]> = {
 			"returnsErrors",
 			"heads",
 			"closedAndDeleted",
+			"joinedDeletes",
 			"unions",
 			"pipedTo",
 			"rangeUnion",
@@ -1147,7 +1161,7 @@ ${names.map(name => `import "./${name}.ts"`).join("\n")}
 ${repaying}
 `
 				},
-				fromHere("temp", "checkerPrograms", theme.replace(/ /g, "-"))
+				tempPath("checkerPrograms", theme.replace(/ /g, "-"))
 			)
 			let plain: string
 

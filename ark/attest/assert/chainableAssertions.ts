@@ -5,7 +5,7 @@ import {
 	type Constructor,
 	type ErrorType,
 	type isDisjoint
-} from "@ark/util"
+} from "arktype/util"
 import prettier from "@prettier/sync"
 import { type } from "arktype"
 import { isDeepStrictEqual } from "node:util"
@@ -101,16 +101,14 @@ export class ChainableAssertions implements AssertionRecord {
 	}
 
 	instanceOf(expected: Constructor): this {
-		if (!(this.versionableActual instanceof expected)) {
+		const actual = this.unversionedActual
+		if (!(actual instanceof expected)) {
 			throwAssertionError({
 				stack: this.ctx.assertionStack,
 				message: `Expected an instance of ${expected.name} (was ${
-					(
-						typeof this.versionableActual === "object" &&
-						this.versionableActual !== null
-					) ?
-						this.versionableActual.constructor.name
-					:	this.serializedActual
+					typeof actual === "object" && actual !== null ?
+						(actual.constructor?.name ?? printable(actual))
+					:	printable(actual)
 				})`
 			})
 		}
@@ -142,7 +140,7 @@ export class ChainableAssertions implements AssertionRecord {
 				// to give a clearer error message. This avoid problems with objects
 				// like subtypes of array that do not pass node's deep equality test
 				// but serialize to the same value.
-				if (printable(args[0]) !== printable(this.unversionedActual))
+				if (printable(expectedSerialized) !== printable(this.serializedActual))
 					assertEquals(expectedSerialized, this.serializedActual, this.ctx)
 			}
 			return this
@@ -153,11 +151,17 @@ export class ChainableAssertions implements AssertionRecord {
 				id,
 				opts?.path
 			)
-			if (!expectedSnapshot || this.ctx.cfg.updateSnapshots) {
+			if (expectedSnapshot === undefined || this.ctx.cfg.updateSnapshots) {
+				const position = caller()
+				if (this.ctx.cfg.failOnMissingSnapshots) {
+					throw new MissingSnapshotError(
+						`.snap.toFile("${id}") at ${positionToString(position)} must be populated.`
+					)
+				}
 				if (this.snapRequiresUpdate(expectedSnapshot)) {
 					updateExternalSnapshot({
 						serializedValue: this.serializedActual,
-						position: caller(),
+						position,
 						name: id,
 						customPath: opts?.path
 					})
@@ -243,7 +247,7 @@ export class ChainableAssertions implements AssertionRecord {
 		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
 
 		this.ctx.versionableActual = new TypeAssertionMapping(data => ({
-			actual: formatTypeString(data.jsdoc ?? "")
+			actual: data.jsdoc ?? ""
 		}))
 		this.ctx.allowRegex = true
 		return this.immediateOrChained()

@@ -3,7 +3,7 @@ title: Nodes
 description: The node kinds every Type is built from, and how to read them with .internal, .json and select.
 ---
 
-Every Type is a tree of nodes from `@ark/schema`. Each node has a `kind`, and its `.json` shows the tree in the [schema format](/docs/internals/schemas):
+Every Type is a tree of nodes from `arktype/schema`. Each node has a `kind`, and its `.json` shows the tree in the [schema format](/docs/internals/schemas):
 
 ```ts
 const User = type({ name: "string", "age?": "number" })
@@ -86,7 +86,7 @@ Refinements apply to the intersection itself:
 | `structure`      | `object`          | Objects whose props and elements match its [structural](#structural) children | `{ required: [...] }`              |
 | `predicate`      |                   | Data a custom `narrow` function accepts                                       | `{ predicate: n => n % 2 === 1 }`  |
 
-In an intersection's schema, the constraint's kind is its key and a bare rule is shorthand, so `{ domain: "number", divisor: 2 }` is `{ domain: "number", divisor: { rule: 2 } }`. A `structure`'s keys sit directly on the intersection: `{ domain: "object", required: [...], undeclared: "reject" }`.
+In an intersection's schema, the constraint's kind is its key and a bare rule is shorthand, so `{ domain: "number", divisor: 2 }` is `{ domain: "number", divisor: { rule: 2 } }`. Bound schemas (`min`, `max`, `notEqual`, `minLength`, `maxLength`, `exactLength`, `notEqualLength`) also accept an optional `unit` (`BoundUnitInput`, a string or `{ singular, plural }`) to format counts in error messages. A `structure`'s keys sit directly on the intersection: `{ domain: "object", required: [...], undeclared: "reject" }`.
 
 #### Structural
 

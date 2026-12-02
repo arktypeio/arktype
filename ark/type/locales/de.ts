@@ -1,12 +1,14 @@
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import {
 	actualAtPathOf,
+	authoredDescriptionOf,
 	describeCause,
 	describeMissing,
-	distinctExpectedOf,
 	groupByPath,
+	isCustomBoundUnit,
 	labelOf,
-	writeKeywordExpected
+	printedActualOf,
+	writeKeywordExpected,
+	type BoundUnit
 } from "@ark/schema/i18n"
 import {
 	domainOf,
@@ -76,45 +78,64 @@ const date = (d: Date): string => {
 // a date is a nominative with its article
 const theDate = (date: Date, locale: Locale.Info) => `der ${locale.date(date)}`
 
-// Dates and numbers in the locale's form, other values as code
+// Dates and numbers in the locale's form, other values as code. A bigint
+// keeps its suffix, so it isn't read as the number it equals
 const print = (value: unknown, locale: Locale.Info): string =>
 	value instanceof Date && isValidDate(value) ?
 		theDate(value, locale)
 	:	locale.verbatim(
-			typeof value === "number" ? locale.number(value) : printable(value)
+			typeof value === "number" ? locale.number(value)
+			: typeof value === "bigint" ? `${locale.number(value)}n`
+			: printable(value)
 		)
 
+// "" is leer, as a length of 0 is
+const printUnit = (value: unknown, locale: Locale.Info): string =>
+	value === "" ? "leer" : print(value, locale)
+
 // errors print an object by its kind, so its contents never reach a message
-const printKind = (data: unknown, locale: Locale): string =>
+const printKind = (data: unknown, locale: Locale.Resolved): string =>
 	typeof data === "function" ? locale.nouns.Function
 	: typeof data !== "object" || data === null ? print(data, locale)
 	: locale.nouns[Array.isArray(data) ? "Array" : "object"]
 
-const was = (actual: string) => actual && `, ist aber ${actual}`
+// an error's actual describes its data, so a message says what the value was
+// only where an actual is configured or supplied, as en's do
+const was = (e: { readonly actual: string }) => {
+	const actual = printedActualOf(e)
+	return actual && `, ist aber ${actual}`
+}
 
-const mustBe = (expected: string, actual: string) =>
-	`muss ${expected} sein${was(actual)}`
+const mustBe = (expected: string, e: { readonly actual: string }) =>
+	`muss ${expected} sein${was(e)}`
 
 // what a missing key or discriminant was
 const absent = "nicht vorhanden"
 
+const count = (n: number, locale: Locale.Info, unit?: BoundUnit) =>
+	unit ?
+		`${locale.number(n)} ${locale.plural(n) === "one" ? unit.singular : unit.plural}`
+	:	locale.number(n)
+
 // dative after "mit", accusative after "enthält"
 const elements = (n: number, locale: Locale.Info, dative?: true) =>
-	`${locale.number(n)} ${
-		locale.plural(n) === "one" ? "Element"
-		: dative ? "Elementen"
-		: "Elemente"
-	}`
+	count(n, locale, {
+		singular: "Element",
+		plural: dative ? "Elementen" : "Elemente"
+	})
 
-const length = (
-	n: number,
-	data: string | readonly unknown[],
-	locale: Locale.Info,
-	bound = ""
-) =>
-	typeof data === "string" ?
-		`${bound}${locale.number(n)} Zeichen lang`
-	:	`ein Array mit ${bound}${elements(n, locale, true)}`
+type LengthTarget = {
+	readonly data: string | readonly unknown[]
+	readonly unit?: BoundUnit
+}
+
+const hasLengthUnit = (e: LengthTarget) =>
+	isCustomBoundUnit(e.unit) || typeof e.data === "string"
+
+const length = (n: number, e: LengthTarget, locale: Locale.Info, bound = "") =>
+	isCustomBoundUnit(e.unit) ? `${bound}${count(n, locale, e.unit)} lang`
+	: typeof e.data === "string" ? `${bound}${locale.number(n)} Zeichen lang`
+	: `ein Array mit ${bound}${elements(n, locale, true)}`
 
 type LengthCode = "minLength" | "maxLength" | "exactLength"
 
@@ -126,75 +147,95 @@ const lengthBounds = {
 
 // only a maxLength or exactLength can have a rule of 0
 const lengthExpected: Locale.ExpectedWriter<LengthCode> = (e, locale) =>
-	e.rule === 0 ?
+	e.rule === 0 && !isCustomBoundUnit(e.unit) ?
 		typeof e.data === "string" ?
 			"leer"
 		:	"ein leeres Array"
-	:	length(e.rule, e.data, locale, `${lengthBounds[e.code]} `)
+	:	length(e.rule, e, locale, `${lengthBounds[e.code]} `)
 
 // an empty value is described by expected text alone if it is too short
 const lengthActual: Locale.ActualWriter<LengthCode> = (data, e, locale) =>
-	data.length ? length(data.length, data, locale)
-	: e.code === "minLength" ? ""
+	!data.length && e.code === "minLength" ? ""
+	: data.length || isCustomBoundUnit(e.unit) ? length(data.length, e, locale)
 	: "leer"
 
 // a value that must be nonempty is negated, and a nonempty array is counted by what it contains
-const lengthProblem: Locale.ProblemWriter<LengthCode> = (e, locale) => {
-	if (e.code === "minLength" && e.rule === 1)
-		return `darf nicht leer sein${was(e.actual)}`
-	if (typeof e.data === "string")
-		return mustBe(lengthExpected(e, locale), e.actual)
+const lengthMessage: Locale.MessageWriter<LengthCode> = (e, locale) => {
+	const custom = isCustomBoundUnit(e.unit)
+	if (!custom && e.code === "minLength" && e.rule === 1)
+		return `darf nicht leer sein${was(e)}`
+	if (custom || typeof e.data === "string")
+		return mustBe(lengthExpected(e, locale), e)
 	const rule =
 		e.rule === 0 ?
 			"muss leer sein"
 		:	`muss ${lengthBounds[e.code]} ${elements(e.rule, locale)} enthalten`
-	return e.data.length && e.actual === lengthActual(e.data, e, locale) ?
-			`${rule}, enthält aber ${elements(e.data.length, locale)}`
-		:	`${rule}${was(e.actual)}`
+	return `${rule}${was(e)}`
 }
 
 const lengthWriters = {
 	expected: lengthExpected,
 	actual: lengthActual,
-	problem: lengthProblem
+	message: lengthMessage
 }
 
-// a path like [0] or ["a b"] needs a noun to be a subject
+// a path like [0] or ["a b"] needs a noun to be a subject. A title follows
+// its path rather than replacing it, since values titled alike, like each
+// address's „Name“, are told apart by their paths
 const subjectOf = (
 	propString: string,
 	label: string | undefined,
 	locale: Locale.Info
-) =>
-	label === undefined ?
+) => {
+	const path =
 		propString[0] === "[" ?
 			`Wert an ${locale.verbatim(propString)}`
 		:	locale.verbatim(propString)
-	: /\[\d/.test(propString) ?
-		`„${locale.verbatim(label)}“ an ${locale.verbatim(propString)}`
-	:	`„${locale.verbatim(label)}“`
+	return label === undefined ? path : `${path} („${locale.verbatim(label)}“)`
+}
 
 const bound: Locale.ExpectedWriter<"min" | "max"> = (e, locale) =>
-	e.rule === 0 && e.exclusive ?
+	e.rule === 0 && e.exclusive && !e.unit ?
 		e.code === "min" ?
 			"positiv"
 		:	"negativ"
-	: e.code === "min" ?
-		`${e.exclusive ? "größer als" : "mindestens"} ${locale.number(e.rule)}`
-	:	`${e.exclusive ? "kleiner als" : "höchstens"} ${locale.number(e.rule)}`
+	:	`${
+			e.code === "min" ?
+				e.exclusive ?
+					"größer als"
+				:	"mindestens"
+			: e.exclusive ? "kleiner als"
+			: "höchstens"
+		} ${count(e.rule, locale, e.unit)}`
 
 // "muss nicht" means "need not", so an inclusive bound of 0 is negated by "darf"
-const boundProblem: Locale.ProblemWriter<"min" | "max"> = (e, locale) =>
-	e.rule === 0 && !e.exclusive ?
-		`darf nicht ${e.code === "min" ? "negativ" : "positiv"} sein${was(e.actual)}`
-	:	mustBe(bound(e, locale), e.actual)
+const boundMessage: Locale.MessageWriter<"min" | "max"> = (e, locale) =>
+	e.rule === 0 && !e.exclusive && !e.unit ?
+		`darf nicht ${e.code === "min" ? "negativ" : "positiv"} sein${was(e)}`
+	:	mustBe(bound(e, locale), e)
+
+const boundValue = (
+	value: number | Date,
+	e: { readonly code: string; readonly unit?: BoundUnit },
+	locale: Locale.Info
+): string =>
+	typeof value === "number" && e.unit ?
+		count(value, locale, e.unit)
+	:	print(value, locale)
+
+const boundWriters = {
+	expected: bound,
+	actual: boundValue,
+	message: boundMessage
+}
 
 const dateWriters = (relation: string) => {
 	const expected: Locale.ExpectedWriter<"before" | "after"> = (e, locale) =>
 		`${relation} ${theDate(e.rule, locale)}`
 	return {
 		expected,
-		actual: (data, e, locale) => print(data, locale),
-		problem: (e, locale) => mustBe(expected(e, locale), e.actual)
+		actual: boundValue,
+		message: (e, locale) => mustBe(expected(e, locale), e)
 	} satisfies Locale.CodeWriters<"before" | "after">
 }
 
@@ -218,26 +259,27 @@ const casesOf: Locale.ExpectedWriter<"discriminant"> = (e, locale) =>
 	: e.cases.length === 2 && e.cases.every(value => typeof value === "boolean") ?
 		locale.nouns.boolean
 	:	locale.list(
-			e.cases.map(value => print(value, locale)),
+			e.cases.map(value => printUnit(value, locale)),
 			"or"
 		)
 
-const describeProto = (proto: Function, locale: Locale) => {
+const describeProto = (proto: Function, locale: Locale.Resolved) => {
 	const builtinName = getBuiltinNameOfConstructor(proto)
-	return builtinName ?
-			locale.nouns[builtinName]
-		:	`eine Instanz von ${locale.verbatim(proto.name)}`
+	return (
+		builtinName ? locale.nouns[builtinName]
+		: proto.name ? `eine Instanz von ${locale.verbatim(proto.name)}`
+		: "eine Instanz einer anonymen Klasse"
+	)
 }
 
-// a JSON keyword's error carries the SyntaxError JSON.parse threw as its cause
-const jsonProblem: Locale.ProblemWriter = (e, locale) =>
-	e.code === "predicate" && e.cause !== undefined ?
-		`muss eine JSON-Zeichenkette sein (${describeCause(e.cause)})`
-	:	locale.problem(e, locale)
+// what was thrown is English text, shown as written
+const causeOf = (cause: unknown, locale: Locale.Info) =>
+	locale.verbatim(describeCause(cause))
 
 const epoch = "ein gültiger Unix-Zeitstempel als ganze Zahl"
 
 const keywordPhrases = {
+	"Array.index": "ein Array-Index",
 	"FormData.parsed": "ein Objekt mit geparsten Formulardaten",
 	"number.epoch": {
 		noun: epoch,
@@ -249,6 +291,7 @@ const keywordPhrases = {
 			: epoch
 	},
 	"object.json": "ein einfaches Objekt oder Array",
+	"object.json.stringify": "ein JSON-serialisierbarer Wert",
 	"string.alpha": "rein alphabetisch",
 	"string.alphanumeric": "rein alphanumerisch",
 	"string.base58": "Base58-kodiert",
@@ -260,6 +303,7 @@ const keywordPhrases = {
 	"string.date.epoch":
 		"ein gültiger Unix-Zeitstempel als ganzzahlige Zeichenkette",
 	"string.date.iso": "ein Datum oder Zeitpunkt nach ISO 8601",
+	"string.date.iso.date": "ein Datum nach ISO 8601",
 	"string.date.parse": "ein parsbares Datum",
 	"string.digits": "eine Ziffernfolge (0-9)",
 	"string.email": "eine E-Mail-Adresse",
@@ -270,30 +314,25 @@ const keywordPhrases = {
 	"string.ip": "eine IP-Adresse",
 	"string.ip.v4": "eine IPv4-Adresse",
 	"string.ip.v6": "eine IPv6-Adresse",
-	"string.json": { noun: "eine JSON-Zeichenkette", problem: jsonProblem },
+	"string.json": "eine JSON-Zeichenkette",
 	"string.json.parse": {
 		noun: "eine JSON-Zeichenkette",
-		actual: (data, e, locale) => (data === "" ? "leer" : print(data, locale)),
-		problem: jsonProblem
+		actual: (data, e, locale) => (data === "" ? "leer" : print(data, locale))
 	},
 	"string.lower.preformatted": "kleingeschrieben",
 	"string.normalize.NFC.preformatted": "NFC-normalisiert",
 	"string.normalize.NFD.preformatted": "NFD-normalisiert",
 	"string.normalize.NFKC.preformatted": "NFKC-normalisiert",
 	"string.normalize.NFKD.preformatted": "NFKD-normalisiert",
+	"string.nonblank": "nicht leer und nicht nur Leerraum",
 	"string.numeric": "eine wohlgeformte numerische Zeichenkette",
 	"string.numeric.parse": "endlich",
-	"string.regex": {
-		noun: "ein Regex-Muster",
-		problem: (e, locale) =>
-			e.code === "predicate" && e.cause !== undefined ?
-				`muss ein Regex-Muster sein (${describeCause(e.cause)})`
-			:	locale.problem(e, locale)
-	},
+	"string.regex": "ein Regex-Muster",
 	"string.semver": "eine semantische Version (siehe https://semver.org/)",
 	"string.trim.preformatted": "ohne Leerraum am Anfang und Ende",
 	"string.upper.preformatted": "durchgehend großgeschrieben",
 	"string.url": "eine URL",
+	"string.url.http": "eine HTTP- oder HTTPS-URL",
 	"string.url.parse": "eine URL",
 	"string.uuid": "eine UUID",
 	"string.uuid.v1": "eine UUIDv1",
@@ -321,7 +360,7 @@ export const de: Locale.Complete = {
 			writeKeywordExpected(basis, locale) ??
 			(basis.code === "morph" || basis.meta.description !== undefined ?
 				locale.cite(basis.meta.description!)
-			: basis.code === "unit" ? print(basis.unit, locale)
+			: basis.code === "unit" ? printUnit(basis.unit, locale)
 			: describeProto(basis.proto, locale))
 		)
 	},
@@ -371,30 +410,28 @@ export const de: Locale.Complete = {
 	},
 	keywordPhrases,
 	actual: (data, e, locale) => printKind(data, locale),
-	problem: e => mustBe(e.expected, e.actual),
-	message: (e, locale) =>
-		e.path.length === 0 ?
-			e.problem
-		:	`${subjectOf(e.propString, labelOf(e), locale)} ${e.problem}`,
+	message: e => mustBe(e.expected, e),
+	line: (e, locale) =>
+		`${subjectOf(e.propString, labelOf(e), locale)}${e.custom ? ":" : ""} ${e.message}`,
 	domain: {
 		expected: (e, locale) => locale.nouns[e.domain],
 		actual: (data, e, locale) =>
 			typeof data === "number" && !Number.isFinite(data) ?
 				`${data}`
 			:	locale.nouns[domainOf(data)],
-		problem: (e, locale) => mustBe(locale.nouns[e.domain], e.actual)
+		message: (e, locale) => mustBe(locale.nouns[e.domain], e)
 	},
 	unit: {
-		expected: (e, locale) => print(e.unit, locale),
+		expected: (e, locale) => printUnit(e.unit, locale),
 		actual: (data, e, locale) =>
 			data instanceof Date && isValidDate(data) ?
 				theDate(data, locale)
 			:	printKind(data, locale),
-		problem: (e, locale) => {
-			const unit = print(e.unit, locale)
-			return unit === e.actual ?
+		message: (e, locale) => {
+			const unit = printUnit(e.unit, locale)
+			return unit === printedActualOf(e) ?
 					`muss referenzgleich mit ${unit} sein (wird zum selben Wert serialisiert)`
-				:	mustBe(unit, e.actual)
+				:	mustBe(unit, e)
 		}
 	},
 	proto: {
@@ -404,7 +441,7 @@ export const de: Locale.Complete = {
 				locale.nouns[objectKindOrDomainOf(data)]
 			: timeOf(data) === undefined ? locale.nouns.object
 			: "ein ungültiges Date-Objekt",
-		problem: (e, locale) => mustBe(describeProto(e.proto, locale), e.actual)
+		message: (e, locale) => mustBe(describeProto(e.proto, locale), e)
 	},
 	union: {
 		expected: (e, locale) => {
@@ -412,98 +449,104 @@ export const de: Locale.Complete = {
 			if (groups.length === 0) return locale.nouns.never
 			return locale.list(
 				groups.map(group => {
+					// a labeled value is its label, after the path before its key
 					const subject =
-						group.propString &&
-						`${subjectOf(group.propString, group.label, locale)} `
+						group.named !== undefined ?
+							`${group.namedAfter}${locale.verbatim(group.named)} `
+						:	group.propString &&
+							`${subjectOf(group.propString, group.label, locale)} `
 					const expected = locale.list(group.expected, "or")
-					const actual = group.actual ?? printKind(group.data, locale)
 					// a missing key reads as its own error does
-					if (actual === absent)
+					if (group.actual === absent)
 						return `${subject}fehlt (muss ${expected} sein)`
+					// what the value was, if each error at the path would say so
+					const actual =
+						(
+							group.actual !== undefined &&
+							e.errors.every(
+								error =>
+									error.propString !== group.propString ||
+									printedActualOf(error) === group.actual
+							)
+						) ?
+							group.actual
+						:	""
 					// beside other paths, a comma would blur where each one's text ends
-					return groups.length === 1 ?
-							`${subject}${mustBe(expected, actual)}`
-						:	`${subject}muss ${expected} sein${actual && ` (ist ${actual})`}`
+					return `${subject}muss ${expected} sein${
+						actual &&
+						(groups.length === 1 ? `, ist aber ${actual}` : ` (ist ${actual})`)
+					}`
 				}),
 				"or"
 			)
 		},
 		actual: (data, e, locale) => actualAtPathOf(e) ?? printKind(data, locale),
-		problem: e => (e.errors.length ? e.expected : mustBe(e.expected, e.actual)),
-		message: (e, locale) =>
-			e.errors.length === 0 ? locale.message(e, locale) : e.problem
+		message: e => (e.errors.length ? e.expected : mustBe(e.expected, e))
 	},
-	intersection: {
-		expected: e =>
-			distinctExpectedOf(e.errors).length > 1 ?
-				`  ◦ ${distinctExpectedOf(e.errors).join("\n  ◦ ")}`
-			:	e.errors[0].expected,
-		problem: e =>
-			distinctExpectedOf(e.errors).length > 1 ?
-				`(${e.actual}) muss alles Folgende sein:\n${e.expected}`
-			:	mustBe(e.expected, e.actual)
-	},
-	min: { expected: bound, problem: boundProblem },
-	max: { expected: bound, problem: boundProblem },
+	min: boundWriters,
+	max: boundWriters,
 	minLength: lengthWriters,
 	maxLength: lengthWriters,
 	exactLength: lengthWriters,
 	divisor: {
 		expected: (e, locale) => divisorOf(e.rule, locale),
-		problem: (e, locale) => mustBe(divisorOf(e.rule, locale), e.actual)
+		message: (e, locale) => mustBe(divisorOf(e.rule, locale), e)
 	},
 	pattern: {
 		expected: (e, locale) => `passend zum Muster ${locale.verbatim(e.rule)}`,
-		problem: (e, locale) =>
-			`muss dem Muster ${locale.verbatim(e.rule)} entsprechen${was(e.actual)}`
+		message: (e, locale) =>
+			`muss dem Muster ${locale.verbatim(e.rule)} entsprechen${was(e)}`
 	},
 	before: dateWriters("spätestens"),
 	after: dateWriters("frühestens"),
 	notEqual: {
 		// "ungleich" takes a dative
 		expected: (e, locale) =>
-			`ungleich ${print(e.rule, locale).replace(/^der /, "dem ")}`,
-		actual: (data, e, locale) => print(data, locale),
-		problem: e => mustBe(e.expected, e.actual)
+			`ungleich ${boundValue(e.rule, e, locale).replace(/^der /, "dem ")}`,
+		actual: boundValue,
+		message: e => mustBe(e.expected, e)
 	},
 	notEqualLength: {
 		expected: (e, locale) =>
-			typeof e.data === "string" ?
-				`nicht ${length(e.rule, e.data, locale)}`
+			hasLengthUnit(e) ?
+				`nicht ${length(e.rule, e, locale)}`
 			:	`kein Array mit ${elements(e.rule, locale, true)}`,
-		actual: (data, e, locale) => length(data.length, data, locale),
+		actual: (data, e, locale) => length(data.length, e, locale),
 		// "muss nicht" means "need not"
-		problem: (e, locale) =>
+		message: (e, locale) =>
 			`darf nicht ${
-				typeof e.data === "string" ?
-					`${length(e.rule, e.data, locale)} sein`
+				hasLengthUnit(e) ?
+					`${length(e.rule, e, locale)} sein`
 				:	`${elements(e.rule, locale)} enthalten`
-			}${was(e.actual)}`
+			}${was(e)}`
 	},
 	predicate: {
 		expected: predicateOf,
 		actual: (data, e, locale) =>
 			e.morph ?
-				`wegen eines Fehlers abgebrochen:\n    ${describeCause(e.cause)}`
+				`wegen eines Fehlers abgebrochen:\n    ${causeOf(e.cause, locale)}`
 			:	printKind(data, locale),
-		problem: (e, locale) => {
-			if (!e.morph) return mustBe(predicateOf(e, locale), e.actual)
+		message: (e, locale) => {
+			if (!e.morph) return mustBe(predicateOf(e, locale), e)
 			const name = e.morph.name && `von ${locale.verbatim(e.morph.name)} `
-			return `konnte ${name}nicht verarbeitet werden:\n    ${describeCause(e.cause)}`
+			return `konnte ${name}nicht verarbeitet werden:\n    ${causeOf(e.cause, locale)}`
 		}
 	},
 	required: {
 		expected: (e, locale) => describeMissing(e.missing, locale),
 		actual: absent,
-		problem: (e, locale) =>
-			e.missing.code === "intersection" ?
+		message: (e, locale) =>
+			(
+				e.missing.code === "intersection" &&
+				authoredDescriptionOf(e.missing.meta) === undefined
+			) ?
 				"fehlt"
 			:	`fehlt (muss ${describeMissing(e.missing, locale)} sein)`
 	},
 	undeclared: {
 		expected: "entfernt",
 		actual: "",
-		problem: "ist nicht erlaubt"
+		message: "ist nicht erlaubt"
 	},
 	discriminant: {
 		expected: casesOf,
@@ -511,9 +554,9 @@ export const de: Locale.Complete = {
 			e.absent ? absent
 			: e.discriminantKind === "domain" ? locale.nouns[domainOf(data)]
 			: printKind(data, locale),
-		problem: (e, locale) =>
+		message: (e, locale) =>
 			e.absent ?
 				`fehlt (muss ${casesOf(e, locale)} sein)`
-			:	mustBe(casesOf(e, locale), e.actual)
+			:	mustBe(casesOf(e, locale), e)
 	}
 }

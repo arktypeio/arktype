@@ -1,19 +1,21 @@
 import {
 	$ark,
+	encodeWithoutCodecsMessage,
 	hasArkKind,
 	holeNameMarker,
 	writeMissingImportMessage,
 	writePrecompiledUnits,
+	type BaseNode,
 	type BaseRoot,
 	type BaseScope,
 	type ErrorDetail,
 	type MutatesInput
-} from "@ark/schema"
-import * as arkSchema from "@ark/schema"
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import { fingerprintOf } from "@ark/schema/runtime"
-// eslint-disable-next-line @typescript-eslint/no-restricted-imports
-import { writeMissingInverseMessage } from "@ark/schema/codecs"
+} from "arktype/schema"
+import * as arkSchema from "arktype/schema"
+
+import { fingerprintOf } from "arktype/schema/runtime"
+
+import { writeMissingInverseMessage } from "arktype/schema/internal"
 import {
 	appendStringifiedKey,
 	flatMorph,
@@ -29,13 +31,15 @@ import {
 	throwError,
 	throwParseError,
 	type Fn
-} from "@ark/util"
+} from "arktype/util"
 import { ark, configure } from "arktype"
 // for configured errors and mutatesInput
 import "arktype/errors"
 import "arktype/mutatesInput"
 import type { HoleKind, IntrospectionMember } from "arktype/internal/runtime.ts"
-import * as arktypeRuntime from "arktype/internal/runtimeExports.ts"
+// by its entry, as a program loads it: built, a path under arktype/internal is
+// arktype's own exports, with type, scope and match
+import * as arktypeRuntime from "arktype/runtime"
 import {
 	appendPath,
 	cellSetterOf,
@@ -102,6 +106,7 @@ import {
 	type Rule
 } from "./diagnostics.ts"
 import { chainOf, DynamicValue } from "./dynamic.ts"
+import { resolveDroppedNarrowDiagnostics } from "./droppedNarrow.ts"
 import { declaredNameOf } from "./holeNames.ts"
 import {
 	bakeAt,
@@ -139,12 +144,14 @@ import {
 	isRuntimeExport,
 	isTypeMemberRead,
 	isTypeOnly,
+	isValidatorMember,
 	mayBeOtherArk,
 	mayHoldArk,
 	memberNameOf,
 	ModuleGraph,
 	progressOf,
 	runtimeExports,
+	runtimeMembers,
 	staticBodyOf,
 	stepsOf,
 	type FunctionNode,
@@ -163,15 +170,18 @@ import {
 	runtimeSpecifiers,
 	runtimeVariantOf,
 	scriptExtensions,
+	transformedFilterOf,
 	transformedId,
 	type DependencyModes,
 	type PrecompileHost,
 	type RuntimeVariant
 } from "./host.ts"
+import { parsePackageManifest } from "./util.ts"
 import {
 	changeableDepthOf,
 	createSiteState,
 	findDynamic,
+	holderLabelOf,
 	inferredNameOf,
 	Interpreter,
 	isCall,
@@ -187,10 +197,11 @@ import {
 	type SiteState,
 	type Trace
 } from "./interpreter.ts"
-import { parseCode, SourceModule } from "./module.ts"
+import { parseCode, SourceModule, type StrategyMark } from "./module.ts"
 import type { Preset } from "./presets.ts"
+import { inertImportsOf } from "./inert.ts"
 import { isTransparent } from "./proofs.ts"
-import { closedTextOf, SameEachRun } from "./sameEachRun.ts"
+import { closedTextOf, rejectingOf, SameEachRun } from "./sameEachRun.ts"
 import { resolvePrecompileOptions } from "./settings.ts"
 import {
 	exportNameOf,
@@ -229,12 +240,15 @@ import {
 import {
 	linkBundle,
 	prefixOf,
+	virtualSource,
+	type LinkedBundle,
 	type LinkedSite,
 	type LinkOptions
 } from "./link.ts"
 import {
 	anyKey,
 	nodeAt,
+	reachedModulesOf,
 	readingsOf,
 	validatorHeld,
 	type ReaderProgram,
@@ -261,6 +275,7 @@ import {
 	isCoveredBy,
 	isFoldable,
 	isFolded,
+	holdsHole,
 	isHeld,
 	isWithin,
 	keyedMethodOf,
@@ -278,6 +293,7 @@ import {
 	type Helper,
 	type Hole,
 	type Input,
+	type Reference,
 	type Site,
 	type SiteCandidate,
 	type SiteRead
@@ -290,6 +306,7 @@ import {
 	isUnstaticHelperReason,
 	configuredThreadMessage,
 	copiesHint,
+	composedRefusalHint,
 	derivedHint,
 	frozenHint,
 	hintsByRule,
@@ -308,9 +325,9 @@ import {
 	unresolvedHint,
 	versionHint,
 	writeVersionHint,
+	writeComposedRuntimeHint,
 	writeConfiguredOptionHint,
 	writeConflictHint,
-	writeErrorReaderHint,
 	writeMessageInHint,
 	writeNoConfigHint,
 	writeStaticHint,
@@ -324,13 +341,16 @@ import {
 	writeUnsureHint,
 	writeVariantOption,
 	withAllowUnsafe,
+	codecsImportHint,
 	unwrittenHint
 } from "./messages.ts"
 import {
 	commaAfter,
 	firstStatementOf,
+	formatImportName,
 	importsEndOf,
 	inlineModules,
+	isErased,
 	keepImportedModules,
 	noValidators,
 	pruneArktypeImports,
@@ -340,15 +360,41 @@ import {
 	writeUnitTable,
 	writeValidators
 } from "./output.ts"
-import { programSizeOf } from "./runtimeSize.ts"
+import { programSizeOf, validatorsToArktypeOf } from "./runtimeSize.ts"
 import {
 	combinesChecks,
 	shapesPayIn,
 	unitsExposingAllowsPays
 } from "./smaller.ts"
+import {
+	declarationsOf,
+	isKeyConflict,
+	islandStrategyHint,
+	keyConflictHint,
+	nearestTo,
+	SchemaStrategies,
+	strategyMarker,
+	strategyOfSpecifier,
+	strategyMarkerHint,
+	strayStrategyMarkerMessage,
+	unnamedDeclarationHint,
+	writeIslandStrategyMessage,
+	writeKeyConflictMessage,
+	writeStrategyLabel,
+	writeUnknownStrategyMessage,
+	writeUnnamedDeclarationMessage,
+	type KeyConflict,
+	type NamedDeclaration,
+	type ResolvedStrategy,
+	type Strategy
+} from "./strategies.ts"
 export * from "./messages.ts"
 export * from "./presets.ts"
 export * from "./settings.ts"
+export * from "./strategies.ts"
+
+const holdsDefaultsOrAlias = (node: BaseNode): boolean =>
+	holdsDefaults(node) || node.is("alias")
 
 export type PrecompileMode = "standalone" | "cache"
 
@@ -374,9 +420,17 @@ export interface PrecompileOptions extends InterpreterOptions {
 	optimize?: Optimization | undefined
 	/** "size" writes errors smaller and slower to read, defaulting to optimize */
 	optimizeErrors?: Optimization | undefined
+	/** how a validator can be written, by name, beside "fastest" and "smallest" */
+	strategies?: Record<string, Strategy> | undefined
+	/**
+	 * the strategy each module is written with, by its path or a glob from
+	 * cwd, or one of its declarations, as "src/money.ts#Money"; what no key
+	 * matches is written as optimize says
+	 */
+	schemas?: Record<string, string> | undefined
 	/** trusts data to hold only own, enumerable keys, as JSON.parse's output does */
 	jsonInput?: boolean | undefined
-	/** @internal the chars a site's baked introspection may total */
+	/** the chars a site's baked introspection may total, 1 MB by default */
 	bakedLimit?: number | undefined
 	/** also create each site with arktype and throw where they diverge */
 	shadow?: boolean | undefined
@@ -384,6 +438,8 @@ export interface PrecompileOptions extends InterpreterOptions {
 	prune?: boolean | undefined
 	/** warn rather than fail where the output may throw at runtime */
 	allowUnsafe?: boolean | undefined
+	/** false silences dropped-narrow warnings when a structural operation drops a root .narrow() */
+	droppedNarrow?: boolean | undefined
 	/** packages that don't opt in, precompiled ("aot") or run on arktype */
 	dependencies?: DependencyModes | undefined
 	/**
@@ -449,6 +505,24 @@ interface ProgramUsage {
 	cells?: HoleCells | undefined
 	// the roots sites in modules apart create, by what names each
 	interned?: ReadonlyMap<unknown, string> | undefined
+	// whether any of its validators is written for size
+	sizes: boolean
+	// what its issues hold, where the reads it saw need less than any may
+	issues?: IssueFeatures | undefined
+}
+
+// a module's exports written one way, as one artifact
+interface StrategyWrite {
+	optimize: Optimization
+	// "" for the build's own, else what names its shared modules apart
+	strategy: string
+	names: string[]
+}
+
+interface WrittenValidators {
+	validators: StandaloneModules
+	names: ReadonlySet<string>
+	strategy: string
 }
 
 interface ProgramPlan {
@@ -488,12 +562,15 @@ export interface PrecompiledModule extends ModuleAnalysis {
 	modules: Record<string, string>
 	// what its validators' issues may hold, where it writes any
 	issues?: IssueFeatures | undefined
+	// each local it reads a validator by whose strategy a key or marker chose,
+	// which a build weighing what its own options write leaves out
+	chosen?: string[] | undefined
 	// the helpers it exports whose calls the build folds, which only a precompiled module can call
 	foldedHelpers: string[]
 }
 
 // a package arktype runs on, which must load once
-export type ArkPackage = "arktype" | "@ark/schema" | "@ark/util"
+export type ArkPackage = "arktype"
 
 interface PackageCopy {
 	version: string
@@ -517,10 +594,15 @@ const isRepeated = (fn: Node): boolean => {
 }
 
 // a module loaded under two queries, or with one and without, as esbuild holds
-// a run of each where the scan reads one module
-const modulesRunApart = ({ entries, targets }: ScannedProgram): Set<string> => {
+// a run of each where the scan reads one module, and one a bundle read as
+// built holds as two
+const modulesRunApart = ({
+	entries,
+	targets,
+	builtApart
+}: ScannedProgram): Set<string> => {
 	const queries = new Map(entries.map(id => [id, ""]))
-	const apart = new Set<string>()
+	const apart = new Set<string>(builtApart)
 	for (const importing of Object.values(targets)) {
 		for (const specifier in importing) {
 			const id = importing[specifier]
@@ -635,6 +717,15 @@ const defersCreation = ({ code, modules }: StandaloneModules): boolean => {
 	return chars >= deferredFrom
 }
 
+// a cell's name, which is its function's, as the build named that for its content
+const cellNameOf = (hole: unknown): string => {
+	const placeholder = functionNameOf(hole as Fn)
+	return `hole${placeholder.slice(placeholder.indexOf(holeNameMarker) + holeNameMarker.length)}`
+}
+
+// what a cell holding its function's text is declared with
+type CellText = Pick<HoleCell, "imports" | "rejects"> & { text: string }
+
 // a cell some site sets
 const isSetCell = (hole: unknown, cells: HoleCells | undefined): boolean => {
 	const cell = cells?.byHole.get(hole)
@@ -684,6 +775,7 @@ export class Precompiler {
 	private configures: boolean
 	private shadow: boolean
 	private allowUnsafe: boolean
+	private droppedNarrow: boolean
 	// e.g. `{"members":{"meta":false}}`, so shadow mode skips the meta
 	private shadowContract: string | undefined
 	private members: ValidatorMembers
@@ -696,6 +788,12 @@ export class Precompiler {
 	private variant: RuntimeVariant | undefined
 	private mutatesInput: MutatesInput | undefined
 	private standalone: StandaloneOptions
+	// whether nothing chose what its validators are compiled for, so a program
+	// they leave larger than arktype would is one to say so of
+	private optimizeUnset: boolean
+	// what its options choose for each definition, beside what a marker does
+	private strategies: SchemaStrategies
+	private declarationsByModule = new WeakMap<SourceModule, NamedDeclaration[]>()
 	private configuration: Configuration | undefined
 	private loadedBeforeConfigure: string[] | undefined
 	private configureCallsByModule = new WeakMap<SourceModule, CallExpression[]>()
@@ -714,12 +812,23 @@ export class Precompiler {
 	> = Object.create(null)
 	// each module's import cycle (SCC), numbered as found
 	private componentsById: Record<string, number> = Object.create(null)
+	// whether a module's text imports reach it again, as its source had it
+	private onCycleById: Record<string, [source: string, isOnCycle: boolean]> =
+		Object.create(null)
 	private exportsArkByModule = new WeakMap<SourceModule, boolean>()
 	private analysesByModule = new WeakMap<SourceModule, ModuleAnalysis>()
+	// the sites of each module being analyzed
+	private sitesByAnalyzing = new WeakMap<SourceModule, Site[]>()
 	// whether a site of the program read whole reads a Type off a holder
 	private readsOffHolders: boolean | undefined
 	private sameEachRun: SameEachRun | undefined
+	// the modules a program's build writes, which import its units
+	private siteModules: ReadonlySet<string> = new Set()
+	// whether loading each module read for a cell's text runs nothing
+	private declaresOnlyById = new Map<string, boolean>()
 	private runsApart: ReadonlySet<string> = new Set()
+	// whether the program's bundler runs each module it holds once for a runtime
+	private runsOnce = false
 	// each shared unit's modules, written once for every module reading it
 	private sharedWrites: SharedWrites = new Map()
 	// the validators a site's factory last read, which inlining reads again
@@ -739,9 +848,7 @@ export class Precompiler {
 	private packagesByEntry: Record<string, [root: string, version: string]> =
 		Object.create(null)
 	private copiesByPackage: Record<ArkPackage, Record<string, PackageCopy>> = {
-		arktype: {},
-		"@ark/schema": {},
-		"@ark/util": {}
+		arktype: {}
 	}
 	private reportedDependencies = new Set<string>()
 	private intrinsicUnits: Record<string, string> | undefined
@@ -753,8 +860,12 @@ export class Precompiler {
 	constructor(host: PrecompileHost, opts: PrecompileOptions = {}) {
 		opts = resolvePrecompileOptions(opts)
 		this.graph = new ModuleGraph(host, opts.cwd, opts.dependencies)
-		this.interpreter = new Interpreter(this.graph, opts, module =>
-			this.readsOf(module)
+		this.interpreter = new Interpreter(
+			this.graph,
+			opts,
+			module => this.readsOf(module),
+			// arktype throws reading .encode in a program built on it
+			module => this.mode !== "standalone" || this.importsCodecs(module)
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -765,6 +876,7 @@ export class Precompiler {
 		this.checkHelpers = this.mode === "standalone" && checks === "helpers"
 		this.shadow = this.mode === "standalone" && !!opts.shadow
 		this.allowUnsafe = !!opts.allowUnsafe
+		this.droppedNarrow = opts.droppedNarrow !== false
 		this.members = opts.members ?? {}
 		this.errors = opts.errors
 		this.variant = runtimeVariantOf(opts)
@@ -777,9 +889,18 @@ export class Precompiler {
 			checks,
 			mutatesInput: this.mutatesInput,
 			optimize: opts.optimize ?? "speed",
+			// errors written for size find their issues as a call returns: the
+			// classes that wait to are the ones written for speed
+			defersIssues: (opts.optimizeErrors ?? opts.optimize) !== "size",
 			jsonInput: opts.jsonInput,
 			bakedLimit: opts.bakedLimit
 		}
+		this.optimizeUnset = opts.optimize === undefined
+		this.strategies = new SchemaStrategies(
+			opts,
+			this.standalone.optimize!,
+			opts.cwd
+		)
 		this.lackedMembers = new Set(
 			defaultMembers.flatMap(member =>
 				this.members[member] !== false ? []
@@ -818,12 +939,18 @@ export class Precompiler {
 		}))
 	}
 
+	// e.g. `import settings from "./settings.json"`, which holds no Type
+	private isJsonImport(input: Input): boolean {
+		if (input.kind !== "import") return false
+		const module = this.graph.moduleOf(input.file!)
+		return !(module instanceof SourceModule) && module.kind === "json"
+	}
+
 	private rootOf(input: Input): Binding | Node | undefined {
 		if (input.kind === "local") return this.bindingsByInput.get(input)
-		const target = this.graph.exportOf(
-			this.graph.moduleOf(input.file!) as SourceModule,
-			input.name
-		)
+		const imported = this.graph.moduleOf(input.file!)
+		if (!(imported instanceof SourceModule)) return
+		const target = this.graph.exportOf(imported, input.name)
 		return (
 			target.kind === "binding" ? target.binding
 			: target.kind === "expression" ? target.node
@@ -834,7 +961,7 @@ export class Precompiler {
 	// whether a site's path reads a member of a Type, as `User.in`, rather than
 	// a Type off what holds it, as `Fields.user`
 	private readsMemberThrough(input: Input): boolean {
-		if (!input.path.length) return false
+		if (!input.path.length || this.isJsonImport(input)) return false
 		const root = this.rootOf(input)
 		const evaluated = root && this.interpreter.evaluatedOf(root)
 		if (!evaluated) return true
@@ -851,6 +978,7 @@ export class Precompiler {
 	// `const C = H.a`. Under creationChecks "none" its factory still checks
 	// it's the Type the build read, so a write the build missed fails loudly.
 	private isOffHolder(input: Input): boolean {
+		if (this.isJsonImport(input)) return false
 		const root = this.rootOf(input)
 		const evaluated = root && this.interpreter.evaluatedOf(root)
 		if (!evaluated) return true
@@ -876,6 +1004,7 @@ export class Precompiler {
 				program.arkImports[id].some(
 					specifier =>
 						!runtimeSpecifiers.includes(specifier) &&
+						!specifier.startsWith("arktype/util") &&
 						!specifier.startsWith("@ark/util")
 				)
 			)
@@ -894,13 +1023,17 @@ export class Precompiler {
 			// its message is a failed default's summary
 			issues.readsErrors ||= codes.some(code => code.includes("checkDefault"))
 		}
-		const isRead = (member: UsedMember) =>
-			typeof used === "string" || used.has(member)
-		issues.readsErrors ||= readsErrorsWhole.some(isRead)
-		issues.readsSummary ||= issues.readsErrors || isRead("summary")
-		issues.rewritesUnions ||=
-			issues.readsErrors || issues.traversesUnions || isRead("~standard")
-		return issues
+		// a member set true is one code the build can't see may read. An assert
+		// set true doesn't hold the class of what it throws: code the build
+		// can't see has no name for a class the bundle doesn't export, and one
+		// it exports or names is seen, as "thrown"
+		return issuesReading(
+			issues,
+			member =>
+				typeof used === "string" ||
+				used.has(member) ||
+				this.members[member as ValidatorMember] === true
+		)
 	}
 
 	// the whole program, as a production bundle's scan or --emit reads it, so
@@ -917,56 +1050,41 @@ export class Precompiler {
 	}
 
 	private viewOf(program: ReadProgram): ProgramView {
-		const loose = new Map<string, string>()
 		const resolve = (specifier: string, importer: string) =>
 			program.targets?.[importer]?.[specifier] ??
 			this.graph.host.resolve(specifier, importer)
 		for (const id in program.modules) {
 			const { source, mappings } = program.modules[id]
-			const module = this.add(id, source, mappings)
-			walk(module.program, node => {
-				const specifier = loadedSpecifierOf(node)
-				const target =
-					typeof specifier === "string" ? resolve(specifier, id) : undefined
-				if (target !== undefined && !loose.has(target)) {
-					loose.set(
-						target,
-						`${module.positionOf(node)} loads with ${node.type === "ImportExpression" ? "import()" : "require()"}`
-					)
-				}
-				return true
-			})
+			this.add(id, source, mappings)
 		}
-		for (const id of program.dynamicImports ?? [])
-			if (!loose.has(id)) loose.set(id, "the bundle loads with import()")
-		for (const id of program.exposed ?? [])
-			if (!loose.has(id)) loose.set(id, "a dependency may import unseen")
-		return { ids: Object.keys(program.modules), resolve, loose }
+		return { ids: Object.keys(program.modules), resolve }
 	}
 
 	// what a bundle's validators are read for, so its next transforms leave out what no read needs
 	scan(program: ScannedProgram): ScannedUsage {
-		this.readProgram(program)
-		this.usagesByProgram.delete(program.key)
-		const unwritten: ScannedUsage = {
-			dropped: [],
-			linked: false,
-			replaced: [],
-			written: false,
-			holders: [],
-			verifies: false
-		}
-		if (this.mode !== "standalone") return unwritten
-		const plan = this.planProgram(program)
-		if (typeof plan === "string") return { ...unwritten, unpruned: plan }
-		const used = this.usedIn(program, plan.planned)
-		return this.scanAs(
-			program,
-			plan,
-			unwritten,
-			used,
-			typeof used === "string" ? this.keptMembersMessageOf(used) : undefined
-		)
+		return this.withActive(() => {
+			this.readProgram(program)
+			this.usagesByProgram.delete(program.key)
+			const unwritten: ScannedUsage = {
+				dropped: [],
+				linked: false,
+				replaced: [],
+				written: false,
+				holders: [],
+				verifies: false
+			}
+			if (this.mode !== "standalone") return unwritten
+			const plan = this.planProgram(program)
+			if (typeof plan === "string") return { ...unwritten, unpruned: plan }
+			const used = this.usedIn(program, plan.planned)
+			return this.scanAs(
+				program,
+				plan,
+				unwritten,
+				used,
+				typeof used === "string" ? this.keptMembersMessageOf(used) : undefined
+			)
+		})
 	}
 
 	// where a Scope is created, naming it to each module reaching it, if it runs once
@@ -1059,6 +1177,7 @@ export class Precompiler {
 		const readsAllows = isRead("allows")
 		const piped = isRead("piped")
 		this.runsApart = modulesRunApart(program)
+		this.runsOnce = !!program.runsOnce
 		const [interned, baked] = this.internedIn(
 			plan,
 			readings.baked,
@@ -1089,7 +1208,8 @@ export class Precompiler {
 			written: {},
 			unscanned: new Map(),
 			cells: this.cellsOf(plan),
-			interned
+			interned,
+			sizes: this.sizesIn(plan)
 		}
 		this.usagesByProgram.set(program.key, usage)
 		const wrote = this.writeSmaller(program, plan, usage)
@@ -1119,12 +1239,33 @@ export class Precompiler {
 				false
 			:	this.linkProgram(program, plan, usage, wrote)
 		const { written, runtimes } = wrote
+		// one function declares the units of each validator it flattens, those a
+		// key or marker chose with the rest, which are told apart only as written
+		// before it: the rest weigh no more than either, so the lesser is theirs
+		const unflattened =
+			(
+				flattens &&
+				this.optimizeUnset &&
+				Object.values(written).some(module => module.chosen)
+			) ?
+				{ ...written }
+			:	undefined
 		usage.flat =
 			flattens ?
 				this.flattenWritten(written, plan.sources, program, runtimes)
 			:	undefined
 		usage.written = written
 		const issues = this.issuesOf(program, written, used)
+		usage.issues = issues
+		const timesArktype =
+			this.optimizeUnset ?
+				Math.min(
+					validatorsToArktypeOf(written, new Set(usage.flat?.replaced)),
+					unflattened && usage.flat ?
+						validatorsToArktypeOf(unflattened, new Set())
+					:	Infinity
+				)
+			:	0
 		return {
 			dropped,
 			linked,
@@ -1145,6 +1286,7 @@ export class Precompiler {
 				narrowsIssues(issues),
 			unpruned,
 			lost: readings.lost.length ? writeLostMessage(readings.lost) : undefined,
+			timesArktype: timesArktype > 1 ? timesArktype : undefined,
 			baked: readings.decisions,
 			issues
 		}
@@ -1225,12 +1367,14 @@ export class Precompiler {
 				}
 			}
 		}
-		const texts = new Map<unknown, string>()
+		this.siteModules = new Set(precompiled)
+		this.declaresOnlyById.clear()
+		const texts = new Map<unknown, CellText>()
 		for (const [site] of factories) {
 			for (const reference of site.references) {
-				if (!isCell.get(reference.value)) continue
+				if (!isCell.get(reference.value) || texts.has(reference.value)) continue
 				const text = this.closedPredicateTextOf(site, reference)
-				if (text !== undefined) texts.set(reference.value, text)
+				if (text) texts.set(reference.value, text)
 			}
 		}
 		// a validator can read one only where its site runs what sets it
@@ -1258,10 +1402,7 @@ export class Precompiler {
 				placeholders.lastIndexOf(placeholder)
 			)
 				continue
-			const cell: HoleCell = {
-				name: `hole${placeholder.slice(placeholder.indexOf(holeNameMarker) + holeNameMarker.length)}`,
-				text: texts.get(hole)
-			}
+			const cell: HoleCell = { name: cellNameOf(hole), ...texts.get(hole) }
 			byHole.set(hole, cell)
 			byPlaceholder.set(placeholder, cell)
 		}
@@ -1316,9 +1457,7 @@ export class Precompiler {
 			const collectIn = (root: BaseRoot) => {
 				if (seen.has(root)) return
 				seen.add(root)
-				for (const node of root.selectReferences(
-					node => holdsDefaults(node) || node.is("alias")
-				)) {
+				for (const node of root.selectReferences(holdsDefaultsOrAlias)) {
 					if (node.is("alias")) collectIn(node.resolution)
 					else collectDefaults(node as never, collected)
 				}
@@ -1345,13 +1484,14 @@ export class Precompiler {
 		return cells
 	}
 
-	// the text of a narrow written in place, which can read only its argument and
-	// what's closed over nothing of its module. What runs it never reads its name,
-	// which a variable holding it would change, as a build writes its description
+	// the text of a narrow a unit holds, which reads only what it's passed, what
+	// it declares and what it imports of modules loading which runs nothing. One
+	// reading only its argument is written where it's read; any other, in its
+	// cell's module, by a call, so nothing names it for a variable holding it
 	private closedPredicateTextOf(
 		site: Site,
 		reference: Site["references"][number]
-	): string | undefined {
+	): CellText | undefined {
 		const { value } = reference
 		const standIn = this.standInOf(value)
 		const node = standIn?.closure?.node
@@ -1362,7 +1502,6 @@ export class Precompiler {
 			reference.binding ||
 			reference.start !== node.start ||
 			reference.end !== node.end ||
-			!readsOnlyData.has(value as Fn) ||
 			declaredNameOf(node) !== "" ||
 			// a read of its Type before its site has run throws where a site sets it
 			this.isOnCycle(standIn!.module) ||
@@ -1373,7 +1512,81 @@ export class Precompiler {
 			)
 		)
 			return
-		return closedTextOf(node, standIn!.module)
+		return this.cellTextOf(cellNameOf(value), node, standIn!.module)
+	}
+
+	// a function's text as its cell's module holds it: what it reads of another
+	// module is imported there from the module declaring it, under a name of
+	// the cell's own, as units sharing a module share its names
+	private cellTextOf(
+		name: string,
+		node: Node,
+		module: SourceModule
+	): CellText | undefined {
+		const imports: Record<string, string[]> = {}
+		const aliases = new Map<Binding, string | undefined>()
+		const aliasOf = (binding: Binding) => {
+			if (aliases.has(binding)) return aliases.get(binding)
+			const target =
+				binding.kind === "import" ?
+					this.graph.importOf(binding, module)
+				:	undefined
+			let alias: string | undefined
+			if (
+				target?.kind === "binding" &&
+				!this.runsApart.has(target.module.id) &&
+				this.declaresOnly(target.module)
+			) {
+				alias = `${name}_${aliases.size}`
+				;(imports[target.module.id] ??= []).push(
+					`${formatImportName(target.name)} as ${alias}`
+				)
+			}
+			aliases.set(binding, alias)
+			return alias
+		}
+		// one that only tests data and rejects with a message is a call holding
+		// the test and the message, the test a function's name where it's one
+		const rejecting = rejectingOf(node, module)
+		const tested =
+			rejecting &&
+			closedTextOf(node, module, aliasOf, rejecting.callee ?? rejecting.test)
+		const rejects =
+			tested === undefined ? undefined
+			: rejecting!.callee ? `${tested}, ${rejecting!.message}`
+			: `${rejecting!.data} => ${rejecting!.fails ? "!" : ""}(${tested}), ${rejecting!.message}`
+		const text =
+			rejects === undefined ?
+				closedTextOf(node, module, aliasOf)
+			:	`/* @__PURE__ */ runtime.rejecting(${rejects})`
+		if (text === undefined) return
+		return {
+			text,
+			...(Object.keys(imports).length ? { imports } : {}),
+			...(rejects === undefined ? {} : { rejects })
+		}
+	}
+
+	// whether loading a module, and each it imports, runs nothing but
+	// declarations, so a unit importing it changes nothing by loading it first.
+	// A module the build writes imports units, and one on a cycle loads in an
+	// order its entry decides, so neither is
+	// (`isInert` asks another question, of a module declaring Types)
+	private declaresOnly(module: SourceModule): boolean {
+		let declares = this.declaresOnlyById.get(module.id)
+		if (declares === undefined) {
+			this.declaresOnlyById.set(module.id, false)
+			const imports =
+				this.siteModules.has(module.id) ? undefined : inertImportsOf(module)
+			declares =
+				!!imports &&
+				imports.every(specifier => {
+					const target = this.graph.resolve(specifier, module)
+					return target instanceof SourceModule && this.declaresOnly(target)
+				})
+			this.declaresOnlyById.set(module.id, declares)
+		}
+		return declares
 	}
 
 	// a module another plugin rewrote creates its holes anew, where what the scan
@@ -1397,11 +1610,15 @@ export class Precompiler {
 		const after = functionsIn(sites)
 		const nameOf = (hole: unknown) =>
 			declaredNameOf(this.standInOf(hole)!.closure!.node)
-		const isSameText = (text: string | undefined, hole: unknown) => {
+		const isSameText = ({ name, text, imports }: HoleCell, hole: unknown) => {
 			if (text === undefined) return true
 			const { closure, module } = this.standInOf(hole)!
-			const after = closedTextOf(closure!.node, module)
-			return after !== undefined && shapeOfCode(after) === shapeOfCode(text)
+			const after = this.cellTextOf(name, closure!.node, module)
+			return (
+				after !== undefined &&
+				shapeOfCode(after.text) === shapeOfCode(text) &&
+				JSON.stringify(after.imports) === JSON.stringify(imports)
+			)
 		}
 		const isSame = (i: number) =>
 			!cells.byHole.has(before[i]) ||
@@ -1412,7 +1629,7 @@ export class Precompiler {
 					readsOnlyData.has(before[i] as Fn) &&
 				returnsReports.has(after[i] as Fn) ===
 					returnsReports.has(before[i] as Fn) &&
-				isSameText(cells.byHole.get(before[i])!.text, after[i]) &&
+				isSameText(cells.byHole.get(before[i])!, after[i]) &&
 				sites.every(site =>
 					site.references.every(
 						reference => reference.value !== after[i] || reference.isOneValue
@@ -1435,6 +1652,17 @@ export class Precompiler {
 		}
 	}
 
+	// A function its module's own run declares is one value while that run is
+	// the only one. Where a module's text may run again, as native modules do
+	// for a chunk imported under another query, two runs must not differ, which
+	// sameEachRun proves of what it reads. A webpack or Rspack runtime keeps
+	// each module it ran in its registry and runs none twice, and the units a
+	// module reads are modules of that same registry, so there the function
+	// needs no proof: a second runtime on the page, or a worker's, runs its own
+	// copy of both. That leaves a module the bundle holds twice (runsApart),
+	// and one required again after its run threw under
+	// `output.strictModuleErrorHandling`, whose second run then sets what its
+	// validators read, as it would have had the first not thrown
 	private isCreatedOnce(hole: unknown): boolean {
 		const standIn = this.standInOf(hole)
 		const closure = standIn?.closure
@@ -1445,7 +1673,7 @@ export class Precompiler {
 			!isRepeated(closure.node) &&
 			!this.runsApart.has(standIn.module.id) &&
 			functionNameOf(hole as Fn).includes(holeNameMarker) &&
-			!!this.sameEachRun?.of(closure.node, standIn.module)
+			(this.runsOnce || !!this.sameEachRun?.of(closure.node, standIn.module))
 		)
 	}
 
@@ -1593,7 +1821,10 @@ export class Precompiler {
 		plan: ProgramPlan,
 		usage: ProgramUsage
 	): WrittenProgram | undefined {
-		const decides = combinesChecks(this.standalone)
+		const decides = combinesChecks({
+			...this.standalone,
+			optimize: usage.sizes ? "size" : "speed"
+		})
 		if (decides) usage.combines = true
 		const wrote = this.writeProgram(program, plan)
 		if (!wrote || !decides) return wrote
@@ -1618,12 +1849,16 @@ export class Precompiler {
 		wrote: WrittenProgram
 	): boolean {
 		const { sources } = plan
-		// a size build's units, where the bundle is one chunk, are one module
-		const isOneChunk =
-			!!program.isOneChunk && this.standalone.optimize === "size"
+		// units written for size, where the bundle is one chunk, are one module
+		const isOneChunk = !!program.isOneChunk && usage.sizes
+		const sharesCreators = !!usage.combines
+		// each module as written, before a link writes the units a site reads
+		// once into it
+		let unlinked = { ...wrote.written }
 		let link = this.linkWritten(wrote.written, sources, {
 			exposesAllows: usage.readsAllows,
-			isOneChunk
+			isOneChunk,
+			sharesCreators
 		})
 		// a unit a site creates its validator from is declared as that
 		// validator where validators expose allows
@@ -1632,9 +1867,11 @@ export class Precompiler {
 			const exposed = this.writeProgram(program, plan)
 			if (exposed) {
 				Object.assign(wrote, exposed)
+				unlinked = { ...wrote.written }
 				link = this.linkWritten(wrote.written, sources, {
 					exposesAllows: true,
-					isOneChunk
+					isOneChunk,
+					sharesCreators
 				})
 			} else {
 				usage.readsAllows = false
@@ -1650,7 +1887,8 @@ export class Precompiler {
 				shaped &&
 				this.linkWritten(shaped.written, sources, {
 					exposesAllows: usage.readsAllows,
-					isOneChunk
+					isOneChunk,
+					sharesCreators
 				})
 			if (shaped && shapedLink && shapesPayIn(shaped.written)) {
 				Object.assign(wrote, shaped)
@@ -1662,10 +1900,16 @@ export class Precompiler {
 		}
 		// each decision above weighs each call, so what they share is shared last
 		if (usage.combines) {
+			// from the units as written, as the links above wrote each unit a
+			// site of many chunks reads once into it, where it reads none of
+			// what they share. One chunk's links declared each in its module
+			if (!isOneChunk) Object.assign(wrote.written, unlinked)
 			const shared = this.linkWritten(wrote.written, sources, {
 				exposesAllows: usage.readsAllows,
 				isOneChunk,
-				sharesChecks: true
+				sharesChecks: true,
+				sharesCreators,
+				sharesUnits: !isOneChunk
 			})
 			return link.changed || shared.changed
 		}
@@ -1692,9 +1936,13 @@ export class Precompiler {
 	}
 
 	// what a bundle reads that its scan left out, as the loaders after the
-	// plugin built each module from what reached the plugin, as webpack's do:
-	// the read, and a module whose loaders' work makes it
-	unseenBuiltIn(program: ScannedProgram): UnseenBuilt | undefined {
+	// plugin built each module from what reached the plugin, as webpack's do,
+	// or as a Rollup plugin's transforms after it did: the read, and a module
+	// whose loaders' work makes it
+	unseenBuiltIn(
+		program: ScannedProgram,
+		after = "the loaders after it"
+	): UnseenBuilt | undefined {
 		const usage = this.usagesByProgram.get(program.key)
 		if (!usage) return
 		const runtimes = this.builtRuntimesOf(program, usage)
@@ -1704,13 +1952,19 @@ export class Precompiler {
 		// module as the plugin wrote it, as their sites are in the same order
 		const keys = new Map<string, string>()
 		for (const id in program.modules) {
-			const { built: code, transformed } = program.modules[id]
+			const { built: code, source, transformed } = program.modules[id]
 			if (code === undefined) continue
 			const written = runtimes.get(id)!
+			// one that reached the plugin as CommonJS, like a workspace package
+			// tsc built, reads no more as built: the scan left each member in
+			// what it loads with require()
+			const wasCommonJs = isCommonJs(this.add(id, source))
 			// it holds no import or export, so what it reads of a validator,
 			// through require() or exports, is beyond what the build follows
-			if (isCommonJs(this.add(id, code)))
+			if (isCommonJs(this.add(id, code))) {
+				if (wasCommonJs) continue
 				return { id, read: "", commonJs: true }
+			}
 			const runtime =
 				transformed && this.isTransformed(id) && this.importsArk(code, id) ?
 					this.plannedRuntimeOf(code, id, undefined, true)
@@ -1718,14 +1972,14 @@ export class Precompiler {
 			if (!runtime) {
 				return {
 					id,
-					read: `${this.graph.pathOf(id)}, as the loaders after it built it, fails to precompile`
+					read: `${this.graph.pathOf(id)}, as ${after} built it, fails to precompile`
 				}
 			}
 			for (const kind of ["validators", "modules"] as const) {
 				if (runtime[kind].length !== written[kind].length) {
 					return {
 						id,
-						read: `${this.graph.pathOf(id)} creates ${runtime[kind].length} ${kind === "modules" ? "Modules" : kind} as the loaders after it built it, and ${written[kind].length} as it wrote it`
+						read: `${this.graph.pathOf(id)} creates ${runtime[kind].length} ${kind === "modules" ? "Modules" : kind} as ${after} built it, and ${written[kind].length} as it wrote it`
 					}
 				}
 				for (const [i, site] of runtime[kind].entries())
@@ -1753,7 +2007,51 @@ export class Precompiler {
 			if (readWith(ids.slice(0, middle))) most = middle
 			else fewest = middle
 		}
-		return { id: ids[most - 1], read: readWith(ids.slice(0, most)) ?? read }
+		return {
+			id: ids[most - 1],
+			read: readWith(ids.slice(0, most)) ?? read,
+			members: this.unseenMembersIn(
+				program,
+				new Map([...runtimes, ...built]),
+				usage,
+				keys
+			)
+		}
+	}
+
+	// each member the modules read that it left out, where members, set true
+	// for each, has a build keep all they read: where they call no validator,
+	// read no allows and pass no traversal that it left out too
+	private unseenMembersIn(
+		program: ScannedProgram,
+		runtimes: ReadonlyMap<string, RuntimeModule>,
+		usage: ProgramUsage,
+		keys: ReadonlyMap<string, string>
+	): string[] | undefined {
+		const used = this.usedIn(program, runtimes)
+		if (
+			typeof used === "string" ||
+			(!usage.called && used.has("call")) ||
+			(!usage.readsAllows && used.has("allows")) ||
+			(!usage.piped && used.has("piped"))
+		)
+			return
+		const members: string[] = [
+			...defaultMembers.filter(
+				member =>
+					usage.members[member] === false &&
+					this.members[member] === undefined &&
+					used.has(member)
+			),
+			...this.unbakedIn(program, runtimes, usage, keys)
+		]
+		// its issues then hold what a read of each of those needs
+		const issues =
+			usage.issues &&
+			issuesReading(usage.issues, member => members.includes(member))
+		return unreadIssuesOf(issues, member => used.has(member)) ? undefined : (
+				members
+			)
 	}
 
 	// each module of a program as the host emitted it, or why one can't be read
@@ -1798,7 +2096,7 @@ export class Precompiler {
 		keys?: ReadonlyMap<string, string>
 	): string | undefined {
 		const used = this.usedIn(program, runtimes)
-		const unbaked = this.unbakedIn(program, runtimes, usage, keys)
+		const [unbaked] = this.unbakedIn(program, runtimes, usage, keys)
 		if (unbaked) return `a module reads ${unbaked} of a validator`
 		const dropped = defaultMembers.filter(
 			member =>
@@ -1807,7 +2105,11 @@ export class Precompiler {
 		// a read it can't follow may need any member, where it left one out
 		if (typeof used === "string") {
 			return (
-					dropped.length || !usage.called || !usage.readsAllows || !usage.piped
+					dropped.length ||
+						!usage.called ||
+						!usage.readsAllows ||
+						!usage.piped ||
+						unreadIssuesOf(usage.issues, () => true)
 				) ?
 					used
 				:	undefined
@@ -1819,9 +2121,10 @@ export class Precompiler {
 			return "a module reads a validator's allows"
 		if (!usage.piped && used.has("piped"))
 			return "a module passes a validator a traversal"
+		return unreadIssuesOf(usage.issues, member => used.has(member))
 	}
 
-	// an introspection member the bundle as built reads of a validator its
+	// each introspection member the bundle as built reads of a validator its
 	// module, as written, didn't bake
 	private unbakedIn(
 		program: ScannedProgram,
@@ -1829,7 +2132,8 @@ export class Precompiler {
 		usage: ProgramUsage,
 		// each site's key as the plugin wrote it, by its key as built
 		keys?: ReadonlyMap<string, string>
-	): IntrospectionMember | undefined {
+	): IntrospectionMember[] {
+		const unbaked = new Set<IntrospectionMember>()
 		const { baked } = this.readingsIn({
 			...this.usageProgramOf(program, runtimes),
 			whole: true
@@ -1842,9 +2146,10 @@ export class Precompiler {
 				usage.sources[id] === program.modules[id]?.source ?
 					usage.baked?.get(key)
 				:	usage.rewrittenBaked.get(key)
-			const unbaked = members.find(member => !written?.members.includes(member))
-			if (unbaked) return unbaked
+			for (const member of members)
+				if (!written?.members.includes(member)) unbaked.add(member)
 		}
+		return [...unbaked]
 	}
 
 	// whether the bundle as built keeps a read of a module the flat function
@@ -1930,12 +2235,16 @@ export class Precompiler {
 		program: ScannedProgram,
 		modules: ReadonlyMap<string, RuntimeModule>
 	): UsageProgram {
-		return {
+		const usageProgram: UsageProgram = {
 			entries: new Set(program.entries),
 			exposed: new Set(program.exposed),
+			exposesLoaded: !!program.exposesLoaded,
 			modules,
-			resolve: (specifier, importer) => program.targets[importer]?.[specifier]
+			resolve: (specifier, importer) => program.targets[importer]?.[specifier],
+			reached: () =>
+				reachedModulesOf(usageProgram, this.graph, this.readModules)
 		}
+		return usageProgram
 	}
 
 	// the introspection members members leaves each site's validator, as code
@@ -2015,7 +2324,11 @@ export class Precompiler {
 					target.kind === "binding" || target.kind === "expression" ?
 						this.interpreter.exportValue(target).value
 					:	undefined
-				if (target.kind !== "namespace" && !isBakeable(value)) continue
+				if (
+					target.kind !== "namespace" &&
+					(!isBakeable(value) || this.isExportNonExtensible(target))
+				)
+					continue
 				for (const reference of binding.references) {
 					// an export is read by the modules importing it
 					const [, parent] = operatorOf(reference.id)
@@ -2059,7 +2372,7 @@ export class Precompiler {
 							exported.kind === "binding" || exported.kind === "expression" ?
 								this.interpreter.exportValue(exported).value
 							:	undefined
-						if (isBakeable(value))
+						if (isBakeable(value) && !this.isExportNonExtensible(exported))
 							seeds.push({ runtime, node: parent!, held: validatorHeld, value })
 						break
 					}
@@ -2119,6 +2432,96 @@ export class Precompiler {
 			:	undefined
 	}
 
+	private isNonExtensibleCall(node: Node, module: SourceModule): boolean {
+		const unwrapped = unwrapChain(node)
+		if (unwrapped.type !== "CallExpression") return false
+		const callee = unwrapChain(unwrapped.callee)
+		if (callee.type !== "MemberExpression") return false
+		const obj = unwrapChain(callee.object)
+		if (obj.type !== "Identifier" || module.scopes.byId.get(obj)?.binding)
+			return false
+		const name = memberNameOf(callee)
+		return (
+			obj.name === "Object" &&
+			(name === "freeze" || name === "seal" || name === "preventExtensions")
+		)
+	}
+
+	private isBindingNonExtensible(
+		binding: Binding,
+		module: SourceModule,
+		seen = new Set<Binding>()
+	): boolean {
+		if (seen.has(binding)) return false
+		seen.add(binding)
+		for (const reference of binding.references) {
+			const [operand, parent] = operatorOf(reference.id)
+			if (
+				parent?.type === "CallExpression" &&
+				parent.arguments[0] === operand &&
+				this.isNonExtensibleCall(parent, module)
+			)
+				return true
+			if (
+				parent?.type === "VariableDeclarator" &&
+				parent.init === operand &&
+				parent.id.type === "Identifier"
+			) {
+				const alias = module.scopes.bindingsById.get(parent.id)
+				if (alias && this.isBindingNonExtensible(alias, module, seen))
+					return true
+			}
+		}
+		const init =
+			binding.declaration.type === "VariableDeclarator" ?
+				binding.declaration.init
+			:	undefined
+		return !!init && this.isNodeNonExtensible(init, module, seen)
+	}
+
+	private isNodeNonExtensible(
+		node: Node,
+		module: SourceModule,
+		seen = new Set<Binding>()
+	): boolean {
+		const unwrapped = unwrapChain(node)
+		if (this.isNonExtensibleCall(unwrapped, module)) return true
+		if (unwrapped.type === "Identifier") {
+			const binding = module.scopes.byId.get(unwrapped)?.binding
+			if (binding) return this.isBindingNonExtensible(binding, module, seen)
+		}
+		return false
+	}
+
+	private isExportNonExtensible(target: ImportTarget): boolean {
+		if (target.kind === "binding")
+			return this.isBindingNonExtensible(target.binding, target.module)
+		if (target.kind === "expression")
+			return this.isNodeNonExtensible(target.node, target.module)
+		return false
+	}
+
+	private isSiteNonExtensible(site: Span, module: SourceModule): boolean {
+		const node = nodeAt(module, site)
+		if (!node) return false
+		const [operand, parent] = operatorOf(node)
+		if (
+			parent?.type === "CallExpression" &&
+			parent.arguments[0] === operand &&
+			this.isNonExtensibleCall(parent, module)
+		)
+			return true
+		if (
+			parent?.type === "VariableDeclarator" &&
+			parent.init === operand &&
+			parent.id.type === "Identifier"
+		) {
+			const binding = module.scopes.bindingsById.get(parent.id)
+			return !!binding && this.isBindingNonExtensible(binding, module)
+		}
+		return false
+	}
+
 	// the Types a module exports, by name, as an import of it whole reads them
 	private validatorExportsOf(
 		module: SourceModule,
@@ -2144,7 +2547,8 @@ export class Precompiler {
 				continue
 			}
 			const value = this.exportedValueOf(module, name)
-			if (isBakeable(value)) result[name] = value
+			if (isBakeable(value) && !this.isExportNonExtensible(exported))
+				result[name] = value
 		}
 		return result
 	}
@@ -2202,19 +2606,58 @@ export class Precompiler {
 		return runtimeModuleOf(module, folded, kept, read, inputs, factoriesBySite)
 	}
 
+	// each strategy's modules are linked as a build of their own, as validators
+	// written otherwise share no unit: the build's own first, then those it
+	// optimizes otherwise, where only a build for size shares what it calls
 	private linkWritten(
 		written: Record<string, PrecompiledModule>,
 		sources: Record<string, string>,
 		opts: LinkOptions
 	): { changed: boolean; unexposed: number } {
+		const strategies = new Set([""])
+		for (const id in written) {
+			for (const specifier in written[id].modules)
+				strategies.add(strategyOfSpecifier(specifier))
+		}
+		let changed = false
+		let unexposed = 0
+		for (const strategy of strategies) {
+			const linked = this.linkStrategy(
+				written,
+				sources,
+				strategy,
+				(strategy || this.standalone.optimize) === "size" ?
+					opts
+				:	{ exposesAllows: !!opts.exposesAllows }
+			)
+			changed ||= linked.changed
+			unexposed += linked.unexposed
+		}
+		return { changed, unexposed }
+	}
+
+	private linkStrategy(
+		written: Record<string, PrecompiledModule>,
+		sources: Record<string, string>,
+		strategy: string,
+		opts: LinkOptions
+	): { changed: boolean; unexposed: number } {
 		const sites: Record<string, LinkedSite> = {}
 		const modules: Record<string, string> = {}
+		// what other strategies wrote, which this one's link leaves as it is
+		const apart: Record<string, string> = {}
 		for (const id in written) {
 			sites[id] = { source: sources[id], code: written[id].code }
-			Object.assign(modules, written[id].modules)
+			for (const specifier in written[id].modules) {
+				;(strategyOfSpecifier(specifier) === strategy ? modules : apart)[
+					specifier
+				] = written[id].modules[specifier]
+			}
 		}
 		const linked = linkBundle(sites, modules, opts)
 		if (!linked) return { changed: false, unexposed: 0 }
+		if (strategy) nameUnder(strategy, linked)
+		Object.assign(linked.modules, apart)
 		let changed = false
 		for (const id in written) {
 			const { code, map } = linked.sites[id]
@@ -2253,9 +2696,14 @@ export class Precompiler {
 	): FlatBundle | undefined {
 		const sites: Record<string, string> = {}
 		const modules: Record<string, string> = {}
+		// what a strategy for size wrote, whose units are module constants already
+		const apart: Record<string, string> = {}
 		for (const id in written) {
 			sites[id] = written[id].code
-			Object.assign(modules, written[id].modules)
+			for (const specifier in written[id].modules) {
+				;(strategyOfSpecifier(specifier) ? apart : modules)[specifier] =
+					written[id].modules[specifier]
+			}
 		}
 		const flat = flattenBundle(sites, modules, {
 			modules: [...runtimes.values()].map(runtime => runtime.module),
@@ -2263,7 +2711,7 @@ export class Precompiler {
 			resolve: (specifier, importer) => program.targets[importer]?.[specifier]
 		})
 		if (!flat) return
-		const reach = reacherOf(flat.modules)
+		const reach = reacherOf({ ...apart, ...flat.modules })
 		for (const id in written) {
 			written[id] = flatWrittenOf(
 				written[id],
@@ -2332,6 +2780,7 @@ export class Precompiler {
 		if (files.length) {
 			this.namesArkById = Object.create(null)
 			this.componentsById = Object.create(null)
+			this.onCycleById = Object.create(null)
 			this.loadedBeforeConfigure = undefined
 		}
 		// a build's, which the next scans and reports again
@@ -2372,36 +2821,40 @@ export class Precompiler {
 
 	// its sites and diagnostics before validators are written
 	analyzeSites(source: string, id: string): ModuleAnalysis {
-		const module = this.add(id, source)
-		// analyzed under the thread's configuration
-		if (threadConfiguration) this.configuration ??= this.applyConfiguration()
-		const analysis = this.analysisOf(module)
-		analysis.diagnostics.push(...this.checkConfigOrder(module))
-		return analysis
+		return this.withActive(() => {
+			const module = this.add(id, source)
+			// analyzed under the thread's configuration
+			if (threadConfiguration) this.configuration ??= this.applyConfiguration()
+			const analysis = this.analysisOf(module)
+			analysis.diagnostics.push(...this.checkConfigOrder(module))
+			return analysis
+		})
 	}
 
 	// a module another plugin writes, like a compiled Svelte component, is read but not precompiled
 	checkUnwritten(source: string, id: string, mappings?: string): Diagnostic[] {
-		if (this.mode !== "standalone" || !this.importsArk(source, id)) return []
-		const module = this.add(id, source, mappings)
-		this.configuration ??= this.applyConfiguration()
-		const { sites, diagnostics } = this.analysisOf(module)
-		for (const site of sites) {
-			if (site.status === "island") continue
-			diagnostics.push(
-				this.diagnostic(
-					module,
-					site,
-					"unsupported",
-					`${module.snippetOf(site)} can't be precompiled in a module another plugin writes`,
-					[
-						`the build reads ${module.path} only once another plugin has written it, so it can't write a validator there`
-					],
-					unwrittenHint
+		return this.withActive(() => {
+			if (this.mode !== "standalone" || !this.importsArk(source, id)) return []
+			const module = this.add(id, source, mappings)
+			this.configuration ??= this.applyConfiguration()
+			const { sites, diagnostics } = this.analysisOf(module)
+			for (const site of sites) {
+				if (site.status === "island") continue
+				diagnostics.push(
+					this.diagnostic(
+						module,
+						site,
+						"unsupported",
+						`${module.snippetOf(site)} can't be precompiled in a module another plugin writes`,
+						[
+							`the build reads ${module.path} only once another plugin has written it, so it can't write a validator there`
+						],
+						unwrittenHint
+					)
 				)
-			)
-		}
-		return diagnostics
+			}
+			return diagnostics
+		})
 	}
 
 	// a config module given anew is read again
@@ -2485,16 +2938,19 @@ export class Precompiler {
 		importsOf = (id: string) =>
 			this.textImportsOf(this.graph.host.readFile(id) ?? "", id)
 	): string[] {
-		const result = [id]
-		for (let i = 0; i < result.length; i++) {
-			for (const target of importsOf(result[i]))
-				if (!result.includes(target)) result.push(target)
-		}
-		return result
+		// in the order reached: a Set iterates what's added as it goes
+		const result = new Set([id])
+		for (const reached of result)
+			for (const target of importsOf(reached)) result.add(target)
+		return [...result]
 	}
 
-	// read from text, so type-only imports count
+	// read from text, so type-only imports count. Each input of each site asks
+	// it of its module, and the answer reads every module that one reaches, so
+	// it's kept until a file changes
 	private isOnCycle(module: SourceModule): boolean {
+		const cached = this.onCycleById[module.id]
+		if (cached?.[0] === module.source) return cached[1]
 		let isOnCycle = false
 		this.textClosureOf(module.id, id => {
 			const imports = this.textImportsOf(
@@ -2504,6 +2960,7 @@ export class Precompiler {
 			isOnCycle ||= imports.includes(module.id)
 			return imports
 		})
+		this.onCycleById[module.id] = [module.source, isOnCycle]
 		return isOnCycle
 	}
 
@@ -2607,11 +3064,6 @@ export class Precompiler {
 					:	versionHint
 			})
 		}
-		// arktype's own dependencies may resolve to copies of their own
-		if (name === "arktype")
-			reports.push(...this.readCopies("@ark/schema", entry))
-		if (name !== "@ark/util")
-			reports.push(...this.readCopies("@ark/util", entry))
 		return reports
 	}
 
@@ -2682,6 +3134,33 @@ export class Precompiler {
 		return result
 	}
 
+	// each script the modules import that a build transforms too, as a
+	// workspace package's source a bundler resolves past its node_modules link
+	transformedImportsOf(ids: string[], packages: string[]): string[] {
+		const { include, exclude } = transformedFilterOf(packages)
+		const imported: string[] = []
+		const seen = new Set(ids)
+		for (const id of ids) {
+			const source = this.graph.host.readFile(id)
+			if (source === undefined) continue
+			for (const [, specifier] of source.matchAll(loadedSpecifier)) {
+				if (arkPackageSpecifier.test(specifier)) continue
+				const target = this.graph.host.resolve(specifier, id)
+				if (
+					target &&
+					!seen.has(target) &&
+					include.test(target) &&
+					!exclude.test(target) &&
+					!/\.d\.[cm]?ts$/.test(target)
+				) {
+					seen.add(target)
+					imported.push(target)
+				}
+			}
+		}
+		return imported
+	}
+
 	private packageOf(
 		name: string,
 		entry: string
@@ -2691,9 +3170,13 @@ export class Precompiler {
 			root !== dirname(root);
 			root = dirname(root)
 		) {
-			const manifest = this.graph.host.readFile(join(root, "package.json"))
+			const manifestPath = join(root, "package.json")
+			const manifest = this.graph.host.readFile(manifestPath)
 			if (manifest === undefined) continue
-			const { name: packageName, version } = JSON.parse(manifest)
+			const { name: packageName, version } = parsePackageManifest(
+				manifest,
+				manifestPath
+			)
 			if (packageName === name) return [root, version ?? "unknown"]
 		}
 		return [dirname(entry), "unknown"]
@@ -2703,17 +3186,17 @@ export class Precompiler {
 	// keyed by reads drops it after an upgrade
 	get ownManifests(): string[] {
 		return [
-			...(["arktype", "@ark/schema", "@ark/util"] as const).map(
-				name => this.ownPackageOf(name)[0]
-			),
+			this.ownPackageOf("arktype")[0],
 			this.packageOf("@ark/aot", fileURLToPath(import.meta.url))[0]
 		].map(root => join(root, "package.json"))
 	}
 
 	// the @ark/aot released with a program's arktype, which arktype's package.json names
 	private versionHintOf(root: string, version: string): string {
-		const { arkAotVersion } = JSON.parse(
-			this.graph.host.readFile(join(root, "package.json"))!
+		const manifestPath = join(root, "package.json")
+		const { arkAotVersion } = parsePackageManifest(
+			this.graph.host.readFile(manifestPath)!,
+			manifestPath
 		)
 		return arkAotVersion ?
 				writeVersionHint(version, arkAotVersion)
@@ -2748,16 +3231,23 @@ export class Precompiler {
 		// the bundle a scan read, whose validators lack what no read needs
 		program?: string
 	): PrecompiledModule {
-		const written = this.writtenIn(program, id, source)
-		if (written) return written
-		const precompiled = this.precompileUnscanned(source, id, mappings, program)
-		const usage =
-			program === undefined ? undefined : this.usagesByProgram.get(program)
-		if (!usage?.flat) return precompiled
-		const flat = this.flatUnscannedOf(precompiled, source, id, usage.flat)
-		// as the bundle holds it, which the host checks once it's built
-		usage.unscanned.set(id, [source, flat])
-		return flat
+		return this.withActive(() => {
+			const written = this.writtenIn(program, id, source)
+			if (written) return written
+			const precompiled = this.precompileUnscanned(
+				source,
+				id,
+				mappings,
+				program
+			)
+			const usage =
+				program === undefined ? undefined : this.usagesByProgram.get(program)
+			if (!usage?.flat) return precompiled
+			const flat = this.flatUnscannedOf(precompiled, source, id, usage.flat)
+			// as the bundle holds it, which the host checks once it's built
+			usage.unscanned.set(id, [source, flat])
+			return flat
+		})
 	}
 
 	// one another plugin rewrote reads the units as the rest do
@@ -2775,11 +3265,17 @@ export class Precompiler {
 			return precompiled
 		const site = flat.rewrite(id, precompiled.code, precompiled.modules)
 		if (site) {
+			// what a strategy for size wrote stays as written
+			const apart = Object.fromEntries(
+				Object.entries(precompiled.modules).filter(([specifier]) =>
+					strategyOfSpecifier(specifier)
+				)
+			)
 			return flatWrittenOf(
 				precompiled,
 				site,
 				source,
-				reacherOf({ ...flat.modules, ...site.modules })
+				reacherOf({ ...apart, ...flat.modules, ...site.modules })
 			)
 		}
 		// its units would be copies of those the bundle reads from one
@@ -2816,14 +3312,17 @@ export class Precompiler {
 		const { sites, diagnostics } = this.analysisOf(module)
 		diagnostics.push(...this.checkConfigOrder(module))
 		diagnostics.push(...this.copyDiagnosticsOf(module))
+		if (this.mode === "standalone")
+			diagnostics.push(...this.chooseStrategies(module, sites))
 		const prefix = prefixOf(source, id)
 		const modules: Record<string, string> = {}
 		// locals for virtual modules' exports, by specifier
 		const imports: Record<string, Record<string, string>> = {}
 		let issues: IssueFeatures | undefined
 		let inputImports = ""
+		let chosen: string[] = []
 		if (this.mode === "standalone") {
-			;[issues, inputImports] = this.writeStandalone(
+			;[issues, inputImports, chosen] = this.writeStandalone(
 				module,
 				sites,
 				s,
@@ -2853,6 +3352,7 @@ export class Precompiler {
 			diagnostics,
 			modules: this.inline ? {} : modules,
 			issues,
+			...(chosen.length && { chosen }),
 			foldedHelpers:
 				this.mode === "standalone" ?
 					this.foldedHelpersOf(module).map(([name]) => name)
@@ -2937,8 +3437,8 @@ export class Precompiler {
 		imports: Record<string, Record<string, string>>,
 		diagnostics: Diagnostic[],
 		reads: ProgramReads
-	): [issues: IssueFeatures, inputImports: string] {
-		const [inputImports, written] = this.foldSites(
+	): [issues: IssueFeatures, inputImports: string, chosen: string[]] {
+		const [inputImports, written, chosen, folded, kept] = this.foldSites(
 			module,
 			sites,
 			s,
@@ -2949,11 +3449,12 @@ export class Precompiler {
 			reads
 		)
 		this.linkIslands(module, sites, s, prefix)
+		this.inlineRegexCalls(module, folded, kept, s)
 		this.markProgress(module, sites, s, prefix)
 		if (this.checkHelpers) this.registerHelpers(module, s)
 		// esbuild loads stdin as written, which holding no site leaves it
 		if (this.mode === "standalone" && !module.id.includes("<stdin>."))
-			this.nameErrorsClass(module, sites, s, prefix)
+			this.nameErrorsClass(module, folded, kept, s, prefix)
 		if (module.id === this.config) this.stampConfiguration(module, s)
 		return [
 			// an island's errors are arktype's, which may hold anything
@@ -2962,18 +3463,56 @@ export class Precompiler {
 				.map(
 					([specifier, locals]) =>
 						`\nimport { ${Object.keys(locals)
-							.map(name => `${name} as ${locals[name]}`)
+							.map(name => `${formatImportName(name)} as ${locals[name]}`)
 							.join(", ")} } from ${JSON.stringify(specifier)}`
 				)
-				.join("")
+				.join(""),
+			chosen
 		]
+	}
+
+	// arkregex's regex is `(src, flags) => new RegExp(src, flags)`, typed, so
+	// `regex(src, flags)` or `regex.as(src, flags)` outside a site is written as
+	// `new RegExp(src, flags)`, which saves a call; a bare read like `[regex]`
+	// still reads it from arktype/runtime
+	private inlineRegexCalls(
+		module: SourceModule,
+		folded: readonly Span[],
+		kept: readonly Span[],
+		s: MagicString
+	): void {
+		for (const reference of module.scopes.references) {
+			const id = reference.id
+			if (isInIsland(id, module) || isErased(id, folded, kept)) continue
+			const [name, read] = this.graph.arkExportOf(reference, module) ?? []
+			if (name !== "regex" || !read) continue
+			const parent = read.parent
+			const callee =
+				(
+					parent?.type === "MemberExpression" &&
+					parent.object === read &&
+					!parent.computed &&
+					!parent.optional &&
+					parent.property.name === "as"
+				) ?
+					parent
+				:	read
+			const call = callee.parent
+			if (
+				call?.type === "CallExpression" &&
+				call.callee === callee &&
+				!call.optional
+			)
+				s.overwrite(callee.start, callee.end, "new RegExp")
+		}
 	}
 
 	// `type.errors` is `ArkErrors`, which leaves `type`, a frozen object holding
 	// only it, for no read outside a site
 	private nameErrorsClass(
 		module: SourceModule,
-		sites: Site[],
+		folded: readonly Span[],
+		kept: readonly Span[],
 		s: MagicString,
 		prefix: string
 	): void {
@@ -3002,7 +3541,7 @@ export class Precompiler {
 						member.optional ||
 						memberNameOf(member) !== "errors" ||
 						isWriteTarget(member) ||
-						sites.some(site => contains(site, member))
+						isErased(member, folded, kept)
 					)
 						continue
 					s.overwrite(member.start, member.end, name)
@@ -3084,7 +3623,7 @@ export class Precompiler {
 					inserted +=
 						name === "default" ?
 							`\nimport ${locals[name]} from ${from}`
-						:	`\nimport { ${name} as ${locals[name]} } from ${from}`
+						:	`\nimport { ${formatImportName(name)} as ${locals[name]} } from ${from}`
 				}
 			}
 		}
@@ -3114,9 +3653,9 @@ export class Precompiler {
 		const config = this.config
 		if (
 			config === undefined ||
-			this.standalone.optimize !== "size" ||
 			!this.configures ||
-			module.id === config
+			module.id === config ||
+			!this.writesForSize(module)
 		)
 			return
 		const isLoaded =
@@ -3332,12 +3871,24 @@ export class Precompiler {
 					}
 		}
 		if (evaluated) {
+			if (!problem) {
+				configuration.interpreter = this.interpreter
+				configure(evaluated.value as never)
+			}
 			threadConfiguration = configuration
-			if (!problem) configure(evaluated.value as never)
 		}
 		// so a later configure() throws, as after the first Type
 		void ark.internal.cfg
 		return configuration
+	}
+
+	// keeps the shared thread configuration's writer interpreter on the active
+	// stack when a replacement Precompiler runs sites under its writers
+	private withActive<t>(run: () => t): t {
+		const configInterpreter = threadConfiguration?.interpreter
+		return configInterpreter && configInterpreter !== this.interpreter ?
+				configInterpreter.withActive(() => this.interpreter.withActive(run))
+			:	this.interpreter.withActive(run)
 	}
 
 	get conflictsWithThread(): boolean {
@@ -3572,7 +4123,12 @@ export class Precompiler {
 		reads: ProgramReads
 	): [
 		inputImports: Record<string, Record<string, string>>,
-		issues: IssueFeatures
+		issues: IssueFeatures,
+		// each local a site reads a validator by that a key or marker chose
+		// the strategy of
+		chosen: string[],
+		folded: Span[],
+		kept: Span[]
 	] {
 		if (reads.scanned && reads.cells)
 			this.adoptCells(module, sites, reads.scanned, reads.cells, diagnostics)
@@ -3586,7 +4142,7 @@ export class Precompiler {
 		)
 		const { namesBySite, factoriesBySite, folded } = plan
 		const configured = this.configuredOf(module)
-		const [validators, bakes] = this.writePlanned(
+		const [written, bakes] = this.writePlanned(
 			module,
 			sites,
 			plan,
@@ -3594,37 +4150,73 @@ export class Precompiler {
 			reads,
 			diagnostics
 		)
-		const folding: Folding = {
+		// what each artifact's sites share as they're folded
+		const inputImports: Folding["inputImports"] = {}
+		const imported = new Set<string>()
+		const kept: Span[] = []
+		const passed: Binding[] = []
+		const read: Binding[] = []
+		const foldingOf = ({
+			validators,
+			strategy
+		}: Pick<WrittenValidators, "validators" | "strategy">): Folding => ({
 			module,
 			s,
 			prefix,
 			validators,
-			specifier: `~arktype/${hashOf(validators.code)}`,
+			specifier: `~arktype/${strategy && `${strategy}/`}${hashOf(validators.code)}`,
 			configured,
 			modules,
 			imports,
-			inputImports: {},
-			imported: new Set(),
+			inputImports,
+			imported,
 			checking: new Set(validators.checking),
-			kept: [],
-			passed: [],
-			read: [],
+			kept,
+			passed,
+			read,
 			fixedAt: Infinity,
 			cells: reads.cells
-		}
+		})
+		const foldings = written.map(foldingOf)
+		// a site that throws a ParseError imports no validator
+		const unwritten = foldingOf({ validators: noValidators, strategy: "" })
+		const foldingNamed = (name: string) =>
+			foldings[written.findIndex(({ names }) => names.has(name))] ?? unwritten
+		const choosesHere = this.choosesIn(module)
+		// each local a site whose strategy was chosen reads, and each another does
+		const chosen = new Set<string>()
+		const unchosen = new Set<string>()
 		for (const [site, name] of namesBySite) {
+			const folding = foldingNamed(name)
 			this.foldSite(site, name, factoriesBySite.get(site), folding)
 			folded.push(site)
+			if (!choosesHere) continue
+			const strategy = this.strategyOf(module, site)
+			const read =
+				!isKeyConflict(strategy) && strategy.name !== undefined ?
+					chosen
+				:	unchosen
+			for (const local of foldedLocalsOf(folding.validators, name, prefix))
+				read.add(local)
 		}
 		for (const { name, reads, sites } of bakes) {
-			importFolded(undefined, name, prefix + name, undefined, folding)
+			importFolded(
+				undefined,
+				name,
+				prefix + name,
+				undefined,
+				foldingNamed(name)
+			)
 			for (const read of reads) bakeAt(s, module, read, prefix + name)
 			for (const site of sites ?? []) {
 				s.prependRight(site.start, `${prefix}${name}(`)
 				s.appendLeft(site.end, ")")
 			}
 		}
-		const { inputImports, kept, passed, read, fixedAt } = folding
+		const fixedAt = Math.min(
+			unwritten.fixedAt,
+			...foldings.map(folding => folding.fixedAt)
+		)
 		// fixed at the first droppable site, as arktype does at its first Type
 		if (fixedAt !== Infinity && configured !== false) {
 			const fixer = writeConfigFixer(configured)
@@ -3633,7 +4225,7 @@ export class Precompiler {
 			imports[fixerSpecifier] = { default: `${prefix}fixConfig` }
 			s.appendLeft(fixedAt, `${prefix}fixConfig()\n`)
 		}
-		const pruned = this.replaceArktypeImports(module, s, prefix, folded)
+		const pruned = this.replaceArktypeImports(module, s, prefix, folded, kept)
 		keepImportedModules(module, folded, kept, passed, pruned, s)
 		this.runtimesById[module.id] = runtimeModuleOf(
 			module,
@@ -3648,9 +4240,23 @@ export class Precompiler {
 			),
 			factoriesBySite
 		)
-		this.checkRuntimeImports(module, sites, diagnostics)
+		this.checkRuntimeImports(module, sites, kept, diagnostics)
 		diagnostics.sort((l, r) => l.start - r.start)
-		return [inputImports, validators.issues]
+		const issues: IssueFeatures = { ...noIssueFeatures }
+		for (const { validators } of written) {
+			for (const k in issues) {
+				const feature = k as keyof IssueFeatures
+				issues[feature] ||= validators.issues[feature]
+			}
+		}
+		return [
+			inputImports,
+			issues,
+			// what both read is weighed, as the rest is
+			[...chosen].filter(local => !unchosen.has(local)),
+			folded,
+			kept
+		]
 	}
 
 	// the config a module's validators are stamped with, where the build configures one
@@ -3687,7 +4293,7 @@ export class Precompiler {
 			interned
 		}: ProgramReads,
 		diagnostics: Diagnostic[]
-	): [validators: StandaloneModules, bakes: ImportedBake[]] {
+	): [written: WrittenValidators[], bakes: ImportedBake[]] {
 		const { namesBySite, exportsByName } = plan
 		let bakes: ImportedBake[] = []
 		let readsAlone = false
@@ -3711,7 +4317,9 @@ export class Precompiler {
 				// a frozen validator takes no member its importer bakes
 				...(!this.standalone.freeze && {
 					importersBake: (exporter, name, value) =>
-						isBakeable(value) && this.exportedValueOf(exporter, name) === value,
+						isBakeable(value) &&
+						this.exportedValueOf(exporter, name) === value &&
+						!this.isExportNonExtensible(this.graph.exportOf(exporter, name)),
 					equalsBake: isBakeable
 				})
 			}
@@ -3735,8 +4343,12 @@ export class Precompiler {
 			const members = baked.get(siteKeyOf(module.id, site))
 			if (!members) continue
 			// its equal in another module may be created first, so it's baked as
-			// what reads that is
-			if (readsAlone && isBakeable(site.value)) {
+			// what reads that is — unless this module makes it non-extensible
+			if (
+				readsAlone &&
+				isBakeable(site.value) &&
+				!this.isSiteNonExtensible(site, module)
+			) {
 				const bake: ImportedBake = {
 					name: `bake${bakes.length}`,
 					baked: { bakes: site.value, ...members },
@@ -3749,52 +4361,59 @@ export class Precompiler {
 		}
 		for (;;) {
 			const refusalsByName: Record<string, string[]> = {}
-			const write = (defers: boolean) =>
-				writeValidators(
-					exportsByName,
-					{
-						...this.standalone,
-						holdsIds: this.holdsIds,
-						members,
-						called,
-						readsAllows,
-						piped,
-						combines,
-						shapes,
-						cells,
-						interned,
-						scopeNameOf: scope => this.scopeNameOf(scope, module),
-						baked: bakedByName,
-						configured,
-						bake: write => this.bake(write),
-						sharedWrites: this.sharedWrites,
-						defers,
-						// a unit a first call reads runs at its first call too
-						hoisted: this.isReachedEarly(module) || defers,
-						// shadow mode calls what it compares
-						values: !this.shadow,
-						readOnLoad: [...namesBySite]
-							.filter(([site]) => site.declarationStart !== undefined)
-							.map(([, name]) => name)
-					},
-					refusalsByName,
-					this.inline
-				)
-			const canDefer =
-				!flattens &&
-				this.standalone.lazy === true &&
-				this.standalone.optimize === "speed"
-			let validators = noValidators
-			if (Object.keys(exportsByName).length) {
-				validators = write(canDefer && this.defers === true)
-				if (
-					canDefer &&
-					this.defers === "large" &&
-					!Object.keys(refusalsByName).length &&
-					defersCreation(validators)
-				)
-					validators = write(true)
-			}
+			// one artifact for each way the module's validators are written
+			const written = this.writesOf(module, sites, plan, bakes).map(
+				({ optimize, strategy, names }): WrittenValidators => {
+					const refusals: Record<string, string[]> = {}
+					const write = (defers: boolean) =>
+						writeValidators(
+							Object.fromEntries(
+								names.map(name => [name, exportsByName[name]])
+							),
+							{
+								...this.standalone,
+								optimize,
+								strategy,
+								holdsIds: this.holdsIds,
+								members,
+								called,
+								readsAllows,
+								piped,
+								combines,
+								shapes,
+								cells,
+								interned,
+								scopeNameOf: scope => this.scopeNameOf(scope, module),
+								baked: bakedByName,
+								configured,
+								bake: write => this.bake(write),
+								sharedWrites: this.sharedWrites,
+								defers,
+								// a unit a first call reads runs at its first call too
+								hoisted: this.isReachedEarly(module) || defers,
+								// shadow mode calls what it compares
+								values: !this.shadow,
+								readOnLoad: [...namesBySite]
+									.filter(([site]) => site.declarationStart !== undefined)
+									.map(([, name]) => name)
+							},
+							refusals,
+							this.inline
+						)
+					const canDefer =
+						!flattens && this.standalone.lazy === true && optimize === "speed"
+					let validators = write(canDefer && this.defers === true)
+					if (
+						canDefer &&
+						this.defers === "large" &&
+						!Object.keys(refusals).length &&
+						defersCreation(validators)
+					)
+						validators = write(true)
+					Object.assign(refusalsByName, refusals)
+					return { validators, names: new Set(names), strategy }
+				}
+			)
 			for (const [site, name] of namesBySite) {
 				if (!refusalsByName[name]) continue
 				diagnostics.push(this.refuseWritten(module, site, refusalsByName[name]))
@@ -3817,9 +4436,283 @@ export class Precompiler {
 			}
 			bakes = bakes.filter(bake => !refusalsByName[bake.name])
 			const refused = this.refuseStandInsRead(module, sites, diagnostics)
-			if (!refused.length) return [validators, bakes]
+			if (!refused.length) return [written, bakes]
 			for (const site of refused) unplan(plan, site)
 		}
+	}
+
+	// what a definition is written with: what a key naming it, a marker on it
+	// or a key naming its module chooses, else as the build's own options say
+	private strategyOf(
+		module: SourceModule,
+		site: Span
+	): ResolvedStrategy | KeyConflict {
+		let declarations = this.declarationsByModule.get(module)
+		if (!declarations) {
+			declarations = declarationsOf(module)
+			this.declarationsByModule.set(module, declarations)
+		}
+		const declaration = declarations.find(declared => contains(declared, site))
+		// the innermost marker over it, unless it names no strategy
+		let marked: StrategyMark | undefined
+		for (const mark of module.strategyMarks) {
+			if (
+				contains(mark.node, site) &&
+				this.strategies.has(mark.name) &&
+				(!marked || contains(marked.node, mark.node))
+			)
+				marked = mark
+		}
+		return this.strategies.strategyOf(
+			module.id,
+			declaration?.names ?? [],
+			marked?.name
+		)
+	}
+
+	private optimizeOf(module: SourceModule, site: Span): Optimization {
+		const strategy = this.strategyOf(module, site)
+		// two keys that tie fail the build, which writes it as it would without them
+		return isKeyConflict(strategy) ?
+				this.strategies.defaultOptimize
+			:	strategy.optimize
+	}
+
+	// what each of a module's definitions is written for. Sites creating one
+	// Type create one validator, as arktype returns one Type for them, so each
+	// is written as the fastest of them is
+	private optimizesOf(
+		module: SourceModule,
+		sites: readonly Site[]
+	): Map<Site, Optimization> {
+		const optimizeBySite = new Map<Site, Optimization>()
+		if (!this.choosesIn(module)) {
+			for (const site of sites)
+				optimizeBySite.set(site, this.strategies.defaultOptimize)
+			return optimizeBySite
+		}
+		for (const site of sites) {
+			if (site.status === "accepted")
+				optimizeBySite.set(site, this.optimizeOf(module, site))
+		}
+		if (new Set(optimizeBySite.values()).size < 2) return optimizeBySite
+		const compiled = new Set<unknown>()
+		for (let found = true; found; ) {
+			found = false
+			for (const [site, optimize] of optimizeBySite) {
+				const roots = rootsIn(site.value)
+				if (optimize === "speed") for (const root of roots) compiled.add(root)
+				else if (roots.some(root => compiled.has(root))) {
+					optimizeBySite.set(site, "speed")
+					found = true
+				}
+			}
+		}
+		return optimizeBySite
+	}
+
+	// says of each site what it's written with, where a key chooses for any
+	// module or a marker for one of its own, and reports what one chooses that
+	// it can't:
+	// nothing, as a key naming no declaration does, or what another as specific
+	// chooses otherwise, or how arktype creates an island's Type
+	private chooseStrategies(module: SourceModule, sites: Site[]): Diagnostic[] {
+		const result = module.strayStrategyMarkers.map(marker =>
+			this.diagnostic(
+				module,
+				marker,
+				"unsupported",
+				strayStrategyMarkerMessage,
+				[],
+				strategyMarkerHint
+			)
+		)
+		if (!this.choosesIn(module)) {
+			// where schemas chooses for any module, each site says what it's
+			// written with, so a key that was meant to match one shows it doesn't
+			if (this.strategies.keys.length) {
+				const { default: unchosen, defaultOptimize } = this.strategies
+				for (const site of sites) {
+					if (site.status === "accepted")
+						site.strategy = writeStrategyLabel(unchosen, defaultOptimize)
+				}
+			}
+			return result
+		}
+		for (const mark of module.strategyMarks) {
+			if (!this.strategies.has(mark.name)) {
+				result.push(
+					this.diagnostic(
+						module,
+						mark.comment,
+						"unsupported",
+						writeUnknownStrategyMessage(
+							`\`// ${strategyMarker}${mark.name && ` ${mark.name}`}\``,
+							mark.name,
+							this.strategies.names
+						),
+						[],
+						false
+					)
+				)
+			} else if (!sites.some(site => contains(mark.node, site))) {
+				result.push(
+					this.diagnostic(
+						module,
+						mark.comment,
+						"unsupported",
+						strayStrategyMarkerMessage,
+						[],
+						strategyMarkerHint
+					)
+				)
+			}
+		}
+		const declarations = declarationsOf(module).filter(declaration =>
+			sites.some(site => contains(declaration, site))
+		)
+		for (const key of this.strategies.keysOf(module.id)) {
+			if (
+				key.declaration === undefined ||
+				// a glob names the declaration in whichever of its modules has it
+				key.isGlob ||
+				declarations.some(({ names }) => names.includes(key.declaration!))
+			)
+				continue
+			result.push(
+				this.diagnostic(
+					module,
+					{ start: 0, end: 0 },
+					"unsupported",
+					writeUnnamedDeclarationMessage(
+						key,
+						nearestTo(
+							key.declaration,
+							declarations.flatMap(({ names }) => names)
+						)
+					),
+					[],
+					unnamedDeclarationHint
+				)
+			)
+		}
+		const optimizeBySite = this.optimizesOf(module, sites)
+		const conflicts = new Set<string>()
+		for (const site of sites) {
+			const strategy = this.strategyOf(module, site)
+			if (isKeyConflict(strategy)) {
+				const message = writeKeyConflictMessage(strategy, module.path)
+				if (conflicts.has(message)) continue
+				conflicts.add(message)
+				result.push(
+					this.diagnostic(
+						module,
+						site,
+						"unsupported",
+						message,
+						[],
+						keyConflictHint
+					)
+				)
+			} else if (site.status === "accepted") {
+				site.strategy = writeStrategyLabel(
+					strategy,
+					optimizeBySite.get(site) ?? strategy.optimize
+				)
+			} else if (site.status === "island" && strategy.isOwn) {
+				result.push(
+					this.diagnostic(
+						module,
+						site,
+						"unsupported",
+						writeIslandStrategyMessage(strategy.by!),
+						[],
+						islandStrategyHint
+					)
+				)
+			}
+		}
+		return result
+	}
+
+	private writesForSize(module: SourceModule): boolean {
+		if (!this.choosesIn(module)) return this.standalone.optimize === "size"
+		const { sites } = this.analysisOf(module)
+		return [...this.optimizesOf(module, sites).values()].includes("size")
+	}
+
+	// whether any validator of a program is written for size, as its own
+	// options or a key or marker choosing for one says
+	private sizesIn({ planned, precompiled }: ProgramPlan): boolean {
+		return (
+			this.standalone.optimize === "size" ||
+			precompiled.some(id => {
+				const { module, folded } = planned.get(id)!
+				return (
+					this.choosesIn(module) &&
+					[...this.optimizesOf(module, folded as Site[]).values()].includes(
+						"size"
+					)
+				)
+			})
+		)
+	}
+
+	// each key of schemas that chooses for a definition of a module, which
+	// --check tells from one that chooses for none
+	choosingKeysOf(id: string, sites: readonly Span[]): string[] {
+		const module = this.graph.moduleOf(id)
+		if (this.mode !== "standalone" || !(module instanceof SourceModule))
+			return []
+		const declarations = declarationsOf(module)
+		return this.strategies
+			.keysOf(id)
+			.filter(key =>
+				key.declaration === undefined ?
+					sites.length > 0
+				:	declarations.some(
+						declaration =>
+							declaration.names.includes(key.declaration!) &&
+							sites.some(site => contains(declaration, site))
+					)
+			)
+			.map(key => key.key)
+	}
+
+	// whether a key or marker chooses for any of a module's definitions
+	private choosesIn(module: SourceModule): boolean {
+		return (
+			this.mode === "standalone" &&
+			(module.strategyMarks.length > 0 ||
+				this.strategies.keysOf(module.id).length > 0)
+		)
+	}
+
+	// the module's exports by how each is written
+	private writesOf(
+		module: SourceModule,
+		sites: readonly Site[],
+		{ namesBySite, exportsByName }: PlannedSites,
+		bakes: readonly ImportedBake[]
+	): StrategyWrite[] {
+		const optimizeBySite = this.optimizesOf(module, sites)
+		const namesByOptimize = new Map<Optimization, string[]>()
+		const add = (optimize: Optimization, name: string) => {
+			const names = namesByOptimize.get(optimize)
+			if (names) names.push(name)
+			else namesByOptimize.set(optimize, [name])
+		}
+		const own = this.strategies.defaultOptimize
+		for (const [site, name] of namesBySite)
+			if (name in exportsByName) add(optimizeBySite.get(site) ?? own, name)
+		// what a read of an import bakes is written as the build's own are
+		for (const bake of bakes)
+			if (bake.name in exportsByName) add(own, bake.name)
+		return [...namesByOptimize].map(([optimize, names]) => ({
+			optimize,
+			strategy: optimize === own ? "" : optimize,
+			names
+		}))
 	}
 
 	private foldSite(
@@ -3962,7 +4855,8 @@ export class Precompiler {
 		module: SourceModule,
 		s: MagicString,
 		prefix: string,
-		folded: Site[]
+		folded: Site[],
+		kept: Span[]
 	): ReadonlySet<Node> {
 		if (this.shadow) {
 			if (folded.length) {
@@ -3984,6 +4878,7 @@ export class Precompiler {
 		return pruneArktypeImports(
 			module,
 			[...folded, ...linked],
+			kept,
 			s,
 			({ local }, isRead) => {
 				const binding = module.scopes.bindingsById.get(local)!
@@ -4026,7 +4921,7 @@ export class Precompiler {
 				proved.push(i)
 		}
 		const parameterSpans = [
-			...spans.map((span, i): [Span, number] => [span, i]),
+			...spans.map((span, i): [Reference, number] => [span, i]),
 			...(factory?.repeats ?? []).filter(
 				([repeat]) => !spans.some(span => contains(span, repeat))
 			)
@@ -4034,7 +4929,8 @@ export class Precompiler {
 		let original = ""
 		let start = site.start
 		for (const [span, i] of parameterSpans) {
-			original += `${module.textOf({ start, end: span.start })}${prefix}h${i}`
+			// `{ address }` keeps its key as `{ address: $arkh0 }`
+			original += `${module.textOf({ start, end: span.start })}${span.isShorthand ? `${module.textOf(span)}: ` : ""}${prefix}h${i}`
 			start = span.end
 		}
 		original += module.textOf({ start, end: site.end })
@@ -4047,6 +4943,7 @@ export class Precompiler {
 	private checkRuntimeImports(
 		module: SourceModule,
 		sites: Site[],
+		kept: readonly Span[],
 		diagnostics: Diagnostic[]
 	): void {
 		const spans = [...sites, ...module.islands]
@@ -4068,7 +4965,7 @@ export class Precompiler {
 					continue
 				const read = module.scopes.bindingsById
 					.get(specifier.local)
-					?.references.find(({ id }) => !spans.some(span => contains(span, id)))
+					?.references.find(({ id }) => !isErased(id, spans, kept))
 				if (!read) continue
 				// reported by the analysis as used outside a site, reported once here
 				const outside = `\`${specifier.local.name}\` is used outside a precompiled site`
@@ -4573,10 +5470,9 @@ export class Precompiler {
 		// another module's export is read where it's declared
 		return site.inputs.some(input => {
 			if (input.kind !== "import" || input.value !== value) return false
-			const target = this.graph.exportOf(
-				this.graph.moduleOf(input.file!) as SourceModule,
-				input.name
-			)
+			const imported = this.graph.moduleOf(input.file!)
+			if (!(imported instanceof SourceModule)) return false
+			const target = this.graph.exportOf(imported, input.name)
 			return (
 				(target.kind === "binding" &&
 					isInIsland(target.binding.declaration, target.module)) ||
@@ -4592,10 +5488,9 @@ export class Precompiler {
 		if (input.path.length) return
 		if (input.kind === "local")
 			return [this.bindingsByInput.get(input)!, module]
-		const target = this.graph.exportOf(
-			this.graph.moduleOf(input.file!) as SourceModule,
-			input.name
-		)
+		const imported = this.graph.moduleOf(input.file!)
+		if (!(imported instanceof SourceModule)) return
+		const target = this.graph.exportOf(imported, input.name)
 		return target.kind === "binding" ?
 				[target.binding, target.module]
 			:	undefined
@@ -4635,9 +5530,12 @@ export class Precompiler {
 				const expression = appendStringifiedKey(binding.name, input.name)
 				namespace = { expression, label: expression, binding }
 			} else if (
-				(target.kind === "binding" || target.kind === "expression") &&
-				target.module.id === input.file &&
-				(target.kind === "binding" ? target.name : "default") === input.name
+				(target.kind === "json" &&
+					target.id === input.file &&
+					(target.name ?? "default") === input.name) ||
+				((target.kind === "binding" || target.kind === "expression") &&
+					target.module.id === input.file &&
+					(target.name ?? "default") === input.name)
 			) {
 				importing.push({
 					expression: binding.name,
@@ -4682,21 +5580,62 @@ export class Precompiler {
 		rule: "R1" | "R2" | "unsupported",
 		reasons = site.reasons,
 		// why it's refused, whose innermost value the hint names
-		dynamic?: DynamicValue
+		dynamic?: DynamicValue,
+		// the site's expression, read for what an island of it would compose
+		node?: Node
 	): Diagnostic {
 		const keyed = keyedMethodOf(site)
+		const hint =
+			keyed && rule === "unsupported" ?
+				writeKeyedHint(module.snippetOf(site), this.keyHoldingOf(site, module))
+			:	(configuredHintOf(reasons) ??
+				(rule === "R1" && dynamic ?
+					writeStaticHint(innermostSnippetOf(dynamic, site, module))
+				:	undefined))
 		return this.diagnostic(
 			module,
 			site,
 			rule,
 			`${module.snippetOf(site)} ${rule === "unsupported" ? "can't be precompiled yet" : "cannot be precompiled"}`,
 			reasons.map(reason => this.sourceNamed(reason, site, module)),
-			keyed && rule === "unsupported" ?
-				writeKeyedHint(module.snippetOf(site), this.keyHoldingOf(site, module))
-			:	(configuredHintOf(reasons) ??
-					(rule === "R1" && dynamic ?
-						writeStaticHint(innermostSnippetOf(dynamic, site, module))
-					:	undefined))
+			this.composedHintOf(hint, node, module) ?? hint
+		)
+	}
+
+	// the hint for a refused definition composing other Types: where one of
+	// them is refused, its report is the one to act on, and where the build
+	// precompiles them, marking this one would hand arktype their validators
+	private composedHintOf(
+		hint: string | undefined,
+		node: Node | undefined,
+		module: SourceModule
+	): string | undefined {
+		if (!node) return
+		let composes = false
+		let refused = false
+		walk(node, child => {
+			if (refused) return false
+			if (child.type !== "Identifier") return true
+			const reference = module.scopes.byId.get(child)
+			const binding = reference?.binding
+			if (
+				!binding ||
+				contains(node, binding.id) ||
+				this.graph.arkExportOf(reference, module)
+			)
+				return true
+			const kind = this.graph.kindOf(child, module)
+			if (!isArk(kind) && !mayReturnArk(kind)) return true
+			composes = true
+			// e.g. `User` in `type({ user: User })`, itself refused
+			refused = isArk(kind) && this.isRefusedDefinition(binding, module)
+			return true
+		})
+		return (
+			refused ? composedRefusalHint
+			: composes && hint?.includes("// @ark-runtime") ?
+				writeComposedRuntimeHint(hint)
+			:	undefined
 		)
 	}
 
@@ -4977,6 +5916,7 @@ export class Precompiler {
 			configureStart: this.configureStartOf(module)
 		}
 		const { sites, diagnostics } = analyzing
+		this.sitesByAnalyzing.set(module, sites)
 		const refusals = new Map<unknown, Node>()
 		this.refusalsByModule.set(module, refusals)
 		for (const candidate of candidates) {
@@ -5025,7 +5965,12 @@ export class Precompiler {
 		if (this.mode === "standalone") {
 			this.scopeReadsByModule.set(
 				module,
-				scopeReadsOf(module, candidates, this.graph)
+				scopeReadsOf(
+					module,
+					candidates,
+					this.holeSpansOf(candidates, module),
+					this.graph
+				)
 			)
 			this.refuseStandInsRead(module, sites, diagnostics)
 		}
@@ -5042,14 +5987,30 @@ export class Precompiler {
 		}
 		// nothing runs what they hold unless the build reports it
 		const isQuiet = (span: Span) => quiet.some(fn => contains(fn, span))
+		// e.g. `type({ data: item })` in `(item: Type) => type({ data: item })`,
+		// evaluated holding `item` as a Standard Schema, which each call replaces
+		const holdsParam = (site: Site) => {
+			const candidate = candidatesBySite.get(site)
+			return !!candidate && !!this.heldParamOf(candidate.state)
+		}
+		const seenDropped = new Set<string>()
 		return {
 			sites: sites
-				.filter(site => site.status === "accepted" || !isQuiet(site))
+				.filter(
+					site =>
+						!isQuiet(site) || (site.status === "accepted" && !holdsParam(site))
+				)
 				.sort((l, r) => l.start - r.start),
 			diagnostics: diagnostics
-				.filter(
-					diagnostic => diagnostic.file !== module.id || !isQuiet(diagnostic)
-				)
+				.filter(diagnostic => {
+					if (diagnostic.file === module.id && isQuiet(diagnostic)) return false
+					if (diagnostic.rule === "dropped-narrow") {
+						const key = `${diagnostic.file}:${diagnostic.start}:${diagnostic.end}:${diagnostic.message}`
+						if (seenDropped.has(key)) return false
+						seenDropped.add(key)
+					}
+					return true
+				})
 				.sort((l, r) => l.start - r.start),
 			dependencies: this.graph.dependenciesOf(module.id)
 		}
@@ -5527,10 +6488,27 @@ export class Precompiler {
 		return candidates
 	}
 
+	// a call to a helper is a site where the build folds the helper's calls,
+	// and where it composes what the call returns, like `base().or("number")`,
+	// which is a site as what composes a Type is, the call running as written
 	private foldsCallsTo(call: SiteCandidate): boolean {
-		if (!this.calledParamOf(...call.callee!)) return false
+		if (!this.calledParamOf(...call.callee!) && !this.composesCall(call))
+			return false
 		this.interpreter.sitesByNode.set(call.state.node, call.state)
 		return true
+	}
+
+	// e.g. `base().or("number")` for `base`, but not `base()` alone, nor
+	// `getScope().type("a")`, as a Scope or Generic is precompiled only where
+	// the build sees each read of it
+	private composesCall(candidate: SiteCandidate): boolean {
+		const call = operatorOf(candidate.root)[1]
+		return (
+			call?.type === "CallExpression" &&
+			candidate.state.node !== call &&
+			contains(candidate.state.node, call) &&
+			isOnlyType(this.graph.kindOf(call, candidate.state.module))
+		)
 	}
 
 	// e.g. `max` in `const text = (max: number) => type(`string <= ${max}`)`,
@@ -5565,7 +6543,9 @@ export class Precompiler {
 			)
 				continue
 			if (!(candidate.isSite ??= this.settle(candidate))) continue
-			const param = paramOf(rejectionOf(candidate.state))
+			const param =
+				paramOf(rejectionOf(candidate.state)) ??
+				this.heldParamOf(candidate.state)
 			if (param) {
 				result = { module, read: candidate.state.node, param }
 				break
@@ -5609,6 +6589,23 @@ export class Precompiler {
 		})
 		this.calledParamsByFn.set(fn, result)
 		return result
+	}
+
+	// e.g. `item` in `(item: Type) => type({ data: item })`, which the site
+	// could hold only as a Standard Schema that isn't a Type, so each call is
+	// precompiled with the Type it passes, as one reading a param's value is
+	private heldParamOf(state: SiteState): Binding | undefined {
+		for (const hole of state.holes) {
+			const standIn = this.standInOf(hole)
+			if (
+				standIn?.kind !== "opaque" ||
+				!standIn.dynamic ||
+				!this.interpreter.checkedAsSchema(state, standIn)
+			)
+				continue
+			const param = paramOf(standIn.dynamic)
+			if (param) return param
+		}
 	}
 
 	private settle(candidate: SiteCandidate): boolean {
@@ -5914,22 +6911,12 @@ export class Precompiler {
 		for (const [declaring, holder, depth] of state.trace.holders) {
 			const elsewhere = this.graph.elsewhereOf(declaring, holder, depth)
 			if (!elsewhere) continue
-			const name =
-				holder === "default" ?
-					`the default export of ${declaring.path}`
-				:	`\`${holder.name}\``
-			const why =
-				elsewhere.kind === "loose" ?
-					new DynamicValue(
-						elsewhere.exporter,
-						elsewhere.exporter.program,
-						`${name} is exported by ${elsewhere.exporter.path}, which ${elsewhere.why}, so code the build doesn't follow may write it`
-					)
-				:	new DynamicValue(
-						elsewhere.module,
-						elsewhere.node,
-						`${name} ${this.graph.isEscape(elsewhere.node) ? "reaches code the build doesn't follow" : "is written"} at ${elsewhere.module.positionOf(elsewhere.node)}, so its value at the site is not known`
-					)
+			const name = holderLabelOf(declaring, holder)
+			const why = new DynamicValue(
+				elsewhere.module,
+				elsewhere.node,
+				`${name} ${this.graph.isEscape(elsewhere.node) ? "reaches code the build doesn't follow" : "is written"} at ${elsewhere.module.positionOf(elsewhere.node)}, so its value at the site is not known`
+			)
 			return declaring === state.module || holder === "default" ?
 					why
 				:	new DynamicValue(
@@ -5946,9 +6933,9 @@ export class Precompiler {
 		root: Read["root"],
 		module: SourceModule
 	): SourceModule | undefined {
-		return root.kind === "export" && root.importer === module ?
-				(this.graph.moduleOf(root.file) as SourceModule)
-			:	undefined
+		if (root.kind !== "export" || root.importer !== module) return
+		const imported = this.graph.moduleOf(root.file)
+		return imported instanceof SourceModule ? imported : undefined
 	}
 
 	// the site's inputs and holes, or the read that keeps it from having them
@@ -6135,7 +7122,11 @@ export class Precompiler {
 								.modulesDeclaring(value, state.trace)
 								.some(declaring => declaring !== module)),
 					binding: module.scopes.byId.get(read)?.binding,
-					isOneValue: this.isOneValueRead(read, value, module)
+					isOneValue: this.isOneValueRead(read, value, module),
+					isShorthand:
+						node.parent?.type === "Property" &&
+						node.parent.shorthand &&
+						node.parent.value === node
 				})
 			}
 		}
@@ -6283,7 +7274,16 @@ export class Precompiler {
 			end: node.end,
 			value,
 			kind: standIn?.kind ?? "symbol",
-			isCalledAtDefinition: this.interpreter.calledIn(candidate.state, value)
+			// arktype's own call of a function the value keeps, like a narrow
+			// deciding a union's unit, is answered by the function its factory
+			// receives, so only a call from code arktype ran leaves it unknown
+			isCalledAtDefinition:
+				this.interpreter.calledIn(candidate.state, value, false) ||
+				(this.interpreter.calledIn(candidate.state, value, true) &&
+					!holdsHole(
+						candidate.state.introspection?.type ?? candidate.state.value,
+						value
+					))
 		}
 	}
 
@@ -6304,7 +7304,8 @@ export class Precompiler {
 					: rejection?.hasCode("callback") ? "R2"
 					: "R1",
 					site.reasons,
-					rejection
+					rejection,
+					node
 				)
 			]
 		}
@@ -6317,6 +7318,10 @@ export class Precompiler {
 				this.unsupportedReasonsOf(site, module).length
 			)
 		) {
+			const hint =
+				site.parseError.message === encodeWithoutCodecsMessage ?
+					codecsImportHint
+				:	hintsByRule.parse
 			result.push(
 				this.diagnostic(
 					module,
@@ -6325,10 +7330,21 @@ export class Precompiler {
 					`${module.snippetOf(node)} throws a ParseError`,
 					[this.sourceNamed(site.parseError.message, site, module)],
 					// arktype throws it too, so it fails with runtime: "arktype" as well
-					this.allowUnsafe ?
-						hintsByRule.parse
-					:	withAllowUnsafe(hintsByRule.parse),
+					this.allowUnsafe ? hint : withAllowUnsafe(hint),
 					this.allowUnsafe ? "warning" : "error"
+				)
+			)
+		}
+		if (
+			this.droppedNarrow &&
+			!site.parseError &&
+			candidate.state.droppedNarrows.length
+		) {
+			result.push(
+				...resolveDroppedNarrowDiagnostics(
+					candidate.state,
+					module,
+					this.diagnostic.bind(this)
 				)
 			)
 		}
@@ -6393,6 +7409,24 @@ export class Precompiler {
 		}
 		this.configureCallsByModule.set(module, result)
 		return result
+	}
+
+	// a module whose imports, which run before it, load arktype/codecs. A build
+	// reading each module alone can't see another loading it first, so a module
+	// encoding imports it itself, as one a test loads alone must
+	private importsCodecs(module: SourceModule): boolean {
+		return this.importClosureOf(module.id).some(id => {
+			const reached = this.graph.moduleOf(id)
+			return (
+				reached instanceof SourceModule &&
+				reached.program.body.some(
+					statement =>
+						"source" in statement &&
+						codecsSpecifier.test(statement.source?.value ?? "") &&
+						!isTypeOnly(statement)
+				)
+			)
+		})
 	}
 
 	private importClosureOf(id: string): string[] {
@@ -6846,7 +7880,7 @@ export class Precompiler {
 				candidate.state.value
 			])
 		)
-		const unavailable = this.unavailableReadsIn(module, settledValues, writes)
+		const unavailable = this.unavailableReadsIn(module, settled, writes)
 		// arktype's own packages are the runtime a standalone build ships
 		const isArkPackage = arkPackageName.test(
 			this.graph.packageNameOf(module.id) ?? ""
@@ -6903,6 +7937,26 @@ export class Precompiler {
 		return result
 	}
 
+	private holeSpansOf(
+		candidates: readonly SiteCandidate[],
+		module: SourceModule
+	): Span[] {
+		const holes: Span[] = []
+		for (const { state } of candidates) {
+			for (const value of state.holes) {
+				const standIn = this.standInOf(value)
+				if (
+					standIn &&
+					standIn.module === module &&
+					contains(state.node, standIn.node) &&
+					standIn.node !== state.node
+				)
+					holes.push(standIn.node)
+			}
+		}
+		return holes
+	}
+
 	// an arktype import used outside a precompiled site
 	private strayImportDiagnosticsOf(
 		module: SourceModule,
@@ -6910,9 +7964,8 @@ export class Precompiler {
 		written: Set<Node>
 	): Diagnostic[] {
 		const result: Diagnostic[] = []
-		const candidateRanges = new Set(
-			candidates.map(candidate => rangeOf(candidate.state.node))
-		)
+		const candidateNodes = candidates.map(candidate => candidate.state.node)
+		const candidateHoles = this.holeSpansOf(candidates, module)
 		for (const reference of module.scopes.references) {
 			const binding = reference.binding
 			if (
@@ -6940,7 +7993,7 @@ export class Precompiler {
 				isInIsland(id, module)
 			)
 				continue
-			if (isWithin(id, candidateRanges)) continue
+			if (isErased(id, candidateNodes, candidateHoles)) continue
 			result.push(
 				name && name in errorReaders ?
 					this.errorReaderDiagnostic(module, name, read!)
@@ -6957,21 +8010,44 @@ export class Precompiler {
 
 	private unavailableReadsIn(
 		module: SourceModule,
-		settledValues: Map<string, unknown>,
+		settled: SiteCandidate[],
 		writes: Set<Node>
 	): UnavailableRead[] {
 		const unavailable: UnavailableRead[] = []
-		walk(module.program, node => {
-			if (settledValues.has(rangeOf(node)) || isSkipped(node, module))
-				return false
-			const read =
-				!(node.type === "MemberExpression" && isWriteTarget(node)) &&
-				!writes.has(node) &&
-				this.graph.unavailableReadOf(node, module, this.unsureLackedMembers)
-			if (read && !this.isDeclaredInIsland(read[1], module))
-				unavailable.push([node, ...read])
-			return true
-		})
+		const settledByRange = new Map(
+			settled.map(candidate => [rangeOf(candidate.state.node), candidate])
+		)
+		const scannedHoles = new Set<Node>()
+		const scan = (root: Node): void => {
+			walk(root, node => {
+				if (isSkipped(node, module)) return false
+				const candidate = settledByRange.get(rangeOf(node))
+				if (candidate) {
+					for (const value of candidate.state.holes) {
+						const standIn = this.standInOf(value)
+						if (
+							standIn &&
+							standIn.module === module &&
+							contains(node, standIn.node) &&
+							standIn.node !== node &&
+							!scannedHoles.has(standIn.node)
+						) {
+							scannedHoles.add(standIn.node)
+							scan(standIn.node)
+						}
+					}
+					return false
+				}
+				const read =
+					!(node.type === "MemberExpression" && isWriteTarget(node)) &&
+					!writes.has(node) &&
+					this.graph.unavailableReadOf(node, module, this.unsureLackedMembers)
+				if (read && !this.isDeclaredInIsland(read[1], module))
+					unavailable.push([node, ...read])
+				return true
+			})
+		}
+		scan(module.program)
 		return unavailable
 	}
 
@@ -6981,7 +8057,12 @@ export class Precompiler {
 	): Diagnostic[] {
 		const result: Diagnostic[] = []
 		for (const [node, read, kind] of this.scopeReadsByModule.get(module) ??
-			scopeReadsOf(module, candidates, this.graph)) {
+			scopeReadsOf(
+				module,
+				candidates,
+				this.holeSpansOf(candidates, module),
+				this.graph
+			)) {
 			const span = spanOfScopeRead(node)
 			result.push(
 				this.diagnostic(
@@ -7001,6 +8082,57 @@ export class Precompiler {
 			)
 		}
 		return result
+	}
+
+	// why a const or import a read composes isn't precompiled, where the
+	// build refused the site defining it, e.g. `User` in `User.array()`
+	private refusedDefinitionOf(
+		object: Node,
+		module: SourceModule
+	): DynamicValue | undefined {
+		const id = unwrapChain(object)
+		const binding =
+			id.type === "Identifier" ? module.scopes.byId.get(id)?.binding : undefined
+		if (!binding || !this.isRefusedDefinition(binding, module)) return
+		return findDynamic(
+			this.interpreter.exportValue({ kind: "expression", module, node: id })
+				.value
+		)
+	}
+
+	private isRefusedDefinition(
+		binding: Binding,
+		module: SourceModule,
+		seen = new Set<Binding>()
+	): boolean {
+		if (seen.has(binding)) return false
+		seen.add(binding)
+		if (binding.kind === "import") {
+			const target = this.graph.importOf(binding, module)
+			return (
+				target.kind === "binding" &&
+				this.isRefusedDefinition(target.binding, target.module, seen)
+			)
+		}
+		const declaration = binding.declaration
+		const init =
+			binding.kind === "const" && declaration.type === "VariableDeclarator" ?
+				declaration.init
+			:	undefined
+		if (!init) return false
+		// a module being analyzed has judged each of its sites by now
+		let sites = this.sitesByAnalyzing.get(module)
+		if (!sites) {
+			if (!this.analysesByModule.has(module) && !this.analyzing.has(module))
+				this.analysisOf(module)
+			sites = this.analysesByModule.get(module)?.sites
+		}
+		return !!sites?.some(
+			site =>
+				site.status === "rejected" &&
+				site.start >= init.start &&
+				site.end <= init.end
+		)
 	}
 
 	private unavailableReadDiagnosticOf(
@@ -7026,13 +8158,15 @@ export class Precompiler {
 				isSettled = true
 			}
 		}
-		// a computed site is sure, so a reflection or a member the options drop
-		// is read off a Type
+		// a computed site is sure, so a reflection, a node traversal, or a
+		// member the options drop is read off a Type
 		const isUnsure =
 			isUnsureRead &&
 			!(
 				hasArkKind(settledValue, "root") &&
-				(read === undefined || this.lackedMembers.has(read))
+				(read === undefined ||
+					this.lackedMembers.has(read) ||
+					(read in runtimeMembers && !isValidatorMember(read)))
 			)
 		// a chain is reported where it first reads one
 		if (
@@ -7060,6 +8194,22 @@ export class Precompiler {
 			:	undefined
 		// a callback, like `map`'s, isn't one a Generic can replace
 		const generic = param?.fn ? param : undefined
+		// e.g. `User.array()` where `User`'s definition is refused, so nothing
+		// could cover the read: its report is the one to act on
+		const refused =
+			!isUnsure && !dropped && read !== undefined && !isSettled ?
+				this.refusedDefinitionOf(object, module)
+			:	undefined
+		if (refused) {
+			return this.diagnostic(
+				module,
+				node,
+				"R1",
+				`${module.snippetOf(node)} composes \`${module.snippetOf(object)}\`, which can't be precompiled`,
+				chainOf(refused),
+				composedRefusalHint
+			)
+		}
 		return this.diagnostic(
 			module,
 			node,
@@ -7119,7 +8269,10 @@ export class Precompiler {
 			if (!isLocale && !nodePackageSpecifier.test(source)) continue
 			for (const specifier of statement.specifiers) {
 				const name =
-					source === "@ark/schema" && specifier.type === "ImportSpecifier" ?
+					(
+						(source === "arktype/schema" || source === "@ark/schema") &&
+						specifier.type === "ImportSpecifier"
+					) ?
 						exportNameOf(specifier.imported)
 					:	undefined
 				// e.g. `Traversal`, shared unless errors "none" copies the runtime
@@ -7138,11 +8291,11 @@ export class Precompiler {
 								module,
 								reference.id,
 								"R4",
-								`\`${binding!.name}\` is @ark/schema's, not the standalone runtime's`,
+								`\`${binding!.name}\` is ${source}'s, not the standalone runtime's`,
 								// a class, unlike a function like firstIssue
 								/^[A-Z]/.test(name) ?
 									[
-										`what a standalone validator creates isn't an instance of @ark/schema's ${name}`
+										`what a standalone validator creates isn't an instance of ${source}'s ${name}`
 									]
 								:	[],
 								writeSchemaExportHint(name)
@@ -7168,7 +8321,7 @@ export class Precompiler {
 		return result
 	}
 
-	// e.g. `flatProblemsByPath(out)`, which the program can write from `out.issues`
+	// e.g. `messageIn(issue, de)`, where the program can read `issue.message`
 	private errorReaderDiagnostic(
 		module: SourceModule,
 		name: string,
@@ -7176,10 +8329,10 @@ export class Precompiler {
 	): Diagnostic {
 		const [callee, call] = operatorOf(read)
 		const isCall = call?.type === "CallExpression" && call.callee === callee
-		const errors =
-			isCall && call.arguments.length ? module.snippetOf(call.arguments[0])
-			: name === "messageIn" ? "issue"
-			: "errors"
+		const issue =
+			isCall && call.arguments.length ?
+				module.snippetOf(call.arguments[0])
+			:	"issue"
 		return this.diagnostic(
 			module,
 			isCall ? call : read,
@@ -7188,9 +8341,7 @@ export class Precompiler {
 				`${module.snippetOf(call)} calls ${name}, which arktype/runtime doesn't export`
 			:	`\`${module.snippetOf(read)}\` is arktype's, which arktype/runtime doesn't export`,
 			[],
-			name === "messageIn" ?
-				writeMessageInHint(errors)
-			:	writeErrorReaderHint(name, errors)
+			writeMessageInHint(issue)
 		)
 	}
 
@@ -7639,7 +8790,12 @@ export class Precompiler {
 			reasons,
 			hint:
 				rule === "syntax" ? undefined
-				: this.mode === "cache" && rule !== "copies" && rule !== "parse" ?
+				: (
+					this.mode === "cache" &&
+					rule !== "copies" &&
+					rule !== "parse" &&
+					rule !== "dropped-narrow"
+				) ?
 					cacheHint
 				:	(hint ?? hintsByRule[rule]) || undefined
 		}
@@ -7659,9 +8815,53 @@ interface Configuration {
 	reasons: string[]
 	// false where the reasons say how to fix them
 	hint?: string | false | undefined
+	// the interpreter that evaluated configure() writers shared across replacements
+	interpreter?: Interpreter | undefined
 }
 
 let threadConfiguration: Configuration | undefined
+
+// each local a site reads its validator by: the validator's, or where it's
+// created in place, what creates it and each unit it's passed
+const foldedLocalsOf = (
+	validators: Pick<StandaloneModules, "folds" | "calls">,
+	name: string,
+	prefix: string
+): string[] => {
+	const created = validators.calls[name]
+	return created ?
+			created.flatMap(read => (read[0] === '"' ? [] : `${prefix}_${read}`))
+		:	[prefix + (validators.folds[name]?.[0] ?? name)]
+}
+
+// what a link declares anew it names for its content alone, so a strategy's
+// are named under it again, apart from the build's own
+const nameUnder = (strategy: string, linked: LinkedBundle): void => {
+	const renamed: Record<string, string> = {}
+	for (const specifier in linked.modules) {
+		if (strategyOfSpecifier(specifier) !== strategy) {
+			renamed[specifier] =
+				`~arktype/${strategy}/${specifier.slice("~arktype/".length)}`
+		}
+	}
+	if (!Object.keys(renamed).length) return
+	const rename = (code: string) =>
+		code.replace(virtualSource, (match, specifier: string) =>
+			specifier in renamed ? JSON.stringify(renamed[specifier]) : match
+		)
+	linked.modules = Object.fromEntries(
+		Object.entries(linked.modules).map(([specifier, code]) => [
+			renamed[specifier] ?? specifier,
+			rename(code)
+		])
+	)
+	for (const id in linked.sites) {
+		linked.sites[id] = {
+			...linked.sites[id],
+			code: rename(linked.sites[id].code)
+		}
+	}
+}
 
 // arktype can't change its configuration once set
 // undefined where nothing changed
@@ -7703,7 +8903,7 @@ const localeSpecifier = /^(?:arktype|@ark\/type)\/locales(?:\/|$)/
 
 // packages reading arktype's nodes, which validators lack
 const nodePackageSpecifier =
-	/^(?:(?:arksets|@ark\/(?:json-schema|fast-check)|(?:arktype|@ark\/(?:type|schema))\/internal)(?:\/|$)|@ark\/schema$)/
+	/^(?:(?:arksets|@ark\/fast-check|arktype\/(?:schema|internal)|@ark\/(?:type|schema)\/internal)(?:\/|$)|@ark\/schema$)/
 
 // @ark/schema exports the runtime shares (not ArkErrors)
 const sharedSchemaExports = Object.keys(runtimeExports).filter(
@@ -7712,13 +8912,17 @@ const sharedSchemaExports = Object.keys(runtimeExports).filter(
 		(arktypeRuntime as Record<string, unknown>)[name]
 )
 
-// a missing inverse, which a Type's definition alone decides, whatever the build reads
+// a missing inverse, which a Type's definition alone decides, or a missing
+// import of arktype/codecs, either failing the build whatever the build reads
 const isEncodingError = (e: Error) =>
-	e.message.startsWith(writeMissingInverseMessage(""))
+	e.message.startsWith(writeMissingInverseMessage("")) ||
+	e.message === encodeWithoutCodecsMessage
+
+const codecsSpecifier = /^(?:arktype|@ark\/type)\/codecs$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g
@@ -7789,15 +8993,14 @@ type ScopeRead = [
 const scopeReadsOf = (
 	module: SourceModule,
 	candidates: SiteCandidate[],
+	holes: readonly Span[],
 	graph: ModuleGraph
 ): ScopeRead[] => {
-	const candidateRanges = new Set(
-		candidates.map(candidate => rangeOf(candidate.state.node))
-	)
+	const candidateNodes = candidates.map(candidate => candidate.state.node)
 	const reads: ScopeRead[] = []
 	walk(module.program, node => {
 		if (isSkipped(node, module)) return false
-		if (isWithin(node, candidateRanges)) return true
+		if (isErased(node, candidateNodes, holes)) return true
 		const read = graph.scopeReadOf(node, module)
 		if (read) reads.push([node as MemberExpression, ...read])
 		else if (graph.genericCallOf(node, module))
@@ -7853,21 +9056,67 @@ const readsNoIdentity: UsedMember[] = [
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]
 
+// a bundle's issues, holding what each read of a validator needs of its errors
+const issuesReading = (
+	issues: IssueFeatures,
+	isRead: (member: UsedMember) => boolean
+): IssueFeatures => {
+	const readsErrors = issues.readsErrors || readsErrorsWhole.some(isRead)
+	return {
+		...issues,
+		readsErrors,
+		// a Standard Schema failure's message is its errors' summary
+		readsSummary:
+			issues.readsSummary ||
+			readsErrors ||
+			isRead("summary") ||
+			isRead("~standard"),
+		rewritesUnions:
+			issues.rewritesUnions ||
+			readsErrors ||
+			issues.traversesUnions ||
+			isRead("~standard"),
+		namesTraversalError: issues.namesTraversalError || isRead("thrown")
+	}
+}
+
+// what a read needs of a failure's errors that a bundle's issues, written for
+// the reads its scan saw, don't hold
+const unreadIssuesOf = (
+	issues: IssueFeatures | undefined,
+	isRead: (member: UsedMember) => boolean
+): string | undefined =>
+	!issues ? undefined
+	: !issues.readsErrors && readsErrorsWhole.some(isRead) ?
+		"a module reads the errors a validator returns"
+	: !issues.readsSummary && isRead("summary") ?
+		"a module reads the summary of the errors a validator returns"
+	: (!issues.rewritesUnions || !issues.readsSummary) && isRead("~standard") ?
+		"a module reads ~standard of a validator"
+	: !issues.namesTraversalError && isRead("thrown") ?
+		"a module names TraversalError, the class of what an assert throws"
+	:	undefined
+
 // what arktype's own errors, like an island's, may hold
 const anyIssues: IssueFeatures = {
 	reportsIndices: true,
 	bracketsKeys: true,
 	writesText: true,
+	callsSiteText: true,
 	listsUnions: true,
 	rewritesUnions: true,
 	traversesUnions: true,
-	readsKeySites: true,
 	appliesValues: true,
 	transformsBranches: true,
 	failsInBranches: true,
 	discriminatesBooleans: true,
+	labelsValues: true,
 	readsSummary: true,
-	readsErrors: true
+	readsErrors: true,
+	holdsExpression: true,
+	namesTraversalError: true,
+	// arktype's errors hold their issues in a field
+	findsOnRead: false
 }
 
 // a Type whose members a module importing it can bake, as it holds no value
@@ -7890,6 +9139,9 @@ export interface UnseenBuilt {
 	id: string | undefined
 	read: string
 	commonJs?: true
+	// each member to set true in members for a build to keep what the program
+	// as built reads, where it left out nothing else that's read
+	members?: string[] | undefined
 }
 
 // the folds of a module as built that it made of the module as it wrote it:

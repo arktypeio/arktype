@@ -44,7 +44,7 @@ import {
 } from "node:fs"
 import { join, relative, sep } from "node:path"
 import { pathToFileURL } from "node:url"
-import { configureAfterTypeMessage } from "@ark/schema"
+import { configureAfterTypeMessage } from "arktype/schema"
 import {
 	hasBun,
 	inFreshProcess,
@@ -52,6 +52,7 @@ import {
 	runBundle,
 	runPlain,
 	tempDir,
+	tempPath,
 	undetailedOutput,
 	writeFixture,
 	writeLibrary,
@@ -62,7 +63,7 @@ const app = fromHere("app")
 const tsconfig = fromHere("..", "..", "..", "tsconfig.json")
 
 // the versions a precompiled module depends on, which a cache must key it by
-const manifests = ["type", "schema", "util", "aot"].map(dir =>
+const manifests = ["type", "aot"].map(dir =>
 	fromHere("..", "..", dir, "package.json")
 )
 
@@ -92,6 +93,9 @@ const node = (
 		],
 		{ cwd, encoding: "utf8", timeout, env: { ...process.env, ...env } }
 	)
+
+// the first line of each warning the development runtime logged
+const warningsIn = (stderr: string) => stderr.match(/^Error: .*$/gm) ?? []
 
 // Node 22 reports a test run that isn't to a terminal as TAP
 const spec = "--test-reporter=spec"
@@ -147,7 +151,7 @@ const logged = writeFixture(
 		"main.ts":
 			'import { type } from "arktype"\n\nconsole.log(type({ a: "number" })({ a: "x" }))\n'
 	},
-	fromHere("temp", "logged")
+	tempPath("logged")
 )
 
 contextualize(function (this: Mocha.Suite) {
@@ -260,16 +264,19 @@ console.log(JSON.stringify(messages))`
 				attest(node(["main.ts"], { runtime }).stdout).equals(expected)
 		})
 
-		it("prints errors as their issues outside production", () => {
-			attest(node(["main.ts"], {}, logged).stdout).snap(`[
-  {
-    code: 'domain',
-    path: [ 'a' ],
-    data: 'x',
-    expected: 'a number',
-    message: 'a must be a number'
-  }
-]
+		it("prints errors by name, with their summary and issues, outside production", () => {
+			attest(node(["main.ts"], {}, logged).stdout).snap(`ArkErrors {
+  summary: 'a must be a number',
+  issues: [
+    {
+      code: 'domain',
+      path: [ 'a' ],
+      data: 'x',
+      expected: 'a number',
+      message: 'must be a number'
+    }
+  ]
+}
 `)
 			// production loads the runtime without the inspect hook
 			attest(
@@ -294,14 +301,73 @@ try {
 					"node_modules/reader/index.js": `export const inputSchemaOf = schema => schema.in.toJsonSchema()`,
 					"node_modules/reader/index.d.ts": `export declare const inputSchemaOf: (schema: any) => unknown`
 				},
-				fromHere("temp", "lackedTypeMember")
+				tempPath("lackedTypeMember")
 			)
-			attest(node(["main.ts"], {}, dir).stdout)
-				.snap(`in is a Type's, which this standalone validator lacks. Put // @ark-runtime before the definition it's read off, so arktype defines it, or build with runtime: "arktype".
-`)
-			attest(node(["main.ts"], {}, dir, { NODE_ENV: "production" }).stdout)
+			const development = node(["main.ts"], {}, dir)
+			const production = node(["main.ts"], {}, dir, { NODE_ENV: "production" })
+			// the read is undefined in both, and outside production warns with the fix
+			attest(development.stdout).equals(production.stdout)
+			attest(production.stdout)
 				.snap(`Cannot read properties of undefined (reading 'toJsonSchema')
 `)
+			attest(warningsIn(development.stderr)).snap([
+				"Error: in is a Type's, which this standalone validator lacks. Put // @ark-runtime before the definition it's read off, so arktype defines it, or build with runtime: \"arktype\"."
+			])
+			attest(warningsIn(production.stderr)).equals([])
+		})
+
+		it("a validator a Standard Schema library tests for members, in and outside production", () => {
+			const dir = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+import { membersOf } from "reader"
+
+console.log(membersOf(type({ a: "string" })))
+`,
+					// a dependency the build doesn't read, testing what the validator has
+					// as a library accepting any Standard Schema does
+					"node_modules/reader/package.json": `{ "name": "reader", "type": "module", "main": "index.js" }`,
+					"node_modules/reader/index.js": `export const membersOf = schema => JSON.stringify([
+	"jsonSchema" in schema["~standard"],
+	schema["~standard"].jsonSchema,
+	Object.keys({ ...schema["~standard"] }),
+	"toJsonSchema" in schema,
+	typeof schema.toJsonSchema,
+	typeof schema.in,
+	JSON.stringify(schema),
+	JSON.stringify({ schema }),
+	schema instanceof Object,
+	String(schema)
+])`,
+					"node_modules/reader/index.d.ts": `export declare const membersOf: (schema: any) => string`
+				},
+				tempPath("testedMembers")
+			)
+			// as it would read every member, which the build bakes unless told not to
+			const members = {
+				expression: false,
+				description: false,
+				json: false,
+				toJSON: false,
+				toJsonSchema: false,
+				"~standard.jsonSchema": false
+			}
+			const development = node(["main.ts"], { members }, dir)
+			const production = node(["main.ts"], { members }, dir, {
+				NODE_ENV: "production"
+			})
+			attest(development.stdout).equals(production.stdout)
+			attest(production.stdout)
+				.snap(`[false,null,["vendor","version","validate"],false,"undefined","undefined",null,"{}",true,"Type"]
+`)
+			// each member once, though toJSON is read twice
+			attest(warningsIn(development.stderr)).snap([
+				'Error: ~standard.jsonSchema isn\'t precompiled: set members["~standard.jsonSchema"] true in the precompile options',
+				'Error: toJsonSchema isn\'t precompiled: set members["toJsonSchema"] true in the precompile options',
+				"Error: in is a Type's, which this standalone validator lacks. Put // @ark-runtime before the definition it's read off, so arktype defines it, or build with runtime: \"arktype\".",
+				'Error: toJSON isn\'t precompiled: set members["toJSON"] true in the precompile options'
+			])
+			attest(warningsIn(production.stderr)).equals([])
 		})
 
 		it("a ~standard.jsonSchema read in its module and another, in and outside production", () => {
@@ -322,7 +388,7 @@ console.log(jsonSchemaOf(Exported))
 export const Exported = type({ b: "number" })
 `
 				},
-				fromHere("temp", "readJsonSchema")
+				tempPath("readJsonSchema")
 			)
 			const expected = `{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"a":{"type":"string"}},"required":["a"]}
 {"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"b":{"type":"number"}},"required":["b"]}
@@ -353,7 +419,7 @@ console.log(String(types.user({ name: 5 })), Id("x"))
 			]) {
 				const root = writeFixture(
 					{ "ark.ts": barrel, "main.ts": main },
-					fromHere("temp", "arkBarrel", shape)
+					tempPath("arkBarrel", shape)
 				)
 				for (const NODE_ENV of ["development", "production"]) {
 					const { stdout, stderr } = node(["main.ts"], {}, root, { NODE_ENV })
@@ -395,28 +461,86 @@ console.log(String(types.user({ name: 5 })), Id("x"))
 			attest(thrownMessage(stdout, app))
 				.snap(`roles.ts:4:22  scope({ user: User, admin: ["user", "&", { role: \`'\${proces… cannot be precompiled
   \`process\` is a global the build does not read
-  Replace \`process.env.ADMIN_ROLE\` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime.`)
+  Replace \`process.env.ADMIN_ROLE\` with a value the build can read, like a literal or a const holding one, or build with runtime: "arktype", so arktype defines it at runtime. A // @ark-runtime island can't define this one alone, as what it composes is precompiled.`)
 		})
 
 		it("a package reading arktype's nodes in a runtime island", () => {
 			const root = writeFixture(
 				{
 					"package.json": JSON.stringify({ type: "module" }),
-					...packageFiles("@ark/json-schema", {
+					...packageFiles("@ark/fast-check", {
 						"index.js":
-							'import { type } from "arktype"\n\nexport const jsonSchemaToType = schema => type({ [schema.key]: schema.type })\n'
+							'import { type } from "arktype"\n\nexport const keyedType = schema => type({ [schema.key]: schema.type })\n'
 					}),
-					"main.ts": `import { jsonSchemaToType } from "@ark/json-schema"
+					"main.ts": `import { keyedType } from "@ark/fast-check"
 
 // @ark-runtime
-const Dyn = jsonSchemaToType({ key: "a", type: "string" })
+const Dyn = keyedType({ key: "a", type: "string" })
 
 console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 `
 				},
-				fromHere("temp", "readsNodesNode")
+				tempPath("readsNodesNode")
 			)
 			attest(node(["main.ts"], {}, root).stdout).equals("true false\n")
+		})
+
+		it("a workspace package configured with dependencies arktype under Node", () => {
+			const dir = tempPath("workspaceDepNode")
+			rmSync(dir, { recursive: true, force: true })
+			const root = writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"packages/dep/package.json": JSON.stringify({
+						name: "@acme/dep",
+						type: "module",
+						exports: "./index.js"
+					}),
+					"packages/dep/index.js":
+						'import { type } from "arktype"\n\nexport const makeDyn = k => type({ [k]: "string" })\n',
+					"main.ts": `import { makeDyn } from "@acme/dep"
+
+const Dyn = makeDyn("a")
+console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
+`
+				},
+				dir
+			)
+			mkdirSync(join(root, "node_modules/@acme"), { recursive: true })
+			symlinkSync(
+				join(root, "packages/dep"),
+				join(root, "node_modules/@acme/dep"),
+				"junction"
+			)
+			attest(
+				node(["main.ts"], { dependencies: { "@acme/dep": "arktype" } }, root)
+					.stdout
+			).equals("true false\n")
+		})
+
+		it("a runtime island's Type a validator's narrow pipes data to", () => {
+			const root = writeFixture(
+				{
+					"package.json": JSON.stringify({ type: "module" }),
+					"main.ts": `import { type } from "arktype"
+
+// @ark-runtime
+const Island = type({ b: "string" })
+
+const T = type({
+	a: type("unknown").narrow((data, ctx) => {
+		Island(data, ctx)
+		return true
+	})
+})
+
+console.log(T({ a: { b: 1 } }).toString())
+`
+				},
+				tempPath("pipesToIsland")
+			)
+			attest(node(["main.ts"], {}, root).stdout).snap(`a.b must be a string
+`)
 		})
 
 		it("checks static helpers under node --test", () => {
@@ -453,7 +577,7 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 					writeVariantImportMessage(
 						pathToFileURL(join(undetailed, "node_modules", "reads", "index.js"))
 							.href,
-						"@ark/schema",
+						"arktype/schema",
 						"none"
 					)
 				]
@@ -471,7 +595,7 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 					"main.js":
 						'import { prebuilt } from "prebuilt"\nconsole.log(prebuilt)\n'
 				},
-				fromHere("temp", "prebuilt")
+				tempPath("prebuilt")
 			)
 			const failed = node(["main.js"], {}, root)
 			const warned = node(["main.js"], { allowUnsafe: true }, root)
@@ -506,6 +630,42 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 						{ runtime, config: "config.ts" },
 						configured
 					).stdout
+				).equals(expected)
+			}
+		})
+
+		it("configured again with the same values, as after a test runner resets its modules", () => {
+			const root = writeFixture(
+				{
+					"package.json": '{ "type": "module" }',
+					"config.ts": `import { configure } from "arktype/config"
+
+configure({
+	divisor: { actual: data => \`\${data}, which isn't\` },
+	keywords: { "string.email": { description: "an address" } }
+})
+`,
+					"main.ts": `import "./config.ts"
+import { type } from "arktype"
+
+const T = type({ n: "number % 2", e: "string.email" })
+console.log(String(T({ n: 3, e: "x" })))
+// the config module run again, creating its function anew
+await import("./config.ts?again")
+console.log(String(T({ n: 3, e: "x" })))
+`
+				},
+				tempPath("configuredAgain")
+			)
+			const expected = runPlain(root)
+			attest(expected).snap(`n must be even (was 3, which isn't)
+e must be an address
+n must be even (was 3, which isn't)
+e must be an address
+`)
+			for (const runtime of [undefined, "arktype"] as const) {
+				attest(
+					node(["main.ts"], { runtime, config: "config.ts" }, root).stdout
 				).equals(expected)
 			}
 		})
@@ -565,7 +725,7 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 					// a bin's file, which has no extension
 					cli: 'import { type } from "arktype"\n\nconsole.log(type({ a: "number" })({ a: 1 }))\n'
 				},
-				fromHere("temp", "unprecompiled")
+				tempPath("unprecompiled")
 			)
 			const failure = (args: string[]) => {
 				const { status, stderr } = node(args, {}, root)
@@ -590,7 +750,7 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 					"noWorkers.ts":
 						'import { isMainThread } from "node:worker_threads"\n\nif (!isMainThread) throw new Error("no workers")\n'
 				},
-				fromHere("temp", "unstarted")
+				tempPath("unstarted")
 			)
 			// --input-type fails a worker given it
 			attest(
@@ -628,9 +788,13 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 						encoding: "utf8"
 					}
 				)
-				attest(thrownMessage(plain.stderr, configured, "ParseError: ")).equals(
-					configureAfterTypeMessage
-				)
+				const expectedFirst =
+					entry === "exportedFirst.ts" ? "bigint)" : "email ("
+				attest(
+					thrownMessage(plain.stderr, configured, "ParseError: ").startsWith(
+						`${configureAfterTypeMessage} (first Type created: ${expectedFirst}`
+					)
+				).equals(true)
 				const { stderr } = node(
 					[entry],
 					{ config: "config.ts", allowUnsafe: true },
@@ -868,7 +1032,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 										throw new Error(`Can't resolve '${request}'`)
 									return host.resolve(
 										request === "arktype" ? target!
-										: request === "@ark/schema/runtime" ? runtimeShim
+										: request === "arktype/schema/runtime" ? runtimeShim
 										: request,
 										join(dir, "main.ts")
 									)!
@@ -906,7 +1070,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			).equals(undefined)
 		})
 
-		it("fails where @ark/schema/runtime resolves other than to the runtime it writes", async () => {
+		it("fails where arktype/schema/runtime resolves other than to the runtime it writes", async () => {
 			const host = createNodeHost({ conditions })
 			const main = readFileSync(join(app, "main.ts"), "utf8")
 			// what the loader reports and warns where Turbopack resolves the schema runtime to `target`
@@ -925,7 +1089,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 										opts.shadow ?
 											"arktype"
 										:	"arktype/runtime"
-									: request === "@ark/schema/runtime" ? target
+									: request === "arktype/schema/runtime" ? target
 									: request,
 									join(dir, "main.ts")
 								)!,
@@ -938,20 +1102,20 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			attest(await outcomeOf(runtimeShim, none)).equals([])
 			attest(await outcomeOf(runtimeShim)).equals([])
 			// the alias is alike for every option set, so one leaving it out fails too
-			attest(await outcomeOf("@ark/schema/runtime")).snap([
-				'@ark/schema/runtime resolves to ../../../schema/runtime.ts rather than @ark/aot/turbopack/runtime, which the loader writes as the runtime the build\'s options load. Add to turbopack.resolveAlias: {"@ark/schema/runtime":"@ark/aot/turbopack/runtime"}, or set allowUnsafe: true to build anyway, with a warning.'
+			attest(await outcomeOf("arktype/schema/runtime")).snap([
+				'arktype/schema/runtime resolves to ../../../type/schemaRuntime.ts rather than @ark/aot/turbopack/runtime, which the loader writes as the runtime the build\'s options load. Add to turbopack.resolveAlias: {"arktype/schema/runtime":"@ark/aot/turbopack/runtime"}, or set allowUnsafe: true to build anyway, with a warning.'
 			])
 			attest(
-				await outcomeOf("@ark/schema/runtime/none", {
+				await outcomeOf("arktype/schema/runtime/none", {
 					...none,
 					allowUnsafe: true
 				})
 			).snap([
-				'@ark/schema/runtime resolves to ../../../schema/runtimeNone.ts rather than @ark/aot/turbopack/runtime, which the loader writes as the runtime the build\'s options load. Add to turbopack.resolveAlias: {"@ark/schema/runtime":"@ark/aot/turbopack/runtime"}.'
+				'arktype/schema/runtime resolves to ../../../type/schemaRuntimeNone.ts rather than @ark/aot/turbopack/runtime, which the loader writes as the runtime the build\'s options load. Add to turbopack.resolveAlias: {"arktype/schema/runtime":"@ark/aot/turbopack/runtime"}.'
 			])
-			// shadow mode loads arktype, so leaves @ark/schema/runtime unchecked
+			// shadow mode loads arktype, so leaves arktype/schema/runtime unchecked
 			attest(
-				await outcomeOf("@ark/schema/runtime", { ...none, shadow: true })
+				await outcomeOf("arktype/schema/runtime", { ...none, shadow: true })
 			).equals([])
 		})
 
@@ -968,15 +1132,15 @@ console.log(Value, note, load, await import("#shared/lazy"))
 					},
 					readFileSync(runtimeShim, "utf8")
 				)
-			attest(shimOf({})).snap('export * from "../schema/runtime.ts"\n')
+			attest(shimOf({})).snap('export * from "../type/schemaRuntime.ts"\n')
 			attest(shimOf({ errors: "none" })).snap(
-				'export * from "../schema/runtimeNone.ts"\n'
+				'export * from "../type/schemaRuntimeNone.ts"\n'
 			)
 			attest(shimOf({ optimize: "size" })).snap(
-				'export * from "../schema/runtimeLean.ts"\n'
+				'export * from "../type/schemaRuntimeLean.ts"\n'
 			)
 			attest(shimOf({ errors: "none", shadow: true })).snap(
-				'export * from "../schema/runtime.ts"\n'
+				'export * from "../type/schemaRuntime.ts"\n'
 			)
 			// matched by the condition Setup gives the rule for JavaScript, as it
 			// exports nothing where the loader doesn't run
@@ -1023,7 +1187,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 						}),
 						...files
 					},
-					fromHere("temp", "nextExternals", name)
+					tempPath("nextExternals", name)
 				)
 				const host = createNodeHost({ conditions })
 				const warnings: string[] = []
@@ -1045,7 +1209,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 										opts.runtime === "arktype" ?
 											"arktype"
 										:	"arktype/runtime"
-									: request === "@ark/schema/runtime" ? runtimeShim
+									: request === "arktype/schema/runtime" ? runtimeShim
 									: request,
 									join(from, "main.ts")
 								)!
@@ -1091,6 +1255,25 @@ console.log(Value, note, load, await import("#shared/lazy"))
 				attest(await externalProblemOf("native", naming("native"))).equals(
 					undefined
 				)
+			})
+
+			it("leaves a published package whose TypeScript, which Node won't run there, imports arktype", async () => {
+				attest(
+					await externalProblemOf("shipsTests", {
+						files: {
+							...naming("ships-tests").files,
+							// a test it runs on arktype in development
+							"node_modules/ships-tests/package.json": JSON.stringify({
+								name: "ships-tests",
+								devDependencies: { arktype: "*" }
+							}),
+							"node_modules/ships-tests/index.js":
+								"export const failed = () => false\n",
+							"node_modules/ships-tests/src/index.test.ts":
+								'import { type } from "arktype"\n\nexport const T = type("string")\n'
+						}
+					})
+				).equals(undefined)
 			})
 
 			it("reads serverExternalPackages however next.config returns it", async () => {
@@ -1399,6 +1582,33 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			attest(answers[1]).equals(fresh.answers[0])
 		})
 
+		it("answers anew once another module's change closes an import cycle through it", async () => {
+			const app =
+				'import { g } from "./g.ts"\nexport function viaG() { return g({ b: "number" }) }\n'
+			const dir = writeFixture({
+				"main.ts":
+					'import { type } from "arktype"\nimport { viaG } from "./app.ts"\n\nexport const G = type(viaG())\n',
+				"app.ts": app,
+				"g.ts":
+					'export function g(extra: object) { return { a: "string", ...extra } }\n'
+			})
+			// main.ts is unchanged, and whether it's on a cycle is kept by its source
+			const { answers } = await watched(dir, [
+				() => writeFileSync(join(dir, "app.ts"), `import "./main.ts"\n${app}`)
+			])
+			rmSync(join(dir, "node_modules"), { recursive: true, force: true })
+			const fresh = await watched(dir, [])
+			const errorsOf = (answer: unknown) =>
+				(JSON.parse(answer as string) as TransformedModule).errors.map(
+					error => error.split("\n")[1]
+				)
+			attest(errorsOf(answers[0])).equals([])
+			attest(errorsOf(answers[1])).equals([
+				"  importing `g` from g.ts here could run it earlier than the program does, as main.ts is on an import cycle"
+			])
+			attest(answers[1]).equals(fresh.answers[0])
+		})
+
 		it("asks for a new thread once its settings change", async () => {
 			const dir = writeFixture({
 				"main.ts":
@@ -1442,16 +1652,20 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			}
 		})
 
-		it("prints errors as their issues outside production", () => {
-			attest(bun([...preload, "main.ts"], { cwd: logged }).stdout).snap(`[
-  {
-    code: "domain",
-    path: [ "a" ],
-    data: "x",
-    expected: "a number",
-    message: "a must be a number",
-  }
-]
+		it("prints errors by name, with their summary and issues, outside production", () => {
+			attest(bun([...preload, "main.ts"], { cwd: logged }).stdout)
+				.snap(`ArkErrors {
+  summary: 'a must be a number',
+  issues: [
+    {
+      code: 'domain',
+      path: [ 'a' ],
+      data: 'x',
+      expected: 'a number',
+      message: 'must be a number'
+    }
+  ]
+}
 `)
 		})
 
@@ -1498,7 +1712,7 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			})
 			attest([status, thrownMessage(stderr, undetailed, "error: ")]).equals([
 				1,
-				writeVariantImportMessage("a module", "@ark/schema", "none")
+				writeVariantImportMessage("a module", "arktype/schema", "none")
 			])
 		})
 
@@ -1550,7 +1764,7 @@ console.log(await result.outputs[0].text())`
 			attest(thrownMessage(stderr, app, "error: "))
 				.snap(`roles.ts:4:22  scope({ user: User, admin: ["user", "&", { role: \`'\${proces… cannot be precompiled
   \`process\` is a global the build does not read
-  Replace \`process.env.ADMIN_ROLE\` with a value the build can read, like a literal or a const holding one, or put // @ark-runtime on the line before the definition, so arktype defines it at runtime.`)
+  Replace \`process.env.ADMIN_ROLE\` with a value the build can read, like a literal or a const holding one, or build with runtime: "arktype", so arktype defines it at runtime. A // @ark-runtime island can't define this one alone, as what it composes is precompiled.`)
 		})
 	})
 })

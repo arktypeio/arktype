@@ -5,11 +5,11 @@ import {
 	type Traversal
 } from "@ark/schema"
 import type { equals } from "@ark/util"
-import { scope, type } from "arktype"
+import { scope, type, type Brand } from "arktype"
 import type { Out } from "arktype/internal/attributes.ts"
 
 contextualize(() => {
-	it("implicit problem", () => {
+	it("implicit message", () => {
 		const isOdd = (n: number) => n % 2 === 1
 		const isOddRef = registeredReference(isOdd)
 		const Odd = type(["number", ":", isOdd])
@@ -36,31 +36,31 @@ contextualize(() => {
 		attest(T.allows(1)).equals(true)
 	})
 
-	it("implicit problem anonymous", () => {
+	it("implicit message anonymous", () => {
 		const Even = type("number", ":", n => n % 2 === 0)
 		attest(Even(1).toString()).snap(
 			"must be valid according to an anonymous predicate"
 		)
 	})
 
-	it("explicit problem", () => {
+	it("explicit expected", () => {
 		const DivisibleBy3 = type([
 			"number",
 			":",
-			(n, ctx) => n % 3 === 0 || ctx.reject("divisible by 3")
+			(n, ctx) => n % 3 === 0 || ctx.mustBe("divisible by 3")
 		])
 		attest(DivisibleBy3(1).toString()).snap("must be divisible by 3")
 	})
 
 	it("chained narrows", () => {
 		const A = type("number").narrow(
-			(n, ctx) => n % 2 === 0 || ctx.reject("divisible by 2")
+			(n, ctx) => n % 2 === 0 || ctx.mustBe("divisible by 2")
 		)
 
-		const b = A.narrow((n, ctx) => n % 3 === 0 || ctx.reject("divisible by 3"))
+		const b = A.narrow((n, ctx) => n % 3 === 0 || ctx.mustBe("divisible by 3"))
 
 		const DivisibleBy30 = b.narrow(
-			(n, ctx) => n % 5 === 0 || ctx.reject("divisible by 5")
+			(n, ctx) => n % 5 === 0 || ctx.mustBe("divisible by 5")
 		)
 
 		attest<number>(DivisibleBy30.t)
@@ -81,7 +81,7 @@ contextualize(() => {
 		)
 	})
 
-	it("problem at path", () => {
+	it("errors at paths", () => {
 		const AbEqual = type([
 			{
 				a: "number",
@@ -127,12 +127,12 @@ b must be equal to a`)
 		}).type.errors("Type 'boolean' is not assignable to type 'string'.")
 	})
 
-	it("narrow problem", () => {
+	it("narrow rejecting with what it expected", () => {
 		const Palindrome = type([
 			"string",
 			":",
 			(s, ctx) =>
-				s === [...s].reverse().join("") ? true : ctx.reject("a palindrome")
+				s === [...s].reverse().join("") ? true : ctx.mustBe("a palindrome")
 		])
 		attest<string>(Palindrome.t)
 		attest(Palindrome("dad")).snap("dad")
@@ -202,20 +202,61 @@ b must be equal to a`)
 		).equals(true)
 	})
 
-	it("can't narrow a morph in a tuple expression", () => {
+	it("a tuple expression narrows a morph's output", () => {
 		const toLength = (s: string) => s.length
 		const isEven = (n: number) => n % 2 === 0
-		// @ts-expect-error
-		attest(() => type([["string", "=>", toLength], ":", isEven]))
-			.throws("Predicate operand must be unknown (was a morph)")
-			.type.errors("Predicate operand must be unknown (was a morph)")
-		// @ts-expect-error
-		attest(() => type(["string", "=>", toLength], ":", isEven))
-			.throws("Predicate operand must be unknown (was a morph)")
-			.type.errors("Predicate operand must be unknown (was a morph)")
+		const Expected = type("string").pipe(toLength).narrow(isEven)
+		const T = type([["string", "=>", toLength], ":", isEven])
+		const Args = type(["string", "=>", toLength], ":", isEven)
+		attest<typeof Expected.t>(T.t)
+		attest<typeof Expected.t>(Args.t)
+		attest(T.json).equals(Expected.json)
+		attest(Args.json).equals(Expected.json)
+		attest(T("ab")).equals(2)
+		attest(T("abc").toString()).snap("must be valid according to isEven")
+		// a morph of itself narrowed is still a cycle
 		attest(() =>
 			scope({ b: [["b", "=>", toLength], ":", isEven] } as never).export()
-		).throws.snap("ParseError: Predicate operand must be unknown (was a morph)")
+		).throws.snap("ParseError: Alias 'b' has a shallow resolution cycle: b->b")
+	})
+
+	it("a tuple expression's predicate sees nested morphs' and defaults' output", () => {
+		const parsed: unknown[] = []
+		const Parsed = type([
+			{ a: "string.numeric.parse" },
+			":",
+			o => {
+				attest<{ a: number }>(o)
+				parsed.push(o)
+				return true
+			}
+		])
+		attest(Parsed({ a: "5" })).equals({ a: 5 })
+		attest(parsed).equals([{ a: 5 }])
+
+		const isPositive = (o: { a: number }) => o.a > 0
+		const Defaulted = type({ a: "number = 5" }, ":", o => {
+			attest<{ a: number }>(o)
+			return isPositive(o)
+		})
+		attest(Defaulted({})).equals({ a: 5 })
+		attest(Defaulted({ a: -1 }).toString()).snap(
+			"must be valid according to an anonymous predicate"
+		)
+		attest(type({ a: "number = 5" }, ":", isPositive).json).equals(
+			type({ a: "number = 5" }).narrow(isPositive).json
+		)
+	})
+
+	it("a tuple expression's type predicate narrows a morph's output", () => {
+		const T = type([
+			["string", "=>", (s: string) => `${s}!`],
+			":",
+			(s): s is "foo!" => s === "foo!"
+		])
+		attest(T.t).type.toString.snap('(In: string) => Out<"foo!">')
+		attest<"foo!">(T.infer)
+		attest<string>(T.inferIn)
 	})
 
 	it("narrows the output type of an morph within a single type", () => {
@@ -334,11 +375,67 @@ b must be equal to a`)
 	// https://github.com/arktypeio/arktype/issues/1667
 	it("reject without expected in non-discriminated union", () => {
 		const T = type("string[] | Function").narrow(
-			(v, ctx) => Array.isArray(v) || ctx.reject({ problem: "custom" })
+			(v, ctx) => Array.isArray(v) || ctx.reject({ message: "custom" })
 		)
 		attest(T(function foo() {}).toString()).snap(
 			"must be valid according to an anonymous predicate or an array"
 		)
+	})
+
+	it("mustBe writes what it expected after its path", () => {
+		const Long = type("string").narrow(
+			(s, ctx) => s.length > 2 || ctx.mustBe("longer")
+		)
+		attest(Long("a").toString()).snap("must be longer")
+		const out = type({ name: Long })({ name: "a" }) as type.errors
+		attest(out.summary).snap("name must be longer")
+		attest(out.issues[0].message).snap("must be longer")
+	})
+
+	it("reject with expected and actual writes them after its path", () => {
+		const Long = type("string").narrow(
+			(s, ctx) =>
+				s.length > 2 ||
+				ctx.reject({ expected: "longer", actual: `${s.length}` })
+		)
+		attest(type({ name: Long })({ name: "a" }).toString()).snap(
+			"name must be longer (was 1)"
+		)
+	})
+
+	it("reject with a message writes it after its path and a colon", () => {
+		const Long = type("string").narrow(
+			(s, ctx) => s.length > 2 || ctx.reject({ message: "Enter a longer name" })
+		)
+		attest(Long("a").toString()).snap("Enter a longer name")
+		const out = type({ name: Long })({ name: "a" }) as type.errors
+		attest(out.summary).snap("name: Enter a longer name")
+		attest(out.issues[0].message).snap("Enter a longer name")
+	})
+
+	it("reject with a message at a relative path", () => {
+		const Signup = type({ password: "string", repeat: "string" }).narrow(
+			(d, ctx) =>
+				d.password === d.repeat ||
+				ctx.reject({
+					message: "Passwords don't match",
+					relativePath: ["repeat"]
+				})
+		)
+		attest(
+			type({ user: Signup })({
+				user: { password: "a", repeat: "b" }
+			}).toString()
+		).snap("user.repeat: Passwords don't match")
+	})
+
+	it("reject has no problem", () => {
+		attest(() =>
+			type("string").narrow((s, ctx) =>
+				// @ts-expect-error
+				ctx.reject({ problem: "is too short" })
+			)
+		).type.errors("'problem' does not exist")
 	})
 
 	it("reject keeps the text it was given", () => {
@@ -432,6 +529,25 @@ b must be equal to a`)
 		attest(types.u.allows(data)).equals(true)
 	})
 
+	it("compiled code of a union allows by a branch whose narrow reads ctx", () => {
+		const T = type({ a: "number" })
+			.narrow((o, ctx) => o.a % 2 === 0 || ctx.mustBe("even"))
+			.or(
+				type({ b: "string" }).narrow(
+					(o, ctx) => o.b.length > 2 || ctx.mustBe("long")
+				)
+			)
+		const second = { b: "abc" }
+		// its second call compiles it, and its Allows checks each branch by its own
+		T(second)
+		attest(T(second)).is(second)
+		attest(typeof T.internal.unitFn).equals("function")
+		attest(T.allows({ a: 2 })).equals(true)
+		attest(T.allows(second)).equals(true)
+		attest(T.allows({ a: 1 })).equals(false)
+		attest(T({ a: 1 }).toString()).snap("must be even or b must be a string")
+	})
+
 	it("failed branch predicate leaves its key off ctx.path", () => {
 		const $ = scope({})
 		const Positive = $.type("number").narrow(
@@ -463,5 +579,40 @@ b must be equal to a`)
 		attest(() => type("'b'").narrow(_isNarrowedC)).throws(
 			writeUnsatisfiableExpressionError('Intersection of "b" and _isNarrowedC')
 		)
+	})
+
+	it("preserves nested morph inputs and drops non-matching union branches on type guards", () => {
+		const Nested = type({ a: "string.numeric.parse" }).narrow(
+			(x): x is { a: 1 } => x.a === 1
+		)
+		attest<{ a: 1 }>(Nested.infer)
+		attest<{ a: string }>(Nested.inferIn)
+		attest(Nested.assert({ a: "1" })).equals({ a: 1 })
+
+		const Union = type("string.numeric.parse")
+			.or("boolean")
+			.narrow((x): x is number => typeof x === "number")
+		attest<number>(Union.infer)
+		attest<string>(Union.inferIn)
+		attest(Union.assert("42")).equals(42)
+
+		const Def = type({ a: "string = 'hi'" }).narrow(
+			(o): o is { a: "hi" } => o.a === "hi"
+		)
+		attest<{ a: "hi" }>(Def.infer)
+		attest<{ a?: "hi" }>(Def.inferIn)
+		attest(Def.assert({})).equals({ a: "hi" })
+
+		const Branded = type("string")
+			.brand("b")
+			.narrow((s): s is Brand<"a", "b"> => s === "a")
+		attest<Brand<"a", "b">>(Branded.infer)
+
+		const NestedUnion = type({
+			a: type("string.numeric.parse").or("boolean")
+		}).narrow((o): o is { a: true } => o.a === true)
+		attest<{ a: true }>(NestedUnion.infer)
+		attest<{ a: true }>(NestedUnion.inferIn)
+		attest(NestedUnion.assert({ a: true })).equals({ a: true })
 	})
 })

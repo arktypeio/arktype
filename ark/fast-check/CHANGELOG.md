@@ -1,6 +1,20 @@
 # @ark/fast-check
 
-## 0.0.22-beta.0
+## Unreleased
+
+- Fixed soundness and recursion bugs in arbitrary generation: `unknown` predicates and JSON Schema `oneOf` handling, morph `declaredIn` and built-in parse keywords, empty-array additional properties, `±Infinity` and large divisors beyond `MAX_SAFE_INTEGER` (respecting `!=` exclusions), cyclic union/tuple/numeric-index recursion with memoized finite-member checks and infinite union branch pruning, basis-less structure/sequence intersections, optional `Object.prototype` keys, and array length + numeric index intersections.
+
+## 0.0.22-beta.2
+
+### Type `arkToArbitrary`'s values as the Type's input
+
+`arkToArbitrary(T)` returns an `fc.Arbitrary<typeof T.inferIn>`, where it returned `fc.Arbitrary<unknown>` to be cast.
+
+### Generate `Map`, `RegExp`, `URL` and `Error`
+
+`arkToArbitrary` now generates `Map`, whose keys and values can be any value, `RegExp`, `URL` and `Error`, where each threw that instances couldn't be generated.
+
+## 0.0.22-beta.1
 
 ### Install `@ark/fast-check`, not `@arktype/fast-check`
 
@@ -52,4 +66,4 @@ An object with several index signatures, like `{ "[string]": "number", "[/^a/]":
 
 ### Name the class an arbitrary can't be generated for
 
-A class with no builder, like `Map` or `type.instanceOf(Foo)`, threw `buildProtoArbitrary[node.proto.name] is not a function`. It now throws `Foo instances can't be generated`.
+A class with no builder, like `WeakMap` or `type.instanceOf(Foo)`, threw `buildProtoArbitrary[node.proto.name] is not a function`. It now throws `Foo instances can't be generated`.

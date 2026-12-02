@@ -1,6 +1,6 @@
-import { applyCyclic, ArkTraversal, type BaseRoot } from "@ark/schema"
-import type { ArkErrors } from "@ark/schema/runtime"
-import { hasDomain } from "@ark/util"
+import { applyCyclic, ArkTraversal, type BaseRoot } from "arktype/schema"
+import type { ArkErrors } from "arktype/schema/runtime"
+import { hasDomain } from "arktype/util"
 import { readFileSync, writeFileSync } from "node:fs"
 import { registerHooks } from "node:module"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -508,9 +508,7 @@ const keptOf = (errors: ArkErrors, isArktype = !!errors._merge): KeptIssue[] =>
 
 // the first check of the first issue, where a first-issue build stops
 const firstKeptOf = (errors: ArkErrors): KeptIssue[] => {
-	const issue: any = errors.issues[0]
-	const { code, path, data } =
-		issue.code === "intersection" ? issue.errors[0] : issue
+	const { code, path, data } = errors.issues[0]
 	return [{ code, path: [...path], data }]
 }
 
@@ -666,10 +664,18 @@ const found = (issues: KeptIssue[]) =>
 
 // compared by its issues as arktype's errors are, since a standalone message
 // doesn't say what the value was
-const isStandardFailure = (out: unknown): out is { issues: unknown[] } =>
-	hasDomain(out, "object") &&
-	Array.isArray((out as { issues?: unknown }).issues) &&
-	Object.keys(out).length === 1
+const isStandardFailure = (out: unknown): out is { issues: unknown[] } => {
+	if (
+		!hasDomain(out, "object") ||
+		!Array.isArray((out as { issues?: unknown }).issues)
+	)
+		return false
+	const keys = Object.keys(out)
+	return (
+		keys.length === 1 ||
+		(keys.length === 2 && keys.includes("issues") && keys.includes("message"))
+	)
+}
 
 const callbacksRun = () =>
 	(globalThis as { $arkCallbacks?: number }).$arkCallbacks ?? 0

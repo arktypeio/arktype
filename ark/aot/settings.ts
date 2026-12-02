@@ -1,10 +1,11 @@
-import { printable, throwError } from "@ark/util"
+import { parseJsonText, printable, stringifyPath, throwError } from "./util.ts"
 import { existsSync, readFileSync } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
 import type { PrecompilePluginOptions } from "./driver.ts"
 import {
 	packageRootOf,
 	projectOf,
+	realPathOf,
 	resolvedVariantOf,
 	type DependencyModes,
 	type RuntimeVariant
@@ -13,8 +14,10 @@ import { writeVariantOption, writeWithoutVariant } from "./messages.ts"
 import type { PrecompileOptions } from "./precompile.ts"
 import { definedOf, withPreset } from "./presets.ts"
 import * as validators from "./settingsValidators.ts"
+import { checkStrategyOptions, normalizedSchemas } from "./strategies.ts"
 
 interface Issue {
+	path: PropertyKey[]
 	message: string
 	data: unknown
 }
@@ -25,7 +28,8 @@ type Validator = (
 	onFail: null
 ) => { issues: readonly Issue[] } | object
 
-// the validators read no configuration, so a program's configure() runs after
+// the validators read no configuration, so a program's configure() runs after.
+// An issue's message names no path, so each is written after its option's
 const validate = (
 	getValidator: () => Validator,
 	data: unknown,
@@ -35,37 +39,39 @@ const validate = (
 	if (!("issues" in out)) return
 	throw new Error(
 		out.issues
-			.map(issue => `${where}${issue.message} (was ${printable(issue.data)})`)
+			.map(issue => {
+				const option = stringifyPath(issue.path)
+				return `${where}${option && `${option} `}${issue.message} (was ${printable(issue.data)})`
+			})
 			.join("\n")
 	)
 }
 
 export const settingsFile = "ark.json"
 
-const readJson = (path: string): unknown => {
-	try {
-		return JSON.parse(readFileSync(path, "utf8"))
-	} catch (e) {
-		throw new Error(`${path} isn't JSON: ${(e as Error).message}`)
-	}
-}
+const readJson = (path: string): unknown =>
+	parseJsonText(readFileSync(path, "utf8"), path)
 
 // where a build reads its settings, whether or not ark.json is there yet
 export const settingsPathsOf = (cwd: string): string[] => {
-	const project = projectOf(resolve(cwd))
+	const project = projectOf(realPathOf(cwd))
 	return [join(project, "package.json"), join(project, settingsFile)]
 }
 
 // ark.json, or the package.json whose "ark" key holds the same settings
 export const settingsFileOf = (cwd: string): string | undefined => {
-	for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+	for (let dir = realPathOf(cwd); ; dir = dirname(dir)) {
 		const manifest = join(dir, "package.json")
 		if (existsSync(manifest)) {
 			const path = join(dir, settingsFile)
-			const setsArk =
-				(readJson(manifest) as { ark?: unknown }).ark !== undefined
-			if (!existsSync(path)) return setsArk ? manifest : undefined
-			if (setsArk) throw new Error(writeSettingsConflictMessage(manifest, path))
+			const { ark } = readJson(manifest) as { ark?: unknown }
+			if (!existsSync(path)) return ark === undefined ? undefined : manifest
+			// a library's "aot" is for its consumers, so it may build with ark.json
+			if (ark !== undefined) {
+				validated(validators.PackageArk, ark, `${manifest}: ark.`)
+				if ((ark as { precompile?: unknown }).precompile !== undefined)
+					throw new Error(writeSettingsConflictMessage(manifest, path))
+			}
 			return path
 		}
 		if (dirname(dir) === dir) return
@@ -87,9 +93,11 @@ const readSettingsFile = (path: string): PrecompilePluginOptions => {
 	return {
 		...settings,
 		...(typeof settings.config === "string" && {
-			config: resolve(dir, settings.config)
+			config: realPathOf(resolve(dir, settings.config))
 		}),
-		...(settings.tsconfig && { tsconfig: resolve(dir, settings.tsconfig) })
+		...(settings.tsconfig && {
+			tsconfig: realPathOf(resolve(dir, settings.tsconfig))
+		})
 	}
 }
 
@@ -127,11 +135,24 @@ export const withSettingsFile = <opts extends PrecompilePluginOptions>(
 		...file.dependencies,
 		...set.dependencies
 	}
+	const strategies = file.strategies && {
+		...file.strategies,
+		...set.strategies
+	}
+	// a key names its module from cwd, so one a call sets again is one key
+	const realCwd = realPathOf(cwd)
+	const schemas = (file.schemas || set.schemas) && {
+		...(file.schemas &&
+			normalizedSchemas(file.schemas, dirname(path!), realCwd)),
+		...(set.schemas && normalizedSchemas(set.schemas, undefined, realCwd))
+	}
 	const result = {
 		...file,
 		...set,
 		...(members && { members }),
-		...(dependencies && { dependencies })
+		...(dependencies && { dependencies }),
+		...(strategies && { strategies }),
+		...(schemas && { schemas })
 	}
 	checkDependencies(result.dependencies, cwd)
 	return result
@@ -162,6 +183,7 @@ export const resolvePrecompileOptions = <opts extends PrecompileOptions>(
 	const onArktype = variant && onArktypeOf(resolved.dependencies)
 	if (onArktype)
 		throw new Error(writeVariantDependencyMessage(onArktype, variant))
+	checkStrategyOptions(resolved)
 	if (resolved.runtime === "arktype") {
 		const standaloneOption =
 			resolved.config === false ?
@@ -194,6 +216,8 @@ const standaloneOptions = [
 	"mutatesInput",
 	"optimize",
 	"optimizeErrors",
+	"strategies",
+	"schemas",
 	"prune",
 	"dependencies"
 ] as const satisfies (keyof PrecompileOptions)[]
@@ -245,7 +269,7 @@ export const writeSettingsConflictMessage = (
 	manifest: string,
 	arkJson: string
 ): string =>
-	`${manifest} sets "ark" and ${arkJson} is beside it, so the build can't tell which sets its options. Move ark.json's contents under package.json's "ark" key, or delete that key.`
+	`${manifest} sets "ark.precompile" and ${arkJson} is beside it, so the build can't tell which sets its options. Beside ark.json, "ark" may set only "aot": move "precompile" from one file to the other.`
 
 export const writeUnresolvedDependencyMessage = (
 	name: string,

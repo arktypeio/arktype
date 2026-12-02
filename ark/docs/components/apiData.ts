@@ -86,6 +86,36 @@ export const apiDocsByGroup: ApiDocsByGroup = {
         },
         {
             "group": "Traversal",
+            "name": "context",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the context this validation was called with"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "the same object at every path, for predicates and morphs to read"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "`undefined` when a call passes none"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "typed as declared on `ArkEnv`: `interface ArkEnv { context(): {...} }`"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
             "name": "hasError",
             "summary": [
                 {
@@ -209,6 +239,22 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                         "kind": "noteStart",
                         "value": "useful for predicates like `.narrow`"
                     }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "`{ message: \"Enter a valid email\" }` is the whole sentence an issue says"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "to say what the value must be, as `must be even`, pass `\"even\"` to "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "mustBe"
+                    }
                 ]
             ],
             "params": [
@@ -279,6 +325,347 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                         "kind": "noteStart",
                         "value": "useful for morphs like `.pipe`"
                     }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a string is what the value must be: `error(\"valid JSON\")` reads `must be valid JSON`, so pass a sentence as `{ message }`",
+                        "warning": true
+                    }
+                ]
+            ],
+            "params": [
+                "input"
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "path",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the path being validated or morphed"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "array indices represented as numbers"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "mutated during traversal - use `path.slice(0)` to snapshot",
+                        "warning": true
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "use "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "propString"
+                    },
+                    {
+                        "kind": "text",
+                        "value": " for a stringified version"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "root",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the original value being traversed"
+                }
+            ],
+            "notes": []
+        },
+        {
+            "group": "Traversal",
+            "name": "config",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "configuration for this traversal"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "options can affect traversal results and error messages"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "defaults < global config < scope config"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "does not include options configured on individual types"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "context",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the context this validation was called with"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "the same object at every path, for predicates and morphs to read"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "`undefined` when a call passes none"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "typed as declared on `ArkEnv`: `interface ArkEnv { context(): {...} }`"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "hasError",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "whether "
+                },
+                {
+                    "kind": "text",
+                    "value": "`currentBranch`"
+                },
+                {
+                    "kind": "text",
+                    "value": " (or the traversal root, outside a union) has one or more errors"
+                }
+            ],
+            "notes": [],
+            "params": []
+        },
+        {
+            "group": "Traversal",
+            "name": "errors",
+            "summary": [
+                {
+                    "kind": "link",
+                    "url": "https://arktype.io/docs/errors",
+                    "value": "ArkErrors"
+                },
+                {
+                    "kind": "text",
+                    "value": " that will be part of this traversal's finalized result"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "will always be empty for a valid traversal"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "data",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the data being validated or morphed"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "the value at "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "path"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ", as transformed by any morphs that have already run"
+                    }
+                ]
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "propString",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "a string representing "
+                },
+                {
+                    "kind": "reference",
+                    "value": "path"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "uses `.access` "
+                    },
+                    {
+                        "kind": "link",
+                        "url": "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Operators/Property_accessors#dot_notation",
+                        "value": "where allowed by JS"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ", falling back to `[indexAccess]`"
+                    }
+                ]
+            ],
+            "example": "const path = [\"key1\", Symbol(\"key2\"), \"key3\", 4, \"~key5\"]\nconst propString = 'key1[Symbol(key2)].key3[4][\"~key5\"]'"
+        },
+        {
+            "group": "Traversal",
+            "name": "reject",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "add an "
+                },
+                {
+                    "kind": "link",
+                    "url": "https://arktype.io/docs/errors",
+                    "value": "ArkError"
+                },
+                {
+                    "kind": "text",
+                    "value": " and return `false`"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "useful for predicates like `.narrow`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "`{ message: \"Enter a valid email\" }` is the whole sentence an issue says"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "to say what the value must be, as `must be even`, pass `\"even\"` to "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "mustBe"
+                    }
+                ]
+            ],
+            "params": [
+                "input"
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "mustBe",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "add an "
+                },
+                {
+                    "kind": "link",
+                    "url": "https://arktype.io/docs/errors",
+                    "value": "ArkError"
+                },
+                {
+                    "kind": "text",
+                    "value": " from a description and return `false`"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "useful for predicates like `.narrow`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "equivalent to "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "reject"
+                    },
+                    {
+                        "kind": "text",
+                        "value": "({ expected })"
+                    }
+                ]
+            ],
+            "params": [
+                "expected"
+            ]
+        },
+        {
+            "group": "Traversal",
+            "name": "error",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "add and return an "
+                },
+                {
+                    "kind": "link",
+                    "url": "https://arktype.io/docs/errors",
+                    "value": "ArkError"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "useful for morphs like `.pipe`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a string is what the value must be: `error(\"valid JSON\")` reads `must be valid JSON`, so pass a sentence as `{ message }`",
+                        "warning": true
+                    }
                 ]
             ],
             "params": [
@@ -287,6 +674,17 @@ export const apiDocsByGroup: ApiDocsByGroup = {
         }
     ],
     "Validation": [
+        {
+            "group": "Validation",
+            "name": "assert",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "validate and return transformed data or throw"
+                }
+            ],
+            "notes": []
+        },
         {
             "group": "Validation",
             "name": "assert",
@@ -331,6 +729,17 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                     "value": "check input without applying morphs"
                 }
             ],
+            "notes": []
+        },
+        {
+            "group": "Validation",
+            "name": "allows",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "check input without applying morphs"
+                }
+            ],
             "notes": [
                 [
                     {
@@ -362,7 +771,47 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "literal"
             ],
-            "example": "const T = type({ foo: \"string\" });\n// TypeScript: Type 'number' is not assignable to type 'string'\nconst data = T.from({ foo: 5 });"
+            "example": "const User = type({ name: \"string\" })\n// TypeScript: Type 'number' is not assignable to type 'string'\nconst user = User.from({ name: 5 })"
+        },
+        {
+            "group": "Validation",
+            "name": "withContext",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "bind a context its narrows and morphs read as `ctx.context`"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "creates no Type, so a static, precompilable Type can validate with what a caller has, e.g. a form's saved values"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "is a Standard Schema, as form libraries take one"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "typed as declared on `ArkEnv`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "`~standard.validate(data, { libraryOptions: { context } })` passes a context without binding one"
+                    }
+                ]
+            ],
+            "params": [
+                "context"
+            ],
+            "example": "declare module \"arktype\" {\n    interface ArkEnv {\n        context(): { saved?: string }\n    }\n}\n\nconst Street = type(\"string\").narrow(\n    (s, ctx) => s === ctx.context?.saved || s.length > 3 || ctx.mustBe(\"a full street\")\n)\n// the street as saved passes, though it's short\nconst out = Street.withContext({ saved: \"Elm\" })(\"Elm\")"
         }
     ],
     "Inference": [
@@ -465,7 +914,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                     }
                 ]
             ],
-            "example": "const Unmorphed = type(\"string\")\n// with no morphs, we can introspect the input and output as a single Type\ntype UnmorphedOut = typeof Unmorphed.inferIntrospectableOut // string\n\nconst Morphed = type(\"string\").pipe(s => s.length)\n// with a standard user-defined morph, TypeScript can infer a\n// return type from your function, but we have no way to\n// know the shape at runtime\ntype MorphOut = typeof Morphed.inferIntrospectableOut  // unknown\n\nconst Validated = type(\"string\").pipe(s => s.length).to(\"number\")\n// morphs with validated output, including all morph keywords, are introspectable\ntype ValidatedMorphOut = typeof Validated.inferIntrospectableOut"
+            "example": "const Unmorphed = type(\"string\")\n// with no morphs, we can introspect the input and output as a single Type\ntype UnmorphedOut = typeof Unmorphed.inferIntrospectableOut // string\n\nconst Morphed = type(\"string\").pipe(s => s.length)\n// with a standard user-defined morph, TypeScript can infer a\n// return type from your function, but we have no way to\n// know the shape at runtime\ntype MorphOut = typeof Morphed.inferIntrospectableOut // unknown\n\nconst Validated = type(\"string\").pipe(s => s.length).to(\"number\")\n// morphs with validated output, including all morph keywords, are introspectable\ntype ValidatedMorphOut = typeof Validated.inferIntrospectableOut // number"
         },
         {
             "group": "Inference",
@@ -635,9 +1084,39 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                         "value": "does not affect error messages within properties of an object",
                         "warning": true
                     }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": ""
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "describe"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ", "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "message"
+                    },
+                    {
+                        "kind": "text",
+                        "value": " and "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "label"
+                    },
+                    {
+                        "kind": "text",
+                        "value": " set one key each"
+                    }
                 ]
             ],
-            "example": "const NotOdd = type(\"number % 2\").configure({ description: \"not odd\" })\n// all constraints at the root are affected\nconst odd = NotOdd(3) // must be not odd\nconst nonNumber = NotOdd(\"two\") // must be not odd\n\nconst NotOddBox = type({\n   // we should have referenced notOdd or added meta here\n   notOdd: \"number % 2\",\n// but instead chained from the root object\n}).configure({ description: \"not odd\" })\n// error message at path notOdd is not affected\nconst oddProp = NotOddBox({ notOdd: 3 }) // notOdd must be even\n// error message at root is affected, leading to a misleading description\nconst nonObject = NotOddBox(null) // must be not odd"
+            "example": "const Port = type(\"1 <= number.integer <= 65535\").configure({\n    description: \"a port\",\n    examples: [80, 443]\n})\n// ArkErrors: must be a port\nconst zero = Port(0)\n\n// configured on the object, not on port\nconst Server = type({ port: \"number.integer\" }).configure({\n    description: \"a server\"\n})\n// ArkErrors: port must be an integer\nconst halfPort = Server({ port: 1.5 })\n// ArkErrors: must be a server\nconst nonObject = Server(null)"
         },
         {
             "group": "Metadata",
@@ -672,6 +1151,112 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 ]
             ],
             "example": "const AToZ = type(/^a.*z$/).describe(\"a string like 'a...z'\")\nconst good = AToZ(\"alcatraz\") // \"alcatraz\"\n// ArkErrors: must be a string like 'a...z'\nconst badPattern = AToZ(\"albatross\")"
+        },
+        {
+            "group": "Metadata",
+            "name": "message",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "set the sentence an error says"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "equivalent to `.configure({ message })` (see "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "configure"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ")"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a missing key says it too, as Zod's `required_error`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a selector like `\"minLength\"` scopes it to that check, as Zod's `.min(1, \"Name is required\")`"
+                    }
+                ]
+            ],
+            "example": "const Name = type(\"string >= 1\").message(\"Name is required\")\n// ArkErrors: Name is required\nconst empty = Name(\"\")\n\nconst Password = type(\"string >= 8\").message(\"Use 8 or more characters\", \"minLength\")\n// ArkErrors: Use 8 or more characters\nconst short = Password(\"abc\")\n// ArkErrors: must be a string\nconst nonString = Password(5)"
+        },
+        {
+            "group": "Metadata",
+            "name": "label",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "name the value in its built-in error messages"
+                }
+            ],
+            "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "equivalent to `.configure({ label })` (see "
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "configure"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ")"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a missing key says it too: `Unit price must be a number (was missing)`"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "an error's `path` stays the key, so a form shows it beside its field"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "written as JSON Schema's `title` where none is set"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "a message from ",
+                        "warning": true
+                    },
+                    {
+                        "kind": "reference",
+                        "value": "message"
+                    },
+                    {
+                        "kind": "text",
+                        "value": ", a constraint method or config is said as written"
+                    }
+                ],
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "names only the value it's on, not keys nested in it",
+                        "warning": true
+                    }
+                ]
+            ],
+            "example": "const LineItem = type({\n    unitPriceCents: type(\"number > 0\").label(\"Unit price\"),\n    quantity: type(\"number.integer\").moreThan(0, \"Add at least one\").label(\"Quantity\")\n})\n// ArkErrors: Unit price must be positive\nconst free = LineItem({ unitPriceCents: 0, quantity: 1 })\n// ArkErrors: Unit price must be a number (was missing)\nconst missing = LineItem({ quantity: 1 })\n// ArkErrors: quantity: Add at least one\nconst none = LineItem({ unitPriceCents: 100, quantity: 0 })"
         }
     ],
     "Composition": [
@@ -756,7 +1341,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             ],
             "notes": [],
             "params": [],
-            "example": "// Type<{ rebmun: number }[]>\nconst T = type({ rebmun: \"number\" }).array();"
+            "example": "const User = type({ name: \"string\" })\n// Type<{ name: string }[]>\nconst Users = User.array()"
         },
         {
             "group": "Composition",
@@ -778,7 +1363,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 ]
             ],
             "params": [],
-            "example": "const Prop = type({ foo: \"number\" })\n// Type<{ bar?: { foo: number } }>\nconst Obj = type({ bar: Prop.optional() })"
+            "example": "const Address = type({ city: \"string\" })\n// Type<{ address?: { city: string } }>\nconst User = type({ address: Address.optional() })"
         },
         {
             "group": "Composition",
@@ -815,7 +1400,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "value"
             ],
-            "example": "// Type<{ count: Default<number, 0> }>\nconst State = type({ count: type.number.default(0) })\nconst Prop = type({ nested: \"boolean\" })\nconst ForObj = type({\n    key: Prop.default(() => ({ nested: false }))\n})"
+            "example": "const Theme = type(\"'light' | 'dark'\")\nconst Settings = type({\n    // Default<\"light\" | \"dark\", \"light\">\n    theme: Theme.default(\"light\"),\n    tags: type(\"string[]\").default(() => [])\n})\n// { theme: \"light\", tags: [] }\nconst defaults = Settings({})"
         }
     ],
     "Morphs": [
@@ -860,7 +1445,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "predicate"
             ],
-            "example": "const Palindrome = type(\"string\").narrow(s => s === [...s].reverse().join(\"\"))\n\nconst ThisYear = type(\"string.date.parse\").narrow((date, ctx) =>\n\t\tdate.getFullYear() === new Date().getFullYear() || ctx.mustBe(\"the current year\")\n)\n// Type<`${string}.tsx`>\nconst WithPredicate = type(\"string\").narrow((s): s is `${string}.tsx` => s.endsWith(\".tsx\"))"
+            "example": "const Palindrome = type(\"string\").narrow(s => s === [...s].reverse().join(\"\"))\n\nconst ThisYear = type(\"string.date.parse\").narrow(\n    (date, ctx) =>\n        date.getFullYear() === new Date().getFullYear() ||\n        ctx.mustBe(\"in the current year\")\n)\n// Type<`${string}.tsx`>\nconst WithPredicate = type(\"string\").narrow((s): s is `${string}.tsx` => s.endsWith(\".tsx\"))"
         },
         {
             "group": "Morphs",
@@ -924,7 +1509,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 }
             ],
             "notes": [],
-            "example": "const User = type({ name: \"string\" })\n\n// parse a string and validate the result as a User\nconst parseUser = type(\"string\").pipe(s => JSON.parse(s), User)"
+            "example": "// Type<(In: string) => Out<number>>\nconst length = type(\"string\").pipe(s => s.length)\n\nconst User = type({ name: \"string\" })\n// parse JSON, then validate the result as a User\nconst parseUser = type(\"string.json.parse\").pipe(User)"
         },
         {
             "group": "Morphs",
@@ -946,7 +1531,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "def"
             ],
-            "example": "// parse a string and validate the result as a user\nconst parseUser = type(\"string\").pipe(s => JSON.parse(s)).to({ name: \"string\" })"
+            "example": "// Type<(In: string) => To<{ name: string }>>\nconst parseUser = type(\"string.json.parse\").to({ name: \"string\" })"
         },
         {
             "group": "Morphs",
@@ -1017,7 +1602,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                     }
                 ]
             ],
-            "example": "const EpochMs = codec(\"number.integer\", \"Date\", {\n    decode: n => new Date(n),\n    encode: d => d.getTime()\n})\nconst Event = type({ name: \"string\", at: EpochMs })\n// { name: \"launch\", at: 0 }\nconst encoded = Event.encode({ name: \"launch\", at: new Date(0) })"
+            "example": "import { codec } from \"arktype/codecs\"\n\nconst EpochMs = codec(\"number.integer\", \"Date\", {\n    decode: n => new Date(n),\n    encode: d => d.getTime()\n})\nconst Event = type({ name: \"string\", at: EpochMs })\n// { name: \"launch\", at: 0 }\nconst encoded = Event.encode({ name: \"launch\", at: new Date(0) })"
         }
     ],
     "Comparison": [
@@ -1055,7 +1640,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "def"
             ],
-            "example": "const DivisibleBy6 = type.number.divisibleBy(6).moreThan(0)\n// false (left side must also be positive)\nDivisibleBy6.equals(\"number % 6\")\n// false (right side has an additional <100 constraint)\nconsole.log(DivisibleBy6.equals(\"0 < (number % 6) < 100\"))\nconst ThirdTry = type(\"(number % 2) > 0\").divisibleBy(3)\n// true (types are normalized and reduced)\nconsole.log(DivisibleBy6.equals(ThirdTry))"
+            "example": "const DivisibleBy6 = type.number.divisibleBy(6).moreThan(0)\n// false (left side must also be positive)\nDivisibleBy6.equals(\"number % 6\")\n// false (right side has an additional <100 constraint)\nDivisibleBy6.equals(\"0 < (number % 6) < 100\")\n// true (types are normalized and reduced)\nDivisibleBy6.equals(type(\"(number % 2) > 0\").divisibleBy(3))"
         },
         {
             "group": "Comparison",
@@ -1220,15 +1805,15 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "extract branches "
+                    "value": "extract each branch that "
+                },
+                {
+                    "kind": "reference",
+                    "value": "extends"
                 },
                 {
                     "kind": "text",
-                    "value": "`extend`"
-                },
-                {
-                    "kind": "text",
-                    "value": "ing the parsed Type"
+                    "value": " the parsed Type"
                 }
             ],
             "notes": [],
@@ -1243,15 +1828,15 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "exclude branches "
+                    "value": "exclude each branch that "
+                },
+                {
+                    "kind": "reference",
+                    "value": "extends"
                 },
                 {
                     "kind": "text",
-                    "value": "`extend`"
-                },
-                {
-                    "kind": "text",
-                    "value": "ing the parsed Type"
+                    "value": " the parsed Type"
                 }
             ],
             "notes": [],
@@ -1268,14 +1853,14 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Get the `Type` of a property of this `Type<object>`."
+                    "value": "the Type at a key, or at a path of up to three keys"
                 }
             ],
             "notes": [],
             "params": [
                 "k1"
             ],
-            "example": "type({ foo: \"string\" }).get(\"foo\") // Type<string>"
+            "example": "const User = type({ name: \"string\", address: { city: \"string\" } })\n// Type<string>\nconst City = User.get(\"address\", \"city\")"
         },
         {
             "group": "Objects",
@@ -1283,7 +1868,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Create a copy of this `Type` with only the specified properties."
+                    "value": "copy with only the given keys"
                 }
             ],
             "notes": [
@@ -1307,7 +1892,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "keys"
             ],
-            "example": "type({ foo: \"string\", bar: \"number\" }).pick(\"foo\") // Type<{ foo: string }>"
+            "example": "const User = type({ id: \"string\", name: \"string\", email: \"string.email\" })\n// Type<{ name: string; email: string }>\nconst Contact = User.pick(\"name\", \"email\")"
         },
         {
             "group": "Objects",
@@ -1315,7 +1900,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Create a copy of this `Type` with all properties except the specified ones."
+                    "value": "copy without the given keys"
                 }
             ],
             "notes": [
@@ -1339,7 +1924,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "keys"
             ],
-            "example": "type({ foo: \"string\", bar: \"number\" }).omit(\"foo\") // Type<{ bar: number }>"
+            "example": "const User = type({ id: \"string\", name: \"string\", email: \"string.email\" })\n// Type<{ name: string; email: string }>\nconst NewUser = User.omit(\"id\")"
         },
         {
             "group": "Objects",
@@ -1347,7 +1932,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Merge another `Type` definition, overriding properties of this `Type` with the duplicate keys."
+                    "value": "copy with another object's keys, its value winning where both have one"
                 }
             ],
             "notes": [
@@ -1371,7 +1956,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "def"
             ],
-            "example": "type({ a: \"1\", b: \"2\" }).merge({ b: \"3\", c: \"4\" }) // Type<{ a: 1; b: 3; c: 4 }>"
+            "example": "const Member = type({ name: \"string\", role: \"'guest' | 'member'\" })\n// Type<{ name: string; role: \"admin\"; since: Date }>\nconst Admin = Member.merge({ role: \"'admin'\", since: \"Date\" })"
         },
         {
             "group": "Objects",
@@ -1379,7 +1964,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Create a copy of this `Type` with all properties required."
+                    "value": "copy with every key (or only the given keys) required"
                 }
             ],
             "notes": [
@@ -1407,7 +1992,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 ]
             ],
             "params": [],
-            "example": "const T = type({ \"foo?\": \"string\" }).required() // Type<{ foo: string }>"
+            "example": "const Draft = type({ \"title?\": \"string\", \"body?\": \"string\" })\n// Type<{ title: string; body: string }>\nconst Post = Draft.required()\n// Type<{ title: string; body?: string }>\nconst Titled = Draft.required(\"title\")"
         },
         {
             "group": "Objects",
@@ -1415,7 +2000,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Create a copy of this `Type` with all properties optional."
+                    "value": "copy with every key (or only the given keys) optional"
                 }
             ],
             "notes": [
@@ -1443,7 +2028,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 ]
             ],
             "params": [],
-            "example": "const T = type({ foo: \"string\" }).partial() // Type<{ foo?: string }>"
+            "example": "const User = type({ name: \"string\", email: \"string.email\" })\n// Type<{ name?: string; email?: string }>\nconst UserPatch = User.partial()\n// Type<{ name: string; email?: string }>\nconst OptionalEmail = User.partial(\"email\")"
         },
         {
             "group": "Objects",
@@ -1451,10 +2036,16 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "Create a copy of this `Type` with each of its properties transformed by\nthe provided function. Return `[]` to remove a property."
+                    "value": "copy with each property transformed by a function"
                 }
             ],
             "notes": [
+                [
+                    {
+                        "kind": "noteStart",
+                        "value": "return `[]` to remove a property, or an array to replace it with several"
+                    }
+                ],
                 [
                     {
                         "kind": "noteStart",
@@ -1475,7 +2066,7 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "flatMapEntry"
             ],
-            "example": "type({ foo: \"string\" }).map(prop => ({ key: prop.key, value: prop.value.or(\"null\") })) // Type<{ foo: string | null }>"
+            "example": "const User = type({ name: \"string\", email: \"string.email\" })\n// Type<{ name: string | null; email: string | null }>\nconst Nullable = User.map(prop => ({ key: prop.key, value: prop.value.or(\"null\") }))"
         },
         {
             "group": "Objects",
@@ -1483,11 +2074,11 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "summary": [
                 {
                     "kind": "text",
-                    "value": "List of property info of this `Type<object>`."
+                    "value": "each property's kind, key, value and default"
                 }
             ],
             "notes": [],
-            "example": "type({ foo: \"string = 'x'\" }).props // [{ kind: \"optional\", key: \"foo\", value: Type<string>, default: \"x\" }]"
+            "example": "const Settings = type({ theme: \"'light' | 'dark' = 'light'\" })\n// [{ kind: \"optional\", key: \"theme\", value: Type<\"light\" | \"dark\">, default: \"light\" }]\nconst props = Settings.props"
         },
         {
             "group": "Objects",
@@ -1609,6 +2200,17 @@ export const apiDocsByGroup: ApiDocsByGroup = {
             "params": [
                 "options"
             ]
+        },
+        {
+            "group": "Serialization",
+            "name": "~standard",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "the Type's [StandardSchema](https://github.com/standard-schema/standard-schema) properties, validating in context"
+                }
+            ],
+            "notes": []
         },
         {
             "group": "Serialization",

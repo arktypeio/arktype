@@ -29,6 +29,28 @@ contextualize(() => {
 			attest(nearestFloat(-5555555555555555)).snap(-5555555555555554)
 			attest(nearestFloat(-5555555555555555, "-")).equals(-5555555555555556)
 		})
+
+		it("an infinity toward the finite floats", () => {
+			attest(nearestFloat(-Infinity)).equals(-Number.MAX_VALUE)
+			attest(nearestFloat(Infinity, "-")).equals(Number.MAX_VALUE)
+			attest(nearestFloat(Number.MAX_VALUE)).equals(Infinity)
+			attest(nearestFloat(-Number.MAX_VALUE, "-")).equals(-Infinity)
+		})
+
+		it("throws where no float is in that direction", () => {
+			attest(() => nearestFloat(Infinity)).throws.snap(
+				"RangeError: No float is after Infinity"
+			)
+			attest(() => nearestFloat(-Infinity, "-")).throws.snap(
+				"RangeError: No float is before -Infinity"
+			)
+			attest(() => nearestFloat(Number.NaN)).throws.snap(
+				"RangeError: No float is after NaN"
+			)
+			attest(() => nearestFloat(Number.NaN, "-")).throws.snap(
+				"RangeError: No float is before NaN"
+			)
+		})
 	})
 
 	describe("number matchers", () => {
@@ -38,8 +60,14 @@ contextualize(() => {
 		})
 
 		it("numericStringMatcher accepts decimal-only numbers", () => {
-			attest(isNumericString(".5")).equals(true)
-			attest(isNumericString("0.5")).equals(true)
+			for (const s of [".5", "0.5", "-.5", "-0.5", "-.05", "-.50", "-.5e-2"]) {
+				attest(isNumericString(s)).equals(true)
+				attest(numericStringMatcher.test(s)).equals(true)
+			}
+			for (const s of ["-.", "-.0", "-.00", "-.0e5", "-00.5"]) {
+				attest(isNumericString(s)).equals(false)
+				attest(numericStringMatcher.test(s)).equals(false)
+			}
 		})
 
 		it("wellFormedNumberMatcher rejects trailing zeros in decimals", () => {

@@ -4,11 +4,14 @@ import {
 	isIpv4,
 	isIpv6,
 	isIso8601,
+	isIso8601Date,
 	isNumericString,
+	iso8601DateMatcher,
 	iso8601Matcher,
 	isUuid,
 	isWellFormedInteger,
 	numericStringMatcher,
+	throwParseError,
 	uuidMatcher,
 	wellFormedIntegerMatcher
 } from "@ark/util"
@@ -78,7 +81,8 @@ const testsByExpression: { [expression: string]: (s: string) => boolean } = {
 	[`${uuidMatcher}`]: isUuid,
 	[`${ipv4Matcher}`]: isIpv4,
 	[`${ipv6Matcher}`]: isIpv6,
-	[`${iso8601Matcher}`]: isIso8601
+	[`${iso8601Matcher}`]: isIso8601,
+	[`${iso8601DateMatcher}`]: isIso8601Date
 }
 
 // a whole string of one atom repeated without bound, e.g. /^[ab]+$/
@@ -131,6 +135,15 @@ const writtenOut = (instance: RegExp): RegExp => {
 		:	new RegExp(written, flags)
 }
 
+// a RegExp's own SyntaxError, as a ParseError like one in a regex literal's
+const regexOf = (rule: string, flags: string | undefined): RegExp => {
+	try {
+		return new RegExp(rule, flags)
+	} catch (e) {
+		return throwParseError(String(e))
+	}
+}
+
 const writeRegexLiteral = (rule: string, flags = ""): string =>
 	`/${rule.replace(/\\.|[\n\r/\u2028\u2029]/g, token => escapesInRegexLiteral[token] ?? token)}/${flags}`
 
@@ -142,7 +155,7 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 		this.costly = true
 	}
 
-	readonly instance: RegExp = new RegExp(this.rule, this.flags)
+	readonly instance: RegExp = regexOf(this.rule, this.flags)
 	// what a speed build and arktype test
 	readonly tested: RegExp = writtenOut(this.instance)
 	readonly expression: string = writeRegexLiteral(this.rule, this.flags)
