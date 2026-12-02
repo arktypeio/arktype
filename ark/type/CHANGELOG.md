@@ -1,5 +1,35 @@
 # arktype
 
+## 3.0.1
+
+### Infer `t` from a `Type` passed to a generic function
+
+A function generic over the `Type` it's passed, like `<t>(T: Type<t>) => t`, inferred `t` wrong in 3.0.0 for most object Types: the return types of selective `.partial(...keys)` and `.required(...keys)` let it infer every key as optional, and `Date`, `Map` or a class instance as an object of their methods:
+
+```ts
+const unwrap = <t>(T: Type<t>): t => T.t
+
+// was: { type?: "varchar"; class?: "data_type" }
+// now: { type: "varchar"; class: "data_type" }
+unwrap(type({ type: "'varchar'", class: "'data_type'" }))
+
+// was: { toString: () => string; toDateString: () => string; ... }
+// now: Date
+unwrap(type("Date"))
+```
+
+It also kept a brand, which every version so far dropped, and inferred an object piped through a function, which it inferred as `unknown`:
+
+```ts
+// was: string
+// now: Brand<string, "id">
+unwrap(type("string#id"))
+
+// was: unknown
+// now: (In: { a: string }) => Out<number>
+unwrap(type({ a: "string" }).pipe(o => o.a.length))
+```
+
 ## 3.0.0
 
 ### New string keywords

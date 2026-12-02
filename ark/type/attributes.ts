@@ -10,6 +10,7 @@ import {
 	type intersectArrays,
 	type isSafelyMappable,
 	type merge,
+	type noInfer,
 	type optionalKeyOf,
 	type Primitive,
 	type show,
@@ -36,9 +37,16 @@ export type normalizeLimit<limit> =
 	: limit extends number | string ? limit
 	: never
 
+// each branch is wrapped in noInfer: a function generic over the Type it's
+// passed, like <t>(T: Type<t>) => t, infers t from every variant Type<t>
+// could be, and one that doesn't match is inferred from member by member, where
+// inferring into a distilled member like inferIn from a brand's base or a
+// pipe's input would widen t to it. Inside the conditional rather than
+// around it, so a generic t still displays as distill<t, side>
 export type distill<t, side extends distill.Side> =
 	// returning t as is when nothing changes preserves names like interfaces
-	[distilledSidesOf<t>] extends [undistilledOn<side>] ? t : _distill<t, side>
+	[distilledSidesOf<t>] extends [undistilledOn<side>] ? noInfer<t>
+	:	noInfer<_distill<t, side>, t>
 
 // whether distilling t on a side changes anything in it
 export type isDistillableOn<t, side extends distill.Side> =
@@ -46,9 +54,10 @@ export type isDistillableOn<t, side extends distill.Side> =
 
 // what a Type's encode writes: its input, with each defaulted key present,
 // since encoding an output reads every key the default filled in
+// noInfer for the reason distill's branches have it
 export type distillEncoded<t> =
-	[distilledSidesOf<t>] extends [undistilledOn<"in">] ? t
-	:	_distill<t, "encoded">
+	[distilledSidesOf<t>] extends [undistilledOn<"in">] ? noInfer<t>
+	:	noInfer<_distill<t, "encoded">, t>
 
 // "encoded" stays internal so declare's side option doesn't accept it
 type DistillSide = distill.Side | "encoded"
