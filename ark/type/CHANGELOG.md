@@ -1,6 +1,6 @@
 # arktype
 
-## Unreleased
+## 3.0.1
 
 ### Infer `t` from a `Type` passed to a generic function
 
