@@ -202,10 +202,20 @@ interface Type<out t extends object = object, in out $ = {}>
 		isObjectKeyword<t> extends true ? object : mapProps<t, "required">,
 		$
 	>
+	// the op is chosen inside mapProps rather than returning ArrayType or Type
+	// by [t] extends [array]: a function generic over the Type it's passed, like
+	// <t>(T: Type<t>) => t, could otherwise infer t back from the mapped return,
+	// i.e. as every key optional, or as Date's methods
 	required<const key extends selectiveKeyOf<t>>(
 		...keys: [key | type.cast<key>, ...(key | type.cast<key>)[]]
-	): [t] extends [array] ? ArrayType<mapProps<t, "arrayRequired", key>, $>
-	:	Type<mapProps<t, "selectiveRequired", key>, $>
+	): instantiateType<
+		mapProps<
+			t,
+			[t] extends [array] ? "arrayRequired" : "selectiveRequired",
+			key
+		>,
+		$
+	>
 
 	/**
 	 * #### copy with every key (or only the given keys) optional
@@ -227,10 +237,13 @@ interface Type<out t extends object = object, in out $ = {}>
 		isObjectKeyword<t> extends true ? object : mapProps<t, "partial">,
 		$
 	>
+	// the op is chosen inside mapProps for the reason required's is
 	partial<const key extends selectiveKeyOf<t>>(
 		...keys: [key | type.cast<key>, ...(key | type.cast<key>)[]]
-	): [t] extends [array] ? ArrayType<mapProps<t, "arrayPartial", key>, $>
-	:	Type<mapProps<t, "selectivePartial", key>, $>
+	): instantiateType<
+		mapProps<t, [t] extends [array] ? "arrayPartial" : "selectivePartial", key>,
+		$
+	>
 
 	/**
 	 * #### copy with each property transformed by a function

@@ -20,6 +20,7 @@ import type {
 	ErrorMessage,
 	inferred,
 	JsonStructure,
+	noInfer,
 	unset
 } from "@ark/util"
 import type {
@@ -53,6 +54,11 @@ export interface BoundType<In = unknown, Out = unknown>
 	"~standard": StandardSchemaV1.ArkTypeProps<In, Out>
 }
 
+// each member distilling t is wrapped in noInfer: a function generic over the
+// Type it's passed, like <t>(T: Type<t>) => t, infers t from every variant
+// Type<t> could be, and one that doesn't match is inferred from member by
+// member, where a distilled member like inferIn would infer t as its brand's
+// base or a pipe's input and widen what t: t infers to that
 /** @ts-ignore cast variance */
 export interface Inferred<out t = unknown, in out $ = {}> {
 	internal: BaseRoot
@@ -102,7 +108,7 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 * const parseNumber = type("string").pipe(s => Number.parseInt(s))
 	 * type ParsedNumber = typeof parseNumber.inferOut // number
 	 */
-	inferOut: distill.Out<t>
+	inferOut: noInfer<distill.Out<t>, t>
 
 	/**
 	 * type of output that can be introspected at runtime (e.g. via {@link out})
@@ -127,7 +133,7 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 * // morphs with validated output, including all morph keywords, are introspectable
 	 * type ValidatedMorphOut = typeof Validated.inferIntrospectableOut // number
 	 */
-	inferIntrospectableOut: distill.introspectable.Out<t>
+	inferIntrospectableOut: noInfer<distill.introspectable.Out<t>, t>
 
 	/**
 	 * #### type of input this allows
@@ -138,7 +144,7 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 * const parseNumber = type("string").pipe(s => Number.parseInt(s))
 	 * type UnparsedNumber = typeof parseNumber.inferIn // string
 	 */
-	inferIn: distill.In<t>
+	inferIn: noInfer<distill.In<t>, t>
 
 	/**
 	 * #### internal JSON representation
@@ -797,9 +803,10 @@ interface Type<out t = unknown, in out $ = {}>
 	Symbol: never
 }
 
-// a method's parameter is bivariant, so a Type stays assignable to a wider one
+// a method's parameter is bivariant, so a Type stays assignable to a wider one.
+// noInfer for the reason Inferred's distilled members have it
 type inferEncoder<t> = {
-	encode(In: distill.Out<t>): To<distillEncoded<t>>
+	encode(In: noInfer<distill.Out<t>, t>): To<noInfer<distillEncoded<t>, t>>
 }["encode"]
 
 export interface ChainedPipeParser<$, t> extends NaryPipeParser<$, t> {
