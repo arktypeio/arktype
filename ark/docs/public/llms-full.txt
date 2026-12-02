@@ -10434,9 +10434,9 @@ const User = type({
 })
 ```
 
-[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
+[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 1.25 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
 
-Without the plugin, arktype parses definitions at runtime, so it ships its parser. Dynamic ArkType is 98.1 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
+Without the plugin, arktype parses definitions at runtime, so it ships its parser. Dynamic ArkType is 120 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
 
 [Migrating](https://arktype.io/docs/migrating) maps Zod's API and Valibot's row by row, and has a prompt that migrates a project for you. You can also [adopt ArkType one schema at a time](https://arktype.io/docs/migrating#adopt-incrementally).
 

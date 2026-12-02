@@ -1,18 +1,18 @@
 {
-	"commit": "591cc38d7",
+	"commit": "8aa2699d4",
 	"apps": [
 		{
 			"app": "login",
 			"types": 1,
-			"default": 1177,
-			"smallest": 1038,
+			"default": 1727,
+			"smallest": 1575,
 			"valibot": 1678
 		},
 		{
 			"app": "shop",
 			"types": 23,
-			"default": 5115,
-			"smallest": 3464,
+			"default": 6088,
+			"smallest": 4424,
 			"valibot": 3626
 		}
 	],
@@ -23,26 +23,26 @@
 			"rows": [
 				{
 					"types": 10,
-					"default": 4059,
-					"smallest": 3157,
+					"default": 4944,
+					"smallest": 4086,
 					"valibot": 3415
 				},
 				{
 					"types": 50,
-					"default": 11455,
-					"smallest": 5413,
+					"default": 12464,
+					"smallest": 6397,
 					"valibot": 5509
 				},
 				{
 					"types": 200,
-					"default": 33656,
-					"smallest": 11001,
+					"default": 34928,
+					"smallest": 11998,
 					"valibot": 11283
 				},
 				{
 					"types": 1000,
-					"default": 139110,
-					"smallest": 37175,
+					"default": 141429,
+					"smallest": 38294,
 					"valibot": 39481
 				}
 			]
@@ -53,26 +53,26 @@
 			"rows": [
 				{
 					"types": 10,
-					"default": 4691,
-					"smallest": 3298,
+					"default": 5625,
+					"smallest": 4250,
 					"valibot": 3536
 				},
 				{
 					"types": 50,
-					"default": 11840,
-					"smallest": 5365,
+					"default": 12911,
+					"smallest": 6327,
 					"valibot": 5449
 				},
 				{
 					"types": 200,
-					"default": 33912,
-					"smallest": 10797,
+					"default": 35245,
+					"smallest": 11763,
 					"valibot": 11057
 				},
 				{
 					"types": 1000,
-					"default": 139405,
-					"smallest": 36763,
+					"default": 141699,
+					"smallest": 37862,
 					"valibot": 39354
 				}
 			]
@@ -83,26 +83,26 @@
 			"rows": [
 				{
 					"types": 10,
-					"default": 4453,
-					"smallest": 3276,
+					"default": 5371,
+					"smallest": 4203,
 					"valibot": 3471
 				},
 				{
 					"types": 50,
-					"default": 10656,
-					"smallest": 5376,
+					"default": 11634,
+					"smallest": 6355,
 					"valibot": 5539
 				},
 				{
 					"types": 200,
-					"default": 32194,
-					"smallest": 10914,
+					"default": 33447,
+					"smallest": 11897,
 					"valibot": 11263
 				},
 				{
 					"types": 1000,
-					"default": 143060,
-					"smallest": 37233,
+					"default": 145758,
+					"smallest": 38331,
 					"valibot": 40096
 				}
 			]
@@ -113,26 +113,26 @@
 			"rows": [
 				{
 					"types": 10,
-					"default": 2145,
-					"smallest": 1807,
+					"default": 2688,
+					"smallest": 2337,
 					"valibot": 2056
 				},
 				{
 					"types": 50,
-					"default": 5346,
-					"smallest": 3123,
+					"default": 5910,
+					"smallest": 3672,
 					"valibot": 3293
 				},
 				{
 					"types": 200,
-					"default": 16275,
-					"smallest": 6899,
+					"default": 16895,
+					"smallest": 7463,
 					"valibot": 7216
 				},
 				{
 					"types": 1000,
-					"default": 81736,
-					"smallest": 27927,
+					"default": 82373,
+					"smallest": 28493,
 					"valibot": 29014
 				}
 			]

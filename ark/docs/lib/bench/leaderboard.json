@@ -1,17 +1,17 @@
 {
-	"measured": "2026-11-19",
+	"measured": "2026-12-02",
 	"runs": {
 		"form": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "8aa2699d4",
+			"date": "2026-12-02"
 		},
 		"sb": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "8aa2699d4",
+			"date": "2026-12-02"
 		},
 		"sury": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "8aa2699d4",
+			"date": "2026-12-02"
 		},
 		"moltar": {
 			"commit": "591cc38d7",
@@ -772,7 +772,7 @@
 				{
 					"id": "login form",
 					"results": {
-						"ArkType": 917,
+						"ArkType": 1245,
 						"Valibot": 1564,
 						"Zod": 25076,
 						"Zod Mini": 5124,
@@ -788,12 +788,12 @@
 				}
 			],
 			"builds": {
-				"dynamic": 98064,
-				"smallest": 878
+				"dynamic": 120180,
+				"smallest": 1197
 			},
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1348,8 +1348,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1377,8 +1377,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1589,8 +1589,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1618,8 +1618,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1639,7 +1639,7 @@
 						"Superstruct": 1935,
 						"@remix-run/data-schema": 1923,
 						"Typia": 1846,
-						"ArkType": 1547,
+						"ArkType": 1700,
 						"Valibot": 2058,
 						"decoders": 3506,
 						"io-ts": 3617,
@@ -1662,8 +1662,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		},
 		{
@@ -1689,8 +1689,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2026-12-02",
+				"arkType": "8aa2699d4"
 			}
 		}
 	]

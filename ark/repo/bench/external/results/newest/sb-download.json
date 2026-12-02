@@ -25,13 +25,13 @@
 			"fileName": "arktype/precompiled/download/index.ts",
 			"libraryName": "arktype/precompiled",
 			"version": "2.2.9",
-			"bytes": 5568,
-			"gzipBytes": 1547
+			"bytes": 5914,
+			"gzipBytes": 1700
 		},
 		{
 			"fileName": "typia/download/index.ts",
 			"libraryName": "typia",
-			"version": "15.4.1",
+			"version": "15.5.0",
 			"bytes": 7047,
 			"gzipBytes": 1854
 		},
@@ -270,15 +270,15 @@
 			"fileName": "arktype/download/index.ts",
 			"libraryName": "arktype",
 			"version": "2.2.9",
-			"bytes": 293705,
-			"gzipBytes": 95390
+			"bytes": 361727,
+			"gzipBytes": 116864
 		},
 		{
 			"fileName": "ata-validator/download/index.ts",
 			"libraryName": "ata-validator",
-			"version": "1.64.0",
-			"bytes": 524002,
-			"gzipBytes": 142076
+			"version": "1.66.0",
+			"bytes": 531825,
+			"gzipBytes": 144761
 		}
 	],
 	"unminified": [
@@ -290,18 +290,18 @@
 			"gzipBytes": 2181
 		},
 		{
-			"fileName": "arktype/precompiled/download/index.ts",
-			"libraryName": "arktype/precompiled",
-			"version": "2.2.9",
-			"bytes": 12414,
-			"gzipBytes": 2413
-		},
-		{
 			"fileName": "superstruct/download/index.ts",
 			"libraryName": "superstruct",
 			"version": "2.0.2",
 			"bytes": 12687,
 			"gzipBytes": 3882
+		},
+		{
+			"fileName": "arktype/precompiled/download/index.ts",
+			"libraryName": "arktype/precompiled",
+			"version": "2.2.9",
+			"bytes": 13018,
+			"gzipBytes": 2614
 		},
 		{
 			"fileName": "@remix-run/data-schema/download/index.ts",
@@ -320,9 +320,9 @@
 		{
 			"fileName": "typia/download/index.ts",
 			"libraryName": "typia",
-			"version": "15.4.1",
+			"version": "15.5.0",
 			"bytes": 18624,
-			"gzipBytes": 4055
+			"gzipBytes": 4054
 		},
 		{
 			"fileName": "decoders/download/index.ts",
@@ -552,15 +552,15 @@
 			"fileName": "arktype/download/index.ts",
 			"libraryName": "arktype",
 			"version": "2.2.9",
-			"bytes": 534333,
-			"gzipBytes": 137960
+			"bytes": 670573,
+			"gzipBytes": 171005
 		},
 		{
 			"fileName": "ata-validator/download/index.ts",
 			"libraryName": "ata-validator",
-			"version": "1.64.0",
-			"bytes": 910155,
-			"gzipBytes": 194712
+			"version": "1.66.0",
+			"bytes": 925494,
+			"gzipBytes": 199338
 		}
 	]
 }
