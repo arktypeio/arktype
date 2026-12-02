@@ -37,6 +37,15 @@ export const discriminatesBooleans: boolean = true
 /** an issue whose message names its value by a label, set by `.label()` */
 export const labelsValues: boolean = true
 
+/** a union whose branches delete different undeclared keys and join what they keep */
+export const joinsKept: boolean = true
+
+/** a validator with a callback that may read traversal context */
+export const readsContext: boolean = true
+
+/** an errors object's `issues` */
+export const readsIssues: boolean = true
+
 /** an errors object's `summary` */
 export const readsSummary: boolean = true
 
@@ -48,6 +57,9 @@ export const holdsExpression: boolean = true
 
 /** TraversalError named by a program, which may test what an assert threw against it: no issue's, but found by a build and written as they are */
 export const namesTraversalError: boolean = true
+
+/** a module the build didn't read (like a dependency) may import TraversalError */
+export const mayDefineTraversalError: boolean = true
 
 /**
  * errors that find their issues once they're read, held by a validator whose

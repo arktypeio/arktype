@@ -1500,10 +1500,14 @@ o.run()`
 				failsInBranches: false,
 				discriminatesBooleans: false,
 				labelsValues: false,
+				joinsKept: false,
+				readsContext: false,
+				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
+				mayDefineTraversalError: true,
 				findsOnRead: false
 			})
 			attest(
@@ -1523,10 +1527,14 @@ o.run()`
 				failsInBranches: false,
 				discriminatesBooleans: false,
 				labelsValues: false,
+				joinsKept: false,
+				readsContext: false,
+				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
+				mayDefineTraversalError: true,
 				findsOnRead: false
 			})
 		})
@@ -1549,10 +1557,14 @@ o.run()`
 				failsInBranches: false,
 				discriminatesBooleans: false,
 				labelsValues: false,
+				joinsKept: false,
+				readsContext: true,
+				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
+				mayDefineTraversalError: true,
 				findsOnRead: false
 			})
 		})
@@ -1636,10 +1648,14 @@ o.run()`
 				failsInBranches: false,
 				discriminatesBooleans: false,
 				labelsValues: false,
+				joinsKept: false,
+				readsContext: false,
+				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
+				mayDefineTraversalError: true,
 				findsOnRead: false
 			})
 		})

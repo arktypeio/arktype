@@ -369,15 +369,15 @@ const postCard = (title: string, description: string) => {
 		kicker.bottom + 10,
 		{ lineHeight: 132 * 1.02 }
 	)
-	// "pick 3." is gold wherever it appears, as on the homepage
+	// "pick 3." and "One prompt away." are gold wherever they appear, as on the homepage
 	const sub = styles.description
 	const spans = description
-		.split(/(pick 3\.)/i)
+		.split(/(pick 3\.|one prompt away\.)/i)
 		.filter(Boolean)
 		.map(
 			(text): Span => [
 				text,
-				/^pick 3\.$/i.test(text) ?
+				/^(?:pick 3\.|one prompt away\.)$/i.test(text) ?
 					{ ...sub, weight: 750, fill: colors.gold }
 				:	sub
 			]
@@ -394,6 +394,67 @@ const postCard = (title: string, description: string) => {
 	return card(header("arktype.io/docs/blog") + kicker.svg + h1.svg + body.svg)
 }
 
+type SectionCard = {
+	site: string
+	badge?: string
+	kicker: string
+	accent: string
+	description: Span[]
+	footer: string
+}
+
+const highlight: Style = {
+	...styles.description,
+	weight: 750,
+	fill: colors.gold
+}
+
+/** a static site section's card: docs, playground, or discord */
+const sectionCard = ({
+	site,
+	badge,
+	kicker,
+	accent,
+	description,
+	footer
+}: SectionCard) => {
+	const kickerBlock = block(
+		[[kicker, styles.kicker]],
+		padX,
+		padY + brandSize + 74
+	)
+	const heading: Style = { ...styles.title, size: 108 }
+	const h1 = block(
+		[
+			["ArkType ", heading],
+			[accent, { ...heading, fill: colors.gold }]
+		],
+		padX,
+		kickerBlock.bottom + 10,
+		{ lineHeight: 108 * 1.04 }
+	)
+	const body = block(description, padX, h1.bottom + 24, {
+		maxWidth: 980,
+		lineHeight: 36 * 1.32
+	})
+	const footY = height - padY - 8
+	if (body.bottom > footY - 40) {
+		throw new Error(
+			`the card for "ArkType ${accent}" overflows by ${body.bottom - footY + 40}px`
+		)
+	}
+	const footRule = `<line x1="${padX}" y1="${footY - 22}" x2="${width - padX}" y2="${footY - 22}" stroke="${colors.ink3}" stroke-opacity="0.22" stroke-width="1"/>`
+	const footText = outline(footer, styles.statScope, padX, footY)
+	return card(
+		header(site, badge) +
+			kickerBlock.svg +
+			h1.svg +
+			body.svg +
+			footRule +
+			footText
+	)
+}
+
 const writePng = (path: string, svg: string) => {
 	mkdirSync(dirname(path), { recursive: true })
 	writeFileSync(path, new Resvg(svg).render().asPng())
@@ -408,14 +469,60 @@ const blogCopyOf = (path: string, description: string) => [
 ]
 
 /**
- * Writes the social cards whose text comes from claims.ts or a page's
- * frontmatter, so they can't fall behind it: the homepage's og.png and each
- * blog post's ogImage. Throws if a blog description states a standing
- * the board doesn't back, or a blog post names a library the site may not.
+ * Writes the social cards so they stay in sync with claims.ts and the site's
+ * 3.0 branding: og.png, the static section cards (ogDocs.png, ogPlayground.png,
+ * ogDiscord.png), and each blog post's ogImage. Throws if a blog description
+ * states a standing the board doesn't back, or a blog post names a library the
+ * site may not.
  */
 export const writeOgImages = async (): Promise<void> => {
 	await loadFonts()
 	writePng(join(publicDir, "image", "og.png"), homeCard())
+	writePng(
+		join(publicDir, "image", "ogDocs.png"),
+		sectionCard({
+			site: "arktype.io/docs",
+			badge: "3.0 · @ark/aot",
+			kicker: "// docs",
+			accent: "Docs",
+			description: [
+				[`${draftOf(claims.headline)} `, styles.description],
+				[heroLine, highlight]
+			],
+			footer:
+				"Syntax · Precompile (@ark/aot) · Codecs · JSON Schema · Standard Schema"
+		})
+	)
+	writePng(
+		join(publicDir, "image", "ogPlayground.png"),
+		sectionCard({
+			site: "arktype.io/playground",
+			badge: "3.0 · @ark/aot",
+			kicker: "// playground",
+			accent: "Playground",
+			description: [
+				["Try TypeScript syntax and ", styles.description],
+				["@ark/aot", highlight],
+				[" live in the browser.", styles.description]
+			],
+			footer:
+				"Live validation · Inline editor errors · Precompiled JS output · Shareable URLs"
+		})
+	)
+	writePng(
+		join(publicDir, "image", "ogDiscord.png"),
+		sectionCard({
+			site: "arktype.io/discord",
+			kicker: "// community",
+			accent: "Discord",
+			description: [
+				["Questions, ", styles.description],
+				["@ark/aot", highlight],
+				[" feedback, and releases.", styles.description]
+			],
+			footer: "Help & migrations · Bug reports · RFCs · Releases"
+		})
+	)
 	for (const { section, frontmatter, path } of getPageTree().pages) {
 		if (section !== "blog") continue
 		for (const copy of blogCopyOf(path, frontmatter.description))

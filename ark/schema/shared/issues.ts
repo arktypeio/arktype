@@ -6,8 +6,10 @@ import {
 	findsOnRead,
 	labelsValues,
 	listsUnions,
+	mayDefineTraversalError,
 	namesTraversalError,
 	readsErrors,
+	readsIssues,
 	readsSummary,
 	reportsIndices,
 	writesText
@@ -170,7 +172,7 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	 * Each issue, its message written when they are first read.
 	 */
 	get issues(): readonly WrittenIssue[] {
-		return serializableIssues(this._)
+		return readsIssues ? serializableIssues(this._) : (this._ as WrittenIssue[])
 	}
 
 	/**
@@ -253,7 +255,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	}
 
 	get issues(): readonly WrittenIssue[] {
-		return serializableIssues(this._)
+		return readsIssues ? serializableIssues(this._) : (this._ as WrittenIssue[])
 	}
 
 	_e(
@@ -406,7 +408,7 @@ const Issues: IssuesClass = (
 				get summary(): string {
 					let summary = ""
 					for (const issue of this._)
-						summary += (summary && "\n") + lineOf(issue)
+						summary += (summary && "\n") + issueLineOf(issue)
 					return summary
 				}
 
@@ -417,7 +419,8 @@ const Issues: IssuesClass = (
 
 				throw(): never {
 					if (namesTraversalError) throw new ThrownIssues(this as never)
-					if (definedThrown) throw new definedThrown(this as never)
+					if (mayDefineTraversalError && definedThrown)
+						throw new definedThrown(this as never)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
 					throw Object.defineProperty(thrown, "arkErrors", { value: this })
@@ -482,7 +485,7 @@ const Issues: IssuesClass = (
 				get summary(): string {
 					let summary = ""
 					for (const issue of this._)
-						summary += (summary && "\n") + lineOf(issue)
+						summary += (summary && "\n") + issueLineOf(issue)
 					return summary
 				}
 
@@ -499,7 +502,8 @@ const Issues: IssuesClass = (
 				// writing the flag as a literal folds as well
 				throw(): never {
 					if (namesTraversalError) throw new ThrownIssues(this as never)
-					if (definedThrown) throw new definedThrown(this as never)
+					if (mayDefineTraversalError && definedThrown)
+						throw new definedThrown(this as never)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
 					throw Object.defineProperty(thrown, "arkErrors", { value: this })
@@ -523,7 +527,8 @@ const Issues: IssuesClass = (
 		)) as typeof ReadIssues) {
 			get summary(): string {
 				let summary = ""
-				for (const issue of this._) summary += (summary && "\n") + lineOf(issue)
+				for (const issue of this._)
+					summary += (summary && "\n") + issueLineOf(issue)
 				return summary
 			}
 		}
@@ -831,15 +836,8 @@ const isLabeledIssue = (
 	)
 }
 
-/**
- * Formats an error as its line in `errors.summary`, e.g.
- * `name must be a string` or `name: Enter a name`.
- */
-export const lineOf = (issue: ReadableIssue): string => {
-	if (formatArkError) {
-		const formatted = formatArkError(issue)
-		if (formatted !== undefined) return formatted
-	}
+/** @internal formats a standalone issue as its line in `errors.summary` */
+export const issueLineOf = (issue: ReadableIssue): string => {
 	const defaultMessage = messageOf(issue)
 	const message = issue.message ?? defaultMessage
 	// every key of a build holding neither an index nor a key to bracket is an
@@ -863,6 +861,18 @@ export const lineOf = (issue: ReadableIssue): string => {
 			message
 		:	message
 	)
+}
+
+/**
+ * Formats an error as its line in `errors.summary`, e.g.
+ * `name must be a string` or `name: Enter a name`.
+ */
+export const lineOf = (issue: ReadableIssue): string => {
+	if (formatArkError) {
+		const formatted = formatArkError(issue)
+		if (formatted !== undefined) return formatted
+	}
+	return issueLineOf(issue)
 }
 
 // what an issue says where no message is configured for it, naming no path.

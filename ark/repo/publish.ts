@@ -1,6 +1,8 @@
 import { getShellOutput, shell } from "@ark/fs"
 import { throwError } from "@ark/util"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
 import { preview } from "../docs/lib/bench/preview.ts"
 import {
 	isVersionOnNpm,
@@ -143,11 +145,52 @@ const onNpm = dryRun ? releases : releases.filter(release => release.isOnNpm)
 const toTag = onNpm.filter(({ tag }) => !existingTags.has(tag))
 const toRelease = onNpm.filter(({ tag }) => !existingReleases.has(tag))
 
-// GitHub's latest release is arktype's
-const releaseFlagsOf = ({ pkg }: Release) =>
+// GitHub Releases rejects bodies over 125,000 characters (HTTP 422), and major
+// releases like 3.0.0 have changelogs well past that limit, so cap inline notes
+// and link the full CHANGELOG.md
+const maxReleaseNotesLength = 30_000
+
+const releaseNotesOf = ({ pkg, tag }: Release): string => {
+	const changelogPath = join(pkg.path, "CHANGELOG.md")
+	if (!existsSync(changelogPath)) return `Release ${tag}.`
+	const changelog = readFileSync(changelogPath, "utf8")
+	const escaped = pkg.version.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")
+	const match = new RegExp(`(?:^|\\n)## ${escaped}\\r?\\n`).exec(changelog)
+	if (!match) return `Release ${tag}.`
+	const bodyStart = match.index + match[0].length
+	const nextHeading = changelog.indexOf("\n## ", bodyStart)
+	const section = (
+		nextHeading === -1 ?
+			changelog.slice(bodyStart)
+		:	changelog.slice(bodyStart, nextHeading)).trim()
+	const fullUrl = `https://github.com/arktypeio/arktype/blob/${tag}/ark/${pkg.scope}/CHANGELOG.md`
+	const footer = `\n\nFull changelog: ${fullUrl}`
+	if (!section) return `Release ${tag}.${footer}`
+	const body =
+		section.length > maxReleaseNotesLength ?
+			`${section.slice(0, maxReleaseNotesLength).trimEnd()}\n\n...`
+		:	section
+	return `${body}${footer}`
+}
+
+// GitHub's latest release is arktype's; create stable arktype releases as
+// drafts so watcher emails don't fire before deploy makes docs live and major
+// launches can publish curated notes once checks pass
+const releaseVisibilityOf = ({ pkg }: Release) =>
 	isPrerelease(pkg.version) ? "--prerelease"
-	: pkg.scope === "type" ? "--latest"
+	: pkg.scope === "type" ? "--draft"
 	: "--latest=false"
+
+const releaseArgsOf = (release: Release) => [
+	"release",
+	"create",
+	release.tag,
+	"--title",
+	release.tag,
+	"--notes",
+	releaseNotesOf(release),
+	releaseVisibilityOf(release)
+]
 
 // a prerelease's docs deploy under its major, e.g. arktype.io/3, beside the
 // stable docs, which publish.yml rebuilds from the latest stable tag
@@ -174,7 +217,7 @@ if (dryRun) {
 	)
 	list(
 		"create GitHub release",
-		toRelease.map(release => `${release.tag} ${releaseFlagsOf(release)}`)
+		toRelease.map(release => `${release.tag} ${releaseVisibilityOf(release)}`)
 	)
 	// publish.yml's version job decides the same way
 	console.log(
@@ -187,6 +230,12 @@ if (dryRun) {
 			`git push origin ${toTag.map(({ tag }) => `refs/tags/${tag}`).join(" ")}`
 		)
 	}
-	for (const release of toRelease)
-		shell(`gh release create ${release.tag} ${releaseFlagsOf(release)}`)
+	for (const release of toRelease) {
+		const { status, error } = spawnSync("gh", releaseArgsOf(release), {
+			stdio: "inherit"
+		})
+		if (error) throw error
+		if (status !== 0)
+			throwError(`gh release create failed for ${release.tag} (exit ${status})`)
+	}
 }

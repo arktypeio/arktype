@@ -15,8 +15,10 @@ import {
 	callsSiteText,
 	labelsValues,
 	listsUnions,
+	mayDefineTraversalError,
 	namesTraversalError,
 	readsErrors,
+	readsIssues,
 	readsSummary,
 	reportsIndices,
 	writesText
@@ -53,7 +55,7 @@ class ReadIssues implements FailureContext {
 	 * Each issue, its message written when they are first read.
 	 */
 	get issues(): readonly WrittenIssue[] {
-		return serializableIssues(this._)
+		return readsIssues ? serializableIssues(this._) : (this._ as WrittenIssue[])
 	}
 
 	/** @internal takes neither a key nor a site, as issues.ts's */
@@ -165,7 +167,7 @@ const Issues: new () => Issues = (
 			}
 
 			get summary(): string {
-				return this._.map(lineOf).join("\n")
+				return this._.map(issueLineOf).join("\n")
 			}
 
 			summaryIn(locale?: unknown): string {
@@ -176,7 +178,8 @@ const Issues: new () => Issues = (
 			// as issues.ts's, an instance of TraversalError wherever it's kept
 			throw(): never {
 				if (namesTraversalError) throw new ThrownIssues(this as never)
-				if (definedThrown) throw new definedThrown(this as never)
+				if (mayDefineTraversalError && definedThrown)
+					throw new definedThrown(this as never)
 				const thrown = Error(this.summary)
 				thrown.name = "TraversalError"
 				throw Object.defineProperty(thrown, "arkErrors", { value: this })
@@ -197,7 +200,7 @@ const Issues: new () => Issues = (
 	: readsSummary ?
 		class extends ReadIssues {
 			get summary(): string {
-				return this._.map(lineOf).join("\n")
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	:	ReadIssues) as never
@@ -427,12 +430,8 @@ const isLabeledIssue = (
 	)
 }
 
-// an issue's line of a summary, as issues.ts's lineOf
-export const lineOf = (issue: ReadableIssue): string => {
-	if (formatArkError) {
-		const formatted = formatArkError(issue)
-		if (formatted !== undefined) return formatted
-	}
+// an issue's line of a summary, as issues.ts's issueLineOf
+export const issueLineOf = (issue: ReadableIssue): string => {
 	const defaultMessage = messageOf(issue)
 	const message = issue.message ?? defaultMessage
 	// as issues.ts's, joined where every key is an identifier
@@ -455,6 +454,15 @@ export const lineOf = (issue: ReadableIssue): string => {
 			message
 		:	message
 	)
+}
+
+// an issue's line of a summary, as issues.ts's lineOf
+export const lineOf = (issue: ReadableIssue): string => {
+	if (formatArkError) {
+		const formatted = formatArkError(issue)
+		if (formatted !== undefined) return formatted
+	}
+	return issueLineOf(issue)
 }
 
 // an undeclared key's site says what's expected, as issues.ts's messageOf

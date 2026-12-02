@@ -252,7 +252,7 @@ With Vite, list `precompile.vite()` right after your framework's plugin, and ahe
 | React Router (Remix) | `plugins: [reactRouter(), precompile.vite()]` in `vite.config.ts`                                                                                                                                                                                                                                                                                                                                                                                                     |
 | TanStack Router      | `plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), precompile.vite(), react()]` in `vite.config.ts`. Its code splitting moves a route's component into a module of its own after the plugins ahead of it run, so the build fails where arktype's plugin comes first                                                                                                                                                                             |
 | Next.js              | See [Next.js](#next)                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| Cloudflare Workers   | With `@cloudflare/vite-plugin`, `plugins: [cloudflare(), precompile.vite()]` in `vite.config.ts`. Wrangler bundles with esbuild but takes no plugins, so without Vite, build the worker with esbuild and `precompile.esbuild()` from Wrangler's `build.command`, and point `main` at its output. Workers don't let arktype compile a validator as it runs, which a precompiled one doesn't need                                                                       |
+| Cloudflare Workers   | With `@cloudflare/vite-plugin`, `plugins: [cloudflare(), precompile.vite()]` in `vite.config.ts`. Wrangler bundles with esbuild but takes no plugins, so without Vite, build the worker with esbuild (`format: "esm"` so esbuild keeps `export default`) and `precompile.esbuild()` from Wrangler's `build.command`, and point `main` at its output. Workers don't let arktype compile a validator as it runs, which a precompiled one doesn't need                   |
 | Monorepos            | Nothing extra. A workspace package linked into `node_modules`, as pnpm, npm, Yarn and Bun workspaces link it, resolves to its own directory, so the build precompiles it with the program. It reads what the package's `exports` point at: its TypeScript source, ES modules, or the CommonJS tsc built it to, whose `exports.a = ...`, `export *` and `export * as` it reads as tsc writes them. See [Next.js with webpack in a monorepo](#next-monorepo) for an app |
 | Jest                 | Not supported. See [Test runners](#test-runners)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Deno                 | A bundler plugin works under Deno, e.g. `deno run -A npm:vite build` with `precompile.vite()`. There's no driver, so `deno run` on your source loads arktype unprecompiled                                                                                                                                                                                                                                                                                            |
@@ -267,7 +267,7 @@ A production build reads each component as its framework compiles it, and each v
 
 With Turbopack, the default, export your config through `withPrecompile`, add the loader as a rule for each extension your definitions and config module are in, and for JavaScript that mentions arktype, which checks your dependencies, then alias arktype's entries to the runtime, and `arktype/schema/runtime` to the one the loader writes for your options:
 
-```js title="next.config.js"
+```ts title="next.config.ts"
 import { withPrecompile } from "@ark/aot/turbopack"
 
 export default withPrecompile({
@@ -333,7 +333,7 @@ const { precompile } = require("@ark/aot/unplugin")
 module.exports = {
 	// bundles arktype on the pages router's server, leaving its other
 	// dependencies external, as bundlePagesRouterDependencies wouldn't
-	transpilePackages: ["arktype", "arkregex"],
+	transpilePackages: ["arktype"],
 	webpack: config => {
 		config.plugins.push(precompile.webpack())
 		return config
@@ -341,7 +341,7 @@ module.exports = {
 }
 ```
 
-Add the two to a `transpilePackages` you already set, and the plugin to a `webpack` function you already have, before it returns. The plugin reads each module Next leaves external, and fails the build, naming the package to add, where one still loads arktype. `bundlePagesRouterDependencies: true` bundles every dependency instead, and is what Turbopack needs.
+Add `"arktype"` to a `transpilePackages` you already set, and the plugin to a `webpack` function you already have, before it returns. The plugin reads each module Next leaves external, and fails the build, naming the package to add, where one still loads arktype. `bundlePagesRouterDependencies: true` bundles every dependency instead, and is what Turbopack needs.
 
 Check the app before its first build, from its directory, which takes seconds where the build takes minutes:
 

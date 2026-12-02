@@ -27,6 +27,7 @@ import {
 	labeledIssue,
 	labelsValues,
 	mergeIssues,
+	readsContext,
 	runtimeConfig,
 	sharedMessageOf,
 	supportedJsonSchemaTargets,
@@ -36,7 +37,7 @@ import {
 	validateStandardJsonSchemaTarget,
 	writeFromPath,
 	writeListed,
-	withContextOf,
+	withContextOf as schemaWithContextOf,
 	type ArkError,
 	type ArkErrorCode,
 	type ArkErrorInput,
@@ -158,7 +159,6 @@ export {
 	Traversal,
 	TraversalError,
 	tryMorph,
-	withContextOf,
 	writeDomainActual,
 	writeLengthActual,
 	writeMessage,
@@ -388,20 +388,27 @@ export const standardResultOf = (
 	)
 }
 
+// a validator bound to `context`, or itself when no callback in the bundle reads context
+export const withContextOf = (
+	validator: ContextualTarget,
+	context: ArkEnv.context
+): ContextualTarget =>
+	readsContext ? schemaWithContextOf(validator, context) : validator
+
 // a validation Standard Schema asked for, in the context its options pass
 export const standardValidated = (
 	validator: Validator,
 	input: unknown,
 	options: StandardSchemaV1.Options | undefined
 ): StandardSchemaV1.Result<unknown> => {
-	const context = options?.libraryOptions?.context
+	const context = readsContext ? options?.libraryOptions?.context : undefined
 	// Standard Schema returns its issues, so a configured onFail isn't called.
 	// Every validator with a ~standard takes a third argument, and one whose
 	// build configures no onFail ignores it
 	return standardResultOf(
-		context === undefined ?
-			validator(input, undefined, null)
-		:	inContext(context as never, () => validator(input, undefined, null))
+		readsContext && context !== undefined ?
+			inContext(context as never, () => validator(input, undefined, null))
+		:	validator(input, undefined, null)
 	)
 }
 

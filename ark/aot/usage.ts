@@ -36,9 +36,11 @@ export type UsedMember =
 	| "allows"
 	| "call"
 	| "piped"
+	| "issues"
 	| "summary"
 	| "errors"
 	| "thrown"
+	| "external"
 
 const usedMembersByName: Record<string, UsedMember | null> =
 	Object.setPrototypeOf(
@@ -213,14 +215,24 @@ class UsageAnalysis {
 				this.used.add("thrown")
 			}
 			const id = this.program.resolve(specifier, module.id)
-			if (id === undefined) return
+			if (id === undefined || !this.program.modules.has(id)) {
+				if (!isArkSpecifier(specifier)) this.used.add("external")
+				return
+			}
 			const edges = this.edgesByTarget.get(id)
 			if (edges) edges.push(edge)
 			else this.edgesByTarget.set(id, [edge])
 		}
+		const noteExternal = (specifier: string) => {
+			if (isArkSpecifier(specifier)) return
+			const id = this.program.resolve(specifier, module.id)
+			if (id === undefined || !this.program.modules.has(id))
+				this.used.add("external")
+		}
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") {
 				if (statement.importKind === "type") continue
+				if (!statement.specifiers.length) noteExternal(statement.source.value)
 				for (const specifier of statement.specifiers) {
 					if (
 						specifier.type === "ImportSpecifier" &&
@@ -254,6 +266,7 @@ class UsageAnalysis {
 				}
 			} else if (statement.type === "ExportNamedDeclaration") {
 				if (!statement.source || statement.exportKind === "type") continue
+				if (!statement.specifiers.length) noteExternal(statement.source.value)
 				for (const specifier of statement.specifiers) {
 					if (specifier.exportKind === "type") continue
 					if (isArkSpecifier(statement.source.value)) {
@@ -312,7 +325,10 @@ class UsageAnalysis {
 			if (specifier === undefined) {
 				// each module it may load is one code outside the program may
 				// read any way, as the bundler that built them has it
-				if (isCalled && this.program.exposesLoaded) continue
+				if (isCalled && this.program.exposesLoaded) {
+					this.used.add("external")
+					continue
+				}
 				return escape(
 					`${module.positionOf(id)} reads require other than to call it with a string`
 				)
@@ -327,7 +343,10 @@ class UsageAnalysis {
 			if (node.type === "ImportExpression") {
 				const specifier = literalOf(node.source)
 				if (specifier === undefined) {
-					if (this.program.exposesLoaded) return true
+					if (this.program.exposesLoaded) {
+						this.used.add("external")
+						return true
+					}
 					return escape(
 						`${module.positionOf(node)} imports a module by a computed specifier`
 					)
@@ -470,7 +489,11 @@ class UsageAnalysis {
 			!isWriteTarget(parent)
 		) {
 			const name = memberNameOf(parent)
-			if (name === "issues" || name === "count") return
+			if (name === "count") return
+			if (name === "issues") {
+				this.used.add("issues")
+				return
+			}
 			if (name === "summary") {
 				this.used.add("summary")
 				return

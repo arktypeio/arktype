@@ -45,7 +45,7 @@ export const defineMetadata = ({
 		siteName: "ArkType",
 		images: [
 			{
-				url: `${siteUrl}/image/${ogImage}`,
+				url: `${siteUrl}/image/${ogImage}?v=3`,
 				...(ogImageAlt && { alt: ogImageAlt }),
 				width: 1200,
 				height: 600

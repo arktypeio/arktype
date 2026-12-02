@@ -30,13 +30,13 @@ See [arktype.io/docs/editor](https://arktype.io/docs/editor) for the settings it
 
 #### Update syntax highlighting rules
 
-See [injected.tmLanguage.json](/ark/extension/injected.tmLanguage.json)
+See [injected.tmLanguage.json](https://github.com/arktypeio/arktype/blob/main/ark/extension/injected.tmLanguage.json)
 
 To determine which scopes need to be changed, you can view scopes applied to any file in VSCode by opening the Command Palette (Ctrl+Shift+P by default) and searching "Developer: Inspect Editor Tokens and Scopes".
 
-Changes to `injected.tmLanguage.json` should be mirrored to [tsWithArkType.tmLanguage.json](./tsWithArkType.tmLanguage.json).
+Changes to `injected.tmLanguage.json` should be mirrored to [tsWithArkType.tmLanguage.json](https://github.com/arktypeio/arktype/blob/main/ark/extension/tsWithArkType.tmLanguage.json).
 
-The JetBrains plugin ([ark/jetbrains](/ark/jetbrains)) runs `injected.tmLanguage.json` and the `errorLens.replace` rules in `package.json` as they are here, so a change to either reaches both editors.
+The JetBrains plugin ([ark/jetbrains](https://github.com/arktypeio/arktype/tree/main/ark/jetbrains)) runs `injected.tmLanguage.json` and the `errorLens.replace` rules in `package.json` as they are here, so a change to either reaches both editors.
 
 #### Testing tsWithArkType.tmLanguage.json
 

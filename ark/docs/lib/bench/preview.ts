@@ -10,6 +10,4 @@ export const preview:
 			/** a public commit holding an earlier ark/repo/bench, until the harness is published */
 			harnessRef: string
 	  }
-	| undefined = {
-	harnessRef: "4262bc88a138b88a1aa9b56e8150c9422f6de950"
-}
+	| undefined = undefined

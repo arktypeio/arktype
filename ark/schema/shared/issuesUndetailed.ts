@@ -106,13 +106,17 @@ export const registerErrorLineFormatter = (
 }
 
 // an issue's line of a summary: that it's invalid, after its path
+export const issueLineOf = (issue: ReadableIssue): string => {
+	const at = pathOf(issue)
+	return (at && at + " ") + (issue.message ?? "is invalid")
+}
+
 export const lineOf = (issue: ReadableIssue): string => {
 	if (formatArkError) {
 		const formatted = formatArkError(issue)
 		if (formatted !== undefined) return formatted
 	}
-	const at = pathOf(issue)
-	return (at && at + " ") + (issue.message ?? "is invalid")
+	return issueLineOf(issue)
 }
 
 // no message is configured where none is written, so none is noted as its code's

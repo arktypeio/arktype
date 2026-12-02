@@ -1020,6 +1020,7 @@ export class Precompiler {
 			}
 			const codes = [written[id].code, ...Object.values(written[id].modules)]
 			issues.traversesUnions ||= codes.some(code => code.includes("Traversal"))
+			issues.joinsKept ||= codes.some(code => code.includes("transformKept"))
 			// its message is a failed default's summary
 			issues.readsErrors ||= codes.some(code => code.includes("checkDefault"))
 		}
@@ -9049,8 +9050,10 @@ const readsNoIdentity: UsedMember[] = [
 	"call",
 	"assert",
 	"methods",
+	"issues",
 	"summary",
-	"errors"
+	"errors",
+	"external"
 ]
 
 // each may hand a program's code its errors, or throws them
@@ -9065,6 +9068,12 @@ const issuesReading = (
 	return {
 		...issues,
 		readsErrors,
+		readsIssues:
+			issues.readsIssues ||
+			readsErrors ||
+			issues.traversesUnions ||
+			isRead("issues") ||
+			isRead("~standard"),
 		// a Standard Schema failure's message is its errors' summary
 		readsSummary:
 			issues.readsSummary ||
@@ -9076,7 +9085,9 @@ const issuesReading = (
 			readsErrors ||
 			issues.traversesUnions ||
 			isRead("~standard"),
-		namesTraversalError: issues.namesTraversalError || isRead("thrown")
+		namesTraversalError: issues.namesTraversalError || isRead("thrown"),
+		mayDefineTraversalError:
+			issues.mayDefineTraversalError || isRead("external")
 	}
 }
 
@@ -9089,12 +9100,16 @@ const unreadIssuesOf = (
 	!issues ? undefined
 	: !issues.readsErrors && readsErrorsWhole.some(isRead) ?
 		"a module reads the errors a validator returns"
+	: !issues.readsIssues && (isRead("issues") || isRead("~standard")) ?
+		"a module reads the issues of the errors a validator returns"
 	: !issues.readsSummary && isRead("summary") ?
 		"a module reads the summary of the errors a validator returns"
 	: (!issues.rewritesUnions || !issues.readsSummary) && isRead("~standard") ?
 		"a module reads ~standard of a validator"
 	: !issues.namesTraversalError && isRead("thrown") ?
 		"a module names TraversalError, the class of what an assert throws"
+	: !issues.mayDefineTraversalError && isRead("external") ?
+		"a module imports a dependency that may name TraversalError"
 	:	undefined
 
 // what arktype's own errors, like an island's, may hold
@@ -9111,10 +9126,14 @@ const anyIssues: IssueFeatures = {
 	failsInBranches: true,
 	discriminatesBooleans: true,
 	labelsValues: true,
+	joinsKept: true,
+	readsContext: true,
+	readsIssues: true,
 	readsSummary: true,
 	readsErrors: true,
 	holdsExpression: true,
 	namesTraversalError: true,
+	mayDefineTraversalError: true,
 	// arktype's errors hold their issues in a field
 	findsOnRead: false
 }

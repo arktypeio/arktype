@@ -32,10 +32,14 @@ const featureNames = Object.keys({
 	failsInBranches: 1,
 	discriminatesBooleans: 1,
 	labelsValues: 1,
+	joinsKept: 1,
+	readsContext: 1,
+	readsIssues: 1,
 	readsSummary: 1,
 	readsErrors: 1,
 	holdsExpression: 1,
 	namesTraversalError: 1,
+	mayDefineTraversalError: 1,
 	findsOnRead: 1
 } satisfies Record<keyof IssueFeatures, 1>)
 

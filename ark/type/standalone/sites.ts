@@ -194,6 +194,12 @@ export const addIssueFeatures = (
 			features.transformsBranches = true
 			if (node.hasMorph || node.hasAlias) features.failsInBranches = true
 		}
+		if (
+			(node.is("predicate") && !isKeyword(node.predicate)) ||
+			(node.is("morph") &&
+				node.morphs.some(m => typeof m === "function" && !isKeyword(m)))
+		)
+			features.readsContext = true
 	}
 	for (const unit of units) {
 		for (const [, source] of unit.members) {

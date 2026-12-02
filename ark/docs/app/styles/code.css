@@ -118,6 +118,10 @@
 	.cb > .cb-copy {
 		opacity: 1;
 	}
+
+	.cb:not(:has(.cb-head)) pre.shiki {
+		padding-right: 48px;
+	}
 }
 
 /* ===== code ===== */

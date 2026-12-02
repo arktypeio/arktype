@@ -3,9 +3,9 @@ import type { ArkErrorCode } from "./errors.ts"
 import { labelsValues, rewritesUnions, writesText } from "./issueFeatures.ts"
 import {
 	isCustomIssue,
+	issueLineOf,
 	labeledIssue,
 	labeledPathOf,
-	lineOf,
 	messageOf,
 	pathOf,
 	type ArkIssue
@@ -53,7 +53,7 @@ export const writeListed = (errors: readonly ArkIssue[]): string => {
 // what listing them writes is any one's line
 const writeAlike = (errors: readonly ArkIssue[]): string => {
 	for (const error of errors) error.message ??= messageOf(error)
-	return lineOf(errors[0])
+	return issueLineOf(errors[0])
 }
 
 /**
