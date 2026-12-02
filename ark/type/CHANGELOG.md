@@ -1,6 +1,6 @@
 # arktype
 
-## Unreleased
+## 3.0.0
 
 ### New string keywords
 
@@ -44,8 +44,6 @@ Overlapping unions whose only morph is deleting undeclared keys (`"+": "delete"`
 - Eliminated quadratic union/enum scaling (#1774, #1652), tightened `string.email` (#1762), rejected ASCII spaces/control characters in `string.url.http`, fixed union discriminant pruning beside `.narrow()` predicates and non-key unit index signatures (#1778), and fixed date/key expression edge cases (#1771, #1780).
 - Polished `ark init` (writes `"$schema"` into `ark.json`, requires a `package.json` root) and `ark migrate` detection (#1782).
 
-## 3.0.0-rc.12
-
 ### A label names its value in what a narrow says it must be
 
 `.label()` now names the value in an error a narrow raises with `ctx.mustBe()`, `ctx.reject({ expected })` or `ctx.error()`, as it already did for one added by returning `false`:
@@ -60,8 +58,6 @@ Percent("200") // ArkErrors: Percent must be between 0 and 100
 ```
 
 `ctx.reject({ message })` is still said as written, and an error raised at another path, like `ctx.reject({ relativePath: ["a"] })`, names its own key. Standalone validators write the same.
-
-## 3.0.0-rc.9
 
 ### Per-scope `ambient` config
 
@@ -83,8 +79,6 @@ const web = scope({ email: "string.email" }, { ambient: ark.export("string") })
 
 All CLI commands — `ark check`, `ark emit`, `ark declare`, `ark init`, `ark migrate` and `ark skill` — now run through `ark` (or `npx arktype ...`). `@ark/aot` no longer installs a separate `arktype-precompile` binary.
 
-## 3.0.0-rc.8
-
 ### `string.nonblank` and `string.url.http`
 
 `string.nonblank` is a string with a character that isn't whitespace, without trimming it, as a required text field needs: `""` and `"   "` read `must be non-blank`. `string.url.http` is a URL whose scheme is `http` or `https`, as a website field needs, where `string.url` also accepts `mailto:`, `javascript:` and any other scheme `URL.canParse` does: `must be an HTTP or HTTPS URL`.
@@ -92,8 +86,6 @@ All CLI commands — `ark check`, `ark emit`, `ark declare`, `ark init`, `ark mi
 ### `""` and a length of 0 read as empty
 
 The empty string, and a length of exactly 0, are described as `empty`, mirroring `non-empty`, so an optional form field left as `""` reads `must be an email address or empty` rather than `must be an email address or ""`, and `"string == 0"` reads `must be empty` rather than `must be exactly length 0`. An expression still writes `""`.
-
-## 3.0.0-rc.7
 
 ### Name a field in its messages with `.label()`
 
@@ -112,19 +104,13 @@ LineItem({ unitPriceCents: 0 })
 
 The label is part of each error's `message`, so Standard Schema consumers like form libraries show it too, while `path` keeps the key. A summary leaves out only the key a label names, keeping the rest of its path, as in `items[0]: Unit price must be positive`. A message passed to a constraint method or set with `.message()` is said as written. Like `.describe()`, a label applies to the Type it's called on, not the Types inside it, and `["number > 0", "@", { label: "Unit price" }]` sets one in a definition. `toJsonSchema` writes a label as `title` unless one is set. `de` writes it as its message's subject: `Stückpreis muss positiv sein`.
 
-## 3.0.0-rc.6
-
 ### Preserve const context in `declare<T>().type` spread expressions
 
 Inline object and array literals passed as the first argument of a variadic `declare<T>().type(...)` call (e.g. `type.declare<U>().type({ kind: "'a'" }, "|", { kind: "'b'" })`) now retain `const` inference rather than widening string literals before validation.
 
-## 3.0.0-rc.5
-
 ### Spread tuple expressions in `declare<T>().type`
 
 `declare<T>().type` now accepts spread tuple expression arguments alongside a single definition — e.g. `type.declare<Role>().type("===", "admin", "member")` or `type.declare<A | B>().type(A, "|", B)` — validating each operand and operator as `type(...)` does while checking the inferred type against the declaration.
-
-## 3.0.0-beta.2
 
 ### Read a JSON Schema or a Zod schema with `fromJsonSchema`
 
@@ -305,8 +291,6 @@ Each failed check is its own error, so nothing raised `intersection`. It's no lo
 ### Fixes
 
 - Chained `.pipe(fn)` now type-checks `fn`'s parameter against the preceding output type (#1753), so mismatched morphs like `type("string").pipe((n: number) => ...)` are caught at compile time.
-
-## 3.0.0-beta.1
 
 ### Summary
 
