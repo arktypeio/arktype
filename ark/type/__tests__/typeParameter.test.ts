@@ -153,4 +153,36 @@ contextualize(() => {
 		attest<Date>(unwrapObject(type("Date")))
 		attest<Brand<string[], "ids">>(unwrapObject(type("string[]#ids")))
 	})
+
+	// distill blocks inference with noInfer, which must not reach what a
+	// Type's members display, whether t is known or generic
+	it("displays distilled members without noInfer", () => {
+		const Branded = type("string#id")
+		attest(Branded.inferIn).type.toString.snap("string")
+		attest(Branded.infer).type.toString.snap('Brand<string, "id">')
+
+		const Piped = type({ a: "string" }).pipe(o => o.a.length)
+		attest(Piped.inferIn).type.toString.snap("{ a: string }")
+		attest(Piped.inferIntrospectableOut).type.toString.snap("unknown")
+
+		const Parsed = type({ a: "string.numeric.parse", b: "number = 5" })
+		attest(Parsed.inferIn).type.toString.snap("{ a: string; b?: number }")
+		attest(Parsed.infer).type.toString.snap("{ a: number; b: number }")
+		attest(Parsed.in).type.toString.snap("Type<{ a: string; b?: number }, {}>")
+		attest(Parsed.out).type.toString.snap("Type<{ a: number; b: number }, {}>")
+		attest({} as typeof Parsed.encode).type.toString.snap(`Type<
+	(In: {
+		a: number
+		b: number
+	}) => To<{ a: string; b: number }>,
+	{}
+>`)
+		attest(Parsed.assert).type.toString.snap(
+			"(data: unknown) => { a: number; b: number }"
+		)
+
+		const members = <t>(T: Type<t>) =>
+			[T.inferIn, T.infer, T.inferIntrospectableOut, T.encode] as const
+		attest(members).type.toString(/^(?![\s\S]*noInfer)[\s\S]*distill</)
+	})
 })
