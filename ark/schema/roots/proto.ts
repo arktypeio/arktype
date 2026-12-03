@@ -127,7 +127,9 @@ export class ProtoNode extends InternalBasis<Proto.Declaration> {
 	readonly domain = "object"
 
 	get brief(): string {
-		return this.description
+		return this.meta.keyword === undefined && this.meta.expected === undefined ?
+				this.description
+			:	implementation.defaults.description(this)
 	}
 
 	override readonly boundUnit: BoundUnit | undefined =

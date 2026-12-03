@@ -356,13 +356,17 @@ export const de: Locale.Complete = {
 	// a domain is named by its noun whatever its meta, as en names it
 	basis: (basis, locale) => {
 		if (basis.code === "domain") return locale.nouns[basis.domain]
-		return (
-			writeKeywordExpected(basis, locale) ??
-			(basis.code === "morph" || basis.meta.description !== undefined ?
+		if (basis.code === "morph") {
+			return (
+				writeKeywordExpected(basis, locale) ??
 				locale.cite(basis.meta.description!)
-			: basis.code === "unit" ? printUnit(basis.unit, locale)
-			: describeProto(basis.proto, locale))
-		)
+			)
+		}
+		const authored = authoredDescriptionOf(basis.meta)
+		if (authored !== undefined) return locale.cite(authored)
+		return basis.code === "unit" ?
+				printUnit(basis.unit, locale)
+			:	describeProto(basis.proto, locale)
 	},
 	nouns: {
 		bigint: "ein BigInt",

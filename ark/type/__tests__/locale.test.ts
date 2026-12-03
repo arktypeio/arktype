@@ -194,6 +194,50 @@ contextualize(() => {
 			attest(describe($.export().b)).snap(
 				"<a number>, <a string>, false, or true"
 			)
+
+			// non-authored descriptions on unit, proto, and boolean branches stay structural when missing
+			const NonAuthored = type({
+				kwDate: type("Date").configure({
+					keyword: "custom.kw",
+					description: "a custom timestamp"
+				}),
+				kwUnit: type("'x'").configure({
+					keyword: "custom.kw",
+					description: "the x marker"
+				}),
+				expDate: type("Date").configure({
+					expected: "a date",
+					description: "docs only"
+				}),
+				expUnit: type("'x'").configure({
+					expected: "x val",
+					description: "docs only"
+				}),
+				boolShallow: type("boolean").configure({
+					expected: "a flag",
+					description: "docs only"
+				}),
+				boolBranches: type("true")
+					.configure({ expected: "yes", description: "docs" })
+					.or(type("false").configure({ expected: "no", description: "docs" }))
+			})
+			const missing = NonAuthored({}) as ArkErrors
+			attest(missing.summary).snap(
+				`kwDate must be a Date (was missing)
+kwUnit must be "x" (was missing)
+expDate must be a Date (was missing)
+expUnit must be "x" (was missing)
+boolShallow must be boolean (was missing)
+boolBranches must be boolean (was missing)`
+			)
+			attest(missing.summaryIn({ ...en })).equals(missing.summary)
+			const invalidBool = type({
+				a: type("true")
+					.configure({ expected: "yes", description: "docs" })
+					.or(type("false").configure({ expected: "no", description: "docs" }))
+			})({ a: 1 }) as ArkErrors
+			attest(invalidBool.summary).snap("a must be no or yes")
+			attest(invalidBool.summaryIn({ ...en })).equals(invalidBool.summary)
 		})
 
 		it("describes an anonymous class without trailing spaces", () => {

@@ -51,6 +51,7 @@ import { describeMissing, type Locale } from "./shared/locale.ts"
 import { $ark } from "./shared/registry.ts"
 import { ToJsonSchema } from "./shared/toJsonSchema.ts"
 import {
+	authoredDescriptionOf,
 	describeBranches,
 	type makeRootAndArrayPropertiesMutable
 } from "./shared/utils.ts"
@@ -155,9 +156,11 @@ export const en: Locale.Complete<string> = {
 	// a domain is named by its noun whatever its meta, as DomainNode's brief does
 	basis: (basis, locale) =>
 		basis.code === "domain" ? locale.nouns[basis.domain]
-		: basis.meta.description === undefined ?
-			nodeImplementationsByKind[basis.code].defaults.description(basis as never)
-		:	locale.cite(basis.meta.description),
+		: (
+			basis.code === "morph" || authoredDescriptionOf(basis.meta) !== undefined
+		) ?
+			locale.cite(basis.meta.description!)
+		:	nodeImplementationsByKind[basis.code].defaults.description(basis as never),
 	nouns: {
 		...domainDescriptions,
 		...objectKindDescriptions,
