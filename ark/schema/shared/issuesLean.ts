@@ -21,21 +21,13 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
 
 type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
-
-// as errors.ts's summaryIn, which writes a locale other than the configured
-// one only where arktype/i18n is imported, so a build without it fails the same way
-const refuseLocale = (locale: unknown): void => {
-	if (locale === undefined) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
 class ReadIssues implements FailureContext {
@@ -171,7 +163,13 @@ const Issues: new () => Issues = (
 			}
 
 			summaryIn(locale?: unknown): string {
-				refuseLocale(locale)
+				if (locale !== undefined) {
+					throw Error(
+						typeof locale !== "object" || !locale || Array.isArray(locale) ?
+							"Expected a Locale object"
+						:	'import "arktype/i18n" to write errors in locales other than en'
+					)
+				}
 				return this.summary
 			}
 
@@ -232,10 +230,15 @@ export { Issues as ArkErrors }
 // an issue as JSON, without its data, as issues.ts's jsonIssueOf
 const jsonIssueOf = (issue: ArkIssue): IssueJson => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	(issue.path as (string | number)[]),
 	...(issue.expected !== undefined && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 
 const issuesToJson: PropertyDescriptor & ThisType<readonly ArkIssue[]> = {

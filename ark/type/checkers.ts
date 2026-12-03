@@ -1,4 +1,5 @@
 import {
+	hasOwn,
 	listedIssue,
 	type ArkErrorCode,
 	type CompactApply,
@@ -6,7 +7,7 @@ import {
 	type FailureSite,
 	type SiteContext
 } from "arktype/schema/runtime"
-import { hasOwn, type Fn } from "@ark/util"
+import type { Fn } from "@ark/util"
 import {
 	addErrors,
 	addMorphErrs,

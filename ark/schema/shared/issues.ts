@@ -12,6 +12,7 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
 import type { StandardSchemaV1 } from "./standardSchema.ts"
@@ -40,15 +41,6 @@ export interface ArkIssue {
 }
 
 type WrittenIssue = ArkIssue & { message: string }
-
-// as errors.ts's summaryIn, which writes a locale other than the configured
-// one only where arktype/i18n is imported, so a build without it fails the same way
-const refuseLocale = (locale: unknown): void => {
-	if (locale === undefined) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 
 /** what a site reports: its code and description */
 export interface SiteContext {
@@ -413,7 +405,13 @@ const Issues: IssuesClass = (
 				}
 
 				summaryIn(locale?: unknown): string {
-					refuseLocale(locale)
+					if (locale !== undefined) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 
@@ -490,7 +488,13 @@ const Issues: IssuesClass = (
 				}
 
 				summaryIn(locale?: unknown): string {
-					refuseLocale(locale)
+					if (locale !== undefined) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 
@@ -594,10 +598,15 @@ export interface IssueJson {
 // Not exported, as issuesNone.ts and issuesLean.ts stand in for this module
 const jsonIssueOf = (issue: ArkIssue): IssueJson => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	(issue.path as (string | number)[]),
 	...(issue.expected !== undefined && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 
 // non-enumerable on an errors' issues array so JSON.stringify(result.issues)

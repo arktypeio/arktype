@@ -14,6 +14,7 @@ import {
 	flatMorph,
 	ipv4Matcher,
 	ipv6Matcher,
+	isIso8601,
 	iso8601DateMatcher,
 	iso8601Matcher,
 	numericStringMatcher,
@@ -325,11 +326,9 @@ export const tryParseDatePattern = (
 		const result = new Date(data)
 		return isValidDateInstance(result) ? result : "a valid date"
 	}
-	if (opts.format === "iso") {
-		return iso8601Matcher.test(data) ?
-				new Date(data)
-			:	writeFormattedExpected("iso")
-	}
+	if (opts.format === "iso")
+		return isIso8601(data) ? new Date(data) : writeFormattedExpected("iso")
+
 	const dataParts = data.split(dayDelimiterMatcher)
 	// will be the first delimiter matched, if there is one
 	const delimiter: string | undefined = data[dataParts[0].length]

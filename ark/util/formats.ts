@@ -122,6 +122,50 @@ export const isIpv6 = (s: string): boolean => {
 export const iso8601Matcher: RegExp =
 	/^(?:[+-]?(?:\d{4}(?:-(?:(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|1\d|2[0-8]))?|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?:(?:0[1-9]|1[0-2])(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])(?:29|30)|(?:0[13578]|1[02])31)|-?(?:W(?:0[1-9]|[1-4]\d|5[0-2])(?:-?[1-7])?|00[1-9]|0[1-9]\d|[12]\d\d|3(?:[0-5]\d|6[0-5])))?|(?:\d\d(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)(?:-02-29|0229|-?366))|\+?(?:(?:[02468][048]|[13579][26])(?:0[49]|15|2[06]|3[27]|4[38]|54|6[05]|7[16]|8[28]|9[39])|(?:[02468][159]|[13579][37])(?:05|1[16]|2[28]|3[39]|44|5[06]|6[17]|7[28]|8[49]|95)|(?:[02468][26]|[13579][048])(?:0[17]|1[28]|2[49]|35|4[06]|5[27]|6[38]|74|8[05]|9[16])|(?:[02468][37]|[13579][159])(?:[27]0|[38]1|[49]2|[05]3|[16]4|25|[37]6|87|[049]8|59))-?W53(?:-?[1-7])?)(?:T(?:(?:[01]\d|2[0-3])(?:(?::[0-5]\d){1,2}|(?:[0-5]\d){1,2})?(?:[,.]\d+)?|24(?::00(?::00)?|00(?:00)?)(?:[,.]0+)?)(?:[Zz]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?)?$/
 
+// syntactic structure of iso8601Matcher, capturing calendar fields checked below
+const iso8601Structure =
+	/^([+-])?(\d{4})(?:-(\d\d)(?:-(\d\d))?|(\d\d)(\d\d)|-?(?:W(\d\d)(?:-?[1-7])?|(\d{3})))?(?:T(?:(?:[01]\d|2[0-3])(?:(?::[0-5]\d){1,2}|(?:[0-5]\d){1,2})?(?:[,.]\d+)?|24(?::00(?::00)?|00(?:00)?)(?:[,.]0+)?)(?:[Zz]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?)?$/
+
+// Gregorian day-of-week index of Dec 31 in year y (0 = Sun .. 6 = Sat); a year
+// has 53 ISO weeks iff Dec 31 of y is Thursday (4) or Dec 31 of y - 1 is Wednesday (3)
+const isoYearEndDay = (y: number): number =>
+	(y + (y >> 2) - ((y / 100) | 0) + ((y / 400) | 0)) % 7
+
+// exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
+export const isIso8601Compact = (s: string): boolean => {
+	const m = iso8601Structure.exec(s)
+	if (!m) return false
+	const y = +m[2]
+	const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)
+	if (m[3] || m[5]) {
+		const mo = +(m[3] || m[5])
+		if (mo < 1 || mo > 12) return false
+		const d = m[4] || m[6]
+		if (d) {
+			const day = +d
+			if (
+				day < 1 ||
+				day > (mo === 2 ? 28 + +leap : 30 + ((mo + +(mo > 7)) & 1))
+			)
+				return false
+		}
+	} else if (m[7]) {
+		const w = +m[7]
+		if (
+			w < 1 ||
+			w > 53 ||
+			(w === 53 &&
+				(m[1] === "-" ||
+					(isoYearEndDay(y) !== 4 && (y === 0 || isoYearEndDay(y - 1) !== 3))))
+		)
+			return false
+	} else if (m[8]) {
+		const ord = +m[8]
+		if (ord < 1 || ord > 365 + +leap) return false
+	}
+	return true
+}
+
 // iso8601Matcher's YYYY-MM-DD and YYYY-MM-DDTHH:mm:ss with a fraction and Z or an
 // offset, which V8 tests faster than its alternations, for days every month has
 const commonIso8601 =
@@ -133,7 +177,7 @@ export const isIso8601 = (s: string): boolean => {
 	const code = s.charCodeAt(0)
 	return (
 		(isDigitCode(code) || code === 43 || code === 45) &&
-		(commonIso8601.test(s) || iso8601Matcher.test(s))
+		(commonIso8601.test(s) || isIso8601Compact(s))
 	)
 }
 

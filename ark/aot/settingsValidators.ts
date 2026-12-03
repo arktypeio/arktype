@@ -34,6 +34,7 @@ var bracketsKeys = true
 var writesText = true
 var callsSiteText = true
 var listsUnions = true
+var traversesUnions = true
 var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
@@ -48,12 +49,6 @@ var mayDefineTraversalError = true
 var findsOnRead = false
 
 // ark/schema/shared/issues.ts
-var refuseLocale = locale => {
-	if (locale === void 0) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
@@ -186,7 +181,13 @@ var Issues =
 					return summary
 				}
 				summaryIn(locale) {
-					refuseLocale(locale)
+					if (locale !== void 0) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 				throw() {
@@ -239,7 +240,13 @@ var Issues =
 					return summary
 				}
 				summaryIn(locale) {
-					refuseLocale(locale)
+					if (locale !== void 0) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 				// constructed by TraversalError wherever its bundle keeps the
@@ -279,10 +286,15 @@ var Issues =
 	: ReadIssues
 var jsonIssueOf = issue => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	issue.path,
 	...(issue.expected !== void 0 && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 var issuesToJson = {
 	value() {
@@ -426,29 +438,31 @@ var deletableKeysOf = data => [
 ]
 var copyOf = data => {
 	if (isArray(data)) {
-		const copy2 = Array.prototype.slice.call(data)
+		const copy = Array.prototype.slice.call(data)
 		const keys = Object.keys(data)
 		return (
-				keys.length !== copy2.length ||
-					keys[copy2.length - 1] !== `${copy2.length - 1}` ||
+				keys.length !== copy.length ||
+					keys[copy.length - 1] !== `${copy.length - 1}` ||
 					Object.getOwnPropertySymbols(data).length
 			) ?
 				Object.defineProperties(
-					copy2,
+					copy,
 					Object.getOwnPropertyDescriptors({ ...data })
 				)
-			:	copy2
+			:	copy
 	}
 	const prototype = Object.getPrototypeOf(data)
 	if (prototype === Object.prototype) return { ...data }
 	if (joinsKept && copiedInPlace?.has(data)) return data
 	if (Object.prototype.toString.call(data) === "[object Object]")
 		return Object.setPrototypeOf({ ...data }, prototype)
-	if (!joinsKept || !copiedInPlace) return data
-	const copy = /* @__PURE__ */ Object.create(null)
-	for (const k of deletableKeysOf(data)) copy[k] = data[k]
-	copiedInPlace.set(copy, data)
-	return copy
+	if (joinsKept && copiedInPlace) {
+		const copy = /* @__PURE__ */ Object.create(null)
+		for (const k of deletableKeysOf(data)) copy[k] = data[k]
+		copiedInPlace.set(copy, data)
+		return copy
+	}
+	return data
 }
 var setOwnValue = (out, k, value) => {
 	"use strict"

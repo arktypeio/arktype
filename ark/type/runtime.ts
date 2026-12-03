@@ -180,6 +180,7 @@ export {
 	isIpv4,
 	isIpv6,
 	isIso8601,
+	isIso8601Compact,
 	isIso8601Date,
 	isNonArray,
 	isNumericString,
@@ -328,7 +329,7 @@ export const bakeInto = <t>(
 }
 
 type StandardFailure = StandardSchemaV1.FailureResult & {
-	_s: (json?: true) => unknown
+	_s: () => string
 }
 
 // what reads a failure's message, as @ark/schema's standardFailure.ts has it
@@ -336,57 +337,34 @@ type StandardFailure = StandardSchemaV1.FailureResult & {
 // to write its errors' summary
 const failureMessage: PropertyDescriptor & ThisType<StandardFailure> = {
 	get() {
-		return this._s() as string
+		return this._s()
 	},
 	enumerable: true
 }
 
-const failureToJson: PropertyDescriptor & ThisType<StandardFailure> = {
-	value() {
-		return {
-			issues: this._s(true),
-			message: this._s()
-		}
-	},
-	writable: true,
-	configurable: true
-}
-
-type SerializableIssues = readonly ArkIssue[] & {
-	toJSON?: () => readonly unknown[]
-}
-
 // A Standard Schema consumer shows each issue beside its path, which its
 // message doesn't name, so each is its error's own. The failure's own message
-// is the errors' summary, written once a consumer reads it. A failure is built
-// as @ark/schema's standardFailureOf builds one, written here again rather
-// than imported: each name this module imports is one more esbuild's minifier
-// numbers a bundle's names past, whether or not the bundle holds what it
-// names, and one more took a byte of the Valibot login form gzipped (its
-// export `lo` became `co`), which holds no `~standard` at all
+// is the errors' summary, written once a consumer reads it. Each `ArkErrors`
+// implementation attaches a data-free non-enumerable `toJSON` to `out.issues`,
+// so JSON.stringify on the failure serializes `{ issues, message }` without
+// leaking input data or needing a separate failure `toJSON` descriptor. Written
+// here rather than imported from @ark/schema: each name this module imports is
+// one more esbuild's minifier numbers a bundle's names past, whether or not the
+// bundle holds what it names, and one more took a byte of the Valibot login form
+// gzipped (its export `lo` became `co`), which holds no `~standard` at all
 export const standardResultOf = (
 	out: unknown
-): StandardSchemaV1.Result<unknown> => {
-	if (!(out instanceof ArkErrors)) return { value: out }
-	const issues = out.issues
-	return Object.defineProperty(
+): StandardSchemaV1.Result<unknown> =>
+	out instanceof ArkErrors ?
 		Object.defineProperty(
-			Object.defineProperty({ issues }, "_s", {
-				value: (json?: true) =>
-					json ?
-						typeof (out as ArkErrors).toJSON === "function" ?
-							(out as ArkErrors).toJSON()
-						:	(issues as SerializableIssues).toJSON!()
-					:	(out as ArkErrors).summary,
+			Object.defineProperty({ issues: out.issues }, "_s", {
+				value: () => (out as ArkErrors).summary,
 				writable: true
 			}),
 			"message",
 			failureMessage
-		),
-		"toJSON",
-		failureToJson
-	)
-}
+		)
+	:	{ value: out }
 
 // a validator bound to `context`, or itself when no callback in the bundle reads context
 export const withContextOf = (

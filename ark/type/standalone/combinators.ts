@@ -633,6 +633,14 @@ const writeDescribedCheck = (
 		)
 	}
 	if (node.is("pattern")) {
+		if (js.shortest && node.shortestTest) {
+			return writeCall(
+				"check",
+				JSON.stringify(site.code),
+				JSON.stringify(site.description),
+				js.ref(node.shortestTest)
+			)
+		}
 		const instance = js.ref(node.instance)
 		if (condition === `${instance}.test(data)`) {
 			return writeCall(

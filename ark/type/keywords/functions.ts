@@ -3,7 +3,7 @@ import {
 	FileConstructor,
 	hasOwn,
 	isDigitCode,
-	iso8601Matcher,
+	isIso8601,
 	type Fn,
 	type Json
 } from "@ark/util"
@@ -160,14 +160,14 @@ const lateDay = /^([+-]?\d{4}(-?)(?:0[1-9]|1[0-2])\2)(?:29|3[01])(?=T|$)/
 
 // an ISO date is read as string.date.iso.parse reads it, other forms by the host's Date
 const readDate = (s: string): Date | undefined => {
-	if (iso8601Matcher.test(s)) {
+	if (isIso8601(s)) {
 		const parts = isoDateParts.exec(s)
 		return parts ? isoDateOf(parts) : undefined
 	}
 	// an ISO date but for a day its month doesn't have, e.g. 2025-02-30, which
 	// new Date would roll into the next month
 	const on28th = s.replace(lateDay, (_, monthOf: string) => `${monthOf}28`)
-	if (on28th !== s && iso8601Matcher.test(on28th)) return
+	if (on28th !== s && isIso8601(on28th)) return
 	const date = new Date(s)
 	return Number.isNaN(date.valueOf()) ? undefined : date
 }
