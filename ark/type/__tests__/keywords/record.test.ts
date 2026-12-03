@@ -2,6 +2,7 @@ import { attest, contextualize } from "@ark/attest"
 import {
 	intrinsic,
 	writeIndivisibleMessage,
+	writeInvalidPropertyKeyMessage,
 	writeUnsatisfiedParameterConstraintMessage
 } from "@ark/schema"
 import { keywords, scope, type } from "arktype"
@@ -71,6 +72,13 @@ contextualize(() => {
 					"string | symbol",
 					"boolean"
 				)
+			)
+			.type.errors(`ErrorType<["Invalid argument for K", expected: Key]>`)
+
+		// @ts-expect-error
+		attest(() => keywords.Record("string.lower", "number"))
+			.throws(
+				writeInvalidPropertyKeyMessage("(In: string) => Out</^[^A-Z]*$/>")
 			)
 			.type.errors(`ErrorType<["Invalid argument for K", expected: Key]>`)
 	})

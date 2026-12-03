@@ -1,6 +1,7 @@
 import type {
 	GenericAst,
 	GenericParamAst,
+	writeInvalidPropertyKeyMessage,
 	writeUnsatisfiedParameterConstraintMessage
 } from "@ark/schema"
 import type { array, ErrorMessage, Hkt, Key, typeToString } from "@ark/util"
@@ -55,7 +56,16 @@ export type validateGenericInstantiation<
 	argAsts extends unknown[],
 	$,
 	args
-> = validateGenericArgs<g["paramsAst"], argAsts, $, args, []>
+> =
+	validateGenericArgs<g["paramsAst"], argAsts, $, args, []> extends (
+		infer e extends ErrorMessage
+	) ?
+		e
+	: g["bodyDef"] extends RecordHkt ?
+		[inferAstRoot<argAsts[0], $, args>] extends [Key] ?
+			undefined
+		:	ErrorMessage<writeInvalidPropertyKeyMessage<astToString<argAsts[0]>>>
+	:	undefined
 
 type validateGenericArgs<
 	params extends array<GenericParamAst>,

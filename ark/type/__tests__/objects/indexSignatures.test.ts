@@ -427,6 +427,63 @@ other must be a string`)
 			.type.errors(writeInvalidPropertyKeyMessage("'a' | number"))
 	})
 
+	// https://github.com/arktypeio/arktype/issues/1580
+	it("rejects morph and pipe index key definitions", () => {
+		attest(() =>
+			type({
+				// @ts-expect-error
+				"[string.lower]": "string"
+			})
+		)
+			.throws(
+				writeInvalidPropertyKeyMessage("(In: string) => Out</^[^A-Z]*$/>")
+			)
+			.type.errors(writeInvalidPropertyKeyMessage("string.lower"))
+
+		attest(() =>
+			scope({
+				Locales: 'string.lower |> "en" | "nl" | "de"',
+				Option: {
+					// @ts-expect-error
+					"[Locales]": "string"
+				}
+			}).export()
+		)
+			.throws(
+				writeInvalidPropertyKeyMessage('(In: string) => To<"de" | "en" | "nl">')
+			)
+			.type.errors(writeInvalidPropertyKeyMessage("Locales"))
+
+		attest(() =>
+			type({
+				// @ts-expect-error
+				"[string.lower | symbol]": "string"
+			})
+		)
+			.throws(
+				writeInvalidPropertyKeyMessage(
+					"symbol | (In: string) => Out</^[^A-Z]*$/>"
+				)
+			)
+			.type.errors(writeInvalidPropertyKeyMessage("string.lower | symbol"))
+
+		attest(() =>
+			// @ts-expect-error
+			type("Record<string.lower, string>")
+		)
+			.throws(
+				writeInvalidPropertyKeyMessage("(In: string) => Out</^[^A-Z]*$/>")
+			)
+			.type.errors(writeInvalidPropertyKeyMessage("string.lower"))
+
+		attest(() =>
+			type.schema({
+				domain: "object",
+				index: [{ signature: type("string.lower").internal, value: "string" }]
+			})
+		).throws(writeInvalidPropertyKeyMessage("(In: string) => Out</^[^A-Z]*$/>"))
+	})
+
 	it("incomplete index definition", () => {
 		// @ts-expect-error
 		attest(() => type({ "[]": "number" }))

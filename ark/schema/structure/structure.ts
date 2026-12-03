@@ -1935,10 +1935,11 @@ export const normalizeIndex = (
 
 	if (
 		nonEnumerableBranches.length &&
-		!signature.equals($ark.kw.string) &&
-		!signature.equals($ark.kw.symbol) &&
-		!signature.equals($ark.kw.key) &&
-		!signature.extends($ark.kw.key)
+		(signature.hasMorph ||
+			(!signature.equals($ark.kw.string) &&
+				!signature.equals($ark.kw.symbol) &&
+				!signature.equals($ark.kw.key) &&
+				!signature.extends($ark.kw.key)))
 	)
 		throwParseError(writeInvalidPropertyKeyMessage(signature.expression))
 
