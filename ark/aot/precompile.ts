@@ -458,6 +458,7 @@ type ProgramReads = Pick<
 	| "piped"
 	| "combines"
 	| "shapes"
+	| "stopsAtFirst"
 	| "baked"
 	| "flattens"
 	| "cells"
@@ -501,6 +502,8 @@ interface ProgramUsage {
 	combines?: boolean
 	// whether its checkers write common intersections as shapes
 	shapes?: boolean
+	// true where every validator in the bundle stops at its first issue via issueFeatures.stopsAtFirst
+	stopsAtFirst?: boolean
 	// holes the program creates once, which a variable can hold for any Type
 	cells?: HoleCells | undefined
 	// the roots sites in modules apart create, by what names each
@@ -991,12 +994,8 @@ export class Precompiler {
 		return !isCreated && evaluated.trace.holders.length > 0
 	}
 
-	// what a bundle's issues may hold, where no runtime or other build's validator can add any
-	private issuesOf(
-		program: ScannedProgram,
-		written: Record<string, PrecompiledModule>,
-		used: Set<UsedMember> | string
-	): IssueFeatures | undefined {
+	// whether no runtime or other build's validator can add issues to this bundle
+	private canPruneIssues(program: ScannedProgram): boolean {
 		for (const id in program.arkImports) {
 			if (
 				readsNodes(id) ||
@@ -1008,8 +1007,19 @@ export class Precompiler {
 						!specifier.startsWith("@ark/util")
 				)
 			)
-				return
+				return false
 		}
+		return true
+	}
+
+	// what a bundle's issues may hold, where no runtime or other build's validator can add any
+	private issuesOf(
+		program: ScannedProgram,
+		written: Record<string, PrecompiledModule>,
+		used: Set<UsedMember> | string,
+		stopsAtFirst = false
+	): IssueFeatures | undefined {
+		if (!this.canPruneIssues(program)) return
 		const issues: IssueFeatures = { ...noIssueFeatures }
 		for (const id in written) {
 			const held = written[id].issues
@@ -1024,6 +1034,7 @@ export class Precompiler {
 			// its message is a failed default's summary
 			issues.readsErrors ||= codes.some(code => code.includes("checkDefault"))
 		}
+		issues.stopsAtFirst = stopsAtFirst
 		// a member set true is one code the build can't see may read. An assert
 		// set true doesn't hold the class of what it throws: code the build
 		// can't see has no name for a class the bundle doesn't export, and one
@@ -1191,6 +1202,11 @@ export class Precompiler {
 			!this.inline &&
 			this.standalone.optimize === "speed" &&
 			this.defers !== true
+		const canPrune = this.canPruneIssues(program)
+		const stopsAtFirst =
+			this.errors === "first" &&
+			canPrune &&
+			[...plan.planned.values()].every(r => !r.module.islands.length)
 		// a program read whole is written too, as its issues may hold less than any
 		const usage: ProgramUsage = {
 			flattens,
@@ -1210,10 +1226,19 @@ export class Precompiler {
 			unscanned: new Map(),
 			cells: this.cellsOf(plan),
 			interned,
-			sizes: this.sizesIn(plan)
+			sizes: this.sizesIn(plan),
+			stopsAtFirst
 		}
 		this.usagesByProgram.set(program.key, usage)
-		const wrote = this.writeSmaller(program, plan, usage)
+		let wrote = this.writeSmaller(program, plan, usage)
+		if (
+			wrote &&
+			usage.stopsAtFirst &&
+			Object.values(wrote.written).some(m => m.issues === anyIssues)
+		) {
+			usage.stopsAtFirst = false
+			wrote = this.writeSmaller(program, plan, usage)
+		}
 		if (!wrote) {
 			this.usagesByProgram.delete(program.key)
 			return unwritten
@@ -1240,6 +1265,33 @@ export class Precompiler {
 				false
 			:	this.linkProgram(program, plan, usage, wrote)
 		const { written, runtimes } = wrote
+		// when no callback in the bundle reads context, fold withContext directly to
+		// `() => validator` so bundlers drop runtime.withContextOf during tree-shaking
+		if (
+			canPrune &&
+			Object.values(written).every(m => !m.issues?.readsContext)
+		) {
+			const withContextCall =
+				"context => runtime.withContextOf(validator, context)"
+			for (const id in written) {
+				if (written[id].code.includes(withContextCall)) {
+					written[id] = {
+						...written[id],
+						code: written[id].code
+							.split(withContextCall)
+							.join("() => validator")
+					}
+				}
+				const { modules } = written[id]
+				for (const specifier in modules) {
+					if (modules[specifier].includes(withContextCall)) {
+						modules[specifier] = modules[specifier]
+							.split(withContextCall)
+							.join("() => validator")
+					}
+				}
+			}
+		}
 		// one function declares the units of each validator it flattens, those a
 		// key or marker chose with the rest, which are told apart only as written
 		// before it: the rest weigh no more than either, so the lesser is theirs
@@ -1256,7 +1308,7 @@ export class Precompiler {
 				this.flattenWritten(written, plan.sources, program, runtimes)
 			:	undefined
 		usage.written = written
-		const issues = this.issuesOf(program, written, used)
+		const issues = this.issuesOf(program, written, used, !!usage.stopsAtFirst)
 		usage.issues = issues
 		const timesArktype =
 			this.optimizeUnset ?
@@ -4287,6 +4339,7 @@ export class Precompiler {
 			piped,
 			combines,
 			shapes,
+			stopsAtFirst,
 			baked,
 			bakedAs,
 			flattens,
@@ -4382,6 +4435,7 @@ export class Precompiler {
 								piped,
 								combines,
 								shapes,
+								stopsAtFirst,
 								cells,
 								interned,
 								scopeNameOf: scope => this.scopeNameOf(scope, module),
@@ -9135,7 +9189,8 @@ const anyIssues: IssueFeatures = {
 	namesTraversalError: true,
 	mayDefineTraversalError: true,
 	// arktype's errors hold their issues in a field
-	findsOnRead: false
+	findsOnRead: false,
+	stopsAtFirst: false
 }
 
 // a Type whose members a module importing it can bake, as it holds no value

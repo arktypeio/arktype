@@ -175,6 +175,9 @@ export interface StandaloneOptions {
 	// build writing its errors for size does: they otherwise find them once
 	// read, so a call no one reads the errors of costs little more than its check
 	defersIssues?: boolean | undefined
+	// true where every validator in the bundle stops at its first issue, so
+	// ArkErrors itself stops on the first failure without subclassing FirstIssues
+	stopsAtFirst?: boolean | undefined
 	/** @internal the chars a site's baked introspection may total */
 	bakedLimit?: number | undefined
 	// false where nothing reads a validator's .allows
@@ -248,6 +251,8 @@ export interface Baking extends ValidatorReads {
 	compiledInputs: ReadonlySet<string>
 	// errors find their issues once read, for a call that may never read them
 	defersIssues: boolean
+	// every validator in the bundle stops at its first issue via issueFeatures.stopsAtFirst
+	stopsAtFirst: boolean
 	bakedLimit: number
 	issues: IssueFeatures
 	sharedWrites: SharedWrites
@@ -372,6 +377,7 @@ export interface IssueFeatures {
 	namesTraversalError: boolean
 	mayDefineTraversalError: boolean
 	findsOnRead: boolean
+	stopsAtFirst: boolean
 }
 
 export const noIssueFeatures: IssueFeatures = {
@@ -395,7 +401,8 @@ export const noIssueFeatures: IssueFeatures = {
 	holdsExpression: false,
 	namesTraversalError: false,
 	mayDefineTraversalError: false,
-	findsOnRead: false
+	findsOnRead: false,
+	stopsAtFirst: false
 }
 
 export interface StandaloneModules {
@@ -507,6 +514,7 @@ export const bakingOf = (
 			opts.defersIssues !== false &&
 			opts.optimize !== "size" &&
 			opts.called !== false,
+		stopsAtFirst: opts.stopsAtFirst === true && opts.errors === "first",
 		bakedLimit: opts.bakedLimit ?? defaultBakedLimit,
 		called: opts.called !== false,
 		readsAllows: opts.readsAllows !== false,

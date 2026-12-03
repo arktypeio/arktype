@@ -3011,7 +3011,10 @@ return namespace`
 		if (reportsIssues) assertReportsIssues(this.unitsOf(root))
 		const ctx =
 			this.baking.firstIssue ?
-				reportsIssues ? "FirstIssues"
+				reportsIssues ?
+					this.baking.stopsAtFirst ?
+						"ArkErrors"
+					:	"FirstIssues"
 				:	"FirstIssueTraversal"
 			: reportsIssues ? "ArkErrors"
 			: callbacks ? "Traversal"
@@ -3124,15 +3127,10 @@ return namespace`
 						unreads ? `runtime.unreadErrors(${apply}, data, onFail${passedCtx})`
 						: !reportsIssues ?
 							`runtime.applyErrors(${apply}, data, ${refOf("config")}, onFail, ${Ctx})`
-						: (
-							throws &&
-							!runsNarrow &&
-							!this.baking.shortest &&
-							Ctx === "runtime.ArkErrors"
-						) ?
+						: throws && !runsNarrow && Ctx === "runtime.ArkErrors" ?
 							`runtime.throwIssues(${apply}, data)`
 							// as arktype, a narrow finding data valid when asked again passes it
-						:	`runtime.${runsNarrow ? "applyIssues" : "foundErrors"}(${apply}, data, onFail${this.baking.firstIssue ? `, ${Ctx}` : ""})`
+						:	`runtime.${runsNarrow ? "applyIssues" : "foundErrors"}(${apply}, data, onFail${this.baking.firstIssue && !this.baking.stopsAtFirst ? `, ${Ctx}` : ""})`
 					}`,
 					args: parts,
 					local

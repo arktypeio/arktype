@@ -21,6 +21,7 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	stopsAtFirst,
 	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
@@ -61,7 +62,7 @@ class ReadIssues implements FailureContext {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	/** @internal */
@@ -140,7 +141,7 @@ const Issues: new () => Issues = (
 			): true | undefined {
 				this._.push({ code, path: this._p.slice(), data, expected, message })
 				if (callsSiteText) text?.(this._[this._.length - 1])
-				return undefined
+				return stopsAtFirst || undefined
 			}
 
 			_k(
@@ -319,7 +320,8 @@ export const foundErrors = (
 
 export const throwIssues = (apply: CompactApply, data: unknown): never => {
 	const errors = new Issues()
-	issuesOf(apply, data, errors)
+	apply(data, errors)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
 	return errors.throw()
 }
 
@@ -435,22 +437,25 @@ const isLabeledIssue = (
 
 // an issue's line of a summary, as issues.ts's issueLineOf
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage =
+		writesText || labelsValues ? messageOf(issue) : undefined
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	return (
 		listsUnions && (issue as ArkIssue)._l !== undefined ?
 			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
 			labeledPathOf(issue) + message
 		: path ?
 			path +
 			((
 				writesText &&
 				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage)
+				!message.startsWith(defaultMessage!)
 			) ?
 				": "
 			:	" ") +

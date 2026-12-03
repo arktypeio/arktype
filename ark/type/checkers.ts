@@ -456,8 +456,7 @@ export const numberCheck: Check = /* @__PURE__ */ check(
 export const objectCheck: Check = /* @__PURE__ */ check(
 	"domain",
 	"an object",
-	data =>
-		typeof data === "object" ? data !== null : typeof data === "function"
+	data => data instanceof Object || Object(data) === data
 )
 
 export const arrayCheck: Check = /* @__PURE__ */ check(
@@ -720,6 +719,7 @@ export const props = ((declared: Props): Checker => {
 		if (!objectCheck.test(data))
 			return !failsAt(ctx as never, objectCheck, data)
 		for (const k in declared) {
+			const prop = declared[k]
 			const value = data[k]
 			if (
 				value === undefined && !(k in data) ?
@@ -727,17 +727,17 @@ export const props = ((declared: Props): Checker => {
 					// required with what it's passed: what its checker holds for
 					// it, the description it expects, the message it says and
 					// what notes one that's its code's
-					!declared[k].o &&
+					!prop.o &&
 					(!(ctx as FailureContext | undefined)?._e ||
 						(ctx as FailureContext)._k(
-							declared[k] as never,
+							prop as never,
 							data,
 							k,
-							declared[k].description,
-							declared[k].x,
-							declared[k].text
+							prop.description,
+							prop.x,
+							prop.text
 						))
-				:	failsValue(ctx, declared[k], data, k, value)
+				:	failsValue(ctx, prop, data, k, value)
 			)
 				return false
 		}
@@ -858,9 +858,10 @@ const keepDeclared = (declared: Props, data: any, out: any): any => {
 const writtenProps = (declared: Props, changing: Props, data: any): any => {
 	let out = data
 	for (const k in changing) {
+		const prop = changing[k]
 		const holds = k in data
-		const defaulted = changing[k].d
-		const value = holds ? changing[k].t?.(data[k]) : defaulted?.[0]
+		const defaulted = prop.d
+		const value = holds ? prop.t?.(data[k]) : defaulted?.[0]
 		if (holds ? value !== undefined && value !== data[k] : defaulted?.length) {
 			if (out === data) out = copyOf(data)
 			setOwnValue(out, k, value)

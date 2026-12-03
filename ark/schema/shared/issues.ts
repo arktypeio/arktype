@@ -12,6 +12,7 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	stopsAtFirst,
 	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
@@ -185,7 +186,7 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		// site calling one hold no name for it
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	/** @internal */
@@ -259,7 +260,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	): true | undefined {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	_k(
@@ -379,7 +380,7 @@ const Issues: IssuesClass = (
 				): true | undefined {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return undefined
+					return stopsAtFirst || undefined
 				}
 
 				_k(
@@ -462,7 +463,7 @@ const Issues: IssuesClass = (
 				): true | undefined {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return undefined
+					return stopsAtFirst || undefined
 				}
 
 				_k(
@@ -847,8 +848,11 @@ const isLabeledIssue = (
 
 /** @internal formats a standalone issue as its line in `errors.summary` */
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage =
+		writesText || labelsValues ? messageOf(issue) : undefined
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
 	// every key of a build holding neither an index nor a key to bracket is an
 	// identifier, so its path is its keys joined, and it holds no pathOf
 	const path =
@@ -856,14 +860,14 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 	return (
 		listsUnions && (issue as ArkIssue)._l !== undefined ?
 			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
 			labeledPathOf(issue) + message
 		: path ?
 			path +
 			((
 				writesText &&
 				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage)
+				!message.startsWith(defaultMessage!)
 			) ?
 				": "
 			:	" ") +

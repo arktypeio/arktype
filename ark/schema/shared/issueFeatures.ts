@@ -69,3 +69,9 @@ export const mayDefineTraversalError: boolean = true
  * field and the runtime makes errors that wait another way
  */
 export const findsOnRead: boolean = false
+
+/**
+ * every validator in the bundle stops at its first issue (`errors: "first"`),
+ * so ArkErrors itself stops on the first failure without subclassing FirstIssues
+ */
+export const stopsAtFirst: boolean = false

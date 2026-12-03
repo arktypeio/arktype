@@ -47,6 +47,7 @@ var readsErrors = true
 var namesTraversalError = true
 var mayDefineTraversalError = true
 var findsOnRead = false
+var stopsAtFirst = false
 
 // ark/schema/shared/issues.ts
 var ReadIssues = class {
@@ -76,7 +77,7 @@ var ReadIssues = class {
 	_e(data, code, expected, message, text) {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return void 0
+		return stopsAtFirst || void 0
 	}
 	/** @internal */
 	_k(apply, data, key, ...missing) {
@@ -113,7 +114,7 @@ var UnreadIssues = class {
 	_e(data, code, expected, message, text) {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return void 0
+		return stopsAtFirst || void 0
 	}
 	_k(apply, data, key, ...missing) {
 		this._p.push(key)
@@ -163,7 +164,7 @@ var Issues =
 				_e(data, code, expected, message, text) {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return void 0
+					return stopsAtFirst || void 0
 				}
 				_k(apply, data, key, ...missing) {
 					this._p.push(key)
@@ -222,7 +223,7 @@ var Issues =
 				_e(data, code, expected, message, text) {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return void 0
+					return stopsAtFirst || void 0
 				}
 				_k(apply, data, key, ...missing) {
 					this._p.push(key)
@@ -366,8 +367,10 @@ var isLabeledIssue = (issue, message, defaultMessage) => {
 	)
 }
 var issueLineOf = issue => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage = writesText || labelsValues ? messageOf(issue) : void 0
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage : messageOf(issue))
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	return (
@@ -568,8 +571,10 @@ var stringCheck = /* @__PURE__ */ check(
 var numberCheck = /* @__PURE__ */ check("domain", "a number", data =>
 	Number.isFinite(data)
 )
-var objectCheck = /* @__PURE__ */ check("domain", "an object", data =>
-	typeof data === "object" ? data !== null : typeof data === "function"
+var objectCheck = /* @__PURE__ */ check(
+	"domain",
+	"an object",
+	data => data instanceof Object || Object(data) === data
 )
 var arrayCheck = /* @__PURE__ */ check("proto", "an array", data =>
 	Array.isArray(data)
@@ -638,6 +643,7 @@ var props = declared => {
 	const checker = (data, ctx) => {
 		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
 		for (const k in declared) {
+			const prop = declared[k]
 			const value = data[k]
 			if (
 				value === void 0 && !(k in data) ?
@@ -645,17 +651,10 @@ var props = declared => {
 					// required with what it's passed: what its checker holds for
 					// it, the description it expects, the message it says and
 					// what notes one that's its code's
-					!declared[k].o &&
+					!prop.o &&
 					(!ctx?._e ||
-						ctx._k(
-							declared[k],
-							data,
-							k,
-							declared[k].description,
-							declared[k].x,
-							declared[k].text
-						))
-				:	failsValue(ctx, declared[k], data, k, value)
+						ctx._k(prop, data, k, prop.description, prop.x, prop.text))
+				:	failsValue(ctx, prop, data, k, value)
 			)
 				return false
 		}
@@ -708,9 +707,10 @@ var keepDeclared = (declared, data, out) => {
 var writtenProps = (declared, changing, data) => {
 	let out = data
 	for (const k in changing) {
+		const prop = changing[k]
 		const holds = k in data
-		const defaulted = changing[k].d
-		const value = holds ? changing[k].t?.(data[k]) : defaulted?.[0]
+		const defaulted = prop.d
+		const value = holds ? prop.t?.(data[k]) : defaulted?.[0]
 		if (holds ? value !== void 0 && value !== data[k] : defaulted?.length) {
 			if (out === data) out = copyOf(data)
 			setOwnValue(out, k, value)
@@ -1441,7 +1441,7 @@ var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("j27pj9070cym7", () =>
+				const validator0 = interned("7znfwj0oli572", () =>
 					create1q5hta0h0lh5t(intersectionielnw11y5lwhc, "12wu7wd0")
 				)
 				return validator0
@@ -1451,7 +1451,7 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("3szwik1gnqx9x", () =>
+				const validator0 = interned("1il4diq04vpcb0", () =>
 					create1q5hta0h0lh5t(intersection128xenx0krshz5, "ixdf2s01")
 				)
 				return validator0
@@ -1461,7 +1461,7 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("1l0po1w04w90hs", () =>
+				const validator0 = interned("1rcn1600dd67q5", () =>
 					create1q5hta0h0lh5t(intersection1w95fmx179ztfg, "1b6rquc1")
 				)
 				return validator0

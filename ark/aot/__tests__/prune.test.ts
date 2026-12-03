@@ -1508,7 +1508,8 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false
+				findsOnRead: false,
+				stopsAtFirst: false
 			})
 			attest(
 				await issuesOf(
@@ -1535,7 +1536,8 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false
+				findsOnRead: false,
+				stopsAtFirst: false
 			})
 		})
 
@@ -1565,7 +1567,8 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false
+				findsOnRead: false,
+				stopsAtFirst: false
 			})
 		})
 
@@ -1656,7 +1659,8 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false
+				findsOnRead: false,
+				stopsAtFirst: false
 			})
 		})
 
@@ -1775,6 +1779,88 @@ o.run()`
 					kept
 				)
 			).equals(true)
+		})
+
+		const bundleMain = async (
+			root: string,
+			opts: PrecompileUnpluginOptions = {}
+		) => {
+			const { outputFiles } = await build({
+				entryPoints: [join(root, "main.ts")],
+				bundle: true,
+				write: false,
+				format: "esm",
+				conditions: ["production", "ark-ts"],
+				logLevel: "silent",
+				plugins: [
+					precompile.esbuild({
+						cwd: root,
+						conditions: ["production", "ark-ts"],
+						...opts
+					})
+				]
+			})
+			return outputFiles[0].text
+		}
+
+		it("stops at the first issue without FirstIssues when errors is first", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+const User = type({ a: "string", b: "number" })
+
+const out = User({})
+console.log(out instanceof type.errors ? out.count : 0, out instanceof type.errors ? out.summary : "")
+`
+				},
+				tempPath("stopsAtFirst")
+			)
+			const js = await bundleMain(root, { errors: "first" })
+			attest(js.includes("FirstIssues")).equals(false)
+			attest(run(js).trim()).equals("1 b must be a number (was missing)")
+		})
+
+		it("folds withContext to identity when no callback reads context", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+console.log(User.withContext({ locale: "en" }) === User)
+`
+				},
+				tempPath("foldWithContext")
+			)
+			const js = await bundleMain(root)
+			attest(js.includes("withContextOf")).equals(false)
+			attest(run(js).trim()).equals("true")
+		})
+
+		it("unwraps a private assert-only smallest validator and uses throwIssues", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+const User = type({ name: "string" })
+
+export const validate = (data: unknown) => User.assert(data)
+try {
+	validate({})
+} catch (e) {
+	console.log((e as Error).name, (e as Error).message)
+}
+`
+				},
+				tempPath("smallestAssert")
+			)
+			const js = await bundleMain(root, { preset: "smallest" })
+			attest(js.includes("foundErrors")).equals(false)
+			attest(js.includes("throwOnDefault")).equals(false)
+			attest(js.includes(".assert(")).equals(false)
+			attest(run(js).trim()).equals(
+				"TraversalError name must be a string (was missing)"
+			)
 		})
 
 		describe("written into the runtime modules that read them", () => {

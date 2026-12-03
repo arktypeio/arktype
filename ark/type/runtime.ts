@@ -342,6 +342,40 @@ const failureMessage: PropertyDescriptor & ThisType<StandardFailure> = {
 	enumerable: true
 }
 
+// a validator bound to `context`, or itself when no callback in the bundle reads context
+export const withContextOf = (
+	validator: ContextualTarget,
+	context: ArkEnv.context
+): ContextualTarget =>
+	readsContext ? schemaWithContextOf(validator, context) : validator
+
+// a validation Standard Schema asked for, in the context its options pass.
+// Inlines standardResultOf so bundles with ~standard ship one helper instead of two
+export const standardValidated = (
+	validator: Validator,
+	input: unknown,
+	options: StandardSchemaV1.Options | undefined
+): StandardSchemaV1.Result<unknown> => {
+	const context = readsContext ? options?.libraryOptions?.context : undefined
+	// Standard Schema returns its issues, so a configured onFail isn't called.
+	// Every validator with a ~standard takes a third argument, and one whose
+	// build configures no onFail ignores it
+	const out =
+		readsContext && context !== undefined ?
+			inContext(context as never, () => validator(input, undefined, null))
+		:	validator(input, undefined, null)
+	return out instanceof ArkErrors ?
+			Object.defineProperty(
+				Object.defineProperty({ issues: out.issues }, "_s", {
+					value: () => (out as ArkErrors).summary,
+					writable: true
+				}),
+				"message",
+				failureMessage
+			)
+		:	{ value: out }
+}
+
 // A Standard Schema consumer shows each issue beside its path, which its
 // message doesn't name, so each is its error's own. The failure's own message
 // is the errors' summary, written once a consumer reads it. Each `ArkErrors`
@@ -365,30 +399,6 @@ export const standardResultOf = (
 			failureMessage
 		)
 	:	{ value: out }
-
-// a validator bound to `context`, or itself when no callback in the bundle reads context
-export const withContextOf = (
-	validator: ContextualTarget,
-	context: ArkEnv.context
-): ContextualTarget =>
-	readsContext ? schemaWithContextOf(validator, context) : validator
-
-// a validation Standard Schema asked for, in the context its options pass
-export const standardValidated = (
-	validator: Validator,
-	input: unknown,
-	options: StandardSchemaV1.Options | undefined
-): StandardSchemaV1.Result<unknown> => {
-	const context = readsContext ? options?.libraryOptions?.context : undefined
-	// Standard Schema returns its issues, so a configured onFail isn't called.
-	// Every validator with a ~standard takes a third argument, and one whose
-	// build configures no onFail ignores it
-	return standardResultOf(
-		readsContext && context !== undefined ?
-			inContext(context as never, () => validator(input, undefined, null))
-		:	validator(input, undefined, null)
-	)
-}
 
 // shorter at each site than a literal
 export const siteOf = ((
