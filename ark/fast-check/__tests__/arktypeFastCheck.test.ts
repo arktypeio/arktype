@@ -1079,6 +1079,20 @@ contextualize(() => {
 			])
 				assertProperty(arkToArbitrary(T), T)
 		})
+
+		it("stateless filter regexes for /g combined with /i or keyword strings", () => {
+			const Gi = type(/^a$/gi)
+			const giArb = arkToArbitrary(Gi)
+			assertProperty(giArb, Gi)
+			attest(giArb.canShrinkWithoutContext("a")).equals(true)
+			attest(giArb.canShrinkWithoutContext("a")).equals(true)
+
+			const UrlG = type("string.url").and(/https/g)
+			const urlArb = arkToArbitrary(UrlG)
+			assertProperty(urlArb, UrlG)
+			attest(urlArb.canShrinkWithoutContext("https://example.com")).equals(true)
+			attest(urlArb.canShrinkWithoutContext("https://example.com")).equals(true)
+		})
 	})
 })
 

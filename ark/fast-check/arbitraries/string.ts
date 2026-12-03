@@ -41,7 +41,9 @@ export const buildStringArbitrary = (
 			stringConstraints
 		const regex =
 			originalRegex ??
-			(pattern !== undefined ? new RegExp(pattern, flags) : undefined)
+			(pattern !== undefined ?
+				new RegExp(pattern, flags?.replace("g", ""))
+			:	undefined)
 		return (
 				minLength !== undefined ||
 					maxLength !== undefined ||
@@ -98,9 +100,11 @@ const getFastCheckStringConstraints = (
 			if (refinement.flags) {
 				stringConstraints["flags"] = refinement.flags.replace("i", "")
 				if (refinement.flags.includes("i")) {
+					// strip `g` so the filter predicate's RegExp is stateless and does not
+					// drift `lastIndex` across repeated `.test()` calls during generation/shrinking
 					stringConstraints["originalRegex"] = new RegExp(
 						refinement.rule,
-						refinement.flags
+						refinement.flags.replace("g", "")
 					)
 				}
 			}
