@@ -48,8 +48,8 @@ import {
 } from "./shared/implement.ts"
 import { $ark, nodesById, type NodeId } from "./shared/registry.ts"
 import {
-	composing,
 	hasArkKind,
+	inProgress,
 	isNode,
 	markUnchecked,
 	uncheckedQueued
@@ -144,7 +144,7 @@ export const parseNode = (ctx: NodeParseContext): BaseNode => {
 
 	const metaInput = input.meta
 	const meta: ArkEnv.meta =
-		metaInput === undefined ? {}
+		metaInput === undefined ? emptyMeta
 		: typeof metaInput === "string" ? { description: metaInput }
 		: metaInput.label === "" ? withoutLabel(metaInput)
 		: metaInput
@@ -254,11 +254,13 @@ export const compareInnerKeys = (l: string, r: string): number =>
 // `.label("")` replaces
 const withoutLabel = ({ label, ...meta }: ArkEnv.meta): ArkEnv.meta => meta
 
+const emptyMeta: ArkEnv.meta = Object.freeze({})
+
 const hasSymbolMeta = (meta: object): boolean =>
-	Object.getOwnPropertySymbols(meta).length > 0
+	meta !== emptyMeta && Object.getOwnPropertySymbols(meta).length > 0
 
 const hasNoMeta = (meta: object): boolean =>
-	isEmptyObject(meta) && !hasSymbolMeta(meta)
+	meta === emptyMeta || (isEmptyObject(meta) && !hasSymbolMeta(meta))
 
 // a value holding an alias outside a structure is deferred to an alias of its own
 export const deferAliases = (v: unknown, $: BaseScope): unknown => {
@@ -305,7 +307,8 @@ export const createNode = ({
 	unchecked
 }: CreateNodeInput): BaseNode => {
 	// serialized as the node is created, so meta that can't be throws here
-	const metaJson = isEmptyObject(meta) ? undefined : metaJsonOf(meta)
+	const metaJson =
+		meta === emptyMeta || isEmptyObject(meta) ? undefined : metaJsonOf(meta)
 	const impl = nodeImplementationsByKind[kind]
 
 	// nodes are only cached with a set engine, which reduces them first
@@ -350,9 +353,13 @@ export const createNode = ({
 		shell
 	}
 
-	const node = composing(() =>
-		resolveDescription(new nodeClassesByKind[kind](attachments, $))
-	)
+	inProgress.compositions++
+	let node: BaseNode
+	try {
+		node = resolveDescription(new nodeClassesByKind[kind](attachments, $))
+	} finally {
+		inProgress.compositions--
+	}
 
 	if (unchecked) markUnchecked(node)
 
@@ -374,33 +381,46 @@ const nodeKeyOf = (
 	metaJson: JsonObject | undefined,
 	$: BaseScope
 ): string => {
-	let key: string = kind
-	for (const k in inner) {
-		const v = inner[k]
-		key += `,${k}:${
-			impl.keys[k].child === true ?
-				isArray(v) ? `[${idsOf(v as BaseNode[], $)}]`
-				:	idOf(v as BaseNode, $)
-			: k === "unit" ?
-				kind === "unit" ?
-					literalKeyOf(v)
-				:	`${JSON.stringify((v as BoundUnit).singular)}/${JSON.stringify((v as BoundUnit).plural)}`
-			:	valueKeyOf(v, $)
+	let key: string
+	if (kind === "required")
+		key = `required,key:${literalKeyOf(inner.key)},value:${idOf(inner.value as BaseNode, $)}`
+	else if (kind === "unit") key = `unit,unit:${literalKeyOf(inner.unit)}`
+	else if (kind === "union") {
+		key = `union,branches:[${idsOf(inner.branches as BaseNode[], $)}]${
+			inner.ordered === undefined ? "" : `,ordered:${inner.ordered}`
 		}`
+	} else {
+		key = kind
+		for (const k in inner) {
+			const v = inner[k]
+			key += `,${k}:${
+				impl.keys[k].child === true ?
+					isArray(v) ? `[${idsOf(v as BaseNode[], $)}]`
+					:	idOf(v as BaseNode, $)
+				: k === "unit" ?
+					`${JSON.stringify((v as BoundUnit).singular)}/${JSON.stringify((v as BoundUnit).plural)}`
+				:	valueKeyOf(v, $)
+			}`
+		}
+		// an alias inlines a reference that has resolved when it's written
+		if (
+			kind === "alias" &&
+			hasArkKind(nodesById.get(inner.reference as string), "root")
+		)
+			key += ",!"
 	}
-	// an alias inlines a reference that has resolved when it's written
-	if (
-		kind === "alias" &&
-		hasArkKind(nodesById.get(inner.reference as string), "root")
-	)
-		key += ",!"
 	return metaJson ? `${key},${JSON.stringify(metaJson)}` : key
 }
 
 const idsOf = (nodes: readonly BaseNode[], $: BaseScope): string => {
-	let ids = ""
-	for (let i = 0; i < nodes.length; i++)
-		ids += i === 0 ? idOf(nodes[i], $) : `,${idOf(nodes[i], $)}`
+	const len = nodes.length
+	if (len === 0) return ""
+	const first = nodes[0]
+	let ids = first.$ === $ ? `#${first.id}` : `#${first.id}@${first.$.index}`
+	for (let i = 1; i < len; i++) {
+		const node = nodes[i]
+		ids += node.$ === $ ? `,#${node.id}` : `,#${node.id}@${node.$.index}`
+	}
 	return ids
 }
 

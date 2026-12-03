@@ -57,7 +57,7 @@ export const appendStringifiedKey: AppendStringifiedKeyFn = ((
 		case "string": {
 			const suffix = keySuffixOf(prop)
 			// a first key that's an identifier is written without its dot
-			return path === "" && suffix[0] === "." ? prop : path + suffix
+			return path === "" && suffix.charCodeAt(0) === 46 ? prop : path + suffix
 		}
 		case "number":
 			return (
@@ -82,8 +82,15 @@ export const stringifyPath: StringifyPathFn = ((
 	path: array<unknown>,
 	opts?: StringifyPathOptions<unknown>
 ) => {
+	const len = path.length
+	if (len === 0) return ""
+	if (len === 1 && typeof path[0] === "string") {
+		const suffix = keySuffixOf(path[0])
+		return suffix.charCodeAt(0) === 46 ? path[0] : suffix
+	}
 	let s = ""
-	for (const k of path) s = appendStringifiedKey(s, k, opts as never)
+	for (let i = 0; i < len; i++)
+		s = appendStringifiedKey(s, path[i], opts as never)
 	return s
 }) as never
 

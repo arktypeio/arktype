@@ -593,12 +593,52 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	}
 
 	tAllows(data: object, ctx: InternalTraversal | AliasDepth): boolean {
-		return this._traverse("Allows", data, ctx as never)
+		const props = this.allowsProps
+		for (let i = 0; i < props.length; i++)
+			if (!props[i].tAllows(data, ctx)) return false
+
+		if (this.sequence && !this.sequence.tAllows(data as never, ctx))
+			return false
+
+		if (this.index || this.undeclared === "reject") {
+			const keys = this.index ? ownKeysOf(data) : Object.keys(data)
+			const isArray = Array.isArray(data)
+			const hasCtx = typeof ctx === "object"
+
+			for (let i = 0; i < keys.length; i++) {
+				const k = keys[i]
+
+				if (this.index) {
+					const pathKey = isArray ? arrayPathKeyOf(k) : k
+					for (const node of this.index) {
+						if (node.allowsKey(k, ctx)) {
+							if (!hasCtx) {
+								if (!node.value.tAllows(data[k as never], ctx)) return false
+							} else {
+								ctx.path.push(pathKey)
+								const ok = node.value.tAllows(data[k as never], ctx)
+								ctx.path.pop()
+								if (!ok) return false
+							}
+						}
+					}
+				}
+
+				if (
+					this.undeclared === "reject" &&
+					typeof k === "string" &&
+					!this.declaresKey(k)
+				)
+					return false
+			}
+		}
+
+		return true
 	}
 
 	tApply(data: object, ctx: InternalTraversal): void {
 		if (this.sharesTfs && transformsValid(ctx)) this.applySharedKeys(data, ctx)
-		else this._traverse("Apply", data, ctx)
+		else applyStructure(this, data, ctx)
 	}
 
 	protected _traverse(
@@ -609,101 +649,9 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		// whether code compiled to write in place called it
 		inPlace = false
 	): boolean {
-		const errN = ctx?.errN ?? 0
-		const valueOf = (node: BaseRoot): BaseNode =>
-			inPlace ? inPlaceShapeOf(node) : node
-		const props = trav === "Allows" ? this.allowsProps : this.inOrder
-		for (let i = 0; i < props.length; i++) {
-			const prop = props[i]
-			if (trav === "Allows") {
-				if (!prop.tAllows(data, ctx)) return false
-			} else {
-				// a prop's Apply would transform before an index signature checks it
-				if (transformsKeys) prop.tApply(data as never, ctx)
-				else if (prop.key in data) {
-					travKey(
-						prop.key,
-						() =>
-							applyValue(
-								valueOf(prop.value),
-								data[prop.key as never],
-								ctx,
-								false
-							),
-						ctx
-					)
-				} else if (prop.is("required"))
-					travKey(prop.key, () => ctx.nodeError(prop.errorCtx, data), ctx)
-
-				if (ctx.failFast && ctx.errN > errN) return false
-			}
-		}
-
-		if (this.sequence) {
-			if (trav === "Allows") {
-				if (!this.sequence.tAllows(data as never, ctx)) return false
-			} else {
-				this.sequence.tApply(data as never, ctx)
-				if (ctx.failFast && ctx.errN > errN) return false
-			}
-		}
-
-		if (this.index || this.undeclared === "reject") {
-			const keys = this.index ? ownKeysOf(data) : Object.keys(data)
-			const isArray = Array.isArray(data)
-
-			for (let i = 0; i < keys.length; i++) {
-				const k = keys[i]
-
-				if (this.index) {
-					const pathKey = isArray ? arrayPathKeyOf(k) : k
-					for (const node of this.index) {
-						if (node.allowsKey(k, ctx)) {
-							if (trav === "Allows") {
-								const result = travKey(
-									pathKey,
-									() => node.value.tAllows(data[k as never], ctx),
-									ctx
-								)
-								if (!result) return false
-							} else {
-								travKey(
-									pathKey,
-									() =>
-										applyValue(
-											valueOf(node.value),
-											data[k as never],
-											ctx,
-											transformsKeys
-										),
-									ctx
-								)
-								if (ctx.failFast && ctx.errN > errN) return false
-							}
-						}
-					}
-				}
-
-				if (
-					this.undeclared === "reject" &&
-					typeof k === "string" &&
-					!this.declaresKey(k)
-				) {
-					if (trav === "Allows") return false
-
-					errorFromContext(ctx, {
-						code: "undeclared",
-						relativePath: [k],
-						data: data[k as never],
-						meta: this.meta
-					})
-
-					if (ctx.failFast) return false
-				}
-			}
-		}
-
-		return true
+		return trav === "Allows" ?
+				this.tAllows(data, ctx)
+			:	applyStructure(this, data, ctx, transformsKeys, inPlace)
 	}
 
 	tTransform(data: object, ctx: InternalTraversal): unknown {
@@ -819,7 +767,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		inPlace: boolean | undefined = ctx.inPlace
 	): boolean {
 		const errN = ctx.errN
-		this._traverse("Apply", data, ctx, false, inPlace)
+		applyStructure(this, data, ctx, false, inPlace)
 		for (const prop of this.inOrder)
 			if (prop.holdsValue(data)) this.tfSharedKey(data, prop.key, ctx, inPlace)
 		const isArray = Array.isArray(data)
@@ -1659,6 +1607,87 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 		return js
 	}
+}
+
+const applyStructure = (
+	structure: StructureNode,
+	data: object,
+	ctx: InternalTraversal,
+	transformsKeys = true,
+	// whether code compiled to write in place called it
+	inPlace = false
+): boolean => {
+	const errN = ctx.errN
+	const props = structure.inOrder
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		// a prop's Apply would transform before an index signature checks it
+		if (transformsKeys) prop.tApply(data as never, ctx)
+		else if (prop.key in data) {
+			ctx.path.push(prop.key)
+			applyValue(
+				inPlace ? inPlaceShapeOf(prop.value) : prop.value,
+				data[prop.key as never],
+				ctx,
+				false
+			)
+			ctx.path.pop()
+		} else if (prop.is("required")) {
+			ctx.path.push(prop.key)
+			ctx.nodeError(prop.errorCtx, data)
+			ctx.path.pop()
+		}
+
+		if (ctx.failFast && ctx.errN > errN) return false
+	}
+
+	if (structure.sequence) {
+		structure.sequence.tApply(data as never, ctx)
+		if (ctx.failFast && ctx.errN > errN) return false
+	}
+
+	if (structure.index || structure.undeclared === "reject") {
+		const keys = structure.index ? ownKeysOf(data) : Object.keys(data)
+		const isArray = Array.isArray(data)
+
+		for (let i = 0; i < keys.length; i++) {
+			const k = keys[i]
+
+			if (structure.index) {
+				const pathKey = isArray ? arrayPathKeyOf(k) : k
+				for (const node of structure.index) {
+					if (node.allowsKey(k, ctx)) {
+						ctx.path.push(pathKey)
+						applyValue(
+							inPlace ? inPlaceShapeOf(node.value) : node.value,
+							data[k as never],
+							ctx,
+							transformsKeys
+						)
+						ctx.path.pop()
+						if (ctx.failFast && ctx.errN > errN) return false
+					}
+				}
+			}
+
+			if (
+				structure.undeclared === "reject" &&
+				typeof k === "string" &&
+				!structure.declaresKey(k)
+			) {
+				errorFromContext(ctx, {
+					code: "undeclared",
+					relativePath: [k],
+					data: data[k as never],
+					meta: structure.meta
+				})
+
+				if (ctx.failFast) return false
+			}
+		}
+	}
+
+	return true
 }
 
 // a structure's props of the other kind as this one, all of them or those at

@@ -17,7 +17,6 @@ import type { RootKind } from "../shared/implement.ts"
 import { $ark } from "../shared/registry.ts"
 import {
 	applyValue,
-	travKey,
 	type AliasDepth,
 	type InternalTraversal
 } from "../shared/traversal.ts"
@@ -114,25 +113,26 @@ export abstract class BaseProp<
 
 	tAllows(data: object, ctx: InternalTraversal | AliasDepth): boolean {
 		if (this.key in data) {
-			// ctx will be undefined if this node isn't context-dependent
-			return travKey(
-				this.key,
-				() => this.value.tAllows((data as any)[this.key], ctx),
-				ctx
-			)
+			if (typeof ctx !== "object")
+				return this.value.tAllows((data as any)[this.key], ctx)
+			ctx.path.push(this.key)
+			const ok = this.value.tAllows((data as any)[this.key], ctx)
+			ctx.path.pop()
+			return ok
 		}
 		return this.optional
 	}
 
 	tApply(data: object, ctx: InternalTraversal): void {
 		if (this.key in data) {
-			travKey(
-				this.key,
-				() => applyValue(this.value, (data as any)[this.key], ctx),
-				ctx
-			)
-		} else if (this.is("required"))
-			travKey(this.key, () => ctx.nodeError(this.errorCtx, data), ctx)
+			ctx.path.push(this.key)
+			applyValue(this.value, (data as any)[this.key], ctx)
+			ctx.path.pop()
+		} else if (this.is("required")) {
+			ctx.path.push(this.key)
+			ctx.nodeError(this.errorCtx, data)
+			ctx.path.pop()
+		}
 	}
 
 	compile(js: NodeCompiler): void {

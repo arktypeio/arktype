@@ -76,9 +76,10 @@ import { arrayIndexMatcher, arrayPathKeyOf } from "./structure/shared.ts"
 
 // leaves read no object property
 const isLeafIn = (node: BaseNode, byId: Record<string, BaseNode>): boolean => {
-	if (!node.isRoot()) return false
-	for (const id in node.byId) {
-		const reference = node.byId[id]
+	if (!node.isRoot() || node.hasAlias) return false
+	const nodeById = node.byId
+	for (const id in nodeById) {
+		const reference = nodeById[id]
 		if (
 			reference !== byId[id] ||
 			reference.is("structure") ||

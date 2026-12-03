@@ -145,7 +145,11 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 			resolution = this._resolve()
 			if (resolution.is("alias")) resolution = resolution.resolution
 			if (this.resolve) resolution.c.isAliasResolution = true
-			if (this.resolve ? isFinal : this.$.resolved) {
+			if (
+				this.resolve || (!this.c.aliasResolve && this.reference[0] !== "$") ?
+					isFinal
+				:	this.$.resolved
+			) {
 				this.c.resolution = resolution
 				// kept before what's waiting to be checked is, here or by whatever
 				// is resolving it, so if that fails or is discarded it's resolved,

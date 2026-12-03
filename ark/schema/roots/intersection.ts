@@ -261,7 +261,10 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 	}
 
 	tAllows(data: unknown, ctx: InternalTraversal | AliasDepth): boolean {
-		return this.children.every(child => child.tAllows(data as never, ctx))
+		const children = this.children
+		for (let i = 0; i < children.length; i++)
+			if (!children[i].tAllows(data as never, ctx)) return false
+		return true
 	}
 
 	tApply(data: unknown, ctx: InternalTraversal): void {

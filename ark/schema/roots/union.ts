@@ -315,11 +315,17 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 	tAllows(data: unknown, ctx: InternalTraversal | AliasDepth): boolean {
 		const discriminant = this.uncompiledDisc
 		if (!discriminant) {
-			return this.branches.some(b =>
-				b.checksCtx ?
-					allowsInBranch(ctx as Traversal, b, data)
-				:	b.tAllows(data, ctx)
-			)
+			const branches = this.branches
+			for (let i = 0; i < branches.length; i++) {
+				const b = branches[i]
+				if (
+					b.checksCtx ?
+						allowsInBranch(ctx as Traversal, b, data)
+					:	b.tAllows(data, ctx)
+				)
+					return true
+			}
+			return false
 		}
 		const k = caseKeyOf(discriminant, valueAtPath(discriminant.path, data))
 		const caseNode = discriminant.cases[k]
@@ -807,9 +813,22 @@ const readsPath = (path: array<PropertyKey>, data: unknown): boolean => {
 	return true
 }
 
+const quotedDomain: Record<Domain, string> = {
+	bigint: '"bigint"',
+	boolean: '"boolean"',
+	null: '"null"',
+	number: '"number"',
+	object: '"object"',
+	string: '"string"',
+	symbol: '"symbol"',
+	undefined: '"undefined"'
+}
+
 const caseKeyOf = (discriminant: Discriminant, value: unknown): string => {
 	const k =
-		discriminant.kind === "domain" ? `"${domainOf(value)}"` : unitKeyOf(value)
+		discriminant.kind === "domain" ?
+			quotedDomain[domainOf(value)]
+		:	unitKeyOf(value)
 	return k !== undefined && discriminant.cases[k] !== undefined ? k : "default"
 }
 

@@ -337,10 +337,26 @@ export const jsonLengthOf = (json: unknown): number => {
 	if (length !== undefined) return length
 	length = 2
 	let nests = false
-	for (const k in json) {
-		const v = (json as Dict)[k]
-		if (typeof v === "object" && v !== null) nests = true
-		length += k.length + 4 + jsonLengthOf(v)
+	if (isArray(json)) {
+		for (let i = 0; i < json.length; i++) {
+			const v = json[i]
+			const keyOverhead =
+				i < 10 ? 5
+				: i < 100 ? 6
+				: 7
+			if (typeof v === "object" && v !== null) {
+				nests = true
+				length += keyOverhead + jsonLengthOf(v)
+			} else length += keyOverhead + (typeof v === "string" ? v.length + 2 : 5)
+		}
+	} else {
+		for (const k in json) {
+			const v = (json as Dict)[k]
+			if (typeof v === "object" && v !== null) {
+				nests = true
+				length += k.length + 4 + jsonLengthOf(v)
+			} else length += k.length + (typeof v === "string" ? v.length + 6 : 9)
+		}
 	}
 	if (nests) jsonLengths.set(json, length)
 	return length
@@ -639,14 +655,18 @@ export abstract class BaseNode<
 	): boolean {
 		if (this[flag] || !this.hasAlias) return this[flag]
 		const cached = flag === "alters" ? "tfs" : "checksCtx"
+		const checkMorphOther = flag === "ctxPred"
 		let reachesOperands = false
 		// a Map visits the ids added while it's iterated
 		const reached = new Map<string, BaseNode>([[this.id, this]])
-		for (const node of reached.values()) {
-			for (const reference of referencesWithoutCases(node)) {
-				// an intersection can drop what its operands reach, so only resolving it decides
-				if (reference[flag]) return !reachesOperands || this.reaches(flag, true)
-				if (!reference.is("alias")) continue
+		const visited = new Set<BaseNode>()
+		const walk = (reference: BaseNode): boolean => {
+			if (visited.has(reference)) return false
+			visited.add(reference)
+			// an intersection can drop what its operands reach, so only resolving it decides
+			if (reference[flag]) return true
+			if (reference.c[cached] === false) return false
+			if (reference.is("alias")) {
 				// resolving an intersection can create others or reenter an operand still resolving
 				if (
 					reference.operator === "&" &&
@@ -655,7 +675,7 @@ export abstract class BaseNode<
 					reachesOperands ||= !resolvesIntersections
 					for (const operand of reference.operands!)
 						reached.set(operand.id, operand)
-					continue
+					return false
 				}
 				const registered =
 					$ark.nodesById.get(reference.reference) ?? reference.target
@@ -666,8 +686,23 @@ export abstract class BaseNode<
 					: undefined
 				if (resolution && resolution.c[cached] !== false)
 					reached.set(resolution.id, resolution)
+				return false
 			}
+			// a subtree without aliases (or morphs for ctxPred) cannot reach flag
+			if (!reference.hasAlias && !(checkMorphOther && reference.hasMorph))
+				return false
+			const children = reference.children
+			for (let i = 0; i < children.length; i++)
+				if (walk(children[i])) return true
+			// a union's cases hold nothing its branches don't, so skip discriminating
+			if (reference.is("union")) return false
+			const otherRefs = reference.otherRefs
+			for (let i = 0; i < otherRefs.length; i++)
+				if (walk(otherRefs[i])) return true
+			return false
 		}
+		for (const node of reached.values())
+			if (walk(node)) return !reachesOperands || this.reaches(flag, true)
 		// a node this reaches reaches nothing this doesn't
 		if (isIoFinal()) for (const node of reached.values()) node.c[cached] = false
 		return false
@@ -764,32 +799,46 @@ export abstract class BaseNode<
 	}
 
 	private collectReferences(): Record<string, BaseNode> {
-		const collected = new Map<string, BaseNode>()
+		// without a prototype it's a dictionary, adding no V8 map per unseen id
+		const byId: Record<string, BaseNode> = Object.create(null)
 		let replaced = false
+		let merged: Set<BaseNode> | undefined
 		const include = (node: BaseNode): void => {
+			if (!node.children.length && !node.is("union") && !node.is("morph")) {
+				const included = byId[node.id]
+				if (included === node) return
+				if (included !== undefined) replaced = true
+				byId[node.id] = node
+				return
+			}
 			if (replaced || node.c.byId) {
+				if (!replaced && !node.c.replacedRefs) {
+					if (merged?.has(node)) return
+					;(merged ??= new Set()).add(node)
+				}
 				const references = node.byId
 				if (node.c.replacedRefs) replaced = true
 				for (const id in references) {
-					const included = collected.get(id)
-					if (included !== undefined && included !== references[id])
-						replaced = true
-					collected.set(id, references[id])
+					const ref = references[id]
+					const included = byId[id]
+					if (included !== undefined && included !== ref) replaced = true
+					byId[id] = ref
 				}
 				return
 			}
-			const included = collected.get(node.id)
+			const included = byId[node.id]
 			if (included === node) return
 			if (included !== undefined) replaced = true
-			collected.set(node.id, node)
-			for (let i = 0; i < node.children.length; i++) include(node.children[i])
-			for (const referenced of node.otherRefs) include(referenced)
+			byId[node.id] = node
+			const children = node.children
+			for (let i = 0; i < children.length; i++) include(children[i])
+			if (node.is("union") || node.is("morph")) {
+				const otherRefs = node.otherRefs
+				for (let i = 0; i < otherRefs.length; i++) include(otherRefs[i])
+			}
 		}
 		include(this)
 		this.c.replacedRefs = replaced
-		// without a prototype it's a dictionary, adding no V8 map per unseen id
-		const byId: Record<string, BaseNode> = Object.create(null)
-		for (const [id, node] of collected) byId[id] = node
 		return byId
 	}
 

@@ -1353,17 +1353,19 @@ const mergeAlike = (
 	const candidates = mergeCandidates(branches)
 	if (!candidates) return branches
 	const { rangeCandidates, propGroups } = candidates
-	for (let i = 0; i < branches.length; i++) {
-		for (const j of rangeCandidates[i]) {
-			const merged = mergeRangeBranches(branches[i], branches[j])
-			if (!merged) continue
-			return reduceBranches({
-				branches: branches.flatMap((branch, k) =>
-					k === i ? merged
-					: k === j ? []
-					: branch
-				)
-			})
+	if (rangeCandidates) {
+		for (let i = 0; i < branches.length; i++) {
+			for (const j of rangeCandidates[i]) {
+				const merged = mergeRangeBranches(branches[i], branches[j])
+				if (!merged) continue
+				return reduceBranches({
+					branches: branches.flatMap((branch, k) =>
+						k === i ? merged
+						: k === j ? []
+						: branch
+					)
+				})
+			}
 		}
 	}
 	if (propGroups.length) {
@@ -1402,7 +1404,7 @@ type PropMergeGroup = {
 }
 
 type MergeCandidates = {
-	rangeCandidates: number[][]
+	rangeCandidates: number[][] | undefined
 	propGroups: PropMergeGroup[]
 }
 
@@ -1418,11 +1420,17 @@ const mergeCandidates = (
 		if (id === undefined) ids.set(hashOrKey, (id = ids.size))
 		return id
 	}
-	const hashIds = (nodes: readonly BaseNode[]) =>
-		nodes.map(node => signatureId(node.hash)).join()
+	const hashIds = (nodes: readonly BaseNode[]) => {
+		if (!nodes.length) return ""
+		if (nodes.length === 1) return `${signatureId(nodes[0].hash)}`
+		let s = `${signatureId(nodes[0].hash)}`
+		for (let i = 1; i < nodes.length; i++) s += `,${signatureId(nodes[i].hash)}`
+		return s
+	}
 	const units: number[] = []
 	const intersections: number[] = []
-	for (const [i, branch] of branches.entries()) {
+	for (let i = 0; i < branches.length; i++) {
+		const branch = branches[i]
 		if (branch.is("intersection")) intersections.push(i)
 		else if (
 			branch.is("unit") &&
@@ -1432,44 +1440,65 @@ const mergeCandidates = (
 	}
 	// only an intersection merges, with another or a unit extending its range
 	if (!intersections.length || intersections.length + units.length < 2) return
-	const rangeAlike: Record<string, number[]> = {}
+	const rangeAlike = new Map<string, number[]>()
+	let hasRangePair = false
 	// a range merges with a branch sharing everything else, even with no range of its own
-	for (const [f, family] of rangeFamilies.entries()) {
-		if (
-			!intersections.some(i =>
-				family.kinds.some(
-					kind => (branches[i] as Intersection.Node).inner[kind]
-				)
-			)
-		)
-			continue
-		for (const i of intersections) {
+	for (let f = 0; f < rangeFamilies.length; f++) {
+		const family = rangeFamilies[f]
+		let anyInFamily = false
+		for (let idx = 0; idx < intersections.length; idx++) {
+			const inner = (branches[intersections[idx]] as Intersection.Node).inner
+			for (let k = 0; k < family.kinds.length; k++) {
+				if (inner[family.kinds[k]]) {
+					anyInFamily = true
+					break
+				}
+			}
+			if (anyInFamily) break
+		}
+		if (!anyInFamily) continue
+		for (let idx = 0; idx < intersections.length; idx++) {
+			const i = intersections[idx]
 			const branch = branches[i] as Intersection.Node
-			;(rangeAlike[`${f}:${hashIds(childrenExcept(branch, family.kinds))}`] ??=
-				[]).push(i)
+			const key = `${f}:${hashIds(childrenExcept(branch, family.kinds))}`
+			const bucket = rangeAlike.get(key)
+			if (bucket) {
+				bucket.push(i)
+				hasRangePair = true
+			} else rangeAlike.set(key, [i])
 		}
 	}
 	// props merge only between structures with the same keys, so most never hash
-	const byKeys: Record<string, number[]> = {}
-	for (const i of intersections) {
+	const byKeys = new Map<string, number[]>()
+	for (let idx = 0; idx < intersections.length; idx++) {
+		const i = intersections[idx]
 		const { structure } = branches[i] as Intersection.Node
 		if (!structure) continue
-		const keys = structure.props.map(prop => signatureId(prop.key))
-		;(byKeys[keys.sort((l, r) => l - r).join()] ??= []).push(i)
+		const props = structure.props
+		const keys = new Array<number>(props.length)
+		for (let p = 0; p < props.length; p++) keys[p] = signatureId(props[p].key)
+		keys.sort((l, r) => l - r)
+		const keySig = keys.join()
+		const bucket = byKeys.get(keySig)
+		if (bucket) bucket.push(i)
+		else byKeys.set(keySig, [i])
 	}
 	const propGroupsBySig = new Map<string, PropMergeGroup>()
-	for (const alikeKeys in byKeys) {
-		if (byKeys[alikeKeys].length < 2) continue
-		for (const i of byKeys[alikeKeys]) {
+	for (const bucket of byKeys.values()) {
+		if (bucket.length < 2) continue
+		for (let b = 0; b < bucket.length; b++) {
+			const i = bucket[b]
 			const branch = branches[i] as Intersection.Node
 			const structure = branch.structure!
 			const rest = `${hashIds(childrenExcept(branch, ["structure"]))}|${structure.undeclared}|${hashIds(structure.index ?? [])}|${structure.sequence?.hash}`
 			// the other props keep their order
 			const propNodes = structure.props
 			const propCount = propNodes.length
-			const propIds = propNodes.map(prop => signatureId(prop.hash))
-			const prefix: string[] = new Array(propCount)
-			const suffix: string[] = new Array(propCount)
+			const propIds = new Array<number>(propCount)
+			for (let p = 0; p < propCount; p++)
+				propIds[p] = signatureId(propNodes[p].hash)
+			const prefix = new Array<string>(propCount)
+			const suffix = new Array<string>(propCount)
 			prefix[0] = ""
 			for (let p = 1; p < propCount; p++) {
 				prefix[p] =
@@ -1495,20 +1524,26 @@ const mergeCandidates = (
 			}
 		}
 	}
-	const candidates = branches.map(() => new Set<number>())
-	const pair = (i: number, j: number) =>
-		i < j ? candidates[i].add(j) : candidates[j].add(i)
-	for (const indices of Object.values(rangeAlike)) {
-		for (let a = 0; a < indices.length; a++)
-			for (let b = a + 1; b < indices.length; b++) pair(indices[a], indices[b])
+	const propGroups: PropMergeGroup[] = []
+	for (const group of propGroupsBySig.values())
+		if (group.indices.length >= 2) propGroups.push(group)
+
+	let rangeCandidates: number[][] | undefined
+	if (hasRangePair || units.length) {
+		const candidates = branches.map(() => new Set<number>())
+		const pair = (i: number, j: number) =>
+			i < j ? candidates[i].add(j) : candidates[j].add(i)
+		for (const indices of rangeAlike.values()) {
+			for (let a = 0; a < indices.length; a++) {
+				for (let b = a + 1; b < indices.length; b++)
+					pair(indices[a], indices[b])
+			}
+		}
+		for (const u of units) for (const i of intersections) pair(u, i)
+		rangeCandidates = candidates.map(set => [...set].sort((l, r) => l - r))
 	}
-	for (const u of units) for (const i of intersections) pair(u, i)
-	return {
-		rangeCandidates: candidates.map(set => [...set].sort((l, r) => l - r)),
-		propGroups: [...propGroupsBySig.values()].filter(
-			group => group.indices.length >= 2
-		)
-	}
+	if (!rangeCandidates && !propGroups.length) return
+	return { rangeCandidates, propGroups }
 }
 
 // merge all branches in a prop-alike group that share exact structure/meta
