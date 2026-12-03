@@ -84,11 +84,11 @@ for (const issue of out.issues) {
 | `zod-fast-check`, `@anatine/zod-mock`, `zocker` (test data from a schema)                                               | `arkToArbitrary(T)` from [`@ark/fast-check`](https://arktype.io/docs/fast-check), which generates the Type's input and lists what it can't generate; `fc.sample(arkToArbitrary(T), 1)[0]` is one value                                                                                                              |
 | a library that accepts only Zod                                                                                         | keep Zod for that call, and say so                                                                                                                                                                                                                                                                                  |
 
-With npm, `@hookform/resolvers`, `@t3-oss/env-core` and other packages that peer on `arktype@^2` make installs fail with `ERESOLVE` until they widen their range. For each package the error names, add an [override](https://arktype.io/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2) rather than passing `--force` or `--legacy-peer-deps`.
+With npm, `@hookform/resolvers` (`<7.0.10`), `@t3-oss/env-core` and other packages that peer on `arktype@^2` make installs fail with `ERESOLVE` until they widen their range. For each package the error names, add an [override](https://arktype.io/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2) rather than passing `--force` or `--legacy-peer-deps`.
 
 For a library the table doesn't list, pass it the Type, then call it once with invalid data before relying on it: type-checking isn't proof, as LangChain's `tool()` shows. If the invalid data isn't rejected with the Type's errors, keep Zod for that call.
 
-Take the Standard Schema route in the table over an adapter written for arktype 2. `@hono/arktype-validator`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5, `@arkenv/core` and `@typeschema/arktype` [fail on invalid input](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2) until they're updated.
+Take the Standard Schema route in the table over an adapter written for arktype 2. `@hono/arktype-validator` before `2.0.2`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5, `@arkenv/core` and `@typeschema/arktype` [fail on invalid input](https://arktype.io/docs/upgrading#adapters-written-for-arktype-2) until they're updated.
 
 Without casts:
 

@@ -172,7 +172,7 @@ Each field's error holds its issue's `message`: `errors.name.message` is the [`m
 
 The form's field values are typed from the Type's input, and `handleSubmit` receives its output. If you pass type arguments to `useForm` yourself, pass all three: `useForm<typeof User.inferIn, unknown, typeof User.infer>`.
 
-The same package exports `arktypeResolver` from `@hookform/resolvers/arktype`, which behaves the same from version 5. In versions 3 and 4 it [throws on invalid values](/docs/upgrading#adapters-written-for-arktype-2) beside ArkType 3. `@hookform/resolvers` lists `arktype@^2` as an optional peer dependency, so npm refuses to install it beside a later major version of ArkType, whichever resolver you import, until you [override the peer](/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2). pnpm warns, and bun installs it as is.
+The same package exports `arktypeResolver` from `@hookform/resolvers/arktype`, which behaves the same from version 5. In versions 3 and 4 it [throws on invalid values](/docs/upgrading#adapters-written-for-arktype-2) beside ArkType 3. Older versions of `@hookform/resolvers` (`5.4.1`–`7.0.9`; `7.0.10+` peers on `^3.0.0`) list `arktype@^2` as an optional peer dependency, so npm refuses to install them beside a later major version of ArkType, whichever resolver you import, until you [override the peer](/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2). pnpm warns, and bun installs them as is.
 
 ## Hono
 
@@ -223,7 +223,7 @@ app.post(
 )
 ```
 
-[`@hono/arktype-validator`](https://github.com/honojs/middleware/tree/main/packages/arktype-validator) has an `arktypeValidator` written for ArkType 2. Beside ArkType 3, version 2.0.1 answers an invalid `header` with a 500 where `sValidator` answers 400, and its required peer dependency on `arktype@^2` needs an [override](/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2) to install with npm, so use `sValidator` [until it's updated](/docs/upgrading#adapters-written-for-arktype-2).
+[`@hono/arktype-validator`](https://github.com/honojs/middleware/tree/main/packages/arktype-validator) supports ArkType 3 from version `2.0.2` (`<2.0.2` answers an invalid `header` with a 500 where `sValidator` answers 400, and its required peer dependency on `arktype@^2` needs an [override](/docs/upgrading#npm-refuses-packages-that-peer-on-arktype-2) to install with npm). `sValidator` is still recommended, especially with `@ark/aot`; see [Adapters written for arktype 2](/docs/upgrading#adapters-written-for-arktype-2).
 
 To generate an OpenAPI document from your routes, [`hono-openapi`](https://github.com/rhinobase/hono-openapi) has a `validator` that accepts a Type, and a `resolver` for describing responses with one.
 

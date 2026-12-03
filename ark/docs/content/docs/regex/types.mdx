@@ -81,7 +81,7 @@ const ab = anchored("a(b)")
 
 ## `regex.as`
 
-If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), or uses syntax ArkRegex [rejects](/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
+If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), is built from a dynamic template literal like `` `^${string}$` ``, or uses syntax ArkRegex [rejects](/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
 
 ```ts
 import { regex } from "arkregex"

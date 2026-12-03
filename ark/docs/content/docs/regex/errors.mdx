@@ -79,7 +79,7 @@ Some patterns that `new RegExp()` throws on aren't caught:
 
 - Unknown Unicode property names under `u` or `v`, like `"\\p{Foo}"`.
 
-The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, are validated for ES2024 class-set syntax (unescaped dashes/syntax characters, reserved double punctuators, mixed or malformed `--`/`&&` operations, and strings a negated class could match, like `[^\q{ab}]`) and widen to `string`; see [known gaps](/docs/regex/faq#known-gaps).
+The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, are validated for ES2024 class-set syntax (unescaped dashes/syntax characters, reserved double punctuators, mixed or malformed `--`/`&&` operations, and strings a negated class could match, like `[^\q{ab}]`) and widen to `string`.
 
 ## Escape hatch
 
