@@ -125,11 +125,9 @@ export const kB = (text: string) => text.replaceAll(" KB", " kB")
 /** where the site says how every number on the homepage was measured */
 export const methodHref = "/docs/precompile/benchmarks"
 
-export { incumbent }
-
 export type BoardBar = {
 	library: string
-	kind: "ours" | "rival" | "incumbent"
+	kind: "ours" | "rival"
 	/** its place among every library that ran the graph's results: "4th" */
 	place: string
 	/** its mean in the graph's unit: "2,863", "1.52 kB" */
@@ -214,10 +212,10 @@ export const captionOf = (board: UnitBoard) => {
  */
 const subOf = (board: UnitBoard) => {
 	if (board.id === "size")
-		return `${loginKb("ArkType (precompiled)")} kB on Valibot's login form · ${zodSizeRatio()} smaller than Zod`
+		return `${loginKb("ArkType (precompiled)")} kB gzipped on Valibot's login form`
 	if (board.id === "startup") {
-		const { category, ours, zodRatio } = startupFacts()
-		return `${category.format(ours.value)} instructions on our login app · ${zodRatio} fewer than Zod`
+		const { category, ours } = startupFacts()
+		return `${category.format(ours.value)} instructions on our login app`
 	}
 	const own = ownFigures[board.id].ArkType
 	return `${own!.text} · ${own!.rate} validations a second on our benchmark`
@@ -294,10 +292,7 @@ export const boardGraphs = (): BoardGraph[] =>
 			caption: captionOf(board),
 			bars: board.lanes.map((library): BoardBar => {
 				const { value, place } = board.standings[indexOf(library)]
-				const kind =
-					library === "ArkType" ? "ours"
-					: library === incumbent ? "incumbent"
-					: "rival"
+				const kind = library === "ArkType" ? "ours" : "rival"
 				const sub = kind === "ours" ? subOf(board) : undefined
 				const beside =
 					kind === "ours" || board.id === "startup" ?

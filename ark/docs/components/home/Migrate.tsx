@@ -122,8 +122,8 @@ export const Migrate = () => (
 		id="migrate"
 		n="04"
 		kicker="migrate"
-		title="Migrate your schemas with one prompt."
-		deck="Paste once into Claude Code, Codex or Cursor. It installs the skill, converts your schemas, checks types and tests, and wires up @ark/aot."
+		title="Already using Zod?"
+		deck="Migrate incrementally or all at once. Paste once into Claude Code, Codex or Cursor to install the skill, convert your schemas, verify types and tests, and wire up @ark/aot."
 		layout="split"
 		aside={
 			<div

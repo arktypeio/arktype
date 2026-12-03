@@ -12,14 +12,6 @@
 	--lit: color-mix(in oklab, var(--gold) 13%, transparent);
 	--lit-edge: color-mix(in oklab, var(--gold) 70%, transparent);
 	--add: color-mix(in oklab, var(--teal) 13%, transparent);
-	/* Zod, wherever a graph keeps it in view: a red quiet enough to sit beside
-	   the greys, so the page's one contrast is gold against it */
-	--zod: color-mix(
-		in oklab,
-		color-mix(in oklab, var(--red) 82%, var(--ink-3)) 66%,
-		var(--bg)
-	);
-	--zod-ink: color-mix(in oklab, var(--red-text) 80%, var(--ink-2));
 	/* ArkType's bar, wherever one is drawn: copper into gold into light */
 	--ours-fill: linear-gradient(
 		90deg,
@@ -257,7 +249,7 @@
 			background: var(--lane-fill, var(--bar));
 		}
 	}
-	/* the libraries between ArkType and Zod, a step back */
+	/* the other libraries on the board, a step back from ArkType */
 	.graph-lane.is-rival {
 		opacity: 0.82;
 	}
@@ -364,17 +356,6 @@
 		min-height: calc(2 * 1.45em);
 		font: 400 12.5px / 1.45 var(--mono);
 		color: color-mix(in oklab, var(--gold) 82%, var(--ink-2));
-	}
-	.graph-lane.is-incumbent {
-		--lane-fill: var(--zod);
-		.graph-place,
-		.graph-name,
-		.graph-val {
-			color: var(--zod-ink);
-		}
-		.graph-beside {
-			color: color-mix(in oklab, var(--zod-ink) 70%, transparent);
-		}
 	}
 	/* an average past the axis: drawn to the end and cut, twice, so it can't
 	   be read as a length */
@@ -542,16 +523,6 @@
 			.lane-bar {
 				min-width: 5px;
 				background: color-mix(in oklab, var(--gold) 45%, var(--bg));
-			}
-		}
-		.lane.is-incumbent {
-			.lane-name,
-			.lane-val,
-			.lane-val b {
-				color: var(--zod-ink);
-			}
-			.lane-bar {
-				background: var(--zod);
 			}
 		}
 	}
@@ -1280,13 +1251,6 @@
 			no-repeat 0 0 / max(3px, calc(100% / var(--ratio))) 100%
 			color-mix(in oklab, var(--ink) 5%, transparent);
 	}
-	/* Zod's lane in every figure: the same quiet red as on the board */
-	:is(.count-lane, .boot-lane, .byte-row).is-incumbent {
-		--lane: var(--zod);
-		:is(.count-name, .count-num, .boot-name, .byte-name) {
-			color: var(--zod-ink);
-		}
-	}
 	.count-lane.is-ours {
 		padding-top: 2px;
 		.count-name {
@@ -1348,9 +1312,6 @@
 	}
 	.boot-lane.is-ours .boot-done {
 		color: var(--teal);
-	}
-	.boot-lane.is-incumbent .boot-done {
-		color: var(--zod-ink);
 	}
 	.boot-val {
 		grid-area: val;

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react"
-import { incumbent, speedBars } from "./boardFacts.ts"
+import { speedBars } from "./boardFacts.ts"
 
 /**
  * Every scenario of the homepage's benchmark, a library a bar: how many
@@ -31,12 +31,7 @@ export const SpeedBars = () => {
 				{bars.map(bar => (
 					<li
 						key={bar.name}
-						className={
-							bar.dynamic ? "lane is-dynamic"
-							: bar.name === incumbent ?
-								"lane is-incumbent"
-							:	"lane"
-						}
+						className={bar.dynamic ? "lane is-dynamic" : "lane"}
 						style={{ "--w": bar.median / longest } as CSSProperties}
 					>
 						<span className="lane-name">{bar.name}</span>

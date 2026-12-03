@@ -12,7 +12,7 @@ export { heroLine }
  * The quest the hero offers, under its numbers: a link to #migrate, which is
  * where "one prompt" is spelled out.
  */
-export const heroLede = "Level up your Zod schemas."
+export const heroLede = "Level up your schemas."
 
 const rise = (i: number) => ({ "--i": i }) as CSSProperties
 
