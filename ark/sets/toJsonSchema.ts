@@ -978,24 +978,7 @@ const writeIndex = (
 			continue
 		}
 
-		let keyIn: BaseRoot = keyBranch
-		let keySchema: JsonSchema.String | undefined
-		if (keyBranch.is("morph")) {
-			keyIn = keyBranch._in
-			// a key's schema can't be a $ref
-			if (ctx.io !== "in") {
-				keySchema = ctx.fallback.morph({
-					code: "morph",
-					base: toResolvedJsonSchema(keyBranch._in, ctx),
-					out:
-						keyBranch.tail ?
-							toResolvedJsonSchema(keyBranch.tail._out, ctx)
-						:	null
-				}) as never
-			}
-		}
-
-		const pattern = keyPatternOf(keyIn, ctx)
+		const pattern = keyPatternOf(keyBranch, ctx)
 		const protoKey = pattern ? protoKeyOf(pattern) : undefined
 		if (
 			protoKey !== undefined &&
@@ -1007,8 +990,8 @@ const writeIndex = (
 		}
 		if (pattern === "" && !indexes.anyString) {
 			indexes.anyString = {
-				node: keyIn,
-				key: keySchema ?? (toResolvedJsonSchema(keyIn, ctx) as never),
+				node: keyBranch,
+				key: toResolvedJsonSchema(keyBranch, ctx) as never,
 				value: valueJsonSchema,
 				valueNode: indexValue
 			}
@@ -1020,8 +1003,8 @@ const writeIndex = (
 		}
 
 		indexes.keys.push({
-			node: keyIn,
-			key: keySchema ?? (toResolvedJsonSchema(keyIn, ctx) as never),
+			node: keyBranch,
+			key: toResolvedJsonSchema(keyBranch, ctx) as never,
 			value: valueJsonSchema,
 			valueNode: indexValue
 		})

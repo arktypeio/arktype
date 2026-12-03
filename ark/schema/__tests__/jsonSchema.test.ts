@@ -796,47 +796,6 @@ contextualize(() => {
 			})
 		})
 
-		it("morph index key", () => {
-			const T = rootSchema({
-				domain: "object",
-				index: [
-					{
-						signature: {
-							in: { domain: "string", pattern: "^\\d+$" },
-							morphs: [(s: string) => Number.parseInt(s)]
-						},
-						value: "string"
-					},
-					{
-						signature: {
-							in: { domain: "string", meta: "a key" },
-							morphs: [(s: string) => s.trim()]
-						},
-						value: "number"
-					}
-				]
-			})
-
-			const expected: JsonSchema = {
-				type: "object",
-				patternProperties: {
-					"": { type: "number" },
-					"^\\d+$": { type: "string" }
-				}
-			}
-
-			attest(toJsonSchema(T, { fallback: { morph: ctx => ctx.base } })).equals(
-				expected
-			)
-			attest(
-				toJsonSchema(T, { fallback: { morph: ctx => ctx.out ?? ctx.base } })
-			).equals(expected)
-			attest(
-				toJsonSchema(T, { useRefs: true, fallback: { morph: ctx => ctx.base } })
-					.$defs!.intersection
-			).equals(expected)
-		})
-
 		it("date supercedes proto", () => {
 			const T = rootSchema({
 				proto: "Date"
