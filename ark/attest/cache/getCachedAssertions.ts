@@ -7,6 +7,10 @@ export type AssertionsByFile = Record<string, TypeAssertionData[]>
 
 export type Completions = Record<string, string[]> | string
 
+export type DefinitionTarget = string | string[] | null
+
+export type Definitions = DefinitionTarget | Record<string, DefinitionTarget>
+
 export type ArgAssertionData = {
 	type: string
 	relationships: {
@@ -23,6 +27,9 @@ export type TypeRelationshipAssertionData = {
 	completions: Completions
 	/** JSDoc comment for the first argument, if any */
 	jsdoc?: string
+	/** Go-to-Definition targets for the first argument or marked positions, if requested */
+	definitions?: Definitions
+	definitionsError?: string
 }
 
 export type TypeBenchmarkingAssertionData = {

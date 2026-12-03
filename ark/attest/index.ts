@@ -7,6 +7,9 @@ export {
 	getBenchAssertionAtPosition,
 	getTypeAssertionAtPosition,
 	type ArgAssertionData,
+	type Completions,
+	type Definitions,
+	type DefinitionTarget,
 	type LinePositionRange,
 	type TypeAssertionData,
 	type TypeRelationship

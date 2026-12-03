@@ -151,6 +151,36 @@ const out = T.assert({ foo: "foo" })
 attest(out.foo).jsdoc.snap("FOO")
 ```
 
+## Definitions
+
+`.definitions` (or `.type.definitions`) snapshots where Go-to-Definition jumps — as a declaration path like `"Business.name"` (or `"path/to/file.ts#Symbol"` across files), or `null` when Go-to-Definition does not jump to any external declaration.
+
+Pass a variable, property access, or object literal directly, or place `/*^*/` (or named `/*^label*/`) markers inside any expression to check contextually typed object-literal keys or destructured parameters:
+
+```ts
+import { attest } from "@ark/attest"
+
+type Business = { id: string; name: string }
+type Order = { id: string; business: Business }
+type Query<t> = {
+	[k in keyof t]?: t[k] extends object ? Query<t[k]> | true : true
+}
+
+declare function query<t>(spec: Query<t>): t
+
+attest(() =>
+	query<Order>({
+		/*^orderId*/ id: true,
+		/*^*/ business: { /*^businessId*/ id: true, /*^*/ name: true }
+	})
+).definitions({
+	orderId: "Order.id",
+	business: "Order.business",
+	businessId: "Business.id",
+	name: "Business.name"
+})
+```
+
 ## Conditional assertions
 
 <AnchorAliases runtime-logic />

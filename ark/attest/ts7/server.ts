@@ -44,6 +44,8 @@ const loadCompiler = (): Compiler => {
 export const getNoTruncation = (): number =>
 	loadCompiler().TypeFormatFlags.NoTruncation
 
+export const getAliasSymbolFlag = (): number => loadCompiler().SymbolFlags.Alias
+
 export const getTscPath = (): string => loadCompiler().tscPath
 
 // unique to this thread, since worker threads share a pid
