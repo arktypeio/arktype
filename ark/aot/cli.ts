@@ -95,7 +95,7 @@ const usage = `Usage: ark check [...files or globs] [--fail-under <percent>] [--
 	)
 	.join(
 		" "
-	)}\n       ark emit [--declare] [--tsconfig <path>] [...the options check takes]\n       ark declare [--tsconfig <path>] [--checker <${checkers.join("|")}>]`
+	)}\n       ark emit [--declare] [--tsconfig <path>] [...the options check takes]\n       ark declare [--tsconfig <path>] [--checker <${checkers.join("|")}>] [--cwd <path>]`
 
 const fail = (problem: string): never => {
 	if (isCheckJson) emitJsonFailure(problem, 2)
