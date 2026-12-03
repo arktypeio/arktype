@@ -2535,6 +2535,26 @@ contextualize(() => {
 			"is not assignable to parameter of type 'never'"
 		)
 		// @ts-expect-error
+		attest(() => regex("^hello$" as `^${string}$`, "i")).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
+		attest(() => regex("^(foo)|bar$" as `^(foo)${string}$`)).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
+		attest(() => regex("a{1}" as `a{${number}}`)).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
+		attest(() => regex("(?<a>x)" as `(?<${string}>x)`)).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
+		attest(() => regex("foo" as "foo" | `a${string}`)).type.errors(
+			"is not assignable to parameter of type 'never'"
+		)
+		// @ts-expect-error
 		attest(() => regex("^a$" as "^a$" | "+a")).type.errors(
 			"is not assignable to parameter of type"
 		)

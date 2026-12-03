@@ -118,6 +118,23 @@ export type regex<
 	ctx extends RegexContext = RegexContext
 > = Regex<pattern, ctx>
 
+// template literal patterns with interpolated placeholders like `^${string}$`
+// or `a{${number}}` cannot be parsed statically: Scanner.shift would bind the
+// placeholder itself as a literal character (producing unsound patterns/captures),
+// and a union containing one (e.g. `"foo" | `a${string}``) would drop the `never`
+// branch. `{} extends Record<s, 1>` is true iff `s` is an index-signature template
+// rather than a concrete string literal.
+type hasWideTemplate<src extends string> =
+	true extends (
+		src extends string ?
+			{} extends Record<src, 1> ?
+				true
+			:	false
+		:	never
+	) ?
+		true
+	:	false
+
 export declare namespace regex {
 	export type infer<src extends string, flags extends string = ""> =
 		parse<src, flags> extends Regex<infer pattern> ? pattern : never
@@ -138,6 +155,8 @@ export declare namespace regex {
 			: parseFlags<flags> extends infer normalized extends Flags ?
 				Regex<string, normalized extends "" ? {} : { flags: normalized }>
 			:	parseFlags<flags>
+		: [src] extends [never] ? never
+		: hasWideTemplate<src> extends true ? never
 		: flags extends "" ? parseState<State.initialize<src, "">>
 		: parseFlags<flags> extends infer normalized extends Flags ?
 			parseState<State.initialize<src, normalized>>
