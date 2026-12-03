@@ -2542,9 +2542,9 @@ const formatFlatPath = (path: readonly KeyOrKeyNode[]): string =>
 			)
 	})
 
-const morphLabelOf = (morphs: readonly Morph[]): string | undefined => {
-	const names = morphs.map(m => m.name).filter(Boolean)
-	return names.length ? names.join(" -> ") : undefined
+const morphLabelOf = (node: Morph.Node): string | undefined => {
+	const names = (node.piped as Morph[]).map(m => m.name).filter(Boolean)
+	return names.length ? names.join(" -> ") : node.meta.description
 }
 
 const defaultMorphsByKey = (node: Union.ChildNode): Map<PropertyKey, Morph> => {
@@ -2622,8 +2622,8 @@ const describeIndiscriminableDetails = (
 			lRefs[0].node.is("morph") &&
 			rRefs[0].node.is("morph")
 		) {
-			const lName = morphLabelOf(lRefs[0].node.piped as Morph[])
-			const rName = morphLabelOf(rRefs[0].node.piped as Morph[])
+			const lName = morphLabelOf(lRefs[0].node)
+			const rName = morphLabelOf(rRefs[0].node)
 			if (lName && rName && lName !== rName)
 				return `Conflicting morph at ${path}: ${lName} vs ${rName}`
 		}
@@ -2639,8 +2639,8 @@ const describeIndiscriminableDetails = (
 	}
 
 	if (l.is("morph") && r.is("morph")) {
-		const lName = morphLabelOf(l.piped as Morph[])
-		const rName = morphLabelOf(r.piped as Morph[])
+		const lName = morphLabelOf(l)
+		const rName = morphLabelOf(r)
 		if (lName && rName && lName !== rName)
 			return `Conflicting morphs: ${lName} vs ${rName}`
 		if (sameExpression)
