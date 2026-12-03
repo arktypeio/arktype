@@ -184,6 +184,26 @@ export declare namespace s {
 		flags: s["flags"]
 	}>
 
+	export type shiftQuantifiableRun<
+		s extends State,
+		prefix extends string,
+		root extends RegexAst,
+		unscanned extends string
+	> = State.from<{
+		unscanned: unscanned
+		groups: s["groups"]
+		capture: s["capture"]
+		branches: s["branches"]
+		sequence: pushQuantifiable<
+			pushQuantifiable<s["sequence"], s["root"]>,
+			prefix
+		>
+		root: root
+		caseInsensitive: s["caseInsensitive"]
+		multiline: s["multiline"]
+		flags: s["flags"]
+	}>
+
 	export type shiftCasedChar<
 		s extends State,
 		root extends RegexAst,
@@ -561,15 +581,37 @@ export declare namespace UnionTree {
 					[...acc, finalizeBranch<ctx, r>],
 					ctx,
 					r["ctx"]["captures"],
-					priorNames | (unionKeyOf<r["ctx"]["names"]> & string)
+					r["ctx"]["captures"]["length"] extends priorCaptures["length"] ?
+						priorNames
+					:	priorNames | (unionKeyOf<r["ctx"]["names"]> & string)
 				>
 			:	never
+		: priorCaptures["length"] extends ctx["captures"]["length"] ?
+			finalizeCapturelessBranches<acc[number], ctx>
 		:	finalizeBranches<
 				keyof acc,
 				acc,
 				ctx,
 				extractNewCaptures<ctx["captures"], priorCaptures>
 			>
+
+	type finalizeCapturelessBranches<
+		branch extends FinalizedBranch,
+		ctx extends FinalizationContext
+	> =
+		branch extends unknown ?
+			FinalizationResult.from<{
+				pattern: branch["pattern"]
+				ctx: branch["errors"] extends [] ? ctx
+				:	{
+						flags: ctx["flags"]
+						captures: ctx["captures"]
+						names: ctx["names"]
+						priorBranchNames: ctx["priorBranchNames"]
+						errors: branch["errors"]
+					}
+			}>
+		:	never
 
 	// groups in previous branches can't participate in a match, so they are
 	// captured as undefined (and prior branch group names are tracked separately
@@ -602,7 +644,11 @@ export declare namespace UnionTree {
 		r extends unknown ?
 			FinalizedBranch.from<{
 				pattern: r["pattern"]
-				captures: extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
+				captures: r["ctx"]["captures"]["length"] extends (
+					ctx["captures"]["length"]
+				) ?
+					[]
+				:	extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
 				// undefined will be added to named captures as needed
 				// by finalizeBranches since it can be done in one step
 				names: r["ctx"]["names"]
@@ -775,14 +821,13 @@ export declare namespace GroupTree {
 		name extends string,
 		index extends number,
 		pattern extends string,
-		ctx extends FinalizationContext
+		ctx extends FinalizationContext,
+		clean extends string = anchorsAway<pattern>
 	> = FinalizationContext.from<{
-		// replace undefined (representing a group being parsed)
-		// with the inferred reference
-		captures: setIndex<ctx["captures"], index, anchorsAway<pattern>>
+		// replace IncompleteCaptureGroup with the inferred reference
+		captures: setCapture<ctx["captures"], index, clean>
 		names: {
-			[k in keyof ctx["names"]]: k extends name ? anchorsAway<pattern>
-			:	ctx["names"][k]
+			[k in keyof ctx["names"]]: k extends name ? clean : ctx["names"][k]
 		}
 		priorBranchNames: ctx["priorBranchNames"]
 		flags: ctx["flags"]
@@ -794,12 +839,26 @@ export declare namespace GroupTree {
 		pattern extends string,
 		ctx extends FinalizationContext
 	> = FinalizationContext.from<{
-		captures: setIndex<ctx["captures"], index, anchorsAway<pattern>>
+		captures: setCapture<ctx["captures"], index, anchorsAway<pattern>>
 		names: ctx["names"]
 		priorBranchNames: ctx["priorBranchNames"]
 		flags: ctx["flags"]
 		errors: ctx["errors"]
 	}>
+
+	// fast path when the capture being closed is the last entry (no nested captures)
+	type setCapture<
+		captures extends IndexedCaptures,
+		index extends number,
+		value extends string
+	> =
+		captures extends (
+			[...infer prefix extends IndexedCaptures, IncompleteCaptureGroup]
+		) ?
+			prefix["length"] extends index ?
+				[...prefix, value]
+			:	setIndex<captures, index, value>
+		:	setIndex<captures, index, value>
 }
 
 export interface QuantifierTree<ast extends RegexAst = RegexAst> {
@@ -814,23 +873,31 @@ export declare namespace QuantifierTree {
 		self extends QuantifierTree,
 		ctx extends FinalizationContext
 	> =
-		finalizeTree<self["ast"], ctx> extends infer r extends FinalizationResult ?
+		self["ast"] extends string ?
+			FinalizationResult.from<{
+				pattern: quantify<self["ast"], self["min"], self["max"]>
+				ctx: ctx
+			}>
+		: finalizeTree<self["ast"], ctx> extends (
+			infer r extends FinalizationResult
+		) ?
 			finalizeQuantifierResult<self, ctx, r>
 		:	never
 
 	type finalizeQuantifierResult<
 		self extends QuantifierTree,
 		ctx extends FinalizationContext,
-		r extends FinalizationResult,
-		quantifiedCaptures extends IndexedCaptures = extractNewCaptures<
-			ctx["captures"],
-			r["ctx"]["captures"]
-		>
+		r extends FinalizationResult
 	> =
 		self["min"] extends 0 ?
-			quantifiedCaptures extends [] ?
+			r["ctx"]["captures"]["length"] extends ctx["captures"]["length"] ?
 				finalizeNonZeroMinQuantified<self, r>
-			:	finalizeZeroMinQuantifiedWithCaptures<self, ctx, r, quantifiedCaptures>
+			:	finalizeZeroMinQuantifiedWithCaptures<
+					self,
+					ctx,
+					r,
+					extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
+				>
 		:	finalizeNonZeroMinQuantified<self, r>
 
 	type finalizeNonZeroMinQuantified<

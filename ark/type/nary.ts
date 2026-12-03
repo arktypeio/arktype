@@ -2259,7 +2259,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 	<
 		a extends Morph<distill.Out<initial>>,
 		b extends Morph<inferMorphOut<a>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b]>, $>
+		r = instantiateType<inferNaryPipe<[a, b], initial>, $>
 	>(
 		a: a,
 		b: b
@@ -2268,7 +2268,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		a extends Morph<distill.Out<initial>>,
 		b extends Morph<inferMorphOut<a>>,
 		c extends Morph<inferMorphOut<b>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, c]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, c], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2279,7 +2279,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		b extends Morph<inferMorphOut<a>>,
 		c extends Morph<inferMorphOut<b>>,
 		d extends Morph<inferMorphOut<c>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, c, d]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, c, d], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2292,7 +2292,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		c extends Morph<inferMorphOut<b>>,
 		d extends Morph<inferMorphOut<c>>,
 		e extends Morph<inferMorphOut<d>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, c, d, e]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, c, d, e], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2307,7 +2307,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		d extends Morph<inferMorphOut<c>>,
 		e extends Morph<inferMorphOut<d>>,
 		f extends Morph<inferMorphOut<e>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, c, d, e, f]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, c, d, e, f], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2324,7 +2324,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		e extends Morph<inferMorphOut<d>>,
 		f extends Morph<inferMorphOut<e>>,
 		g extends Morph<inferMorphOut<f>>,
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, c, d, e, f, g], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2343,10 +2343,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		f extends Morph<inferMorphOut<e>>,
 		g extends Morph<inferMorphOut<f>>,
 		h extends Morph<inferMorphOut<g>>,
-		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h]>,
-			$
-		>
+		r = instantiateType<inferNaryPipe<[a, b, c, d, e, f, g, h], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2367,10 +2364,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		g extends Morph<inferMorphOut<f>>,
 		h extends Morph<inferMorphOut<g>>,
 		i extends Morph<inferMorphOut<h>>,
-		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i]>,
-			$
-		>
+		r = instantiateType<inferNaryPipe<[a, b, c, d, e, f, g, h, i], initial>, $>
 	>(
 		a: a,
 		b: b,
@@ -2394,7 +2388,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		i extends Morph<inferMorphOut<h>>,
 		j extends Morph<inferMorphOut<i>>,
 		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i, j]>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j], initial>,
 			$
 		>
 	>(
@@ -2422,7 +2416,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		j extends Morph<inferMorphOut<i>>,
 		k extends Morph<inferMorphOut<j>>,
 		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i, j, k]>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k], initial>,
 			$
 		>
 	>(
@@ -2452,7 +2446,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		k extends Morph<inferMorphOut<j>>,
 		l extends Morph<inferMorphOut<k>>,
 		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l]>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k, l], initial>,
 			$
 		>
 	>(
@@ -2484,7 +2478,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		l extends Morph<inferMorphOut<k>>,
 		m extends Morph<inferMorphOut<l>>,
 		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l, m]>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k, l, m], initial>,
 			$
 		>
 	>(
@@ -2518,7 +2512,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		m extends Morph<inferMorphOut<l>>,
 		n extends Morph<inferMorphOut<m>>,
 		r = instantiateType<
-			inferNaryPipe<[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l, m, n]>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k, l, m, n], initial>,
 			$
 		>
 	>(
@@ -2554,9 +2548,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		n extends Morph<inferMorphOut<m>>,
 		o extends Morph<inferMorphOut<n>>,
 		r = instantiateType<
-			inferNaryPipe<
-				[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o]
-			>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o], initial>,
 			$
 		>
 	>(
@@ -2594,9 +2586,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 		o extends Morph<inferMorphOut<n>>,
 		p extends Morph<inferMorphOut<o>>,
 		r = instantiateType<
-			inferNaryPipe<
-				[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p]
-			>,
+			inferNaryPipe<[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p], initial>,
 			$
 		>
 	>(
@@ -2637,7 +2627,8 @@ export type NaryPipeParser<$, initial = unknown> = {
 		q extends Morph<inferMorphOut<p>>,
 		r = instantiateType<
 			inferNaryPipe<
-				[Type<initial>, a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q]
+				[a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q],
+				initial
 			>,
 			$
 		>
@@ -2684,7 +2675,7 @@ export type NaryPipeParser<$, initial = unknown> = {
 			Morph,
 			...Morph[]
 		],
-		r = instantiateType<inferNaryPipe<[Type<initial>, a, b, ...morphs]>, $>
+		r = instantiateType<inferNaryPipe<[a, b, ...morphs], initial>, $>
 	>(
 		a: a & Morph<distill.Out<initial>, aOut>,
 		b: b & Morph<Exclude<aOut, ArkError | ArkErrors>>,

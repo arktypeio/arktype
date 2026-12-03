@@ -24,7 +24,8 @@ import {
 	parseProperty,
 	type DefaultablePropertyTuple,
 	type isDefaultable,
-	type OptionalPropertyDefinition
+	type OptionalPropertyDefinition,
+	type PossibleDefaultableStringDefinition
 } from "./property.ts"
 
 export const parseTupleLiteral = (
@@ -102,13 +103,28 @@ export const parseTupleLiteral = (
 	})
 }
 
+type TupleSpecialElement =
+	| "..."
+	| OptionalPropertyDefinition
+	| DefaultablePropertyTuple
+	| PossibleDefaultableStringDefinition
+
+type isPlainTuple<def extends array> =
+	number extends def["length"] ? false
+	: [Extract<def[number], TupleSpecialElement>] extends [never] ? true
+	: false
+
 export type validateTupleLiteral<def extends array, $, args> =
-	parseSequence<def, $, args> extends infer s extends SequenceParseState ?
+	isPlainTuple<def> extends true ?
+		{ readonly [i in keyof def]: validateInnerDefinition<def[i], $, args> }
+	: parseSequence<def, $, args> extends infer s extends SequenceParseState ?
 		Readonly<s["validated"]>
 	:	never
 
 export type inferTupleLiteral<def extends array, $, args> =
-	parseSequence<def, $, args> extends infer s extends SequenceParseState ?
+	isPlainTuple<def> extends true ?
+		{ -readonly [i in keyof def]: inferDefinition<def[i], $, args> }
+	: parseSequence<def, $, args> extends infer s extends SequenceParseState ?
 		s["inferred"]
 	:	never
 

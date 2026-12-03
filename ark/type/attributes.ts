@@ -9,8 +9,8 @@ import {
 	type inferred,
 	type intersectArrays,
 	type isSafelyMappable,
-	type merge,
 	type noInfer,
+	type omit,
 	type optionalKeyOf,
 	type Primitive,
 	type show,
@@ -284,10 +284,10 @@ export type inferPredicate<t, predicate> =
 		:	narrowed
 	:	t
 
-export type inferNaryPipe<morphs extends readonly Morph[]> = _inferNaryPipe<
-	morphs,
-	unknown
->
+export type inferNaryPipe<
+	morphs extends readonly Morph[],
+	initial = unknown
+> = _inferNaryPipe<morphs, initial>
 
 type _inferNaryPipe<remaining extends readonly unknown[], result> =
 	remaining extends (
@@ -298,17 +298,26 @@ type _inferNaryPipe<remaining extends readonly unknown[], result> =
 
 export type inferNaryIntersection<types extends readonly unknown[]> =
 	number extends types["length"] ?
-		_inferNaryIntersection<unionToTuple<types[number]>, unknown>
-	:	_inferNaryIntersection<types, unknown>
+		_inferNaryIntersection<unionToTuple<types[number]>>
+	:	_inferNaryIntersection<types>
 
-type _inferNaryIntersection<remaining extends readonly unknown[], result> =
+type _inferNaryIntersection<types extends readonly unknown[]> =
+	types extends readonly [infer first, ...infer rest] ?
+		normalizeMorphDistribution<_inferNaryIntersectionLoop<rest, first>>
+	:	unknown
+
+type _inferNaryIntersectionLoop<remaining extends readonly unknown[], result> =
 	remaining extends readonly [infer head, ...infer tail] ?
-		_inferNaryIntersection<tail, inferIntersection<result, head>>
+		_inferNaryIntersectionLoop<tail, _inferIntersection<result, head, false>>
 	:	result
 
 export type inferNaryMerge<types extends readonly unknown[]> =
 	number extends types["length"] ? _inferUnorderedMerge<types>
-	:	_inferNaryMerge<types, {}>
+	: types extends readonly [infer first, ...infer rest] ?
+		showUnion<_inferNaryMerge<rest, first>>
+	:	{}
+
+type showUnion<t> = t extends unknown ? show<t> : never
 
 type _inferUnorderedMerge<
 	types extends readonly unknown[],
@@ -347,8 +356,22 @@ type _inferNaryMerge<remaining extends readonly unknown[], result> =
 	remaining extends (
 		readonly [infer head, ...infer tail extends readonly unknown[]]
 	) ?
-		_inferNaryMerge<tail, merge<result, head>>
+		_inferNaryMerge<tail, mergeRaw<result, head>>
 	:	result
+
+// same as merge<base, props> without intermediate show<> per step
+type mergeRaw<base, props> =
+	base extends unknown ?
+		props extends unknown ?
+			| (keyof base & keyof props)
+			| (typeof brand & (keyof base | keyof props)) extends never ?
+				base & props
+			: typeof brand extends keyof props ?
+				omit<base, (keyof props | typeof brand) & keyof base> &
+					omit<props, typeof brand & keyof props>
+			:	omit<base, (keyof props | typeof brand) & keyof base> & props
+		:	never
+	:	never
 
 export type inferMorphOut<morph extends Morph> = excludeErrors<
 	ReturnType<morph>
@@ -402,9 +425,16 @@ type addDefaultToMorph<t extends InferredMorph, v> =
 		(In: Default<i, v>) => o
 	:	never
 
+// fast path: most intersections contain no morphs, so avoid computing
+// undistributedIn/undistributedOut/Extract/Exclude when none are present
+type normalizeMorphDistribution<t> =
+	[t] extends [anyOrNever] ? t
+	: [t extends InferredMorph ? 1 : never] extends [never] ? t
+	: _normalizeMorphDistribution<t>
+
 // will return `boolean` if some morphs are unequal
 // so should be compared against `true`
-type normalizeMorphDistribution<
+type _normalizeMorphDistribution<
 	t,
 	undistributedIn = t extends InferredMorph<infer i> ? i : never,
 	undistributedOut extends Out = t extends InferredMorph<never, infer o> ?
@@ -447,8 +477,18 @@ export type inferMorph<t, morph extends Morph> =
 	// exactOptionalPropertyTypes
 	morph extends { [inferred]: infer tMorph } ? inferPipe<t, tMorph>
 	: morph extends type.cast<infer tMorph> ? inferPipe<t, tMorph>
-	: inferMorphOut<morph> extends infer out ? (In: distill.In<t>) => Out<out>
-	: never
+	: inferMorphOut<morph> extends infer out ?
+		(In: distill.In<morphInputOf<t>>) => Out<out>
+	:	never
+
+// unwrap top-level morph inputs before distilling so chained pipes reuse
+// distill.In<i> across steps instead of re-distilling each (In: i) => Out<o>
+type morphInputOf<t> =
+	t extends InferredMorph<infer i> ?
+		t extends (...args: never) => anyOrNever ?
+			t
+		:	i
+	:	t
 
 export type inferPipe<l, r> = normalizeMorphDistribution<
 	_inferIntersection<l, r, true>

@@ -162,13 +162,15 @@ type casesToMorphTuple<
 					inferCaseArg<
 						defs[i] extends number ? `${defs[i]}` : defs[i],
 						ctx,
-						"in"
+						"in",
+						recordCaseArgs<defs[i]>
 					>
 				: [
 					inferCaseArg<
 						defs[i] extends number ? `${defs[i]}` : defs[i],
 						ctx,
-						"in"
+						"in",
+						recordCaseArgs<defs[i]>
 					>
 				] extends [never] ?
 					never
@@ -197,11 +199,15 @@ type addCasesToParser<
 			addCasesToContext<ctx, casesToMorphTuple<cases, ctx, kind>>
 		>
 
+type recordCaseArgs<def> =
+	def extends `${string}this${string}` ? bindThis<def> : {}
+
 type inferCaseArg<
 	def,
 	ctx extends MatchParserContext,
-	endpoint extends "in" | "out"
-> = _finalizeCaseArg<inferDefinition<def, ctx["$"]>, ctx, endpoint>
+	endpoint extends "in" | "out",
+	args = bindThis<def>
+> = _finalizeCaseArg<inferDefinition<def, ctx["$"], args>, ctx, endpoint>
 
 type _finalizeCaseArg<
 	t,
@@ -383,28 +389,28 @@ type DefaultMethod<ctx extends MatchParserContext> = <
 type validateCase<def, ctx extends MatchParserContext> = validateDefinition<
 	def,
 	ctx["$"],
-	bindThis<def>
+	recordCaseArgs<def>
 >
 
 type validateCases<cases, ctx extends MatchParserContext> = {
 	[def in keyof cases]?: def extends "default" ? DefaultCase<ctx>
-	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out">) => unknown
+	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out", {}>) => unknown
 	: def extends validateCase<def, ctx> ?
-		(In: inferCaseArg<def, ctx, "out">) => unknown
+		(In: inferCaseArg<def, ctx, "out", recordCaseArgs<def>>) => unknown
 	:	validateCase<def, ctx>
 }
 
 type atCases<cases, ctx extends MatchParserContext> = {
 	[def in keyof cases]?: def extends "default" ? DefaultCase<ctx>
-	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out">) => unknown
+	: def extends number ? (In: inferCaseArg<`${def}`, ctx, "out", {}>) => unknown
 	: def extends validateCase<def, ctx> ?
-		(In: inferCaseArg<def, ctx, "out">) => unknown
+		(In: inferCaseArg<def, ctx, "out", recordCaseArgs<def>>) => unknown
 	:	ErrorType<validateCase<def, ctx>>
 }
 
 type caseCompletions<ctx extends MatchParserContext> = {
 	[k in BaseCompletions<ctx["$"], {}>]?: (
-		In: inferCaseArg<k, ctx, "out">
+		In: inferCaseArg<k, ctx, "out", {}>
 	) => unknown
 } & {
 	default?: DefaultCase<ctx>
