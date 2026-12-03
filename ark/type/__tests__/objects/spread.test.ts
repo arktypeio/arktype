@@ -197,4 +197,179 @@ contextualize(() => {
 			boo: ["boolean"]
 		})
 	})
+
+	describe("tuple", () => {
+		it("merges multiple types left-to-right with direct props winning", () => {
+			const A = type({ a: "string", ab: "string", all: "string" })
+			const B = type({ b: "number", ab: "number", all: "number" })
+			const C = type({ c: "boolean", all: "boolean" })
+
+			const T = type({
+				"...": [A, B, C],
+				all: "'direct'",
+				directProp: "string"
+			})
+
+			attest<{
+				a: string
+				b: number
+				ab: number
+				c: boolean
+				all: "direct"
+				directProp: string
+			}>(T.infer)
+
+			attest(T.expression).snap(
+				'{ a: string, ab: number, all: "direct", b: number, c: boolean, directProp: string }'
+			)
+			attest(
+				T({
+					a: "x",
+					ab: 1,
+					b: 2,
+					c: true,
+					all: "direct",
+					directProp: "y"
+				})
+			).equals({
+				a: "x",
+				ab: 1,
+				b: 2,
+				c: true,
+				all: "direct",
+				directProp: "y"
+			})
+		})
+
+		it("supports scope aliases, literals, and tuple expressions as elements", () => {
+			const Extra = type({ c: "boolean" })
+			const $ = scope({
+				a: { x: "string", shared: "string" },
+				b: { "y?": "number", shared: "number" },
+				combined: {
+					"...": ["a", "b", Extra, [{ d: "string" }, "&", { e: "true" }]],
+					direct: "0"
+				}
+			}).export()
+
+			attest<{
+				x: string
+				y?: number
+				shared: number
+				c: boolean
+				d: string
+				e: true
+				direct: 0
+			}>($.combined.infer)
+
+			attest($.combined.expression).snap(
+				"{ c: boolean, d: string, direct: 0, e: true, shared: number, x: string, y?: number }"
+			)
+		})
+
+		it("handles empty, single-element, and object keyword tuples", () => {
+			const Empty = type({ "...": [] })
+			attest(Empty.infer).type.toString.snap("object")
+			attest(Empty.expression).snap("{}")
+
+			const EmptyWithProp = type({ "...": [], foo: "string" })
+			attest<{ foo: string }>(EmptyWithProp.infer)
+			attest(EmptyWithProp.expression).snap("{ foo: string }")
+
+			const Single = type({ "...": [{ a: "string" }], b: "number" })
+			attest<{ a: string; b: number }>(Single.infer)
+			attest(Single.expression).snap("{ a: string, b: number }")
+
+			const WithObject = type({ "...": ["object", { a: "string" }] })
+			attest<{ a: string }>(WithObject.infer)
+			attest(WithObject.expression).snap("{ a: string }")
+		})
+
+		it("overrides optionality and preserves outer undeclared key behavior", () => {
+			const Base = type({ a: "string", "b?": "number" })
+			const Patch = type({ "a?": "boolean", b: "string" })
+			const T = type({ "...": [Base, Patch], "+": "reject" })
+
+			attest<{ a?: boolean; b: string }>(T.infer)
+			attest(T({ b: "ok" })).equals({ b: "ok" })
+			attest(T({ b: "ok", extra: 1 }).toString()).snap("extra must be removed")
+		})
+
+		it("works in generic scope definitions", () => {
+			const $ = scope({
+				"merge3<a extends object, b extends object, c extends object>": {
+					"...": ["a", "b", "c"]
+				},
+				a: { x: "string", k: "1" },
+				b: { y: "number", k: "2" },
+				c: { z: "boolean", k: "3" },
+				out: "merge3<a, b, c>"
+			}).export()
+
+			attest<{ x: string; y: number; z: boolean; k: 3 }>($.out.infer)
+			attest($.out.expression).snap(
+				"{ k: 3, x: string, y: number, z: boolean }"
+			)
+		})
+
+		it("rejects invalid elements in a spread tuple", () => {
+			const A = type({ a: "string" })
+			const B = type({ b: "number" })
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					"...": [A, "string"]
+				})
+			).throwsAndHasTypeError(writeInvalidSpreadTypeMessage("string"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					"...": [A, "string[]"]
+				})
+			).throwsAndHasTypeError(writeInvalidSpreadTypeMessage("string[]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					"...": [A, [A, B]]
+				})
+			)
+				.throws(writeInvalidSpreadTypeMessage("[{ a: string }, { b: number }]"))
+				.type.errors(writeInvalidSpreadTypeMessage("object[]"))
+
+			attest(() =>
+				type({
+					"...": [A, "Date"]
+				})
+			).throws(writeInvalidSpreadTypeMessage("Date"))
+		})
+
+		it("autocompletes inside a spread tuple", () => {
+			const A = type({ a: "string" })
+			attest(() =>
+				type({
+					// @ts-expect-error
+					"...": [A, "objec"]
+				})
+			).completions({
+				objec: ["object"]
+			})
+
+			attest(() =>
+				type({
+					"...": [
+						A,
+						{
+							// @ts-expect-error
+							inner: "boo"
+						}
+					]
+				})
+			).completions({
+				boo: ["boolean"]
+			})
+		})
+	})
 })
