@@ -1,5 +1,29 @@
 # arktype
 
+## 3.0.2
+
+### Bug fixes
+
+- Ignored non-authored unit and prototype descriptions in missing required property error messages (#1815).
+- Fixed `flatMorph` returning a plain object instead of an array when mapping multiple numeric entries (#1814).
+- Rejected morphs and pipes in index signature and `Record<K, V>` keys at both runtime and the type level (#1580).
+- Aligned static and runtime JSON Schema Draft 2020-12 `dependencies` gating (#1774).
+- Fell back to `.describe()` when naming conflicting anonymous morphs in error messages (#1613).
+
+### Runtime & JSON Schema performance
+
+- Sped up `fromJsonSchema` across discriminated `oneOf` (7.8x cold), `anyOf` (2.1x), large objects (1.7–2.4x), OpenAPI schemas (1.5–1.7x), and 2,000-entry object `enum` unions (`>15s` -> `~70ms`), and sped up `toJsonSchema` by 1.5–1.8x (#1774).
+- Cut error summary formatting latency by up to 55% (`ArkErrors.summary` skips `serializableErrors()`), cold scope creation by 34%, and jitless validation by up to 74% (48% on objects, 74% on recursive trees).
+
+### Type-level performance
+
+- Cached multi-`$ref` JSON Schema container validation (~160x fewer validation instantiations per extra `$ref`) and kept OpenAPI 3.0 / draft-04 boolean `exclusiveMinimum` and `exclusiveMaximum` on the cached fast path (#1774).
+- Reduced type instantiations across `array.repeat` (-93% to -99%), `.pipe()` / `.and()` / `type.fn` / plain tuple literals / `match` records (-10% to -46%), and non-generic `scope` / `type.declare` definitions.
+
+### Docs
+
+- Documented program-wide default scope overrides via `ArkEnv.$()` (#1573), aligned adapter version notes (`@hookform/resolvers`, `@hono/arktype-validator`) and ArkRegex docs, and refreshed the 3.0 launch post and README copy.
+
 ## 3.0.1
 
 ### Infer `t` from a `Type` passed to a generic function
