@@ -35,16 +35,18 @@ type parseFlags<flags extends string, seen extends Flag = never> =
 export type normalizeFlags<flags extends string> =
 	flags extends "" ? ""
 	: parseFlags<flags> extends infer normalized extends string ?
-		normalized extends ErrorMessage ?
-			""
-		:	normalized
+		normalized extends ErrorMessage ? ""
+		: string extends normalized ? ""
+		: normalized
 	:	""
 
 export type validateFlags<flags extends string> =
 	flags extends "" ? ""
-	: string extends flags ? Flags
-	: parseFlags<flags> extends infer e extends ErrorMessage ? e
-	: flags
+	: parseFlags<flags> extends infer normalized ?
+		normalized extends ErrorMessage ? normalized
+		: string extends normalized ? Flags
+		: flags
+	:	never
 
 export const writeDuplicateFlagMessage = <flag extends Flag>(
 	flag: flag
@@ -165,8 +167,16 @@ export declare namespace regex {
 		: src extends string ?
 			flags extends "" ? parseState<State.initialize<src, "">>
 			: parseFlags<flags> extends infer normalized extends string ?
-				normalized extends ErrorMessage ?
-					normalized
+				normalized extends ErrorMessage ? normalized
+				: string extends normalized ?
+					Regex<
+						string,
+						{
+							flags: Flags
+							captures: IndexedCaptures
+							names: NamedCaptures
+						}
+					>
 				:	parseState<State.initialize<src, normalized>>
 			:	never
 		:	never

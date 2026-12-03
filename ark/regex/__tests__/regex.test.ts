@@ -2500,6 +2500,32 @@ contextualize(() => {
 		)
 	})
 
+	it("rejects non-literal and template flags and widens parse/infer soundly", () => {
+		const wide = "gim" as string
+		// @ts-expect-error
+		attest(() => regex("^a$", wide)).type.errors(
+			"Argument of type 'string' is not assignable to parameter of type"
+		)
+
+		const templ = "gim" as `g${string}`
+		// @ts-expect-error
+		attest(() => regex("^a$", templ)).type.errors(
+			"Argument of type '`g${string}`' is not assignable to parameter of type"
+		)
+
+		attest<string, regex.infer<"^a$", string>>()
+		attest<string, regex.infer<"^a$", `g${string}`>>()
+
+		// literal ZeroWidthSpace inside anchored plain-string and sequence fast paths
+		const ZwsPlain = regex("^\u200B$")
+		attest<Regex<"\u200B", {}>>(ZwsPlain)
+		attest(ZwsPlain.test("\u200B")).equals(true)
+
+		const ZwsSeq = regex("^(a)\u200B$")
+		attest<Regex<"a\u200B", { captures: ["a"] }>>(ZwsSeq)
+		attest(ZwsSeq.test("a\u200B")).equals(true)
+	})
+
 	it("rejects non-literal string and template sources unless cast with regex.as", () => {
 		const dynamic = "^hello$" as string
 		// @ts-expect-error

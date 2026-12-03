@@ -44,16 +44,26 @@ export const buildStringArbitrary = (
 			(pattern !== undefined ?
 				new RegExp(pattern, flags?.replace("g", ""))
 			:	undefined)
+		// sticky `/y` cannot be stripped because it anchors matches at lastIndex 0,
+		// so reset `lastIndex` before each filter check to prevent stateful drift
+		const testRegex =
+			regex === undefined ? undefined
+			: regex.sticky ?
+				(s: string) => {
+					regex.lastIndex = 0
+					return regex.test(s)
+				}
+			:	(s: string) => regex.test(s)
 		return (
 				minLength !== undefined ||
 					maxLength !== undefined ||
-					regex !== undefined
+					testRegex !== undefined
 			) ?
 				keywordArbitrary.filter(
 					s =>
 						(minLength === undefined || s.length >= minLength) &&
 						(maxLength === undefined || s.length <= maxLength) &&
-						(regex === undefined || regex.test(s))
+						(testRegex === undefined || testRegex(s))
 				)
 			:	keywordArbitrary
 	}
