@@ -249,17 +249,17 @@ A backreference matches the same string its group did, so it repeats that branch
 
 ```ts
 const double = regex("^(a|b)\\1$")
-// const double: Regex<"bb" | "aa", {
+// const double: Regex<"aa" | "bb", {
 //     captures: ["a"] | ["b"];
 // }>
 
 const quoted = regex("^(?<q>'|\")x\\k<q>$")
-// const quoted: Regex<"\"x\"" | "'x'", {
+// const quoted: Regex<"'x'" | "\"x\"", {
 //     captures: ["'"] | ["\""];
 //     names: {
-//         q: "\"";
-//     } | {
 //         q: "'";
+//     } | {
+//         q: "\"";
 //     };
 // }>
 ```
@@ -391,6 +391,7 @@ Most of these would also throw from `new RegExp()`. The rest are valid at runtim
 | `Empty character set [] is unsatisfiable` | `"[]"` | valid; never matches |
 | `\n should be specified with a single backslash like regex('\n')` | `"\\n"` | valid |
 | `\cX notation is not supported. Use hex (\x) or unicode (\u) instead.` | `"\\cJ"` | valid |
+| `regex() requires a string literal pattern. Use regex.as() to cast a dynamic pattern or new RegExp() instead.` | `pattern` (`string`), `` `^${string}$` `` | valid |
 
 ## Escapes
 
@@ -507,7 +508,7 @@ const ab = anchored("a(b)")
 
 ## `regex.as`
 
-If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), is built from a dynamic template literal like `` `^${string}$` ``, or uses syntax ArkRegex [rejects](https://arktype.io/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
+If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), is dynamic (a non-literal `string` or template literal like `` `^${string}$` ``), or uses syntax ArkRegex [rejects](https://arktype.io/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
 
 ```ts
 import { regex } from "arkregex"
