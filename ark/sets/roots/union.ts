@@ -168,6 +168,12 @@ export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 		!node.ordered && node.branches.length >= 16 ?
 			fastCoveringCandidates(node.branches)
 		:	undefined
+	if (
+		!candidates &&
+		node.branches.length >= 16 &&
+		hasNoObjectDiscriminant(node.branches)
+	)
+		return null
 	if (!candidates) {
 		candidates = []
 		for (let lIndex = 0; lIndex < node.branches.length - 1; lIndex++) {
@@ -555,6 +561,34 @@ const fastCoveringCandidates = (
 			candidates.push({ kind: "domain", path: [key], cases: domainCases })
 	}
 	return candidates.length ? candidates : undefined
+}
+
+// plain object intersections without index signatures or tuples can only
+// produce a unit or domain disjoint at a property key where at least two
+// branches have distinct values
+const hasNoObjectDiscriminant = (
+	branches: readonly Union.ChildNode[]
+): boolean => {
+	const valueByKey = new Map<Key, BaseRoot>()
+	for (let i = 0; i < branches.length; i++) {
+		const input = branches[i]._in
+		if (
+			!input.is("intersection") ||
+			input.hasAlias ||
+			!input.basis?.is("domain") ||
+			input.basis.domain !== "object" ||
+			!input.structure ||
+			input.structure.index?.length ||
+			input.structure.sequence
+		)
+			return false
+		for (const prop of input.structure.props) {
+			const seen = valueByKey.get(prop.key)
+			if (seen === undefined) valueByKey.set(prop.key, prop.value)
+			else if (seen !== prop.value) return false
+		}
+	}
+	return true
 }
 
 // whether a branch's input is strictly restricted to its own case(s) at
@@ -1151,6 +1185,36 @@ export const reduceBranches = ({
 		if (indices.length >= 16 && depth < 32) {
 			const structureAt = (i: number) =>
 				(branches[i] as Intersection.Node).structure!
+			// closed required-only string-key objects with different key sets are
+			// disjoint, so split them before scanning shared keys or pairs
+			if (
+				depth === 0 &&
+				indices.every(i => {
+					const s = structureAt(i)
+					return (
+						s.undeclared === "reject" &&
+						!s.optional?.length &&
+						!s.index?.length &&
+						s.required!.every(prop => typeof prop.key === "string")
+					)
+				})
+			) {
+				const keyIds = new Map<Key, number>()
+				const byKeySet = new Map<string, number[]>()
+				for (const i of indices) {
+					const ids = structureAt(i).required!.map(prop => {
+						let id = keyIds.get(prop.key)
+						if (id === undefined) keyIds.set(prop.key, (id = keyIds.size))
+						return id
+					})
+					pushAt(byKeySet, ids.sort((l, r) => l - r).join(","), i)
+				}
+				if (byKeySet.size > 1) {
+					for (const bucket of byKeySet.values())
+						reduceObjectSubset(bucket, splitKeys, depth + 1)
+					return
+				}
+			}
 			for (const { key } of structureAt(indices[0]).required!) {
 				if (splitKeys.has(key)) continue
 				let allRequired = true
@@ -1302,11 +1366,34 @@ const mergeAlike = (
 			})
 		}
 	}
-	for (const { key, indices } of propGroups) {
-		const merged = mergePropGroup(branches, indices, key)
-		if (merged) return reduceBranches({ branches: merged })
+	if (propGroups.length) {
+		const mergePass: PropMergePass = {
+			replacements: new Map(),
+			dropped: new Set(),
+			claimed: new Set()
+		}
+		for (const { key, indices } of propGroups) {
+			const available = indices.filter(idx => !mergePass.claimed.has(idx))
+			if (available.length >= 2)
+				mergePropGroup(branches, available, key, mergePass)
+		}
+		if (mergePass.replacements.size) {
+			return reduceBranches({
+				branches: branches.flatMap((branch, k) =>
+					mergePass.replacements.has(k) ? mergePass.replacements.get(k)!
+					: mergePass.dropped.has(k) ? []
+					: branch
+				)
+			})
+		}
 	}
 	return branches
+}
+
+type PropMergePass = {
+	replacements: Map<number, Union.ChildNode>
+	dropped: Set<number>
+	claimed: Set<number>
 }
 
 type PropMergeGroup = {
@@ -1429,8 +1516,9 @@ const mergeCandidates = (
 const mergePropGroup = (
 	branches: readonly Union.ChildNode[],
 	indices: readonly number[],
-	propKey: Key
-): Union.ChildNode[] | undefined => {
+	propKey: Key,
+	pass: PropMergePass
+): void => {
 	const byMeta = new Map<string, number[]>()
 	for (const idx of indices) {
 		const branch = branches[idx] as Intersection.Node
@@ -1521,14 +1609,13 @@ const mergePropGroup = (
 			} as never),
 			meta: lead.meta
 		}) as Union.ChildNode
-		const dropped = new Set(matchedIndices)
-		return branches.flatMap((branch, k) =>
-			k === leadIdx ? merged
-			: dropped.has(k) ? []
-			: branch
-		)
+		pass.replacements.set(leadIdx, merged)
+		pass.claimed.add(leadIdx)
+		for (const idx of matchedIndices) {
+			pass.dropped.add(idx)
+			pass.claimed.add(idx)
+		}
 	}
-	return undefined
 }
 
 // branches alike but for their range, like 0 < number < 5 and 3 <= number < 10,

@@ -1226,6 +1226,96 @@ Type '"strin"' is not assignable to type 'TypeName | undefined'. Did you mean '"
 			attest<true, isValid<UnionSchema>>()
 		})
 
+		it("ignores removed draft-07 dependencies under explicit draft 2020-12", () => {
+			attest<
+				true,
+				isValid<{
+					$schema: "https://json-schema.org/draft/2020-12/schema"
+					type: "object"
+					dependencies: "annotation"
+				}>
+			>()
+			attest<
+				true,
+				isValid<{
+					$schema: "https://json-schema.org/draft/2020-12/schema"
+					type: "object"
+					dependencies: { a: { type: "not-a-type" } }
+				}>
+			>()
+			attest<false, isValid<{ type: "object"; dependencies: "annotation" }>>()
+			attest<
+				false,
+				isValid<{
+					$schema: "http://json-schema.org/draft-07/schema#"
+					type: "object"
+					dependencies: "annotation"
+				}>
+			>()
+		})
+
+		it("reuses container validation across multi-$ref spreads", () => {
+			const doc = {
+				openapi: "3.0.3",
+				components: {
+					schemas: {
+						A: {
+							type: "object",
+							properties: {
+								n: { type: "number", minimum: 0, exclusiveMinimum: true },
+								b: { $ref: "#/components/schemas/B" }
+							},
+							required: ["n"]
+						},
+						B: {
+							type: "object",
+							properties: {
+								a: { $ref: "#/components/schemas/A" },
+								c: { $ref: "#/components/schemas/C" }
+							}
+						},
+						C: {
+							type: "object",
+							properties: {
+								d: { $ref: "#/components/schemas/D" }
+							}
+						},
+						D: {
+							type: "object",
+							properties: {
+								a: { $ref: "#/components/schemas/A" }
+							}
+						}
+					}
+				}
+			} as const
+
+			const A = fromJsonSchema({ ...doc, $ref: "#/components/schemas/A" })
+			const B = fromJsonSchema({ ...doc, $ref: "#/components/schemas/B" })
+			const C = fromJsonSchema({ ...doc, $ref: "#/components/schemas/C" })
+			const D = fromJsonSchema({ ...doc, $ref: "#/components/schemas/D" })
+			attest(A.allows({ n: 1 })).equals(true)
+			attest(A.allows({ n: 0 })).equals(false)
+			attest(B.allows({ a: { n: 1 } })).equals(true)
+			attest(C.allows({ d: { a: { n: 1 } } })).equals(true)
+			attest(D.allows({ a: { n: 1 } })).equals(true)
+
+			attest(() =>
+				// @ts-expect-error
+				inferred({ ...doc, $ref: "#/components/schemas/Missing" })
+			).type.errors('"#/components/schemas/A"')
+
+			// a ref targeting a non-container key still passes via validateMember fallback
+			attest<
+				true,
+				isValid<{
+					properties: { x: { type: "string" } }
+					$defs: { A: { $ref: "#/properties/x" } }
+					$ref: "#/$defs/A"
+				}>
+			>()
+		})
+
 		it("validates explicit keywords on index-signature interfaces, union schema records, and Infinity multipleOf", () => {
 			interface BadType extends JsonSchema.Meta {
 				type: "strin"
