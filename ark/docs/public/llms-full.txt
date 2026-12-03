@@ -6521,6 +6521,7 @@ Object.keys(types) // ["id", "User"]
 - Ambient entries are not re-exported by `.export()` and can be shadowed by local aliases (including `#private` aliases).
 - Types created or exported from a scope keep its ambient on chained methods like `.and(...)` and `.or(...)`. Spreading an isolated `.export()` into a default scope leaves the outer scope's ambient unchanged.
 - A scope with custom `ambient` omits ArkType's default keyword attachments (`$.type.string`, `$.type.number`, etc.) and exposes its ambient entries on `$.type.keywords`.
+- To restrict ArkType's default keywords across a whole program at the type level without passing `ambient` to each scope, see [Default scope](https://arktype.io/docs/configuration#default-scope).
 
 ## Configuration
 
@@ -7840,7 +7841,7 @@ import { ark, scope } from "arktype"
 const dsl = scope({ Email: "string.email" }, { ambient: ark.export("string") })
 ```
 
-See [Ambient](https://arktype.io/docs/scopes#ambient) for shadowing, chaining and clean-slate DSL scopes.
+See [Ambient](https://arktype.io/docs/scopes#ambient) for shadowing, chaining and clean-slate DSL scopes, or [Default scope](https://arktype.io/docs/configuration#default-scope) to restrict the default keywords across a whole program at the type level.
 
 ## onUndeclaredKey
 
@@ -8138,6 +8139,33 @@ class MySpecialClass {}
 // Type<MySpecialClass>
 const T = type.instanceOf(MySpecialClass)
 ```
+
+## Default scope
+
+Every `type(...)` call and any `scope` without its own [`ambient`](https://arktype.io/docs/configuration#ambient) resolves string references against ArkType's built-in `Ark` keywords. To override that ambient scope across your program at the type level, declare `$()` on `ArkEnv`:
+
+```ts
+import { type, type Ark } from "arktype"
+
+declare module "arktype" {
+	interface ArkEnv {
+		$(): Omit<Ark, "Date">
+	}
+}
+
+// Type<string>
+const Name = type("string")
+
+const Bad = type("Date")
+// TypeScript: 'Date' is unresolvable
+```
+
+`ArkEnv.$` is type-level only — it changes what TypeScript accepts and autocompletes in string definitions, not what exists in ArkType's runtime default scope:
+
+- Narrowing `Ark` (with `Omit` or `Pick`) needs no runtime setup, since every remaining keyword is already registered.
+- Scopes that pass their own [`ambient`](https://arktype.io/docs/scopes#ambient) ignore `ArkEnv.$`.
+- To add custom keywords or replace a keyword's runtime validation, pass [`ambient`](https://arktype.io/docs/scopes#ambient) to a scope (or export a shared scope's `$.type`) rather than augmenting `ArkEnv.$`. To change a built-in keyword's description or error messages globally, use [`configure({ keywords })`](https://arktype.io/docs/configuration#keywords).
+- As with [`onFail`](https://arktype.io/docs/configuration#onfail) and [`metadata`](https://arktype.io/docs/configuration#metadata), declare `ArkEnv` in a file that imports or exports something and declare `$()` once per app, since multiple method declarations don't merge.
 
 # i18n
 

@@ -426,7 +426,7 @@ import { ark, scope } from "arktype"
 const dsl = scope({ Email: "string.email" }, { ambient: ark.export("string") })
 ```
 
-See [Ambient](/docs/scopes#ambient) for shadowing, chaining and clean-slate DSL scopes.
+See [Ambient](/docs/scopes#ambient) for shadowing, chaining and clean-slate DSL scopes, or [Default scope](#default-scope) to restrict the default keywords across a whole program at the type level.
 
 ## onUndeclaredKey
 
@@ -728,3 +728,30 @@ class MySpecialClass {}
 // Type<MySpecialClass>
 const T = type.instanceOf(MySpecialClass)
 ```
+
+## Default scope
+
+Every `type(...)` call and any `scope` without its own [`ambient`](#ambient) resolves string references against ArkType's built-in `Ark` keywords. To override that ambient scope across your program at the type level, declare `$()` on `ArkEnv`:
+
+```ts
+// @errors: 2345
+import { type, type Ark } from "arktype"
+
+declare module "arktype" {
+	interface ArkEnv {
+		$(): Omit<Ark, "Date">
+	}
+}
+
+// Type<string>
+const Name = type("string")
+
+const Bad = type("Date")
+```
+
+`ArkEnv.$` is type-level only — it changes what TypeScript accepts and autocompletes in string definitions, not what exists in ArkType's runtime default scope:
+
+- Narrowing `Ark` (with `Omit` or `Pick`) needs no runtime setup, since every remaining keyword is already registered.
+- Scopes that pass their own [`ambient`](/docs/scopes#ambient) ignore `ArkEnv.$`.
+- To add custom keywords or replace a keyword's runtime validation, pass [`ambient`](/docs/scopes#ambient) to a scope (or export a shared scope's `$.type`) rather than augmenting `ArkEnv.$`. To change a built-in keyword's description or error messages globally, use [`configure({ keywords })`](#keywords).
+- As with [`onFail`](#onfail) and [`metadata`](#metadata), declare `ArkEnv` in a file that imports or exports something and declare `$()` once per app, since multiple method declarations don't merge.
