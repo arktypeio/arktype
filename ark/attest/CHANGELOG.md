@@ -2,6 +2,10 @@
 
 NOTE: This changelog is incomplete, but will include notable attest-specific changes (many updates consist almost entirely of bumped `arktype` versions for assertions).
 
+## 0.59.3
+
+- Added `.definitions` / `.type.definitions` assertions for testing Go-to-Definition on direct expressions, object literals, and inline `/*^*/` / `/*^label*/` markers across `tsc`, `tsgo`, and `tsrs`.
+
 ## 0.59.0
 
 - Fixed CLI `trace` and assertion edge cases (including Windows path handling, non-TTY stdout guards in `ProgressDisplay`, and empty/prose JSDoc strings in `formatTypeString`) and exported `AttestFn` / `Bench` / `BenchFn` types (#1777, #1782).

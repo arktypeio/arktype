@@ -9,7 +9,7 @@ import {
 import prettier from "@prettier/sync"
 import { type } from "arktype"
 import { isDeepStrictEqual } from "node:util"
-import type { Completions } from "../cache/getCachedAssertions.ts"
+import type { Completions, Definitions } from "../cache/getCachedAssertions.ts"
 import {
 	getSnapshotByName,
 	queueSnapshotUpdate,
@@ -243,6 +243,17 @@ export class ChainableAssertions implements AssertionRecord {
 		return this.snap
 	}
 
+	get definitions(): any {
+		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
+
+		this.ctx.versionableActual = new TypeAssertionMapping(data => {
+			if (data.definitionsError) throw new Error(data.definitionsError)
+			return { actual: data.definitions ?? null }
+		})
+		this.ctx.lastSnapName = "definitions"
+		return this.snap
+	}
+
 	get jsdoc(): any {
 		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
 
@@ -275,6 +286,9 @@ export class ChainableAssertions implements AssertionRecord {
 			},
 			get completions() {
 				return self.completions
+			},
+			get definitions() {
+				return self.definitions
 			}
 		}
 	}
@@ -364,6 +378,7 @@ export type comparableValueAssertion<expected, kind extends AssertionKind> = {
 	instanceOf: (constructor: Constructor) => nextAssertions<kind>
 	is: (value: expected) => nextAssertions<kind>
 	completions: CompletionsSnap
+	definitions: DefinitionsSnap
 	jsdoc: comparableValueAssertion<string, kind>
 	satisfies: <const def>(
 		def: type.validate<def> &
@@ -379,6 +394,11 @@ export interface CompletionsSnap {
 	unwrap: Unwrapper<Completions>
 }
 
+export interface DefinitionsSnap {
+	(value?: Definitions): void
+	unwrap: Unwrapper<Definitions>
+}
+
 export type TypeAssertionsRoot = {
 	type: TypeAssertionProps
 }
@@ -387,6 +407,7 @@ export type TypeAssertionProps = {
 	toString: valueFromTypeAssertion<string | RegExp>
 	errors: valueFromTypeAssertion<string | RegExp, string>
 	completions: CompletionsSnap
+	definitions: DefinitionsSnap
 }
 
 export type ExternalSnapshotOptions = {
