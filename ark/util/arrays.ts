@@ -312,7 +312,7 @@ export declare namespace array {
 						element,
 						element
 					]
-				:	acc
+				:	never
 			>
 		:	acc
 
@@ -542,12 +542,18 @@ export type applyElementLabels<
 	t extends readonly unknown[],
 	labels extends readonly unknown[]
 > =
-	number extends t["length"] ? _applyElementLabels<t, labels>
-	: [t["length"], labels["length"]] extends (
-		[Required<t>["length"], t["length"]]
-	) ?
-		{ readonly [i in keyof labels]: t[i & keyof t] }
-	:	_applyElementLabels<t, labels>
+	(
+		t extends unknown ?
+			number extends t["length"] ? _applyElementLabels<t, labels>
+			: [t["length"], labels["length"]] extends (
+				[Required<t>["length"], t["length"]]
+			) ?
+				{ readonly [i in keyof labels]: t[i & keyof t] }
+			:	_applyElementLabels<t, labels>
+		:	never
+	) extends infer r extends readonly unknown[] ?
+		r
+	:	never
 
 type _applyElementLabels<
 	t extends readonly unknown[],

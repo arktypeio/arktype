@@ -30,6 +30,7 @@ import {
 	readsContext,
 	runtimeConfig,
 	sharedMessageOf,
+	stopsAtFirst,
 	supportedJsonSchemaTargets,
 	throwOnDefault,
 	ToJsonSchemaError,
@@ -965,7 +966,7 @@ export const failsListed = ((
 	const issue = issueOf(path, data, errors)
 	if (traversesUnions && !ctx._p) ctx.addError(issue)
 	else ctx._.push(issue)
-	return ctx.failFast
+	return stopsAtFirst || ctx.failFast
 }) satisfies Fn
 
 // what a ctx's _e and failsUnion are while an Allows reading its ctx asks it:
@@ -996,7 +997,7 @@ export const failsBranches = ((
 			branch(data, ctx)
 			first = ctx.popBr().error
 		} else {
-			const issues = new FirstIssues()
+			const issues = new (stopsAtFirst ? ArkErrors : FirstIssues)()
 			issues._p = ctx._p.slice()
 			branch(data, issues)
 			first = issues._[0]

@@ -1821,6 +1821,64 @@ console.log(out instanceof type.errors ? out.count : 0, out instanceof type.erro
 			attest(run(js).trim()).equals("1 b must be a number (was missing)")
 		})
 
+		it("stops at the first issue after a listed union failure when errors is first", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+const Branch = type({ a: "string" }).or({ b: "number" })
+const Wrapper = type({ u: Branch, c: "number" })
+const List = Branch.array()
+
+const out1 = Wrapper({ u: {}, c: "bad" })
+const out2 = List([{}, {}])
+console.log(
+	out1 instanceof type.errors ? out1.count : 0,
+	out2 instanceof type.errors ? out2.count : 0
+)
+`
+				},
+				tempPath("stopsAtFirstUnion")
+			)
+			const js = await bundleMain(root, { errors: "first" })
+			attest(run(js).trim()).equals("1 1")
+		})
+
+		it("does not unwrap assert-only validators read by non-.assert operations", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+const Destructured = type({ a: "string" })
+const { assert } = Destructured
+
+const Inspected = type({ b: "number" })
+const hasAssert = "assert" in Inspected && typeof Inspected === "function"
+
+const Passed = type({ c: "boolean" })
+const runAssert = (v: typeof Passed, data: unknown) => v.assert(data)
+
+const Optional = type({ d: "string" })
+
+console.log(
+	JSON.stringify([
+		assert({ a: "ok" }),
+		hasAssert,
+		Inspected.assert({ b: 1 }),
+		runAssert(Passed, { c: true }),
+		Optional?.assert({ d: "hi" })
+	])
+)
+`
+				},
+				tempPath("smallestAssertNonMember")
+			)
+			const js = await bundleMain(root, { preset: "smallest" })
+			attest(run(js).trim()).equals(
+				'[{"a":"ok"},true,{"b":1},{"c":true},{"d":"hi"}]'
+			)
+		})
+
 		it("folds withContext to identity when no callback reads context", async () => {
 			const root = writeFixture(
 				{

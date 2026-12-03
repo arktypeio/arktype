@@ -21,6 +21,7 @@ export {
 	labelsValues,
 	listsUnions,
 	readsContext,
+	stopsAtFirst,
 	transformsBranches,
 	traversesUnions
 } from "./shared/issueFeatures.ts"

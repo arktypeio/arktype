@@ -84,9 +84,19 @@ contextualize(() => {
 
 	it("array.repeat", () => {
 		attest<[], array.repeat<"a", 0>>()
+		attest<["a"], array.repeat<"a", 1>>()
 		attest<["a", "a", "a"], array.repeat<"a", 3>>()
+		attest<10, array.repeat<1, 10>["length"]>()
+		attest<99, array.repeat<1, 99>["length"]>()
+		attest<100, array.repeat<1, 100>["length"]>()
 		// at and past a power of two
 		attest<512, array.repeat<1, 512>["length"]>()
 		attest<513, array.repeat<1, 513>["length"]>()
+		// wide, union, never, and non-natural numbers
+		attest<"a"[], array.repeat<"a", number>>()
+		attest<["a"] | ["a", "a"], array.repeat<"a", 1 | 2>>()
+		attest({} as array.repeat<"a", never>).type.toString("never")
+		attest({} as array.repeat<"a", -1>).type.toString("never")
+		attest({} as array.repeat<"a", 1.5>).type.toString("never")
 	})
 })

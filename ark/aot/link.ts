@@ -1181,64 +1181,60 @@ class Linker {
 	// private and read only as `.assert`
 	private readAssertAsCreated(): void {
 		const creatorPattern =
-			/\bconst (create\w+) = \([^)]*\) => {\s*const validator = { assert: ([^\n]+) }\s*return validator\s*}/
+			/\bconst (create\w+) = \([^)]*\) => {\s*const validator = { assert: ([^\n]+) }\s*return validator\s*}/g
 		for (const unit of this.units) {
 			if (unit.isSite) continue
-			const match = creatorPattern.exec(unit.module.source)
-			if (!match) continue
-			const binding = unit.module.scopes.root.bindings[match[1]]
-			if (!binding) continue
-			const reads = this.readsByBinding.get(binding)
-			if (!reads?.length) continue
-			const memberReads: [Unit, MemberExpression][] = []
-			let canUnwrap = true
-			for (const { unit: site, reference } of reads) {
-				if (!site.isSite) {
-					canUnwrap = false
-					break
-				}
-				const call = reference.id.parent
-				const declarator =
-					call?.type === "CallExpression" && call.callee === reference.id ?
-						call.parent
-					:	undefined
-				const target =
-					(
-						declarator?.type === "VariableDeclarator" &&
-						declarator.init === call &&
-						declarator.id.type === "Identifier"
-					) ?
-						site.module.scopes.bindingsById.get(declarator.id)
-					:	undefined
-				if (
-					!target?.references.length ||
-					target.exportNames.length ||
-					target.writes.length
-				) {
-					canUnwrap = false
-					break
-				}
-				for (const { id } of target.references) {
-					const parent = id.parent
-					if (!readsAssert(parent) || parent.object !== id) {
+			for (const match of unit.module.source.matchAll(creatorPattern)) {
+				const binding = unit.module.scopes.root.bindings[match[1]]
+				if (!binding) continue
+				const reads = this.readsByBinding.get(binding)
+				if (!reads?.length) continue
+				const memberReads: [Unit, MemberExpression][] = []
+				let canUnwrap = true
+				for (const { unit: site, reference } of reads) {
+					if (!site.isSite) {
 						canUnwrap = false
 						break
 					}
-					memberReads.push([site, parent])
+					const call = reference.id.parent
+					const declarator =
+						call?.type === "CallExpression" && call.callee === reference.id ?
+							call.parent
+						:	undefined
+					const target =
+						(
+							declarator?.type === "VariableDeclarator" &&
+							declarator.init === call &&
+							declarator.id.type === "Identifier"
+						) ?
+							site.module.scopes.bindingsById.get(declarator.id)
+						:	undefined
+					if (
+						!target?.references.length ||
+						target.exportNames.length ||
+						target.writes.length
+					) {
+						canUnwrap = false
+						break
+					}
+					for (const { id } of target.references) {
+						const parent = id.parent
+						if (!readsAssert(parent) || parent.object !== id) {
+							canUnwrap = false
+							break
+						}
+						memberReads.push([site, parent])
+					}
+					if (!canUnwrap) break
 				}
-				if (!canUnwrap) break
+				if (!canUnwrap) continue
+				const open = unit.module.source.indexOf("{ assert: ", match.index)
+				const close = open + "{ assert: ".length + match[2].length
+				unit.edits.remove(open, open + "{ assert: ".length)
+				unit.edits.remove(close, close + " }".length)
+				for (const [site, read] of memberReads)
+					site.edits.remove(read.object.end, read.end)
 			}
-			if (!canUnwrap) continue
-			const open = unit.module.source.indexOf("{ assert: ", match.index)
-			const lineEnd = unit.module.source.indexOf("\n", open)
-			const close = unit.module.source.lastIndexOf(
-				" }",
-				lineEnd === -1 ? unit.module.source.length : lineEnd
-			)
-			unit.edits.remove(open, open + "{ assert: ".length)
-			unit.edits.remove(close, close + " }".length)
-			for (const [site, read] of memberReads)
-				site.edits.remove(read.object.end, read.end)
 		}
 	}
 
@@ -1591,6 +1587,7 @@ const readsAllows = (read: Node | null | undefined): read is MemberExpression =>
 const readsAssert = (read: Node | null | undefined): read is MemberExpression =>
 	read?.type === "MemberExpression" &&
 	!read.computed &&
+	!read.optional &&
 	read.property.type === "Identifier" &&
 	read.property.name === "assert" &&
 	!isWriteTarget(read)
