@@ -110,7 +110,7 @@ We will not tolerate any form of disrespect toward members of our community. Ple
 
 ## Sponsorship
 
-We've been working full-time on this project for multiple years and it means a lot to have the community behind us.
+We've been working on this project for multiple years and it means a lot to have the community behind us.
 
 If the project has been useful to you and you are in a financial position to do so, please chip in via [GitHub Sponsors](https://github.com/sponsors/arktypeio).
 

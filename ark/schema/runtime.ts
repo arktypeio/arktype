@@ -1,4 +1,5 @@
 import { throwParseError, type Fn } from "@ark/util"
+export { hasOwn } from "@ark/util"
 import type { ArkSchemaConfig, ResolvedConfig } from "./config.ts"
 import { copyConfig, isSameConfig } from "./shared/configured.ts"
 
@@ -20,6 +21,7 @@ export {
 	labelsValues,
 	listsUnions,
 	readsContext,
+	stopsAtFirst,
 	transformsBranches,
 	traversesUnions
 } from "./shared/issueFeatures.ts"

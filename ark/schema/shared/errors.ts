@@ -28,6 +28,7 @@ import type { Locale } from "./locale.ts"
 import {
 	describeActual,
 	describeUnwrittenActual,
+	initDescribedActual,
 	writeLine,
 	writeMessage
 } from "./enWriters.ts"
@@ -108,6 +109,17 @@ const writtenKey = Symbol("written")
 const localeKey = Symbol("locale")
 const configKey = Symbol("config")
 
+const writeIssues = (errors: ArkErrors): ArkError[] => {
+	const issues = errors._
+	if (errors[writtenKey] < issues.length) {
+		const locale = selectedLocaleOf(errors)
+		const config = errors[configKey]
+		while (errors[writtenKey] < issues.length)
+			writeError(issues[errors[writtenKey]++], config, locale)
+	}
+	return issues
+}
+
 const hasInstance = Function.prototype[Symbol.hasInstance]
 
 /**
@@ -144,14 +156,7 @@ export class ArkErrors extends BaseArkErrors {
 	 * locale selected when they were first read.
 	 */
 	override get issues(): readonly ArkError[] {
-		const issues = this._
-		if (this[writtenKey] < issues.length) {
-			const locale = selectedLocaleOf(this)
-			const config = this[configKey]
-			while (this[writtenKey] < issues.length)
-				writeError(issues[this[writtenKey]++], config, locale)
-		}
-		return serializableErrors(issues)
+		return serializableErrors(writeIssues(this))
 	}
 
 	/** @internal the first of issues, its text written alone */
@@ -178,7 +183,7 @@ export class ArkErrors extends BaseArkErrors {
 	 * A human-readable summary of all errors.
 	 */
 	override get summary(): string {
-		const issues = this.issues
+		const issues = writeIssues(this)
 		return summarize(issues, selectedLocaleOf(this))
 	}
 
@@ -271,7 +276,10 @@ export const errorOfIssue = (
 		config
 	)
 	// its line is the validator's, which wrote it as arktype would have
-	if (!isCustomIssue(issue)) templated.add(error)
+	if (!isCustomIssue(issue)) {
+		templated.add(error)
+		hasTemplated = true
+	}
 	if (!prefix.length && issue._l !== undefined) noteLine(error, issue._l)
 	if (issue._n !== undefined) labeledIssue(error, issue._n)
 	return error
@@ -946,6 +954,7 @@ const stampError = (
 	input?: ArkErrorContextInput
 ): ArkError => {
 	new ErrorSource(error, input ? new Supplied(config, input) : config)
+	initDescribedActual(error)
 	return error
 }
 
@@ -1038,10 +1047,12 @@ const relativeTo = (
 
 // errors whose message is one a union or intersection's errors share
 const sharing = new WeakSet<ArkError>()
+let hasSharing = false
 
 // errors whose message a standalone validator or another copy of arktype
 // wrote from what it expected, though it's held as if it were configured
 const templated = new WeakSet<ArkError>()
+let hasTemplated = false
 
 // what tells that of a standalone validator's issue, for what reads one
 export { isCustomIssue }
@@ -1058,6 +1069,7 @@ export const asTemplated = <error extends ArkIssue>(
 ): error => {
 	if (isArkError(error)) {
 		templated.add(error)
+		hasTemplated = true
 		if (line !== undefined) noteLine(error, line)
 	} else if (line !== undefined) (error as mutable<ArkIssue>)._l = line
 	// read what was expected back from a templated message so both dynamic
@@ -1086,7 +1098,10 @@ export const asLabeled = <error extends ArkIssue>(
 	error: error,
 	label: string
 ): error => {
-	if (isArkError(error)) templated.add(error)
+	if (isArkError(error)) {
+		templated.add(error)
+		hasTemplated = true
+	}
 	labeledIssue(error, label)
 	const unlabeled = error.message?.slice(label.length + 1)
 	if (unlabeled?.startsWith("must be ")) error.expected = unlabeled.slice(8)
@@ -1098,8 +1113,8 @@ export const asLabeled = <error extends ArkIssue>(
  * supplied where it was raised, rather than written from what it expected
  */
 export const isCustom = (error: ArkError): boolean => {
-	if (templated.has(error)) return false
-	if (sharing.has(error)) return true
+	if (hasTemplated && templated.has(error)) return false
+	if (hasSharing && error.code === "union" && sharing.has(error)) return true
 	const source = ErrorSource.of(error)
 	let config: ResolvedConfig
 	if (source instanceof Supplied) {
@@ -1250,6 +1265,7 @@ const writeAtPaths = (
 		if (shared) {
 			error.message = shared
 			sharing.add(error)
+			hasSharing = true
 		}
 		// a message configured for one below the root is written once, at its
 		// whole path, from what it expects of the value there
@@ -1340,7 +1356,11 @@ export const writeText = (
 			message === writeMessage && described ? `must be ${expected}`
 			: typeof message === "function" ? message(error as never, locale)
 			: message
-		if (message === defaultConfig[code].message) labelMessage(error, locale)
+		if (
+			message === defaultConfig[code].message &&
+			(meta?.label !== undefined || code === "required" || code === "union")
+		)
+			labelMessage(error, locale)
 	}
 }
 
@@ -1509,6 +1529,7 @@ const summarize = (
 	issues: readonly ArkError[],
 	locale: Locale.Resolved
 ): string => {
+	if (issues.length === 1) return errorLineOf(issues[0], locale)
 	let result = ""
 	for (let i = 0; i < issues.length; i++)
 		result += (i ? "\n" : "") + errorLineOf(issues[i], locale)

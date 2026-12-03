@@ -249,17 +249,17 @@ A backreference matches the same string its group did, so it repeats that branch
 
 ```ts
 const double = regex("^(a|b)\\1$")
-// const double: Regex<"bb" | "aa", {
+// const double: Regex<"aa" | "bb", {
 //     captures: ["a"] | ["b"];
 // }>
 
 const quoted = regex("^(?<q>'|\")x\\k<q>$")
-// const quoted: Regex<"\"x\"" | "'x'", {
+// const quoted: Regex<"'x'" | "\"x\"", {
 //     captures: ["'"] | ["\""];
 //     names: {
-//         q: "\"";
-//     } | {
 //         q: "'";
+//     } | {
+//         q: "\"";
 //     };
 // }>
 ```
@@ -391,6 +391,7 @@ Most of these would also throw from `new RegExp()`. The rest are valid at runtim
 | `Empty character set [] is unsatisfiable` | `"[]"` | valid; never matches |
 | `\n should be specified with a single backslash like regex('\n')` | `"\\n"` | valid |
 | `\cX notation is not supported. Use hex (\x) or unicode (\u) instead.` | `"\\cJ"` | valid |
+| `regex() requires a string literal pattern. Use regex.as() to cast a dynamic pattern or new RegExp() instead.` | `pattern` (`string`), `` `^${string}$` `` | valid |
 
 ## Escapes
 
@@ -415,7 +416,7 @@ Some patterns that `new RegExp()` throws on aren't caught:
 
 - Unknown Unicode property names under `u` or `v`, like `"\\p{Foo}"`.
 
-The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, are validated for ES2024 class-set syntax (unescaped dashes/syntax characters, reserved double punctuators, mixed or malformed `--`/`&&` operations, and strings a negated class could match, like `[^\q{ab}]`) and widen to `string`; see [known gaps](https://arktype.io/docs/regex/faq#known-gaps).
+The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, are validated for ES2024 class-set syntax (unescaped dashes/syntax characters, reserved double punctuators, mixed or malformed `--`/`&&` operations, and strings a negated class could match, like `[^\q{ab}]`) and widen to `string`.
 
 ## Escape hatch
 
@@ -507,7 +508,7 @@ const ab = anchored("a(b)")
 
 ## `regex.as`
 
-If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), or uses syntax ArkRegex [rejects](https://arktype.io/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
+If an expression is too long or complex for TypeScript to infer (e.g. you see `Type instantiation is excessively deep`), is dynamic (a non-literal `string` or template literal like `` `^${string}$` ``), or uses syntax ArkRegex [rejects](https://arktype.io/docs/regex/errors#what-isnt-checked), type it yourself with `regex.as`. It skips parsing and validation entirely:
 
 ```ts
 import { regex } from "arkregex"
@@ -621,10 +622,9 @@ const abc = regex("^[abc]$")
 
 ## Which patterns infer the wrong type?
 
-An inferred type is meant to include every string the expression matches. These currently don't:
+An inferred type is meant to include every string the expression matches. One case currently doesn't:
 
 - A bounded run of more than 308 digits, like `\d{309}`, infers `` `${number}` ``, which can't hold a number that large. An unbounded run like `\d+` infers `string`.
-- The `v` flag's nested classes and set operations, like `[[a-z]--[aeiou]]`, aren't parsed.
 
 `.test()` narrows its input in both branches, so the `false` branch removes strings that didn't match whenever the inferred type was widened:
 

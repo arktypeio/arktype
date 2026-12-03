@@ -16,7 +16,6 @@ import type {
 	IndexedCaptures,
 	NamedCaptures,
 	Regex,
-	RegexContext,
 	UnicodeFlag
 } from "./regex.ts"
 
@@ -24,13 +23,13 @@ export interface State extends State.Group {
 	unscanned: string
 	groups: State.Group[]
 	/** the initial flags passed to the root of the expression */
-	flags: Flags
+	flags: string
 }
 
 export declare namespace State {
 	export type from<s extends State> = s
 
-	export type initialize<source extends string, flags extends Flags> = from<{
+	export type initialize<source extends string, flags extends string> = from<{
 		unscanned: source
 		groups: []
 		capture: never
@@ -184,6 +183,26 @@ export declare namespace s {
 		flags: s["flags"]
 	}>
 
+	export type shiftQuantifiableRun<
+		s extends State,
+		prefix extends string,
+		root extends RegexAst,
+		unscanned extends string
+	> = State.from<{
+		unscanned: unscanned
+		groups: s["groups"]
+		capture: s["capture"]
+		branches: s["branches"]
+		sequence: pushQuantifiable<
+			pushQuantifiable<s["sequence"], s["root"]>,
+			prefix
+		>
+		root: root
+		caseInsensitive: s["caseInsensitive"]
+		multiline: s["multiline"]
+		flags: s["flags"]
+	}>
+
 	export type shiftCasedChar<
 		s extends State,
 		root extends RegexAst,
@@ -327,23 +346,90 @@ export declare namespace s {
 	export type finalize<s extends State> =
 		s["groups"] extends [unknown, ...unknown[]] ?
 			ErrorMessage<writeUnclosedGroupMessage<")">>
-		:	finalizeRegexOrError<
-				finalizeTree<
-					State.Group.finalize<s>,
-					{
-						captures: EmptyCaptures
-						names: {}
-						priorBranchNames: never
-						flags: s["flags"]
-						errors: []
-					}
-				>
+		:	finalizeAst<State.Group.finalize<s>, s["flags"]>
+
+	type finalizeAst<ast, flags extends string> =
+		[ast] extends [string] ?
+			applyAnchors<ast> extends infer pattern extends string ?
+				contains<pattern, ZeroWidthSpace> extends false ?
+					Regex<
+						pattern,
+						flags extends "" ? {}
+						:	{ flags: flags extends Flags ? flags : Flags }
+					>
+				: contains<pattern, StartAnchorMarker> extends false ?
+					contains<pattern, EndAnchorMarker> extends false ?
+						Regex<
+							pattern,
+							flags extends "" ? {}
+							:	{ flags: flags extends Flags ? flags : Flags }
+						>
+					:	ErrorMessage<writeMidAnchorError<"$">>
+				:	ErrorMessage<writeMidAnchorError<"^">>
+			:	never
+		:	finalizeRoot<
+				ast,
+				{
+					captures: EmptyCaptures
+					names: {}
+					priorBranchNames: never
+					flags: flags
+					errors: []
+				}
 			>
+
+	type unanchorRoot<ast> =
+		[ast] extends [SequenceTree] ?
+			ast["ast"] extends (
+				[
+					infer first extends `${StartAnchorMarker}${string}`,
+					...infer middle,
+					infer last extends `${string}${EndAnchorMarker}`
+				]
+			) ?
+				stripOuterAnchors<stripStartAnchor<first>, middle, stripEndAnchor<last>>
+			:	null
+		:	null
+
+	type finalizeRoot<ast, ctx extends FinalizationContext> =
+		unanchorRoot<ast> extends infer anchored extends unknown[] ?
+			finalizeAnchoredOrError<SequenceTree.finalizeAnchored<anchored, ctx>>
+		:	finalizeRegexOrError<finalizeTree<ast, ctx>>
+
+	type stripStartAnchor<s extends string> =
+		s extends `${StartAnchorMarker}${infer rest}` ? rest : never
+
+	type stripEndAnchor<s extends string> =
+		s extends `${infer init}${EndAnchorMarker}` ? init : never
+
+	type stripOuterAnchors<
+		firstRest extends string,
+		middle extends unknown[],
+		lastInit extends string
+	> = [
+		...([firstRest] extends [""] ? [] : [firstRest]),
+		...middle,
+		...([lastInit] extends [""] ? [] : [lastInit])
+	]
+
+	type finalizeAnchoredOrError<r extends FinalizationResult> =
+		r["ctx"]["errors"] extends [] ?
+			contains<r["pattern"], ZeroWidthSpace> extends false ?
+				Regex<r["pattern"], finalizeContext<r["ctx"]>>
+			: contains<r["pattern"], StartAnchorMarker> extends false ?
+				contains<r["pattern"], EndAnchorMarker> extends false ?
+					Regex<r["pattern"], finalizeContext<r["ctx"]>>
+				:	ErrorMessage<writeMidAnchorError<"$">>
+			:	ErrorMessage<writeMidAnchorError<"^">>
+		:	Exclude<r["ctx"]["errors"][0], undefined>
 
 	type finalizeRegexOrError<r extends FinalizationResult> =
 		r["ctx"]["errors"] extends [] ?
 			applyAnchors<r["pattern"]> extends infer pattern extends string ?
-				// check the negation in case pattern is a union in which some
+				// fast single-pass check: anchor markers contain ZeroWidthSpace
+				contains<pattern, ZeroWidthSpace> extends false ?
+					Regex<pattern, finalizeContext<r["ctx"]>>
+				: // check the negation in case pattern is a union in which some
 				// branches contain invalid anchors
 				contains<pattern, StartAnchorMarker> extends false ?
 					contains<pattern, EndAnchorMarker> extends false ?
@@ -373,14 +459,17 @@ export declare namespace s {
 	type finalizeContextWithoutCaptures<ctx extends FinalizationContext> =
 		ctx["flags"] extends "" ? {}
 		:	{
-				flags: ctx["flags"]
+				flags: ctx["flags"] extends Flags ? ctx["flags"] : Flags
 			}
 
 	type finalizeContextWithCaptures<ctx extends FinalizationContext> =
 		keyof ctx["names"] extends never ?
 			ctx["flags"] extends "" ?
 				{ captures: ctx["captures"] }
-			:	{ captures: ctx["captures"]; flags: ctx["flags"] }
+			:	{
+					captures: ctx["captures"]
+					flags: ctx["flags"] extends Flags ? ctx["flags"] : Flags
+				}
 		: ctx["flags"] extends "" ?
 			{
 				captures: ctx["captures"]
@@ -389,7 +478,7 @@ export declare namespace s {
 		:	{
 				captures: ctx["captures"]
 				names: ctx["names"]
-				flags: ctx["flags"]
+				flags: ctx["flags"] extends Flags ? ctx["flags"] : Flags
 			}
 }
 
@@ -451,7 +540,7 @@ export declare namespace ReferenceNode {
 	type inferReference<
 		to extends string | undefined,
 		caseInsensitive extends boolean,
-		flags extends Flags
+		flags extends string
 	> =
 		to extends string ?
 			caseInsensitive extends true ?
@@ -501,6 +590,31 @@ export declare namespace SequenceTree {
 		self extends SequenceTree,
 		ctx extends FinalizationContext
 	> = _finalize<self["ast"], "", ctx>
+
+	// top-level `^...$` sequence: prior to stripping `^`, `pattern` always began
+	// with StartAnchorMarker so `appendNonRedundant` always produced `${pattern}${r}`
+	export type finalizeAnchored<
+		tree extends unknown[],
+		ctx extends FinalizationContext
+	> =
+		tree extends [infer only] ? finalizeTree<only, ctx>
+		:	_finalizeAnchored<tree, "", ctx>
+
+	type _finalizeAnchored<
+		tree extends unknown[],
+		pattern extends string,
+		ctx extends FinalizationContext
+	> =
+		tree extends [infer head, ...infer tail] ?
+			finalizeTree<head, ctx> extends infer r ?
+				r extends FinalizationResult ?
+					_finalizeAnchored<tail, `${pattern}${r["pattern"]}`, r["ctx"]>
+				:	never
+			:	never
+		:	FinalizationResult.from<{
+				pattern: pattern
+				ctx: ctx
+			}>
 
 	type _finalize<
 		tree extends unknown[],
@@ -561,15 +675,37 @@ export declare namespace UnionTree {
 					[...acc, finalizeBranch<ctx, r>],
 					ctx,
 					r["ctx"]["captures"],
-					priorNames | (unionKeyOf<r["ctx"]["names"]> & string)
+					r["ctx"]["captures"]["length"] extends priorCaptures["length"] ?
+						priorNames
+					:	priorNames | (unionKeyOf<r["ctx"]["names"]> & string)
 				>
 			:	never
+		: priorCaptures["length"] extends ctx["captures"]["length"] ?
+			finalizeCapturelessBranches<acc[number], ctx>
 		:	finalizeBranches<
 				keyof acc,
 				acc,
 				ctx,
 				extractNewCaptures<ctx["captures"], priorCaptures>
 			>
+
+	type finalizeCapturelessBranches<
+		branch extends FinalizedBranch,
+		ctx extends FinalizationContext
+	> =
+		branch extends unknown ?
+			FinalizationResult.from<{
+				pattern: branch["pattern"]
+				ctx: branch["errors"] extends [] ? ctx
+				:	{
+						flags: ctx["flags"]
+						captures: ctx["captures"]
+						names: ctx["names"]
+						priorBranchNames: ctx["priorBranchNames"]
+						errors: branch["errors"]
+					}
+			}>
+		:	never
 
 	// groups in previous branches can't participate in a match, so they are
 	// captured as undefined (and prior branch group names are tracked separately
@@ -602,7 +738,11 @@ export declare namespace UnionTree {
 		r extends unknown ?
 			FinalizedBranch.from<{
 				pattern: r["pattern"]
-				captures: extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
+				captures: r["ctx"]["captures"]["length"] extends (
+					ctx["captures"]["length"]
+				) ?
+					[]
+				:	extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
 				// undefined will be added to named captures as needed
 				// by finalizeBranches since it can be done in one step
 				names: r["ctx"]["names"]
@@ -775,14 +915,13 @@ export declare namespace GroupTree {
 		name extends string,
 		index extends number,
 		pattern extends string,
-		ctx extends FinalizationContext
+		ctx extends FinalizationContext,
+		clean extends string = anchorsAway<pattern>
 	> = FinalizationContext.from<{
-		// replace undefined (representing a group being parsed)
-		// with the inferred reference
-		captures: setIndex<ctx["captures"], index, anchorsAway<pattern>>
+		// replace IncompleteCaptureGroup with the inferred reference
+		captures: setCapture<ctx["captures"], index, clean>
 		names: {
-			[k in keyof ctx["names"]]: k extends name ? anchorsAway<pattern>
-			:	ctx["names"][k]
+			[k in keyof ctx["names"]]: k extends name ? clean : ctx["names"][k]
 		}
 		priorBranchNames: ctx["priorBranchNames"]
 		flags: ctx["flags"]
@@ -794,12 +933,26 @@ export declare namespace GroupTree {
 		pattern extends string,
 		ctx extends FinalizationContext
 	> = FinalizationContext.from<{
-		captures: setIndex<ctx["captures"], index, anchorsAway<pattern>>
+		captures: setCapture<ctx["captures"], index, anchorsAway<pattern>>
 		names: ctx["names"]
 		priorBranchNames: ctx["priorBranchNames"]
 		flags: ctx["flags"]
 		errors: ctx["errors"]
 	}>
+
+	// fast path when the capture being closed is the last entry (no nested captures)
+	type setCapture<
+		captures extends IndexedCaptures,
+		index extends number,
+		value extends string
+	> =
+		captures extends (
+			[...infer prefix extends IndexedCaptures, IncompleteCaptureGroup]
+		) ?
+			prefix["length"] extends index ?
+				[...prefix, value]
+			:	setIndex<captures, index, value>
+		:	setIndex<captures, index, value>
 }
 
 export interface QuantifierTree<ast extends RegexAst = RegexAst> {
@@ -814,23 +967,31 @@ export declare namespace QuantifierTree {
 		self extends QuantifierTree,
 		ctx extends FinalizationContext
 	> =
-		finalizeTree<self["ast"], ctx> extends infer r extends FinalizationResult ?
+		self["ast"] extends string ?
+			FinalizationResult.from<{
+				pattern: quantify<self["ast"], self["min"], self["max"]>
+				ctx: ctx
+			}>
+		: finalizeTree<self["ast"], ctx> extends (
+			infer r extends FinalizationResult
+		) ?
 			finalizeQuantifierResult<self, ctx, r>
 		:	never
 
 	type finalizeQuantifierResult<
 		self extends QuantifierTree,
 		ctx extends FinalizationContext,
-		r extends FinalizationResult,
-		quantifiedCaptures extends IndexedCaptures = extractNewCaptures<
-			ctx["captures"],
-			r["ctx"]["captures"]
-		>
+		r extends FinalizationResult
 	> =
 		self["min"] extends 0 ?
-			quantifiedCaptures extends [] ?
+			r["ctx"]["captures"]["length"] extends ctx["captures"]["length"] ?
 				finalizeNonZeroMinQuantified<self, r>
-			:	finalizeZeroMinQuantifiedWithCaptures<self, ctx, r, quantifiedCaptures>
+			:	finalizeZeroMinQuantifiedWithCaptures<
+					self,
+					ctx,
+					r,
+					extractNewCaptures<ctx["captures"], r["ctx"]["captures"]>
+				>
 		:	finalizeNonZeroMinQuantified<self, r>
 
 	type finalizeNonZeroMinQuantified<
@@ -914,7 +1075,10 @@ type extractNewCaptures<
 		elements
 	:	[]
 
-export interface FinalizationContext extends Required<RegexContext> {
+export interface FinalizationContext {
+	captures: IndexedCaptures
+	names: NamedCaptures
+	flags: string
 	priorBranchNames: string
 	errors: ErrorMessage[]
 }

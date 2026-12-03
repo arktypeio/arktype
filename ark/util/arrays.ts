@@ -129,31 +129,192 @@ export declare namespace array {
 		i["length"] extends count ? result
 		:	_multiply<base, [...result, ...base], count, [...i, 1]>
 
-	// inferred so checking this declaration doesn't build every power of two
 	export type repeat<element, count extends number> =
-		powersOfTwo<seedOf<count>> extends infer segments extends 1[][] ?
-			buildFromSegments<element, [], dropLongerThan<count, segments>, count>
-		:	never
+		number extends count ? element[] : repeatDigits<element, `${count}`, []>
 
-	type buildFromSegments<
-		element,
-		result extends 1[],
-		segments extends 1[][],
-		count extends number,
-		next extends 1[] = [...result, ...segments[0]]
-	> =
-		// next is just right
-		next["length"] extends count ? { [i in keyof next]: element }
-		: `${count}` extends keyof next ?
-			// next is too long
-			buildFromSegments<element, result, nextSegments<segments>, count>
-		:	// next is too short
-			buildFromSegments<element, next, nextSegments<segments>, count>
-
-	type nextSegments<segments extends 1[][]> =
-		segments extends [unknown, ...infer nextSegments extends 1[][]] ?
-			nextSegments
-		:	never
+	type repeatDigits<element, digits extends string, acc extends element[]> =
+		digits extends `${infer d}${infer rest}` ?
+			repeatDigits<
+				element,
+				rest,
+				d extends "0" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc
+					]
+				: d extends "1" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element
+					]
+				: d extends "2" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element
+					]
+				: d extends "3" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element
+					]
+				: d extends "4" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "5" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "6" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "7" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "8" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "9" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				:	never
+			>
+		:	acc
 
 	export type minLength<element, minLength extends number> = readonly [
 		...multiply<[element], minLength>,
@@ -381,11 +542,28 @@ export type applyElementLabels<
 	t extends readonly unknown[],
 	labels extends readonly unknown[]
 > =
+	(
+		t extends unknown ?
+			number extends t["length"] ? _applyElementLabels<t, labels>
+			: [t["length"], labels["length"]] extends (
+				[Required<t>["length"], t["length"]]
+			) ?
+				{ readonly [i in keyof labels]: t[i & keyof t] }
+			:	_applyElementLabels<t, labels>
+		:	never
+	) extends infer r extends readonly unknown[] ?
+		r
+	:	never
+
+type _applyElementLabels<
+	t extends readonly unknown[],
+	labels extends readonly unknown[]
+> =
 	labels extends [unknown, ...infer labelsTail] ?
 		t extends readonly [infer head, ...infer tail] ?
 			readonly [
 				...labelElement<head, labels>,
-				...applyElementLabels<tail, labelsTail>
+				..._applyElementLabels<tail, labelsTail>
 			]
 		:	applyOptionalElementLabels<Required<t>, labels>
 	:	t
@@ -442,18 +620,3 @@ type _setIndex<
 	arr extends readonly [infer head, ...infer tail] ?
 		_setIndex<tail, i, to, [...result, result["length"] extends i ? to : head]>
 	:	result
-
-// powers of two to 2^13, largest first; 2^14 is too large to represent
-type powersOfTwo<segments extends 1[][]> =
-	segments["length"] extends 15 ? segments
-	:	powersOfTwo<[[...segments[0], ...segments[0]], ...segments]>
-
-// defers powersOfTwo until count is known, sharing one list across counts
-type seedOf<count> = count extends unknown ? [[1], []] : never
-
-type dropLongerThan<n extends number, segments extends 1[][]> =
-	segments extends [infer head extends 1[], ...infer tail extends 1[][]] ?
-		`${n}` extends keyof head ?
-			dropLongerThan<n, tail>
-		:	segments
-	:	segments

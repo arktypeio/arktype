@@ -168,6 +168,12 @@ export const discriminateUnion = (node: Union.Node): Discriminant | null => {
 		!node.ordered && node.branches.length >= 16 ?
 			fastCoveringCandidates(node.branches)
 		:	undefined
+	if (
+		!candidates &&
+		node.branches.length >= 16 &&
+		hasNoObjectDiscriminant(node.branches)
+	)
+		return null
 	if (!candidates) {
 		candidates = []
 		for (let lIndex = 0; lIndex < node.branches.length - 1; lIndex++) {
@@ -555,6 +561,34 @@ const fastCoveringCandidates = (
 			candidates.push({ kind: "domain", path: [key], cases: domainCases })
 	}
 	return candidates.length ? candidates : undefined
+}
+
+// plain object intersections without index signatures or tuples can only
+// produce a unit or domain disjoint at a property key where at least two
+// branches have distinct values
+const hasNoObjectDiscriminant = (
+	branches: readonly Union.ChildNode[]
+): boolean => {
+	const valueByKey = new Map<Key, BaseRoot>()
+	for (let i = 0; i < branches.length; i++) {
+		const input = branches[i]._in
+		if (
+			!input.is("intersection") ||
+			input.hasAlias ||
+			!input.basis?.is("domain") ||
+			input.basis.domain !== "object" ||
+			!input.structure ||
+			input.structure.index?.length ||
+			input.structure.sequence
+		)
+			return false
+		for (const prop of input.structure.props) {
+			const seen = valueByKey.get(prop.key)
+			if (seen === undefined) valueByKey.set(prop.key, prop.value)
+			else if (seen !== prop.value) return false
+		}
+	}
+	return true
 }
 
 // whether a branch's input is strictly restricted to its own case(s) at
@@ -1151,6 +1185,36 @@ export const reduceBranches = ({
 		if (indices.length >= 16 && depth < 32) {
 			const structureAt = (i: number) =>
 				(branches[i] as Intersection.Node).structure!
+			// closed required-only string-key objects with different key sets are
+			// disjoint, so split them before scanning shared keys or pairs
+			if (
+				depth === 0 &&
+				indices.every(i => {
+					const s = structureAt(i)
+					return (
+						s.undeclared === "reject" &&
+						!s.optional?.length &&
+						!s.index?.length &&
+						s.required!.every(prop => typeof prop.key === "string")
+					)
+				})
+			) {
+				const keyIds = new Map<Key, number>()
+				const byKeySet = new Map<string, number[]>()
+				for (const i of indices) {
+					const ids = structureAt(i).required!.map(prop => {
+						let id = keyIds.get(prop.key)
+						if (id === undefined) keyIds.set(prop.key, (id = keyIds.size))
+						return id
+					})
+					pushAt(byKeySet, ids.sort((l, r) => l - r).join(","), i)
+				}
+				if (byKeySet.size > 1) {
+					for (const bucket of byKeySet.values())
+						reduceObjectSubset(bucket, splitKeys, depth + 1)
+					return
+				}
+			}
 			for (const { key } of structureAt(indices[0]).required!) {
 				if (splitKeys.has(key)) continue
 				let allRequired = true
@@ -1289,24 +1353,49 @@ const mergeAlike = (
 	const candidates = mergeCandidates(branches)
 	if (!candidates) return branches
 	const { rangeCandidates, propGroups } = candidates
-	for (let i = 0; i < branches.length; i++) {
-		for (const j of rangeCandidates[i]) {
-			const merged = mergeRangeBranches(branches[i], branches[j])
-			if (!merged) continue
+	if (rangeCandidates) {
+		for (let i = 0; i < branches.length; i++) {
+			for (const j of rangeCandidates[i]) {
+				const merged = mergeRangeBranches(branches[i], branches[j])
+				if (!merged) continue
+				return reduceBranches({
+					branches: branches.flatMap((branch, k) =>
+						k === i ? merged
+						: k === j ? []
+						: branch
+					)
+				})
+			}
+		}
+	}
+	if (propGroups.length) {
+		const mergePass: PropMergePass = {
+			replacements: new Map(),
+			dropped: new Set(),
+			claimed: new Set()
+		}
+		for (const { key, indices } of propGroups) {
+			const available = indices.filter(idx => !mergePass.claimed.has(idx))
+			if (available.length >= 2)
+				mergePropGroup(branches, available, key, mergePass)
+		}
+		if (mergePass.replacements.size) {
 			return reduceBranches({
 				branches: branches.flatMap((branch, k) =>
-					k === i ? merged
-					: k === j ? []
+					mergePass.replacements.has(k) ? mergePass.replacements.get(k)!
+					: mergePass.dropped.has(k) ? []
 					: branch
 				)
 			})
 		}
 	}
-	for (const { key, indices } of propGroups) {
-		const merged = mergePropGroup(branches, indices, key)
-		if (merged) return reduceBranches({ branches: merged })
-	}
 	return branches
+}
+
+type PropMergePass = {
+	replacements: Map<number, Union.ChildNode>
+	dropped: Set<number>
+	claimed: Set<number>
 }
 
 type PropMergeGroup = {
@@ -1315,7 +1404,7 @@ type PropMergeGroup = {
 }
 
 type MergeCandidates = {
-	rangeCandidates: number[][]
+	rangeCandidates: number[][] | undefined
 	propGroups: PropMergeGroup[]
 }
 
@@ -1331,11 +1420,17 @@ const mergeCandidates = (
 		if (id === undefined) ids.set(hashOrKey, (id = ids.size))
 		return id
 	}
-	const hashIds = (nodes: readonly BaseNode[]) =>
-		nodes.map(node => signatureId(node.hash)).join()
+	const hashIds = (nodes: readonly BaseNode[]) => {
+		if (!nodes.length) return ""
+		if (nodes.length === 1) return `${signatureId(nodes[0].hash)}`
+		let s = `${signatureId(nodes[0].hash)}`
+		for (let i = 1; i < nodes.length; i++) s += `,${signatureId(nodes[i].hash)}`
+		return s
+	}
 	const units: number[] = []
 	const intersections: number[] = []
-	for (const [i, branch] of branches.entries()) {
+	for (let i = 0; i < branches.length; i++) {
+		const branch = branches[i]
 		if (branch.is("intersection")) intersections.push(i)
 		else if (
 			branch.is("unit") &&
@@ -1345,44 +1440,65 @@ const mergeCandidates = (
 	}
 	// only an intersection merges, with another or a unit extending its range
 	if (!intersections.length || intersections.length + units.length < 2) return
-	const rangeAlike: Record<string, number[]> = {}
+	const rangeAlike = new Map<string, number[]>()
+	let hasRangePair = false
 	// a range merges with a branch sharing everything else, even with no range of its own
-	for (const [f, family] of rangeFamilies.entries()) {
-		if (
-			!intersections.some(i =>
-				family.kinds.some(
-					kind => (branches[i] as Intersection.Node).inner[kind]
-				)
-			)
-		)
-			continue
-		for (const i of intersections) {
+	for (let f = 0; f < rangeFamilies.length; f++) {
+		const family = rangeFamilies[f]
+		let anyInFamily = false
+		for (let idx = 0; idx < intersections.length; idx++) {
+			const inner = (branches[intersections[idx]] as Intersection.Node).inner
+			for (let k = 0; k < family.kinds.length; k++) {
+				if (inner[family.kinds[k]]) {
+					anyInFamily = true
+					break
+				}
+			}
+			if (anyInFamily) break
+		}
+		if (!anyInFamily) continue
+		for (let idx = 0; idx < intersections.length; idx++) {
+			const i = intersections[idx]
 			const branch = branches[i] as Intersection.Node
-			;(rangeAlike[`${f}:${hashIds(childrenExcept(branch, family.kinds))}`] ??=
-				[]).push(i)
+			const key = `${f}:${hashIds(childrenExcept(branch, family.kinds))}`
+			const bucket = rangeAlike.get(key)
+			if (bucket) {
+				bucket.push(i)
+				hasRangePair = true
+			} else rangeAlike.set(key, [i])
 		}
 	}
 	// props merge only between structures with the same keys, so most never hash
-	const byKeys: Record<string, number[]> = {}
-	for (const i of intersections) {
+	const byKeys = new Map<string, number[]>()
+	for (let idx = 0; idx < intersections.length; idx++) {
+		const i = intersections[idx]
 		const { structure } = branches[i] as Intersection.Node
 		if (!structure) continue
-		const keys = structure.props.map(prop => signatureId(prop.key))
-		;(byKeys[keys.sort((l, r) => l - r).join()] ??= []).push(i)
+		const props = structure.props
+		const keys = new Array<number>(props.length)
+		for (let p = 0; p < props.length; p++) keys[p] = signatureId(props[p].key)
+		keys.sort((l, r) => l - r)
+		const keySig = keys.join()
+		const bucket = byKeys.get(keySig)
+		if (bucket) bucket.push(i)
+		else byKeys.set(keySig, [i])
 	}
 	const propGroupsBySig = new Map<string, PropMergeGroup>()
-	for (const alikeKeys in byKeys) {
-		if (byKeys[alikeKeys].length < 2) continue
-		for (const i of byKeys[alikeKeys]) {
+	for (const bucket of byKeys.values()) {
+		if (bucket.length < 2) continue
+		for (let b = 0; b < bucket.length; b++) {
+			const i = bucket[b]
 			const branch = branches[i] as Intersection.Node
 			const structure = branch.structure!
 			const rest = `${hashIds(childrenExcept(branch, ["structure"]))}|${structure.undeclared}|${hashIds(structure.index ?? [])}|${structure.sequence?.hash}`
 			// the other props keep their order
 			const propNodes = structure.props
 			const propCount = propNodes.length
-			const propIds = propNodes.map(prop => signatureId(prop.hash))
-			const prefix: string[] = new Array(propCount)
-			const suffix: string[] = new Array(propCount)
+			const propIds = new Array<number>(propCount)
+			for (let p = 0; p < propCount; p++)
+				propIds[p] = signatureId(propNodes[p].hash)
+			const prefix = new Array<string>(propCount)
+			const suffix = new Array<string>(propCount)
 			prefix[0] = ""
 			for (let p = 1; p < propCount; p++) {
 				prefix[p] =
@@ -1408,20 +1524,26 @@ const mergeCandidates = (
 			}
 		}
 	}
-	const candidates = branches.map(() => new Set<number>())
-	const pair = (i: number, j: number) =>
-		i < j ? candidates[i].add(j) : candidates[j].add(i)
-	for (const indices of Object.values(rangeAlike)) {
-		for (let a = 0; a < indices.length; a++)
-			for (let b = a + 1; b < indices.length; b++) pair(indices[a], indices[b])
+	const propGroups: PropMergeGroup[] = []
+	for (const group of propGroupsBySig.values())
+		if (group.indices.length >= 2) propGroups.push(group)
+
+	let rangeCandidates: number[][] | undefined
+	if (hasRangePair || units.length) {
+		const candidates = branches.map(() => new Set<number>())
+		const pair = (i: number, j: number) =>
+			i < j ? candidates[i].add(j) : candidates[j].add(i)
+		for (const indices of rangeAlike.values()) {
+			for (let a = 0; a < indices.length; a++) {
+				for (let b = a + 1; b < indices.length; b++)
+					pair(indices[a], indices[b])
+			}
+		}
+		for (const u of units) for (const i of intersections) pair(u, i)
+		rangeCandidates = candidates.map(set => [...set].sort((l, r) => l - r))
 	}
-	for (const u of units) for (const i of intersections) pair(u, i)
-	return {
-		rangeCandidates: candidates.map(set => [...set].sort((l, r) => l - r)),
-		propGroups: [...propGroupsBySig.values()].filter(
-			group => group.indices.length >= 2
-		)
-	}
+	if (!rangeCandidates && !propGroups.length) return
+	return { rangeCandidates, propGroups }
 }
 
 // merge all branches in a prop-alike group that share exact structure/meta
@@ -1429,8 +1551,9 @@ const mergeCandidates = (
 const mergePropGroup = (
 	branches: readonly Union.ChildNode[],
 	indices: readonly number[],
-	propKey: Key
-): Union.ChildNode[] | undefined => {
+	propKey: Key,
+	pass: PropMergePass
+): void => {
 	const byMeta = new Map<string, number[]>()
 	for (const idx of indices) {
 		const branch = branches[idx] as Intersection.Node
@@ -1521,14 +1644,13 @@ const mergePropGroup = (
 			} as never),
 			meta: lead.meta
 		}) as Union.ChildNode
-		const dropped = new Set(matchedIndices)
-		return branches.flatMap((branch, k) =>
-			k === leadIdx ? merged
-			: dropped.has(k) ? []
-			: branch
-		)
+		pass.replacements.set(leadIdx, merged)
+		pass.claimed.add(leadIdx)
+		for (const idx of matchedIndices) {
+			pass.dropped.add(idx)
+			pass.claimed.add(idx)
+		}
 	}
-	return undefined
 }
 
 // branches alike but for their range, like 0 < number < 5 and 3 <= number < 10,
@@ -2455,9 +2577,9 @@ const formatFlatPath = (path: readonly KeyOrKeyNode[]): string =>
 			)
 	})
 
-const morphLabelOf = (morphs: readonly Morph[]): string | undefined => {
-	const names = morphs.map(m => m.name).filter(Boolean)
-	return names.length ? names.join(" -> ") : undefined
+const morphLabelOf = (node: Morph.Node): string | undefined => {
+	const names = (node.piped as Morph[]).map(m => m.name).filter(Boolean)
+	return names.length ? names.join(" -> ") : node.meta.description
 }
 
 const defaultMorphsByKey = (node: Union.ChildNode): Map<PropertyKey, Morph> => {
@@ -2535,8 +2657,8 @@ const describeIndiscriminableDetails = (
 			lRefs[0].node.is("morph") &&
 			rRefs[0].node.is("morph")
 		) {
-			const lName = morphLabelOf(lRefs[0].node.piped as Morph[])
-			const rName = morphLabelOf(rRefs[0].node.piped as Morph[])
+			const lName = morphLabelOf(lRefs[0].node)
+			const rName = morphLabelOf(rRefs[0].node)
 			if (lName && rName && lName !== rName)
 				return `Conflicting morph at ${path}: ${lName} vs ${rName}`
 		}
@@ -2552,8 +2674,8 @@ const describeIndiscriminableDetails = (
 	}
 
 	if (l.is("morph") && r.is("morph")) {
-		const lName = morphLabelOf(l.piped as Morph[])
-		const rName = morphLabelOf(r.piped as Morph[])
+		const lName = morphLabelOf(l)
+		const rName = morphLabelOf(r)
 		if (lName && rName && lName !== rName)
 			return `Conflicting morphs: ${lName} vs ${rName}`
 		if (sameExpression)

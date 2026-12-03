@@ -18,6 +18,7 @@
 		"[onFail](/docs/configuration#onfail)",
 		"[toJsonSchema](/docs/configuration#tojsonschema)",
 		"[metadata](/docs/configuration#metadata)",
-		"[prototypes](/docs/configuration#prototypes)"
+		"[prototypes](/docs/configuration#prototypes)",
+		"[default scope](/docs/configuration#default-scope)"
 	]
 }

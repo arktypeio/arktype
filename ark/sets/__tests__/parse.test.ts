@@ -729,5 +729,106 @@ contextualize(() => {
 			})
 			attest(DefaultDag.allows({})).equals(true)
 		})
+
+		it("discriminated and constant oneOf disjointness fast paths", () => {
+			const DisjointObjects = parse({
+				oneOf: [
+					{
+						type: "object",
+						properties: { group: { const: "x" }, kind: { const: "a" } },
+						required: ["group", "kind"]
+					},
+					{
+						type: "object",
+						properties: { group: { const: "x" }, kind: { const: "b" } },
+						required: ["group", "kind"]
+					},
+					{
+						type: "object",
+						properties: { group: { const: "y" }, kind: { const: "c" } },
+						required: ["group", "kind"]
+					},
+					{
+						type: "object",
+						properties: { group: { const: "y" }, kind: { const: "d" } },
+						required: ["group", "kind"]
+					}
+				]
+			})
+			// reduced directly to a union (not an opaque oneOf predicate)
+			attest(DisjointObjects.is("union")).equals(true)
+			attest(DisjointObjects.allows({ group: "x", kind: "a" })).equals(true)
+			attest(DisjointObjects.allows({ group: "x", kind: "e" })).equals(false)
+
+			const OverlappingObjects = parse({
+				oneOf: [
+					{
+						type: "object",
+						properties: { kind: { const: "a" } },
+						required: ["kind"]
+					},
+					{
+						type: "object",
+						properties: { kind: { const: "a" }, extra: { type: "number" } },
+						required: ["kind"]
+					},
+					{
+						type: "object",
+						properties: { kind: { const: "c" } },
+						required: ["kind"]
+					},
+					{
+						type: "object",
+						properties: { kind: { const: "d" } },
+						required: ["kind"]
+					}
+				]
+			})
+			attest(OverlappingObjects.allows({ kind: "a" })).equals(false)
+			attest(OverlappingObjects.allows({ kind: "a", extra: "bad" })).equals(
+				true
+			)
+			attest(OverlappingObjects.allows({ kind: "c" })).equals(true)
+
+			const DuplicateConsts = parse({
+				oneOf: [{ const: "a" }, { const: "b" }, { const: "c" }, { const: "a" }]
+			})
+			attest(DuplicateConsts.allows("a")).equals(false)
+			attest(DuplicateConsts.allows("b")).equals(true)
+		})
+
+		it("combined bounds, multipleOf, and nullable single-type constraints", () => {
+			const IntRange = parse({
+				type: "integer",
+				minimum: 2,
+				exclusiveMinimum: 0,
+				maximum: 10,
+				exclusiveMaximum: 12,
+				multipleOf: 2
+			})
+			attest(IntRange.allows(2)).equals(true)
+			attest(IntRange.allows(10)).equals(true)
+			attest(IntRange.allows(3)).equals(false)
+			attest(IntRange.allows(0)).equals(false)
+
+			const UnsatisfiableExact = parse({
+				type: "integer",
+				minimum: 3,
+				maximum: 3,
+				multipleOf: 2
+			})
+			attest(UnsatisfiableExact.isNever()).equals(true)
+
+			const NullableConstrained = parse({
+				type: "string",
+				nullable: true,
+				minLength: 2,
+				maxLength: 4
+			})
+			attest(NullableConstrained.allows(null)).equals(true)
+			attest(NullableConstrained.allows("ab")).equals(true)
+			attest(NullableConstrained.allows("a")).equals(false)
+			attest(NullableConstrained.allows(123)).equals(false)
+		})
 	})
 })

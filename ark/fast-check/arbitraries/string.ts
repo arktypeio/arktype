@@ -41,17 +41,29 @@ export const buildStringArbitrary = (
 			stringConstraints
 		const regex =
 			originalRegex ??
-			(pattern !== undefined ? new RegExp(pattern, flags) : undefined)
+			(pattern !== undefined ?
+				new RegExp(pattern, flags?.replace("g", ""))
+			:	undefined)
+		// sticky `/y` cannot be stripped because it anchors matches at lastIndex 0,
+		// so reset `lastIndex` before each filter check to prevent stateful drift
+		const testRegex =
+			regex === undefined ? undefined
+			: regex.sticky ?
+				(s: string) => {
+					regex.lastIndex = 0
+					return regex.test(s)
+				}
+			:	(s: string) => regex.test(s)
 		return (
 				minLength !== undefined ||
 					maxLength !== undefined ||
-					regex !== undefined
+					testRegex !== undefined
 			) ?
 				keywordArbitrary.filter(
 					s =>
 						(minLength === undefined || s.length >= minLength) &&
 						(maxLength === undefined || s.length <= maxLength) &&
-						(regex === undefined || regex.test(s))
+						(testRegex === undefined || testRegex(s))
 				)
 			:	keywordArbitrary
 	}
@@ -98,9 +110,11 @@ const getFastCheckStringConstraints = (
 			if (refinement.flags) {
 				stringConstraints["flags"] = refinement.flags.replace("i", "")
 				if (refinement.flags.includes("i")) {
+					// strip `g` so the filter predicate's RegExp is stateless and does not
+					// drift `lastIndex` across repeated `.test()` calls during generation/shrinking
 					stringConstraints["originalRegex"] = new RegExp(
 						refinement.rule,
-						refinement.flags
+						refinement.flags.replace("g", "")
 					)
 				}
 			}

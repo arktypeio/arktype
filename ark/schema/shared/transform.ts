@@ -105,14 +105,16 @@ export const copyOf = (data: object): object => {
 	// is tagged Object
 	if (Object.prototype.toString.call(data) === "[object Object]")
 		return Object.setPrototypeOf({ ...data }, prototype)
-	if (!joinsKept || !copiedInPlace) return data
-	// each branch of a union joining what they keep writes a copy of the keys
-	// it could delete, which the union writes from once it has joined them.
-	// Without a prototype, the copy is passed here again rather than spread
-	const copy = Object.create(null)
-	for (const k of deletableKeysOf(data)) copy[k] = data[k as never]
-	copiedInPlace.set(copy, data)
-	return copy
+	if (joinsKept && copiedInPlace) {
+		// each branch of a union joining what they keep writes a copy of the keys
+		// it could delete, which the union writes from once it has joined them.
+		// Without a prototype, the copy is passed here again rather than spread
+		const copy = Object.create(null)
+		for (const k of deletableKeysOf(data)) copy[k] = data[k as never]
+		copiedInPlace.set(copy, data)
+		return copy
+	}
+	return data
 }
 
 /**

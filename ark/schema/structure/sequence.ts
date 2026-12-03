@@ -358,11 +358,33 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 
 	// minLength/maxLength should be checked by Intersection before either traversal
 	tAllows(data: array, ctx: InternalTraversal | AliasDepth): boolean {
+		const variadic = this.variadic
+		const hasCtx = typeof ctx === "object"
+		if (variadic && !this.leading.length && !this.postLen) {
+			if (!hasCtx) {
+				for (let i = 0; i < data.length; i++)
+					if (!variadic.tAllows(data[i], ctx)) return false
+				return true
+			}
+			for (let i = 0; i < data.length; i++) {
+				ctx.path.push(i)
+				const ok = variadic.tAllows(data[i], ctx)
+				ctx.path.pop()
+				if (!ok) return false
+			}
+			return true
+		}
+
 		for (let i = 0; i < data.length; i++) {
-			if (
-				!travKey(i, () => this.atIndex(data, i).node.tAllows(data[i], ctx), ctx)
-			)
-				return false
+			const node = nodeAtIndex(this, data, i)
+			if (!hasCtx) {
+				if (!node.tAllows(data[i], ctx)) return false
+			} else {
+				ctx.path.push(i)
+				const ok = node.tAllows(data[i], ctx)
+				ctx.path.pop()
+				if (!ok) return false
+			}
 		}
 
 		return true
@@ -370,13 +392,13 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 
 	tApply(data: array, ctx: InternalTraversal): void {
 		const errN = ctx.errN
-		let i = 0
-		for (; i < data.length; i++) {
-			travKey(
-				i,
-				() => applyValue(this.atIndex(data, i).node, data[i], ctx),
-				ctx
-			)
+		const variadic =
+			!this.leading.length && !this.postLen ? this.variadic : undefined
+		for (let i = 0; i < data.length; i++) {
+			const node = variadic ?? nodeAtIndex(this, data, i)
+			ctx.path.push(i)
+			applyValue(node, data[i], ctx)
+			ctx.path.pop()
 			// bail out of subsequent elements in fail-fast mode (e.g. inside a
 			// union branch) so we don't traverse an element whose basis has
 			// already failed - see https://github.com/arktypeio/arktype/issues/1458
@@ -517,6 +539,21 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 	get expression(): string {
 		return this.description
 	}
+}
+
+// the node that checks `data[index]`, without allocating a descriptor
+const nodeAtIndex = (
+	seq: SequenceNode,
+	data: array,
+	index: number
+): BaseRoot => {
+	if (index < seq.leading.length) return seq.tuple[index].node
+	const firstPostfixIndex = data.length - seq.postLen
+	if (index >= firstPostfixIndex) return seq.postfix![index - firstPostfixIndex]
+	return (
+		seq.variadic ??
+		throwInternalError(`Unexpected attempt to access index ${index} on ${seq}`)
+	)
 }
 
 export const Sequence = {

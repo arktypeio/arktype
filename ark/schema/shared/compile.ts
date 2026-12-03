@@ -50,18 +50,27 @@ const writeErrorBuilder = (context: object): string => {
 
 const writtenSlots = ["propString", "expected", "actual", "message"]
 
-registerBuilderCompiler(context =>
-	tryJit(
-		() =>
-			new DynamicFunction<ErrorBuilder>(
-				"context",
-				"path",
-				"data",
-				"error",
-				writeErrorBuilder(context)
-			)
-	)
-)
+const buildersByShape = new Map<string, ErrorBuilder>()
+
+registerBuilderCompiler(context => {
+	let shape = ""
+	for (const k in context) shape += `${k}\0`
+	let build = buildersByShape.get(shape)
+	if (!build) {
+		build = tryJit(
+			() =>
+				new DynamicFunction<ErrorBuilder>(
+					"context",
+					"path",
+					"data",
+					"error",
+					writeErrorBuilder(context)
+				)
+		)
+		if (build) buildersByShape.set(shape, build)
+	}
+	return build
+})
 
 // a host can allow codegen as arktype loads and refuse it later, as workerd does in a request
 let refusesJit = false

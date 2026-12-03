@@ -21,21 +21,14 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	stopsAtFirst,
+	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
 
 type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
-
-// as errors.ts's summaryIn, which writes a locale other than the configured
-// one only where arktype/i18n is imported, so a build without it fails the same way
-const refuseLocale = (locale: unknown): void => {
-	if (locale === undefined) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
 class ReadIssues implements FailureContext {
@@ -69,7 +62,7 @@ class ReadIssues implements FailureContext {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	/** @internal */
@@ -148,7 +141,7 @@ const Issues: new () => Issues = (
 			): true | undefined {
 				this._.push({ code, path: this._p.slice(), data, expected, message })
 				if (callsSiteText) text?.(this._[this._.length - 1])
-				return undefined
+				return stopsAtFirst || undefined
 			}
 
 			_k(
@@ -171,7 +164,13 @@ const Issues: new () => Issues = (
 			}
 
 			summaryIn(locale?: unknown): string {
-				refuseLocale(locale)
+				if (locale !== undefined) {
+					throw Error(
+						typeof locale !== "object" || !locale || Array.isArray(locale) ?
+							"Expected a Locale object"
+						:	'import "arktype/i18n" to write errors in locales other than en'
+					)
+				}
 				return this.summary
 			}
 
@@ -232,10 +231,15 @@ export { Issues as ArkErrors }
 // an issue as JSON, without its data, as issues.ts's jsonIssueOf
 const jsonIssueOf = (issue: ArkIssue): IssueJson => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	(issue.path as (string | number)[]),
 	...(issue.expected !== undefined && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 
 const issuesToJson: PropertyDescriptor & ThisType<readonly ArkIssue[]> = {
@@ -316,7 +320,8 @@ export const foundErrors = (
 
 export const throwIssues = (apply: CompactApply, data: unknown): never => {
 	const errors = new Issues()
-	issuesOf(apply, data, errors)
+	apply(data, errors)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
 	return errors.throw()
 }
 
@@ -432,22 +437,25 @@ const isLabeledIssue = (
 
 // an issue's line of a summary, as issues.ts's issueLineOf
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage =
+		writesText || labelsValues ? messageOf(issue) : undefined
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	return (
 		listsUnions && (issue as ArkIssue)._l !== undefined ?
 			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
 			labeledPathOf(issue) + message
 		: path ?
 			path +
 			((
 				writesText &&
 				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage)
+				!message.startsWith(defaultMessage!)
 			) ?
 				": "
 			:	" ") +

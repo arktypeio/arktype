@@ -1284,6 +1284,25 @@ Right: (In: string) => Out<unknown>[]
 Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
 Conflicting morph at [number]: toLocationId vs toPlayerId`)
 
+		const DescribedA = type("string")
+			.pipe(val => val)
+			.describe("PlayerId")
+		const DescribedB = type("string")
+			.pipe(val => val)
+			.describe("LocationId")
+		attest(() => DescribedA.array().or(DescribedB.array())).throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: (In: string) => Out<unknown>[]
+Right: (In: string) => Out<unknown>[]
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morph at [number]: LocationId vs PlayerId`)
+		attest(() => DescribedA.or(DescribedB)).throws
+			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:
+Left: (In: string) => Out<unknown>
+Right: (In: string) => Out<unknown>
+Make their inputs disjoint (e.g. with a discriminant key or narrower morph input), or pipe the union of their inputs to a single morph.
+Conflicting morphs: LocationId vs PlayerId`)
+
 		attest(() => type({ a: "string", x: "string = 'foo'" }).or({ b: "string" }))
 			.throws
 			.snap(`ParseError: An unordered union of a type including a morph and a type with overlapping input is indeterminate:

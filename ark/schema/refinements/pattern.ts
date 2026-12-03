@@ -4,6 +4,7 @@ import {
 	isIpv4,
 	isIpv6,
 	isIso8601,
+	isIso8601Compact,
 	isIso8601Date,
 	isNumericString,
 	iso8601DateMatcher,
@@ -85,6 +86,13 @@ const testsByExpression: { [expression: string]: (s: string) => boolean } = {
 	[`${iso8601DateMatcher}`]: isIso8601Date
 }
 
+// patterns whose runtime check is smaller than their RE2-safe RegExp
+const shortestTestsByExpression: {
+	[expression: string]: (s: string) => boolean
+} = {
+	[`${iso8601Matcher}`]: isIso8601Compact
+}
+
 // a whole string of one atom repeated without bound, e.g. /^[ab]+$/
 const repeatedAtom =
 	/^\^(?:\[(?:[^\\\]]|\\.)*]|\\[DSWdsw]|\\[^\dA-Za-z]|[^$()*+?[\\\]^{|}])(?:[*+]|{\d+,})\$$/
@@ -161,6 +169,8 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 	readonly expression: string = writeRegexLiteral(this.rule, this.flags)
 	readonly test: ((s: string) => boolean) | undefined =
 		testsByExpression[`${this.instance}`]
+	readonly shortestTest: ((s: string) => boolean) | undefined =
+		shortestTestsByExpression[`${this.instance}`]
 	private readonly isRepeated = isRepeatedAtom(this.rule, this.flags)
 	// g and y make test start from lastIndex, which it also advances
 	private readonly resetsLastIndex =
@@ -178,7 +188,8 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 
 	// a ref, so a pattern the engine rejects fails only its definition
 	jsCond(js: NodeCompiler, data: string): string {
-		if (this.test && !js.shortest) return `${js.ref(this.test)}(${data})`
+		const test = js.shortest ? this.shortestTest : this.test
+		if (test) return `${js.ref(test)}(${data})`
 		const instance = js.ref(js.shortest ? this.instance : this.tested)
 		if (this.isRepeated)
 			return `${js.ref(matchesRepeated)}(${instance}, ${data})`

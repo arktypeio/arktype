@@ -39,40 +39,51 @@ declare namespace ParsedRange {
 type skipPossibleQuestionMark<unscanned extends string> =
 	unscanned extends `?${infer next}` ? next : unscanned
 
+type SingleDigitValue = {
+	"0": 0
+	"1": 1
+	"2": 2
+	"3": 3
+	"4": 4
+	"5": 5
+	"6": 6
+	"7": 7
+	"8": 8
+	"9": 9
+}
+
+type parseRangeBound<s extends string> =
+	s extends keyof SingleDigitValue ? SingleDigitValue[s]
+	: isAsciiDigits<s> extends true ?
+		parseNonNegativeInteger<s extends `0${string}` ? stripLeadingZeroes<s> : s>
+	:	null
+
 type parsePossibleRangeString<unscanned extends string> =
 	unscanned extends (
 		`${infer l extends `${number}`},${infer r extends `${number}`}}${infer next}`
 	) ?
-		[isAsciiDigits<l>, isAsciiDigits<r>] extends [true, true] ?
-			ParsedRange.from<{
-				min: parseNonNegativeInteger<
-					l extends `0${string}` ? stripLeadingZeroes<l> : l
-				>
-				max: parseNonNegativeInteger<
-					r extends `0${string}` ? stripLeadingZeroes<r> : r
-				>
-				unscanned: skipPossibleQuestionMark<next>
-			}>
+		parseRangeBound<l> extends infer min extends number ?
+			parseRangeBound<r> extends infer max extends number ?
+				ParsedRange.from<{
+					min: min
+					max: max
+					unscanned: skipPossibleQuestionMark<next>
+				}>
+			:	null
 		:	null
 	: unscanned extends `${infer l extends `${number}`},}${infer next}` ?
-		isAsciiDigits<l> extends true ?
+		parseRangeBound<l> extends infer min extends number ?
 			ParsedRange.from<{
-				min: parseNonNegativeInteger<
-					l extends `0${string}` ? stripLeadingZeroes<l> : l
-				>
+				min: min
 				max: null
 				unscanned: skipPossibleQuestionMark<next>
 			}>
 		:	null
 	: unscanned extends `${infer l extends `${number}`}}${infer next}` ?
-		isAsciiDigits<l> extends true ?
+		parseRangeBound<l> extends infer n extends number ?
 			ParsedRange.from<{
-				min: parseNonNegativeInteger<
-					l extends `0${string}` ? stripLeadingZeroes<l> : l
-				>
-				max: parseNonNegativeInteger<
-					l extends `0${string}` ? stripLeadingZeroes<l> : l
-				>
+				min: n
+				max: n
 				unscanned: skipPossibleQuestionMark<next>
 			}>
 		:	null
@@ -115,8 +126,13 @@ type isGreaterNaturalString<
 
 type exceedsMax<min extends number, max extends number | null> =
 	max extends number ?
-		min extends 0 | max ?
-			false
+		min extends 0 | max ? false
+		: `${min}` extends keyof GreaterDigits ?
+			`${max}` extends keyof GreaterDigits ?
+				`${max}` extends GreaterDigits[`${min}`] ?
+					true
+				:	false
+			:	false
 		:	isGreaterNaturalString<`${min}`, `${max}`>
 	:	false
 

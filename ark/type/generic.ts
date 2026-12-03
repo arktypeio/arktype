@@ -20,6 +20,7 @@ import {
 	type Hkt,
 	type isSafelyMappable,
 	type JsonStructure,
+	type Key,
 	type Primitive,
 	type Scanner,
 	type show,
@@ -33,6 +34,7 @@ import type {
 	TerminallyInferredObject
 } from "./attributes.ts"
 import type { type } from "./keywords/keywords.ts"
+import type { RecordHkt } from "./keywords/ts.ts"
 import type { inferAstRoot } from "./parser/ast/infer.ts"
 import type { validateAst } from "./parser/ast/validate.ts"
 import type { inferDefinition } from "./parser/definition.ts"
@@ -53,11 +55,22 @@ export type validateParameterString<s extends ParameterString, $> =
 		e
 	:	s
 
-export type validateGenericArg<arg, param extends GenericParamAst, $> =
+export type validateGenericArg<
+	arg,
+	param extends GenericParamAst,
+	$,
+	def = unknown
+> =
 	unknown extends param[1] ? unknown
-	: satisfiesGenericConstraint<inferDefinition<arg, $>, param[1]> extends true ?
-		unknown
-	:	ErrorType<[`Invalid argument for ${param[0]}`, expected: param[1]]>
+	: inferDefinition<arg, $> extends infer inferred ?
+		satisfiesGenericConstraint<inferred, param[1]> extends true ?
+			def extends RecordHkt ?
+				[inferred] extends [Key] ?
+					unknown
+				:	ErrorType<[`Invalid argument for ${param[0]}`, expected: param[1]]>
+			:	unknown
+		:	ErrorType<[`Invalid argument for ${param[0]}`, expected: param[1]]>
+	:	never
 
 export type satisfiesGenericConstraint<t, constraint> =
 	// any is unknown at runtime, which satisfies no constraint but unknown
@@ -199,7 +212,8 @@ export type GenericInstantiator<
 		{
 			<const a, const b, r = instantiateGeneric<def, params, [a, b], $, args$>>(
 				...args: [
-					type.validate<a, args$> & validateGenericArg<a, params[0], args$>,
+					type.validate<a, args$> &
+						validateGenericArg<a, params[0], args$, def>,
 					type.validate<b, args$> & validateGenericArg<b, params[1], args$>
 				]
 			): r extends infer _ ? _ : never

@@ -296,6 +296,31 @@ contextualize(() => {
 				SinglePropEnum.allows(Object.create({ id: 0, tag: "same" }))
 			).equals(false)
 		}
+
+		// distinct-key closed objects split by key-set and skip quadratic discrimination
+		const DistinctKeysEnum = fromJsonSchema({
+			enum: Array.from({ length: 1000 }, (_, i) => ({ [`k${i}`]: i }))
+		})
+		attest(DistinctKeysEnum.internal.branches.length).equals(1000)
+		attest(DistinctKeysEnum.allows({ k0: 0 })).equals(true)
+		attest(DistinctKeysEnum.allows({ k999: 999 })).equals(true)
+		attest(DistinctKeysEnum.allows({ k0: 1 })).equals(false)
+		attest(DistinctKeysEnum.allows(Object.create({ k0: 0 }))).equals(false)
+
+		// multi-field Cartesian object enums merge non-overlapping groups in one pass
+		const CartesianEnum = fromJsonSchema({
+			enum: Array.from({ length: 1000 }, (_, i) => ({
+				kind: "x",
+				a: i % 25,
+				b: Math.floor(i / 25)
+			}))
+		})
+		attest(CartesianEnum.internal.branches.length).equals(1)
+		attest(CartesianEnum.allows({ kind: "x", a: 24, b: 39 })).equals(true)
+		attest(CartesianEnum.allows({ kind: "x", a: 25, b: 0 })).equals(false)
+		attest(
+			CartesianEnum.allows(Object.create({ kind: "x", a: 0, b: 0 }))
+		).equals(false)
 	})
 
 	it("ignores removed draft-07 dependencies under explicit draft 2020-12", () => {
@@ -315,7 +340,7 @@ contextualize(() => {
 			fromJsonSchema({
 				$schema: "https://json-schema.org/draft/2020-12/schema",
 				type: "object",
-				dependencies: "annotation" as never
+				dependencies: "annotation"
 			}).allows({ a: 1 })
 		).equals(true)
 

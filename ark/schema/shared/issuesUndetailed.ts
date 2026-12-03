@@ -10,7 +10,7 @@ import type {
 	ReadableIssue,
 	SiteContext
 } from "./issues.ts"
-import { bracketsKeys } from "./issueFeatures.ts"
+import { bracketsKeys, reportsIndices } from "./issueFeatures.ts"
 
 // as issues.ts's failsKey, failsSite, failsKeySite and missingTextOf, for a
 // traversal a validator's Apply is piped into
@@ -86,10 +86,10 @@ export const pathOf = (issue: {
 	let at = ""
 	for (const k of issue.path) {
 		at +=
-			bracketsKeys && !/^[$_a-z][\w$]*$/i.test(String(k)) ?
+			reportsIndices && typeof k === "number" ? `[${k}]`
+			: bracketsKeys && !/^[$_a-z][\w$]*$/i.test(String(k)) ?
 				`[${JSON.stringify(k) ?? String(k)}]`
-			: typeof k === "number" ? `[${k}]`
-			: (at && ".") + String(k)
+			:	(at && ".") + String(k)
 	}
 	return at
 }
@@ -107,7 +107,8 @@ export const registerErrorLineFormatter = (
 
 // an issue's line of a summary: that it's invalid, after its path
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const at = pathOf(issue)
+	const at =
+		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	return (at && at + " ") + (issue.message ?? "is invalid")
 }
 

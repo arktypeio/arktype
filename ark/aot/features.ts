@@ -40,7 +40,8 @@ const featureNames = Object.keys({
 	holdsExpression: 1,
 	namesTraversalError: 1,
 	mayDefineTraversalError: 1,
-	findsOnRead: 1
+	findsOnRead: 1,
+	stopsAtFirst: 1
 } satisfies Record<keyof IssueFeatures, 1>)
 
 // whether code names one, which a module reading it does

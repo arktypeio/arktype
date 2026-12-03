@@ -149,7 +149,12 @@ let assertingUnchecked = false
 export const assertUnchecked = (): void => {
 	// an assertion can resolve an alias, which asserts again, so what it queues
 	// runs in the outer loop
-	if (!isResolutionFinal() || assertingUnchecked) return
+	if (
+		!isResolutionFinal() ||
+		assertingUnchecked ||
+		(!uncheckedAssertions.length && !uncheckedOwners.length)
+	)
+		return
 	assertingUnchecked = true
 	let passed = false
 	let i = 0
@@ -180,6 +185,7 @@ let discards = 0
 export const uncheckedDiscards = (): number => discards
 
 const discardUnchecked = (passed?: boolean): void => {
+	if (!uncheckedAssertions.length && !uncheckedOwners.length) return
 	if (!passed && uncheckedAssertions.length) {
 		discards++
 		for (const [, from, to, unrun] of uncheckedOwners) if (from < to) unrun()

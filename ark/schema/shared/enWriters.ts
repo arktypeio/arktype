@@ -26,11 +26,30 @@ class Stamp {
 // stored on the object, where a WeakSet entry for each error written doubled
 // what an invalid call cost
 class DescribedActual extends Stamp {
-	#described = true
+	#described: boolean
+
+	constructor(o: object, described = true) {
+		super(o)
+		this.#described = described
+	}
 
 	static has(o: object): boolean {
-		return #described in o
+		return #described in o && o.#described
 	}
+
+	static mark(o: object): void {
+		if (#described in o) o.#described = true
+		else new DescribedActual(o, true)
+	}
+}
+
+/**
+ * pre-initializes the `#described` slot as false on a freshly constructed
+ * error before code-specific properties are added, keeping the hidden-class
+ * transition monomorphic
+ */
+export const initDescribedActual = (ctx: object): void => {
+	new DescribedActual(ctx, false)
 }
 
 /**
@@ -39,21 +58,14 @@ class DescribedActual extends Stamp {
  * validator's do without shipping a printer
  */
 export const describeActual = (ctx: object): void => {
-	if (!DescribedActual.has(ctx)) new DescribedActual(ctx)
+	DescribedActual.mark(ctx)
 }
 
 /**
- * describeActual for a ctx whose actual is yet to be written, which is
- * described already only where its actual was cleared since. It isn't asked
- * first: V8 caches no answer for a private field an object lacks, so asking
- * cost an error more than stamping it does
+ * describeActual for a ctx whose actual is yet to be written
  */
 export const describeUnwrittenActual = (ctx: object): void => {
-	try {
-		new DescribedActual(ctx)
-	} catch {
-		// stamped already
-	}
+	DescribedActual.mark(ctx)
 }
 
 /** the actual en's messages say a value was: one configured or supplied */

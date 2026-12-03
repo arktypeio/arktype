@@ -1,5 +1,9 @@
 # @ark/fast-check
 
+## 0.0.24
+
+- Stripped the global (`g`) flag and reset `lastIndex` for sticky (`y`) patterns on stateless regex filters during generation and shrinking, preventing stateful `lastIndex` drift across repeated `.test()` calls.
+
 ## 0.0.22
 
 - Fixed soundness and recursion bugs in arbitrary generation: `unknown` predicates and JSON Schema `oneOf` handling, morph `declaredIn` and built-in parse keywords, empty-array additional properties, `±Infinity` and large divisors beyond `MAX_SAFE_INTEGER` (respecting `!=` exclusions), cyclic union/tuple/numeric-index recursion with memoized finite-member checks and infinite union branch pruning, basis-less structure/sequence intersections, optional `Object.prototype` keys, and array length + numeric index intersections.

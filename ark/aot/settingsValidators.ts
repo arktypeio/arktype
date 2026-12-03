@@ -34,6 +34,7 @@ var bracketsKeys = true
 var writesText = true
 var callsSiteText = true
 var listsUnions = true
+var traversesUnions = true
 var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
@@ -46,14 +47,9 @@ var readsErrors = true
 var namesTraversalError = true
 var mayDefineTraversalError = true
 var findsOnRead = false
+var stopsAtFirst = false
 
 // ark/schema/shared/issues.ts
-var refuseLocale = locale => {
-	if (locale === void 0) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
@@ -81,7 +77,7 @@ var ReadIssues = class {
 	_e(data, code, expected, message, text) {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return void 0
+		return stopsAtFirst || void 0
 	}
 	/** @internal */
 	_k(apply, data, key, ...missing) {
@@ -118,7 +114,7 @@ var UnreadIssues = class {
 	_e(data, code, expected, message, text) {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return void 0
+		return stopsAtFirst || void 0
 	}
 	_k(apply, data, key, ...missing) {
 		this._p.push(key)
@@ -168,7 +164,7 @@ var Issues =
 				_e(data, code, expected, message, text) {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return void 0
+					return stopsAtFirst || void 0
 				}
 				_k(apply, data, key, ...missing) {
 					this._p.push(key)
@@ -180,13 +176,16 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 				summaryIn(locale) {
-					refuseLocale(locale)
+					if (locale !== void 0) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 				throw() {
@@ -221,7 +220,7 @@ var Issues =
 				_e(data, code, expected, message, text) {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return void 0
+					return stopsAtFirst || void 0
 				}
 				_k(apply, data, key, ...missing) {
 					this._p.push(key)
@@ -233,13 +232,16 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 				summaryIn(locale) {
-					refuseLocale(locale)
+					if (locale !== void 0) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 				// constructed by TraversalError wherever its bundle keeps the
@@ -269,20 +271,22 @@ var Issues =
 	: readsSummary ?
 		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
-				let summary = ""
-				for (const issue of this._)
-					summary += (summary && "\n") + issueLineOf(issue)
-				return summary
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	: findsOnRead ? UnreadIssues
 	: ReadIssues
 var jsonIssueOf = issue => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	issue.path,
 	...(issue.expected !== void 0 && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 var issuesToJson = {
 	value() {
@@ -354,8 +358,10 @@ var isLabeledIssue = (issue, message, defaultMessage) => {
 	)
 }
 var issueLineOf = issue => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage = writesText || labelsValues ? messageOf(issue) : void 0
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage : messageOf(issue))
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	return (
@@ -426,29 +432,31 @@ var deletableKeysOf = data => [
 ]
 var copyOf = data => {
 	if (isArray(data)) {
-		const copy2 = Array.prototype.slice.call(data)
+		const copy = Array.prototype.slice.call(data)
 		const keys = Object.keys(data)
 		return (
-				keys.length !== copy2.length ||
-					keys[copy2.length - 1] !== `${copy2.length - 1}` ||
+				keys.length !== copy.length ||
+					keys[copy.length - 1] !== `${copy.length - 1}` ||
 					Object.getOwnPropertySymbols(data).length
 			) ?
 				Object.defineProperties(
-					copy2,
+					copy,
 					Object.getOwnPropertyDescriptors({ ...data })
 				)
-			:	copy2
+			:	copy
 	}
 	const prototype = Object.getPrototypeOf(data)
 	if (prototype === Object.prototype) return { ...data }
 	if (joinsKept && copiedInPlace?.has(data)) return data
 	if (Object.prototype.toString.call(data) === "[object Object]")
 		return Object.setPrototypeOf({ ...data }, prototype)
-	if (!joinsKept || !copiedInPlace) return data
-	const copy = /* @__PURE__ */ Object.create(null)
-	for (const k of deletableKeysOf(data)) copy[k] = data[k]
-	copiedInPlace.set(copy, data)
-	return copy
+	if (joinsKept && copiedInPlace) {
+		const copy = /* @__PURE__ */ Object.create(null)
+		for (const k of deletableKeysOf(data)) copy[k] = data[k]
+		copiedInPlace.set(copy, data)
+		return copy
+	}
+	return data
 }
 var setOwnValue = (out, k, value) => {
 	"use strict"
@@ -554,8 +562,10 @@ var stringCheck = /* @__PURE__ */ check(
 var numberCheck = /* @__PURE__ */ check("domain", "a number", data =>
 	Number.isFinite(data)
 )
-var objectCheck = /* @__PURE__ */ check("domain", "an object", data =>
-	typeof data === "object" ? data !== null : typeof data === "function"
+var objectCheck = /* @__PURE__ */ check(
+	"domain",
+	"an object",
+	data => data instanceof Object || Object(data) === data
 )
 var arrayCheck = /* @__PURE__ */ check("proto", "an array", data =>
 	Array.isArray(data)
@@ -624,6 +634,7 @@ var props = declared => {
 	const checker = (data, ctx) => {
 		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
 		for (const k in declared) {
+			const prop = declared[k]
 			const value = data[k]
 			if (
 				value === void 0 && !(k in data) ?
@@ -631,17 +642,10 @@ var props = declared => {
 					// required with what it's passed: what its checker holds for
 					// it, the description it expects, the message it says and
 					// what notes one that's its code's
-					!declared[k].o &&
+					!prop.o &&
 					(!ctx?._e ||
-						ctx._k(
-							declared[k],
-							data,
-							k,
-							declared[k].description,
-							declared[k].x,
-							declared[k].text
-						))
-				:	failsValue(ctx, declared[k], data, k, value)
+						ctx._k(prop, data, k, prop.description, prop.x, prop.text))
+				:	failsValue(ctx, prop, data, k, value)
 			)
 				return false
 		}
@@ -694,9 +698,10 @@ var keepDeclared = (declared, data, out) => {
 var writtenProps = (declared, changing, data) => {
 	let out = data
 	for (const k in changing) {
+		const prop = changing[k]
 		const holds = k in data
-		const defaulted = changing[k].d
-		const value = holds ? changing[k].t?.(data[k]) : defaulted?.[0]
+		const defaulted = prop.d
+		const value = holds ? prop.t?.(data[k]) : defaulted?.[0]
 		if (holds ? value !== void 0 && value !== data[k] : defaulted?.length) {
 			if (out === data) out = copyOf(data)
 			setOwnValue(out, k, value)
@@ -1427,7 +1432,7 @@ var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("j27pj9070cym7", () =>
+				const validator0 = interned("7znfwj0oli572", () =>
 					create1q5hta0h0lh5t(intersectionielnw11y5lwhc, "12wu7wd0")
 				)
 				return validator0
@@ -1437,7 +1442,7 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("3szwik1gnqx9x", () =>
+				const validator0 = interned("1il4diq04vpcb0", () =>
 					create1q5hta0h0lh5t(intersection128xenx0krshz5, "ixdf2s01")
 				)
 				return validator0
@@ -1447,7 +1452,7 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("1l0po1w04w90hs", () =>
+				const validator0 = interned("1rcn1600dd67q5", () =>
 					create1q5hta0h0lh5t(intersection1w95fmx179ztfg, "1b6rquc1")
 				)
 				return validator0

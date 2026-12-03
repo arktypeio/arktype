@@ -45,6 +45,7 @@ import {
 } from "arkregex/internal/quantify.ts"
 import {
 	mutuallyExclusiveUnicodeFlagsMessage,
+	nonLiteralPatternMessage,
 	writeDuplicateFlagMessage,
 	writeInvalidFlagMessage
 } from "arkregex/internal/regex.ts"
@@ -2499,19 +2500,84 @@ contextualize(() => {
 		)
 	})
 
-	it("accepts wide string source as Regex<string>", () => {
+	it("rejects non-literal and template flags and widens parse/infer soundly", () => {
+		const wide = "gim" as string
+		// @ts-expect-error
+		attest(() => regex("^a$", wide)).type.errors(
+			"Argument of type 'string' is not assignable to parameter of type"
+		)
+
+		const templ = "gim" as `g${string}`
+		// @ts-expect-error
+		attest(() => regex("^a$", templ)).type.errors(
+			"Argument of type '`g${string}`' is not assignable to parameter of type"
+		)
+
+		attest<string, regex.infer<"^a$", string>>()
+		attest<string, regex.infer<"^a$", `g${string}`>>()
+
+		// literal ZeroWidthSpace inside anchored plain-string and sequence fast paths
+		const ZwsPlain = regex("^\u200B$")
+		attest<Regex<"\u200B", {}>>(ZwsPlain)
+		attest(ZwsPlain.test("\u200B")).equals(true)
+
+		const ZwsSeq = regex("^(a)\u200B$")
+		attest<Regex<"a\u200B", { captures: ["a"] }>>(ZwsSeq)
+		attest(ZwsSeq.test("a\u200B")).equals(true)
+	})
+
+	it("rejects non-literal string and template sources unless cast with regex.as", () => {
 		const dynamic = "^hello$" as string
-		const Plain = regex(dynamic)
-		attest<Regex<string, {}>>(Plain)
-		attest(Plain.test("hello")).equals(true)
-
-		const Global = regex(dynamic, "g")
-		attest<Regex<string, { flags: "g" }>>(Global)
-
+		// @ts-expect-error
+		attest(() => regex(dynamic)).type.errors(nonLiteralPatternMessage)
+		// @ts-expect-error
+		attest(() => regex(dynamic, "g")).type.errors(nonLiteralPatternMessage)
 		// @ts-expect-error
 		attest(() => regex(dynamic, "z"))
 			.throws("Invalid flags")
-			.type.errors(writeInvalidFlagMessage("z"))
+			.type.errors(nonLiteralPatternMessage)
+		// @ts-expect-error
+		attest(() => regex("a" as `a${string}`)).type.errors(
+			nonLiteralPatternMessage
+		)
+		// @ts-expect-error
+		attest(() => regex("^hello$" as `^${string}$`, "i")).type.errors(
+			nonLiteralPatternMessage
+		)
+		// @ts-expect-error
+		attest(() => regex("^(foo)|bar$" as `^(foo)${string}$`)).type.errors(
+			nonLiteralPatternMessage
+		)
+		// @ts-expect-error
+		attest(() => regex("a{1}" as `a{${number}}`)).type.errors(
+			nonLiteralPatternMessage
+		)
+		// @ts-expect-error
+		attest(() => regex("(?<a>x)" as `(?<${string}>x)`)).type.errors(
+			nonLiteralPatternMessage
+		)
+		// @ts-expect-error
+		attest(() => regex("foo" as "foo" | `a${string}`)).type.errors(
+			nonLiteralPatternMessage
+		)
+
+		// concrete literal unions remain valid
+		const LiteralUnion = regex("^foo$" as "^foo$" | "^bar$")
+		attest<Regex<"foo", {}> | Regex<"bar", {}>>(LiteralUnion)
+		const BoolTemplate = regex("^true$" as `^${boolean}$`)
+		attest<Regex<"true", {}> | Regex<"false", {}>>(BoolTemplate)
+
+		// casts via regex.as accept dynamic and template strings
+		const CastPlain = regex.as(dynamic)
+		attest<Regex<string, {}>>(CastPlain)
+		attest(CastPlain.test("hello")).equals(true)
+
+		const CastTyped = regex.as<`hello${string}`, { flags: "i" }>(
+			"^hello$" as `^${string}$`,
+			"i"
+		)
+		attest<Regex<`hello${string}`, { flags: "i" }>>(CastTyped)
+		attest(CastTyped.test("hello")).equals(true)
 	})
 
 	it("rejects escaped dash outside character classes under u and v flags", () => {
@@ -2529,11 +2595,6 @@ contextualize(() => {
 		attest<Regex<"a-b", {}>>(NonUnicode)
 		attest(NonUnicode.test("a-b")).equals(true)
 
-		// sources that parse to never must still fail validation
-		// @ts-expect-error
-		attest(() => regex("a" as `a${string}`)).type.errors(
-			"is not assignable to parameter of type 'never'"
-		)
 		// @ts-expect-error
 		attest(() => regex("^a$" as "^a$" | "+a")).type.errors(
 			"is not assignable to parameter of type"

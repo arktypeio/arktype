@@ -9,7 +9,14 @@ import type {
 	QuantifyingChar
 } from "./quantify.ts"
 import type { UnicodeFlag } from "./regex.ts"
-import type { Anchor, AnchorMarker, foldCase, s, State } from "./state.ts"
+import type {
+	Anchor,
+	AnchorMarker,
+	Control,
+	foldCase,
+	s,
+	State
+} from "./state.ts"
 
 export type parseState<s extends State> =
 	s["unscanned"] extends ErrorMessage ? s["unscanned"]
@@ -42,9 +49,34 @@ export type next<s extends State> =
 				s.error<loneClosingBracketMessage>
 			:	s.shiftQuantifiable<s, "]", unscanned>
 		: s["caseInsensitive"][0] extends false ?
-			s.shiftQuantifiable<s, lookahead, unscanned>
+			shiftPlain<s, lookahead, unscanned>
 		:	shiftCaseInsensitiveChar<s, lookahead, unscanned>
 	:	never
+
+// scan consecutive plain characters in one state transition, keeping the final
+// character in `root` so a following quantifier applies only to it
+type shiftPlain<
+	s extends State,
+	char extends string,
+	unscanned extends string
+> =
+	unscanned extends Scanner.shift<infer next, infer rest> ?
+		next extends Control ?
+			s.shiftQuantifiable<s, char, unscanned>
+		:	shiftLiteralRun<s, rest, char, next>
+	:	s.shiftQuantifiable<s, char, unscanned>
+
+type shiftLiteralRun<
+	s extends State,
+	unscanned extends string,
+	prefix extends string,
+	last extends string
+> =
+	unscanned extends Scanner.shift<infer next, infer rest> ?
+		next extends Control ?
+			s.shiftQuantifiableRun<s, prefix, last, unscanned>
+		:	shiftLiteralRun<s, rest, `${prefix}${last}`, next>
+	:	s.shiftQuantifiableRun<s, prefix, last, "">
 
 type shiftCaseInsensitiveChar<
 	s extends State,

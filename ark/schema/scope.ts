@@ -329,10 +329,10 @@ export abstract class BaseScope<$ extends {} = {}> {
 	private _refsById: { [id: string]: BaseNode } | undefined
 	get byId(): { [id: string]: BaseNode } {
 		if (!this._refsById && this._exported) {
-			this._refsById = {}
+			this._refsById = Object.create(null)
 			for (const name in this._exported) {
 				const resolution = this._exported[name]
-				if (isNode(resolution)) addReferences(this._refsById, resolution.byId)
+				if (isNode(resolution)) addReferences(this._refsById!, resolution.byId)
 			}
 		}
 		return this._refsById ?? {}

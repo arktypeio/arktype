@@ -85,10 +85,11 @@ export class IndexNode extends BaseConstraint<Index.Declaration> {
 		const key = this.signature
 		// checked by equality first so intrinsic json parses without a set engine
 		if (
-			!key.equals($ark.kw.string) &&
-			!key.equals($ark.kw.symbol) &&
-			!key.equals($ark.kw.key) &&
-			!key.extends($ark.kw.key)
+			key.hasMorph ||
+			(!key.equals($ark.kw.string) &&
+				!key.equals($ark.kw.symbol) &&
+				!key.equals($ark.kw.key) &&
+				!key.extends($ark.kw.key))
 		)
 			throwParseError(writeInvalidPropertyKeyMessage(key.expression))
 		const enumerableBranches = key.branches.filter(b => b.is("unit"))

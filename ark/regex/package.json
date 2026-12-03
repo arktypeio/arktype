@@ -1,7 +1,7 @@
 {
 	"name": "arkregex",
 	"description": "A drop-in replacement for new RegExp() with types",
-	"version": "0.0.17",
+	"version": "0.0.18",
 	"license": "MIT",
 	"repository": {
 		"type": "git",

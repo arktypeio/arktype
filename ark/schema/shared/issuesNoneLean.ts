@@ -1,4 +1,5 @@
 import {
+	bracketsKeys,
 	mayDefineTraversalError,
 	namesTraversalError
 } from "./issueFeatures.ts"
@@ -64,7 +65,10 @@ type IssuesWithToJson = ArkIssue[] & { toJSON?: () => readonly object[] }
 
 const jsonIssueOf = ({ code, path, expected, message }: ArkIssue): object => ({
 	code,
-	path: path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	(path as (string | number)[]),
 	...(expected !== undefined && { expected }),
 	message
 })

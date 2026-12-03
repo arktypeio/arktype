@@ -211,7 +211,10 @@ export type validateKeywords<schema, root, position extends SchemaPosition> = {
 					:	validateSchemaRecord<schema[k], root, "branch">
 			  : k extends SchemaRecordKeyword ?
 					validateSchemaRecord<schema[k], root, "branch">
-			  : k extends "dependencies" ? validateDependencies<schema[k], root>
+			  : k extends "dependencies" ?
+					isExplicitDraft2020<root> extends true ?
+						schema[k]
+					:	validateDependencies<schema[k], root>
 			  : k extends "dependentRequired" ?
 					draftsOf<root> extends SiblinglessRefDraft ?
 						schema[k]
@@ -409,6 +412,13 @@ export type NumericExclusiveUri =
 export type forbidsBooleanExclusive<root> =
 	"$schema" extends keyof root ?
 		[root["$schema" & keyof root]] extends [NumericExclusiveUri] ?
+			true
+		:	false
+	:	false
+
+export type isExplicitDraft2020<root> =
+	"$schema" extends keyof root ?
+		[root["$schema" & keyof root]] extends [Draft2020Uri] ?
 			true
 		:	false
 	:	false
@@ -612,6 +622,8 @@ export type KeywordName =
 export type StaticallyValidSchema = boolean | StaticallyValidSchemaObject
 
 export interface StaticallyValidSchemaObject extends ContextFreeKeywords {
+	exclusiveMinimum?: number
+	exclusiveMaximum?: number
 	nullable?: true
 	required?: never
 	$ref?: never
@@ -658,8 +670,6 @@ export interface ContextFreeKeywords {
 		| readonly [JsonSchema.TypeName, ...JsonSchema.TypeName[]]
 	minimum?: number
 	maximum?: number
-	exclusiveMinimum?: number
-	exclusiveMaximum?: number
 	enum?: readonly unknown[]
 	pattern?: string | RegExp
 	format?: string
@@ -720,6 +730,16 @@ export interface DependentRequired {
  * to validateKeywords for errors if any check fails */
 export interface ValidSchemaObject<schema extends KeywordObject, root>
 	extends ContextFreeKeywords {
+	exclusiveMinimum?: checkExclusiveBound<
+		schema["exclusiveMinimum"],
+		schema["minimum"],
+		root
+	>
+	exclusiveMaximum?: checkExclusiveBound<
+		schema["exclusiveMaximum"],
+		schema["maximum"],
+		root
+	>
 	nullable?: checkNullable<schema["nullable"], schema["type"]>
 	required?: array<keyof schema["properties"] & string>
 	$ref?: checkRef<schema["$ref"], root>
@@ -742,7 +762,8 @@ export interface ValidSchemaObject<schema extends KeywordObject, root>
 	:	checkRecord<schema["dependentSchemas"], root>
 	dependentRequired?: draftsOf<root> extends SiblinglessRefDraft ? unknown
 	:	DependentRequired
-	dependencies?: checkDependencies<schema["dependencies"], root>
+	dependencies?: isExplicitDraft2020<root> extends true ? unknown
+	:	checkDependencies<schema["dependencies"], root>
 	items?: checkItems<schema["items"], schema, root>
 	prefixItems?: draftsOf<root> extends Pre2020Draft ? unknown
 	:	checkList<schema["prefixItems"], root>
@@ -767,8 +788,55 @@ export interface ValidSchemaObject<schema extends KeywordObject, root>
 	components?: checkComponents<schema["components" & keyof schema], root>
 }
 
+export type checkExclusiveBound<exclusive, bound, root> =
+	[exclusive] extends [anyOrNever] ? exclusive
+	: [exclusive] extends [number | undefined] ? exclusive
+	: forbidsBooleanExclusive<root> extends true ? never
+	: [exclusive] extends [true] ?
+		[bound] extends [never] ? never
+		: [bound] extends [number] ? true
+		: never
+	: [exclusive] extends [number | boolean | undefined] ? exclusive
+	: never
+
+type ContainerKey = "$defs" | "definitions" | "components"
+
+// keyed on the document's definition containers rather than the whole spread
+// object so repeated `{ ...doc, $ref }` calls reuse TypeScript's cached
+// validation of `$defs` / `definitions` / `components.schemas`. A `$ref`
+// pointing outside those containers simply falls through to `validateMember`
+// with the full root.
+type ContainerRoot<defs, definitions, components, $schema, $id, id> = ([
+	defs
+] extends [never] ?
+	unknown
+:	{ readonly $defs: defs }) &
+	([definitions] extends [never] ? unknown
+	:	{ readonly definitions: definitions }) &
+	([components] extends [never] ? unknown
+	:	{ readonly components: components }) &
+	([$schema] extends [never] ? unknown : { readonly $schema: $schema }) &
+	([$id] extends [never] ? unknown : { readonly $id: $id }) &
+	([id] extends [never] ? unknown : { readonly id: id })
+
+type containerRootOf<schema extends KeywordObject> =
+	"$ref" extends keyof schema ?
+		[keyof schema & ContainerKey] extends [never] ?
+			schema
+		:	ContainerRoot<
+				"$defs" extends keyof schema ? schema["$defs"] : never,
+				"definitions" extends keyof schema ? schema["definitions"] : never,
+				"components" extends keyof schema ? schema["components" & keyof schema]
+				:	never,
+				"$schema" extends keyof schema ? schema["$schema"] : never,
+				"$id" extends keyof schema ? schema["$id"] : never,
+				"id" extends keyof schema ? schema["id" & keyof schema] : never
+			>
+	:	schema
+
 export type checkDocument<schema> =
-	schema extends KeywordObject ? ValidSchemaObject<schema, schema>
+	schema extends KeywordObject ?
+		ValidSchemaObject<schema, containerRootOf<schema>>
 	:	checkSchema<schema, schema>
 
 /** `unknown` is also the value of a keyword the schema doesn't have, which
@@ -933,12 +1001,18 @@ export interface Draft2019KeywordCompletions
 	[k: string]: any
 }
 
+export interface Draft2020KeywordCompletions
+	extends Omit<SubschemaCompletions, "dependencies"> {
+	[k: string]: any
+}
+
 type completionsFor<root> =
 	root extends unknown ?
 		// most documents declare no $schema, and so can't be an earlier draft
 		"$schema" extends keyof root ?
 			draftsOf<root> extends SiblinglessRefDraft ? Draft07KeywordCompletions
 			: draftsOf<root> extends "2019-09" ? Draft2019KeywordCompletions
+			: isExplicitDraft2020<root> extends true ? Draft2020KeywordCompletions
 			: KeywordCompletions
 		:	KeywordCompletions
 	:	never

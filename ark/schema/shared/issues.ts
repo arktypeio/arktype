@@ -12,6 +12,8 @@ import {
 	readsIssues,
 	readsSummary,
 	reportsIndices,
+	stopsAtFirst,
+	traversesUnions,
 	writesText
 } from "./issueFeatures.ts"
 import type { StandardSchemaV1 } from "./standardSchema.ts"
@@ -40,15 +42,6 @@ export interface ArkIssue {
 }
 
 type WrittenIssue = ArkIssue & { message: string }
-
-// as errors.ts's summaryIn, which writes a locale other than the configured
-// one only where arktype/i18n is imported, so a build without it fails the same way
-const refuseLocale = (locale: unknown): void => {
-	if (locale === undefined) return
-	if (typeof locale !== "object" || locale === null || Array.isArray(locale))
-		throw Error("Expected a Locale object")
-	throw Error('import "arktype/i18n" to write errors in locales other than en')
-}
 
 /** what a site reports: its code and description */
 export interface SiteContext {
@@ -193,7 +186,7 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		// site calling one hold no name for it
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	/** @internal */
@@ -267,7 +260,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	): true | undefined {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
-		return undefined
+		return stopsAtFirst || undefined
 	}
 
 	_k(
@@ -387,7 +380,7 @@ const Issues: IssuesClass = (
 				): true | undefined {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return undefined
+					return stopsAtFirst || undefined
 				}
 
 				_k(
@@ -406,14 +399,17 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 
 				summaryIn(locale?: unknown): string {
-					refuseLocale(locale)
+					if (locale !== undefined) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 
@@ -464,7 +460,7 @@ const Issues: IssuesClass = (
 				): true | undefined {
 					this._.push({ code, path: this._p.slice(), data, expected, message })
 					if (callsSiteText) text?.(this._[this._.length - 1])
-					return undefined
+					return stopsAtFirst || undefined
 				}
 
 				_k(
@@ -483,14 +479,17 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 
 				summaryIn(locale?: unknown): string {
-					refuseLocale(locale)
+					if (locale !== undefined) {
+						throw Error(
+							typeof locale !== "object" || !locale || Array.isArray(locale) ?
+								"Expected a Locale object"
+							:	'import "arktype/i18n" to write errors in locales other than en'
+						)
+					}
 					return this.summary
 				}
 
@@ -526,10 +525,7 @@ const Issues: IssuesClass = (
 			ReadIssues
 		)) as typeof ReadIssues) {
 			get summary(): string {
-				let summary = ""
-				for (const issue of this._)
-					summary += (summary && "\n") + issueLineOf(issue)
-				return summary
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -594,10 +590,15 @@ export interface IssueJson {
 // Not exported, as issuesNone.ts and issuesLean.ts stand in for this module
 const jsonIssueOf = (issue: ArkIssue): IssueJson => ({
 	code: issue.code,
-	path: issue.path.map(k => (typeof k === "symbol" ? String(k) : k)),
+	path:
+		bracketsKeys ?
+			issue.path.map(k => (typeof k === "symbol" ? String(k) : k))
+		:	(issue.path as (string | number)[]),
 	...(issue.expected !== undefined && { expected: issue.expected }),
 	message: issue.message ?? messageOf(issue),
-	...(issue.errors?.length ? { errors: issue.errors.map(jsonIssueOf) } : {})
+	...((listsUnions || traversesUnions) && issue.errors?.length ?
+		{ errors: issue.errors.map(jsonIssueOf) }
+	:	{})
 })
 
 // non-enumerable on an errors' issues array so JSON.stringify(result.issues)
@@ -838,8 +839,11 @@ const isLabeledIssue = (
 
 /** @internal formats a standalone issue as its line in `errors.summary` */
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage = messageOf(issue)
-	const message = issue.message ?? defaultMessage
+	const defaultMessage =
+		writesText || labelsValues ? messageOf(issue) : undefined
+	const message =
+		issue.message ??
+		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
 	// every key of a build holding neither an index nor a key to bracket is an
 	// identifier, so its path is its keys joined, and it holds no pathOf
 	const path =
@@ -847,14 +851,14 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 	return (
 		listsUnions && (issue as ArkIssue)._l !== undefined ?
 			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
+		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
 			labeledPathOf(issue) + message
 		: path ?
 			path +
 			((
 				writesText &&
 				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage)
+				!message.startsWith(defaultMessage!)
 			) ?
 				": "
 			:	" ") +
