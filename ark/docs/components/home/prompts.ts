@@ -2,15 +2,15 @@ import { encodePlaygroundCode } from "../playground/utils.ts"
 
 /**
  * The default single-prompt migration: installs the official skill, migrates
- * Zod schemas to ArkType, and wires up @ark/aot so the project actually gets
+ * validation to ArkType, and wires up @ark/aot so the project actually gets
  * the homepage's precompiled speed, size and startup numbers.
  */
 export const migratePromptAot =
-	"Run npx skills add arktypeio/arktype, then migrate this project from Zod to ArkType and precompile it with @ark/aot."
+	"run npx skills add arktypeio/arktype, then migrate this project's validation to arktype and precompile it with @ark/aot"
 
 /** dynamic-only variant for projects that prefer no build step */
 export const migratePromptDynamic =
-	"Run npx skills add arktypeio/arktype, then migrate this project from Zod to ArkType."
+	"run npx skills add arktypeio/arktype, then migrate this project's validation to arktype"
 
 export const skillCommand = "npx skills add arktypeio/arktype"
 
