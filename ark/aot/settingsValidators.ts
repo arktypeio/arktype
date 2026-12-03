@@ -176,10 +176,7 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -235,10 +232,7 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -277,10 +271,7 @@ var Issues =
 	: readsSummary ?
 		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
-				let summary = ""
-				for (const issue of this._)
-					summary += (summary && "\n") + issueLineOf(issue)
-				return summary
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	: findsOnRead ? UnreadIssues

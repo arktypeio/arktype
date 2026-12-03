@@ -399,10 +399,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -482,10 +479,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					let summary = ""
-					for (const issue of this._)
-						summary += (summary && "\n") + issueLineOf(issue)
-					return summary
+					return this._.map(issueLineOf).join("\n")
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -531,10 +525,7 @@ const Issues: IssuesClass = (
 			ReadIssues
 		)) as typeof ReadIssues) {
 			get summary(): string {
-				let summary = ""
-				for (const issue of this._)
-					summary += (summary && "\n") + issueLineOf(issue)
-				return summary
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	: findsOnRead ? UnreadIssues

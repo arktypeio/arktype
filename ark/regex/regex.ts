@@ -30,12 +30,15 @@ type parseFlags<flags extends string, seen extends Flag = never> =
 				:	parseFlags<rest, seen | f>
 			:	parseFlags<rest, seen | f>
 		:	ErrorMessage<writeInvalidFlagMessage<f>>
-	:	Flags
+	:	string
 
 export type normalizeFlags<flags extends string> =
 	flags extends "" ? ""
-	: parseFlags<flags> extends infer normalized extends Flags ? normalized
-	: ""
+	: parseFlags<flags> extends infer normalized extends string ?
+		normalized extends ErrorMessage ?
+			""
+		:	normalized
+	:	""
 
 export type validateFlags<flags extends string> =
 	flags extends "" ? ""
@@ -161,8 +164,10 @@ export declare namespace regex {
 		: hasNonLiteral<src> extends true ? ErrorMessage<nonLiteralPatternMessage>
 		: src extends string ?
 			flags extends "" ? parseState<State.initialize<src, "">>
-			: parseFlags<flags> extends infer normalized extends Flags ?
-				parseState<State.initialize<src, normalized>>
-			:	parseFlags<flags>
+			: parseFlags<flags> extends infer normalized extends string ?
+				normalized extends ErrorMessage ?
+					normalized
+				:	parseState<State.initialize<src, normalized>>
+			:	never
 		:	never
 }

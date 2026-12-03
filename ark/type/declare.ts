@@ -380,27 +380,42 @@ type validateDeclaredKeys<
 	declared,
 	$,
 	args,
-	ctx extends DeclareContext
-> = {
-	[k in requiredKeyOf<declared>]: k extends keyof def ?
-		validateInference<def[k], declared[k], $, args, ctx>
-	:	declared[k]
-} & (ctx["assignable"] extends true ?
-	validateAssignableOptionalKeys<def, declared, $, args, ctx>
-: ctx["side"] extends "in" ?
-	{
-		[k in optionalKeyOf<declared> as declaredInputOptionalKeySuggestion<
-			k,
-			def
-		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
-	}
-:	{
-		[k in optionalKeyOf<declared> as declaredOptionalKeySuggestion<
-			k,
-			def
-		>]: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
-	}) &
-	validateRequiredKeyValues<def, declared, $, args, ctx>
+	ctx extends DeclareContext,
+	optionalKey extends keyof declared = optionalKeyOf<declared>
+> =
+	[optionalKey] extends [never] ?
+		{
+			[k in keyof declared]: k extends keyof def ?
+				validateInference<def[k], declared[k], $, args, ctx>
+			:	declared[k]
+		} & validateRequiredKeyValues<def, declared, keyof declared, $, args, ctx>
+	:	{
+			[k in Exclude<keyof declared, optionalKey>]: k extends keyof def ?
+				validateInference<def[k], declared[k], $, args, ctx>
+			:	declared[k]
+		} & (ctx["assignable"] extends true ?
+			validateAssignableOptionalKeys<def, declared, optionalKey, $, args, ctx>
+		: ctx["side"] extends "in" ?
+			{
+				[k in optionalKey as declaredInputOptionalKeySuggestion<
+					k,
+					def
+				>]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+			}
+		:	{
+				[k in optionalKey as declaredOptionalKeySuggestion<
+					k,
+					def
+				>]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+			}) &
+			validateRequiredKeyValues<
+				def,
+				declared,
+				Exclude<keyof declared, optionalKey>,
+				$,
+				args,
+				ctx
+			>
 
 // a key declared required can't be defined as optional, which the check of
 // its value misses: `"number?"` infers `number`, and so does the input of
@@ -410,13 +425,14 @@ type validateDeclaredKeys<
 type validateRequiredKeyValues<
 	def extends object,
 	declared,
+	requiredKey extends keyof declared,
 	$,
 	args,
 	ctx extends DeclareContext
 > =
 	[Extract<def[keyof def], PossibleOptionalValue>] extends [never] ? unknown
 	:	{
-			[k in requiredKeyOf<declared> & keyof def as isOptionalValue<
+			[k in requiredKey & keyof def as isOptionalValue<
 				def[k],
 				$,
 				args,
@@ -431,11 +447,12 @@ type validateRequiredKeyValues<
 type validateAssignableOptionalKeys<
 	def extends object,
 	declared,
+	optionalKey extends keyof declared,
 	$,
 	args,
 	ctx extends DeclareContext
 > = {
-	[k in optionalKeyOf<declared> as k extends keyof def ? k
+	[k in optionalKey as k extends keyof def ? k
 	: k extends string | number ?
 		`${k}?` extends keyof def ?
 			`${k}?`

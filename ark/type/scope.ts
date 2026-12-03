@@ -453,16 +453,18 @@ type PreparsedResolution = PreparsedNodeResolution
  * without a generic rarely has.
  */
 type bootstrapAliases<def, ambient = unknown> = withAmbient<
-	bootstrapNonGenerics<def> & {
-		[k in keyof def & GenericDeclaration as extractGenericName<k>]: GenericAst<
-			parseValidGenericParams<
-				extractGenericParameters<k>,
-				bootstrapAliases<def, ambient>
-			>,
-			def[k],
-			UnparsedScope
-		>
-	},
+	[keyof def & GenericDeclaration] extends [never] ? bootstrapNonGenerics<def>
+	:	bootstrapNonGenerics<def> & {
+			[k in keyof def &
+				GenericDeclaration as extractGenericName<k>]: GenericAst<
+				parseValidGenericParams<
+					extractGenericParameters<k>,
+					bootstrapAliases<def, ambient>
+				>,
+				def[k],
+				UnparsedScope
+			>
+		},
 	ambient
 >
 
@@ -759,37 +761,44 @@ export declare namespace scope {
 		[k in keyof def]: k extends noSuggest ?
 			// avoid trying to parse meta keys when spreading modules
 			unknown
-		: parseScopeKey<k, def, ambient>["params"] extends infer params ?
-			params extends array<GenericParamAst> ?
-				params["length"] extends 0 ?
-					// checking against Type reads ArkEnv.meta, which a meta inferred from a
-					// scope importing Types references (#1644)
-					def[k] extends InferredDefinition | PreparsedResolution ? def[k]
-					: k extends (
-						PrivateDeclaration<infer name extends keyof def & string>
-					) ?
-						ErrorType<writeDuplicateAliasError<name>>
-					:	validateAlias<k, def[k], bootstrapAliases<def, ambient>>
-				: def[k] extends Generic ?
-					ErrorType<
-						writeParameterizedGenericKeyMessage<
-							parseScopeKey<k, def, ambient>["name"] & string
-						>
-					>
-				:	validateDefinition<
-						def[k],
-						bootstrapAliases<def, ambient>,
-						baseGenericConstraints<params>
-					>
-			:	// if we get here, the params failed to parse- return the error
-				params
-		:	never
+		: k extends `${infer name}<${infer params}>` ?
+			validateGenericAlias<name, params, def[k], def, ambient>
+		: // checking against Type reads ArkEnv.meta, which a meta inferred from a
+		// scope importing Types references (#1644)
+		def[k] extends InferredDefinition | PreparsedResolution ? def[k]
+		: k extends PrivateDeclaration<infer name extends keyof def & string> ?
+			ErrorType<writeDuplicateAliasError<name>>
+		: def[k] extends string ?
+			validateAlias<k, def[k], bootstrapAliases<def, ambient>>
+		:	validateDefinition<def[k], bootstrapAliases<def, ambient>, {}>
 	}
 
 	export type infer<def, ambient = unknown> = inferBootstrapped<
 		bootstrapAliases<def, ambient>
 	>
 }
+
+type validateGenericAlias<
+	name extends string,
+	params extends string,
+	aliasDef,
+	def,
+	ambient
+> =
+	parseGenericParams<params, bootstrapAliases<def, ambient>> extends (
+		infer parsedParams
+	) ?
+		parsedParams extends array<GenericParamAst> ?
+			aliasDef extends Generic ?
+				ErrorType<writeParameterizedGenericKeyMessage<name>>
+			:	validateDefinition<
+					aliasDef,
+					bootstrapAliases<def, ambient>,
+					baseGenericConstraints<parsedParams>
+				>
+		:	// if we get here, the params failed to parse- return the error
+			parsedParams
+	:	never
 
 // an alias is a property of scope's parameter, not a parameter itself, so it
 // doesn't need type.validate, which costs 13 more instantiations

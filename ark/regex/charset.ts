@@ -20,12 +20,12 @@ import type {
 	writeInvalidUnicodePropertyMessage,
 	writeUnnecessaryEscapeMessage
 } from "./escape.ts"
-import type { Flags, UnicodeFlag } from "./regex.ts"
+import type { UnicodeFlag } from "./regex.ts"
 import type { Control, foldCase, s, State } from "./state.ts"
 
 type CharsetMode = "" | UnicodeFlag
 
-type charsetModeOf<flags extends Flags> =
+type charsetModeOf<flags extends string> =
 	contains<flags, "v"> extends true ? "v"
 	: contains<flags, "u"> extends true ? "u"
 	: ""
