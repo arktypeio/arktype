@@ -387,6 +387,7 @@ Object.keys(types) // ["id", "User"]
 - Ambient entries are not re-exported by `.export()` and can be shadowed by local aliases (including `#private` aliases).
 - Types created or exported from a scope keep its ambient on chained methods like `.and(...)` and `.or(...)`. Spreading an isolated `.export()` into a default scope leaves the outer scope's ambient unchanged.
 - A scope with custom `ambient` omits ArkType's default keyword attachments (`$.type.string`, `$.type.number`, etc.) and exposes its ambient entries on `$.type.keywords`.
+- To restrict ArkType's default keywords across a whole program at the type level without passing `ambient` to each scope, see [Default scope](/docs/configuration#default-scope).
 
 ## Configuration
 
