@@ -288,10 +288,7 @@ const nameDef = (
 
 const nonJsonAnnotation = Symbol()
 
-const jsonAnnotationValue = (
-	value: unknown,
-	seen: Set<object> = new Set()
-): unknown => {
+const jsonAnnotationValue = (value: unknown, seen?: Set<object>): unknown => {
 	if (value === null || typeof value === "boolean" || typeof value === "string")
 		return value
 	if (typeof value === "number")
@@ -301,7 +298,9 @@ const jsonAnnotationValue = (
 				value.toISOString()
 			)
 	}
-	if (typeof value !== "object" || seen.has(value)) return nonJsonAnnotation
+	if (typeof value !== "object") return nonJsonAnnotation
+	seen ??= new Set()
+	if (seen.has(value)) return nonJsonAnnotation
 	seen.add(value)
 	if (Array.isArray(value)) {
 		const out: unknown[] = []
@@ -1114,6 +1113,11 @@ const differsUnderUnicodeFlag = (source: string): boolean => {
 	return false
 }
 
+const differsUnderUnicodeFlagCache = /* @__PURE__ */ new WeakMap<
+	nodeOfKind<"pattern">,
+	boolean
+>()
+
 // d and g don't change what a pattern matches, and draft-2020-12 patterns use u
 const isJsonSchemaPattern = (
 	node: nodeOfKind<"pattern">,
@@ -1129,7 +1133,13 @@ const isJsonSchemaPattern = (
 			} else if (flag !== "d" && flag !== "g") return false
 		}
 	}
-	return hasU || !differsUnderUnicodeFlag(node.rule)
+	if (hasU) return true
+	let differs = differsUnderUnicodeFlagCache.get(node)
+	if (differs === undefined) {
+		differs = differsUnderUnicodeFlag(node.rule)
+		differsUnderUnicodeFlagCache.set(node, differs)
+	}
+	return !differs
 }
 
 const isJsonPrimitive = (value: unknown): boolean =>
@@ -1138,10 +1148,11 @@ const isJsonPrimitive = (value: unknown): boolean =>
 	typeof value === "boolean" ||
 	(typeof value === "number" && Number.isFinite(value))
 
-const isJsonData = (value: unknown, seen: Set<object> = new Set()): boolean => {
+const isJsonData = (value: unknown, seen?: Set<object>): boolean => {
 	if (isJsonPrimitive(value)) return true
-	if (typeof value !== "object" || value === null || seen.has(value))
-		return false
+	if (typeof value !== "object" || value === null) return false
+	seen ??= new Set()
+	if (seen.has(value)) return false
 	seen.add(value)
 	try {
 		if (Array.isArray(value)) {
