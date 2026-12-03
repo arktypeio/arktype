@@ -152,6 +152,30 @@ contextualize(() => {
 		attest(write()).equals(written)
 	})
 
+	it("writes and binds a precompiled unit for an undiscriminated union sharing emptyMeta", async () => {
+		const define = () => {
+			const A = scope({})
+				.type({ a: "string.date", c: "string" })
+				.or({ b: "boolean", c: "string" })
+			const B = A.configure({})
+			return [A, B] as const
+		}
+		const [A, B] = define()
+		const written = writePrecompiledUnits([A.internal])
+		attest(written).equals(writePrecompiledUnits([B.internal]))
+		attest(
+			Object.values(written).some(unit => unit.includes("$.emptyMeta"))
+		).equals(true)
+		const units = await precompileUnits([A, B])
+		const [boundA, boundB] = define()
+		attest(isPrecompiled(units, boundA.internal)).equals(true)
+		attest(isPrecompiled(units, boundB.internal)).equals(true)
+		attest(boundA({ c: 1 }).toString()).snap(
+			"a must be a string or b must be boolean"
+		)
+		attest(boundB({ c: 1 }).toString()).equals(A({ c: 1 }).toString())
+	})
+
 	it("writes a switch over data's domain as its cases' checks", () => {
 		const { code } = precompileStandalone({
 			T: type("string[] | number | undefined")

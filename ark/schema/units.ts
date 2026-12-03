@@ -25,7 +25,7 @@ import {
 	type Fn
 } from "@ark/util"
 import { referencesThroughAliases, type BaseNode } from "./node.ts"
-import type { NodeId } from "./parse.ts"
+import { emptyMeta, type NodeId } from "./parse.ts"
 import type { BaseRoot } from "./roots/root.ts"
 import type { BaseScope } from "./scope.ts"
 import {
@@ -335,6 +335,7 @@ const unitConstants = {
 	copyDeclared,
 	copyOf,
 	disallowed,
+	emptyMeta,
 	errorFromUnion,
 	holdsOnlyIndices,
 	isIpv4,

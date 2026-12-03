@@ -143,11 +143,12 @@ export const parseNode = (ctx: NodeParseContext): BaseNode => {
 	}
 
 	const metaInput = input.meta
-	const meta: ArkEnv.meta =
+	const rawMeta: ArkEnv.meta =
 		metaInput === undefined ? emptyMeta
 		: typeof metaInput === "string" ? { description: metaInput }
 		: metaInput.label === "" ? withoutLabel(metaInput)
 		: metaInput
+	const meta: ArkEnv.meta = hasNoMeta(rawMeta) ? emptyMeta : rawMeta
 
 	const keys = Object.keys(input)
 	// most schemas list their keys in order already
@@ -254,7 +255,10 @@ export const compareInnerKeys = (l: string, r: string): number =>
 // `.label("")` replaces
 const withoutLabel = ({ label, ...meta }: ArkEnv.meta): ArkEnv.meta => meta
 
-const emptyMeta: ArkEnv.meta = Object.freeze({})
+// canonical empty metadata shared by nodes without authored meta; registered in
+// unitConstants so precompiled unit bindings resolve it rather than treating it
+// as an unbindable value shared across two nodes
+export const emptyMeta: ArkEnv.meta = Object.freeze({})
 
 const hasSymbolMeta = (meta: object): boolean =>
 	meta !== emptyMeta && Object.getOwnPropertySymbols(meta).length > 0
