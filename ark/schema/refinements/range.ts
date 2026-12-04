@@ -1,91 +1,111 @@
 import {
-	type array,
 	isKeyOf,
+	isValidDate,
+	printable,
+	printDecimal,
+	throwParseError,
+	type array,
 	type propValueOf,
-	type satisfy,
-	throwParseError
+	type satisfy
 } from "@ark/util"
 import { InternalPrimitiveConstraint } from "../constraint.ts"
-import type {
-	Declaration,
-	nodeOfKind,
-	NodeSchema,
-	NormalizedSchema
-} from "../kinds.ts"
-import type {
-	BaseNodeDeclaration,
-	BaseNormalizedSchema
-} from "../shared/declare.ts"
-import type { keySchemaDefinitions } from "../shared/implement.ts"
-import type { After } from "./after.ts"
-import type { Before } from "./before.ts"
+import type { nodeOfKind } from "../kinds.ts"
+import type { NodeCompiler } from "../shared/compile.ts"
+import type { BaseNodeDeclaration, BaseNodeInput } from "../shared/declare.ts"
 import type { RangeKind } from "./kinds.ts"
-import type { MaxLength } from "./maxLength.ts"
-import type { MinLength } from "./minLength.ts"
+import type { BoundUnitInput } from "./unit.ts"
+export * from "./unit.ts"
 
 export interface BaseRangeDeclaration extends BaseNodeDeclaration {
 	kind: RangeKind
 	inner: BaseRangeInner
-	normalizedSchema: UnknownExpandedRangeSchema
 }
 
 export abstract class BaseRange<
 	d extends BaseRangeDeclaration
 > extends InternalPrimitiveConstraint<d> {
 	declare readonly exclusive?: true
+	readonly expression: string
 
-	readonly boundOperandKind: OperandKindsByBoundKind[d["kind"]] =
-		operandKindsByBoundKind[this.kind]
-	readonly compiledActual: string =
-		this.boundOperandKind === "value" ? `data`
-		: this.boundOperandKind === "length" ? `data.length`
-		: `data.valueOf()`
-	readonly comparator: RelativeComparator = compileComparator(
-		this.kind,
-		this.exclusive
-	)
-	readonly numericLimit: number = this.rule.valueOf()
-	readonly expression: string = `${this.comparator} ${this.rule}`
-	readonly compiledCondition: string = `${this.compiledActual} ${this.comparator} ${this.numericLimit}`
-	readonly compiledNegation: string = `${this.compiledActual} ${
-		negatedComparators[this.comparator]
-	} ${this.numericLimit}`
+	constructor(
+		...args: ConstructorParameters<typeof InternalPrimitiveConstraint>
+	) {
+		super(...args)
+		if (this.opKind === "length")
+			assertLengthRule(this.kind as LengthBoundKind, this.rule as number)
+		else if (this.opKind === "value") {
+			if (typeof this.rule !== "number" || Number.isNaN(this.rule))
+				throwParseError(writeInvalidRangeRuleMessage(this.kind, this.rule))
+		} else if (!(this.rule instanceof Date) || !isValidDate(this.rule))
+			throwParseError(writeInvalidRangeRuleMessage(this.kind, this.rule))
+		this.expression = `${this.comparator} ${
+			this.opKind === "date" ?
+				`d'${this.stringLimit}'`
+			:	printDecimal(this.rule as number)
+		}`
+	}
 
-	// we need to compute stringLimit before errorContext, which references it
-	// transitively through description for date bounds
-	readonly stringLimit: string =
-		this.boundOperandKind === "date" ?
-			dateLimitToString(this.numericLimit)
-		:	`${this.numericLimit}`
-	readonly limitKind: LimitKind =
-		this.comparator["0"] === "<" ? "upper" : "lower"
+	override sameInner(r: BaseRange<d>): boolean | undefined {
+		// a Date's rule is written as a string, and NaN is equal to itself once written
+		if (!Number.isFinite(this.rule) || !Number.isFinite(r.rule))
+			return undefined
+		return this.rule === r.rule && this.exclusive === r.exclusive
+	}
+
+	/** the kind of data its bound applies to: a value, a length or a date */
+	get opKind(): OperandKindsByBoundKind[d["kind"]] {
+		return operandKindsByBoundKind[this.kind]
+	}
+
+	get comparator(): RelativeComparator {
+		return compileComparator(this.kind, this.exclusive)
+	}
+
+	/** its rule as a number, a Date's time where it's a Date */
+	get numRule(): number {
+		return this.rule.valueOf()
+	}
+
+	get limitKind(): LimitKind {
+		return this.comparator["0"] === "<" ? "upper" : "lower"
+	}
+
+	jsCond(js: NodeCompiler, data: string): string {
+		const actual =
+			this.opKind === "value" ? data
+			: this.opKind === "length" ? `${data}.length`
+			: `${data}.valueOf()`
+		return `${actual} ${this.comparator} ${js.num(this.numRule)}`
+	}
+
+	get stringLimit(): string {
+		return this.opKind === "date" ?
+				dateLimitToString(this.numRule)
+			:	`${this.numRule}`
+	}
 
 	isStricterThan(
 		r: nodeOfKind<d["kind"] | pairedRangeKind<d["kind"]>>
 	): boolean {
 		const thisLimitIsStricter =
 			this.limitKind === "upper" ?
-				this.numericLimit < r.numericLimit
-			:	this.numericLimit > r.numericLimit
+				this.numRule < r.numRule
+			:	this.numRule > r.numRule
 		return (
 			thisLimitIsStricter ||
-			(this.numericLimit === r.numericLimit &&
-				this.exclusive === true &&
-				!r.exclusive)
+			(this.numRule === r.numRule && this.exclusive === true && !r.exclusive)
 		)
 	}
 
 	overlapsRange(r: nodeOfKind<pairedRangeKind<d["kind"]>>): boolean {
 		if (this.isStricterThan(r)) return false
-		if (this.numericLimit === r.numericLimit && (this.exclusive || r.exclusive))
+		if (this.numRule === r.numRule && (this.exclusive || r.exclusive))
 			return false
 		return true
 	}
 
 	overlapIsUnit(r: nodeOfKind<pairedRangeKind<d["kind"]>>): boolean {
-		return (
-			this.numericLimit === r.numericLimit && !this.exclusive && !r.exclusive
-		)
+		return this.numRule === r.numRule && !this.exclusive && !r.exclusive
 	}
 }
 
@@ -100,18 +120,15 @@ export type LimitSchemaValue = Date | number | string
 export type LimitInnerValue<kind extends RangeKind = RangeKind> =
 	kind extends "before" | "after" ? Date : number
 
-export interface UnknownExpandedRangeSchema extends BaseNormalizedSchema {
+export interface UnknownExpandedRangeSchema extends BaseNodeInput {
 	readonly rule: LimitSchemaValue
 	readonly exclusive?: boolean
-}
-
-export interface UnknownNormalizedRangeSchema extends BaseNormalizedSchema {
-	readonly rule: LimitSchemaValue
+	readonly unit?: BoundUnitInput
 }
 
 export type UnknownRangeSchema = LimitSchemaValue | UnknownExpandedRangeSchema
 
-export interface ExclusiveExpandedDateRangeSchema extends BaseNormalizedSchema {
+export interface ExclusiveExpandedDateRangeSchema extends BaseNodeInput {
 	rule: LimitSchemaValue
 	exclusive?: true
 }
@@ -120,7 +137,7 @@ export type ExclusiveDateRangeSchema =
 	| LimitSchemaValue
 	| ExclusiveExpandedDateRangeSchema
 
-export interface InclusiveExpandedDateRangeSchema extends BaseNormalizedSchema {
+export interface InclusiveExpandedDateRangeSchema extends BaseNodeInput {
 	rule: LimitSchemaValue
 	exclusive?: false
 }
@@ -129,18 +146,20 @@ export type InclusiveDateRangeSchema =
 	| LimitSchemaValue
 	| InclusiveExpandedDateRangeSchema
 
-export interface ExclusiveNormalizedNumericRangeSchema extends BaseNormalizedSchema {
+export interface ExclusiveNormalizedNumericRangeSchema extends BaseNodeInput {
 	rule: number
 	exclusive?: true
+	unit?: BoundUnitInput
 }
 
 export type ExclusiveNumericRangeSchema =
 	| number
 	| ExclusiveNormalizedNumericRangeSchema
 
-export interface InclusiveNormalizedNumericRangeSchema extends BaseNormalizedSchema {
+export interface InclusiveNormalizedNumericRangeSchema extends BaseNodeInput {
 	rule: number
 	exclusive?: false
+	unit?: BoundUnitInput
 }
 
 export type InclusiveNumericRangeSchema =
@@ -153,13 +172,6 @@ export type RelativeComparator<kind extends LimitKind = LimitKind> = {
 	lower: ">" | ">="
 	upper: "<" | "<="
 }[kind]
-
-const negatedComparators = {
-	"<": ">=",
-	"<=": ">",
-	">": "<=",
-	">=": "<"
-} as const satisfies Record<RelativeComparator, RelativeComparator>
 
 export const boundKindPairsByLower: BoundKindPairsByLower = {
 	min: "max",
@@ -195,75 +207,36 @@ export type NumericallyBoundable = string | number | array
 
 export type Boundable = NumericallyBoundable | Date
 
-export const parseExclusiveKey: keySchemaDefinitions<
-	Declaration<"min" | "max">
->["exclusive"] = {
-	// omit key with value false since it is the default
-	parse: (flag: boolean) => flag || undefined
+export type LengthBoundKind =
+	| "minLength"
+	| "maxLength"
+	| "exactLength"
+	| "notEqualLength"
+
+export const writeInvalidLengthBoundMessage = <
+	kind extends LengthBoundKind,
+	limit extends number
+>(
+	kind: kind,
+	limit: limit
+): writeInvalidLengthBoundMessage<kind, limit> =>
+	`${kind} bound must be a positive integer (was ${limit})`
+
+export type writeInvalidLengthBoundMessage<
+	kind extends LengthBoundKind,
+	limit extends number
+> = `${kind} bound must be a positive integer (was ${limit})`
+
+export const writeInvalidRangeRuleMessage = (
+	kind: RangeKind,
+	limit: unknown
+): string =>
+	`${kind} bound must be ${kind === "before" || kind === "after" ? "a valid Date" : "a number"} (was ${printable(limit)})`
+
+export const assertLengthRule = (kind: LengthBoundKind, rule: number): void => {
+	if (!Number.isInteger(rule) || rule < 0)
+		throwParseError(writeInvalidLengthBoundMessage(kind, rule))
 }
-
-export const createLengthSchemaNormalizer =
-	<kind extends "minLength" | "maxLength">(kind: kind) =>
-	(schema: NodeSchema<kind>): NormalizedSchema<kind> => {
-		if (typeof schema === "number") return { rule: schema }
-		const { exclusive, ...normalized } = schema as
-			| MinLength.ExpandedSchema
-			| MaxLength.ExpandedSchema
-		return exclusive ?
-				{
-					...normalized,
-					rule: kind === "minLength" ? normalized.rule + 1 : normalized.rule - 1
-				}
-			:	normalized
-	}
-
-export const createDateSchemaNormalizer =
-	<kind extends DateRangeKind>(kind: kind) =>
-	(schema: NodeSchema<kind>): NormalizedSchema<kind> => {
-		if (
-			typeof schema === "number" ||
-			typeof schema === "string" ||
-			schema instanceof Date
-		)
-			return { rule: schema }
-
-		const { exclusive, ...normalized } = schema as
-			| After.ExpandedSchema
-			| Before.ExpandedSchema
-		if (!exclusive) return normalized
-		const numericLimit =
-			typeof normalized.rule === "number" ? normalized.rule
-			: typeof normalized.rule === "string" ?
-				new Date(normalized.rule).valueOf()
-			:	normalized.rule.valueOf()
-
-		return exclusive ?
-				{
-					...normalized,
-					rule: kind === "after" ? numericLimit + 1 : numericLimit - 1
-				}
-			:	normalized
-	}
-
-export const parseDateLimit = (limit: LimitSchemaValue): Date =>
-	typeof limit === "string" || typeof limit === "number" ?
-		new Date(limit)
-	:	limit
-
-export type LengthBoundKind = "minLength" | "maxLength" | "exactLength"
-
-export const writeInvalidLengthBoundMessage = (
-	kind: LengthBoundKind,
-	limit: number
-): string => `${kind} bound must be a positive integer (was ${limit})`
-
-export const createLengthRuleParser =
-	(kind: LengthBoundKind) =>
-	(limit: number): number | undefined => {
-		if (!Number.isInteger(limit) || limit < 0)
-			throwParseError(writeInvalidLengthBoundMessage(kind, limit))
-		return limit
-	}
 
 type OperandKindsByBoundKind = satisfy<
 	Record<RangeKind, BoundOperandKind>,
@@ -301,7 +274,7 @@ export type LengthBoundableData = string | array
 export type DateRangeKind = "before" | "after"
 
 export const dateLimitToString = (limit: LimitSchemaValue): string =>
-	typeof limit === "string" ? limit : new Date(limit).toLocaleString()
+	typeof limit === "string" ? limit : new Date(limit).toISOString()
 
 export const writeUnboundableMessage = <root extends string>(
 	root: root

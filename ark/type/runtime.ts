@@ -1,0 +1,1678 @@
+import type {
+	ArkEnv,
+	JsonSchema,
+	RootApply,
+	StandardJSONSchemaV1,
+	StandardSchemaV1,
+	ToJsonSchema
+} from "@ark/schema"
+
+import {
+	allowsInBranchBy,
+	ArkErrors,
+	codedIssue,
+	describeActual,
+	enInfo,
+	errorsOf,
+	failsKey,
+	failsKeySite,
+	failsSite,
+	findsOnRead,
+	FirstIssues,
+	holdsExpression,
+	inContext,
+	isCustomIssue,
+	issueAt,
+	issuesOf,
+	labeledIssue,
+	labelsValues,
+	mergeIssues,
+	readsContext,
+	runtimeConfig,
+	sharedMessageOf,
+	stopsAtFirst,
+	supportedJsonSchemaTargets,
+	throwOnDefault,
+	ToJsonSchemaError,
+	traversesUnions,
+	validateStandardJsonSchemaTarget,
+	writeFromPath,
+	writeListed,
+	withContextOf as schemaWithContextOf,
+	type ArkError,
+	type ArkErrorCode,
+	type ArkErrorInput,
+	type ArkIssue,
+	type CompactApply,
+	type ContextualTarget,
+	type UnionIssueOf,
+	type FailHandler,
+	type FailureContext,
+	type FailureSite,
+	type InternalTraversal,
+	type IssuesClass,
+	type MissingText,
+	type SiteContext,
+	type Traversal
+} from "arktype/schema/runtime"
+import {
+	dateGetTime,
+	getBuiltinNameOfConstructor,
+	hasDomain,
+	printable,
+	prototypeOf,
+	stringifyPath,
+	throwError,
+	throwParseError,
+	type Fn,
+	type inferred,
+	type JsonStructure
+} from "@ark/util"
+import type { regex as arkregex } from "arkregex"
+import { InternalTypedFn } from "./fn.ts"
+import type { introspectionMembers } from "./standalone.ts"
+import type { ArrayType } from "./variants/array.ts"
+import type { DateType } from "./variants/date.ts"
+import type { NumberType } from "./variants/number.ts"
+import type { ObjectType } from "./variants/object.ts"
+import type { StringType } from "./variants/string.ts"
+
+// a bundle with code splitting drops a star export from another package
+
+export {
+	addErrors,
+	addMorphErrs,
+	aliasVisits,
+	allowsAcyclic,
+	allowsInBranch,
+	allowsInBranchBy,
+	allowsInContext,
+	allowsUntracked,
+	appliesValues,
+	applyCyclic,
+	applyIssues,
+	applyRejected,
+	ArkErrors,
+	arrayIndexMatcher,
+	arrayPathKeyOf,
+	byAncestorPath,
+	byPath,
+	callMorph,
+	codedIssue,
+	computeDefaultValueMorph,
+	configure,
+	configuredFallbackOf,
+	configuredWriterOf,
+	copyDeclared,
+	copyOf,
+	alikeIssue,
+	describeCollapsibleDate,
+	describePredicate,
+	disallowed,
+	discriminatesBooleans,
+	enInfo,
+	enterApplied,
+	enterResolution,
+	execMorph,
+	exitResolution,
+	exitApplied,
+	failsInBranches,
+	failsKey,
+	failsKeySite,
+	failsSite,
+	FirstIssues,
+	FirstIssueTraversal,
+	fixConfig,
+	flatByPath,
+	flatMessagesByPath,
+	foundErrors,
+	fixConfigured,
+	holdsOnlyIndices,
+	keepOwn,
+	InternalTraversal,
+	lineOf,
+	listedIssue,
+	matchesRepeated,
+	mergeTransformed,
+	missingTextOf,
+	pipe,
+	pipeApplied,
+	pipeChecked,
+	pipeTransformed,
+	printKind,
+	rejected,
+	rejects,
+	runtimeConfig,
+	runtimeScope,
+	setOwnValue,
+	silentCtx,
+	throwIssues,
+	throwOnDefault,
+	TransformErrors,
+	ToJsonSchemaError,
+	transformed,
+	transformedInApply,
+	transformIfAllowed,
+	transformKept,
+	transformResolution,
+	transformsBranches,
+	transformsValid,
+	Traversal,
+	TraversalError,
+	tryMorph,
+	writeDomainActual,
+	writeLengthActual,
+	writeMessage,
+	writeNotEqualActual,
+	writeProtoActual,
+	writeRangeActual,
+	writeDefaultJsonSchema,
+	writeNullableJsonSchema,
+	writeUnionJsonSchema,
+	writeUnitActual,
+	writeUnitMessage,
+	type ArkError,
+	type ReadableIssue
+} from "arktype/schema/runtime"
+export {
+	baseNameOf,
+	functionNameOf,
+	hasOwnKeys,
+	isIpv4,
+	isIpv6,
+	isIso8601,
+	isIso8601Compact,
+	isIso8601Date,
+	isNonArray,
+	isNumericString,
+	isPlainObjectOrArray,
+	isUuid,
+	isValidDate,
+	isWellFormedInteger,
+	jsTypeOfDescriptions,
+	liftArray,
+	ParseError,
+	printable,
+	throwParseError,
+	timeOf
+} from "@ark/util"
+const createRegex = (src: string, flags?: string) => new RegExp(src, flags)
+
+// arkregex's regex, for a read a build can't write as new RegExp, like
+// `[regex]`; written here, as importing arkregex would leave a build that
+// externalizes dependencies, like Nitro's, loading one the app can't resolve
+export const regex: typeof arkregex = /* @__PURE__ */ Object.assign(
+	createRegex,
+	{
+		as: createRegex
+	}
+) as never
+export * from "./checkers.ts"
+export * from "./keywords/functions.ts"
+
+export interface ValidatorAttributes {
+	meta: ArkEnv.meta
+	expression?: string
+	description?: string
+	json?: JsonStructure
+	toJSON?: () => JsonStructure
+	toJsonSchema?: () => JsonSchema
+	"~standard"?: Pick<StandardJSONSchemaV1.Props, "jsonSchema">
+}
+
+export type IntrospectionMember = (typeof introspectionMembers)[number]
+
+// each precompiled module imports it, so another version's runtime fails to link
+export const precompiledForArktype_3_0_3 = true
+
+// captured at load so a program can't replace them; each alone to tree-shake
+export const assign = /* @__PURE__ */ (() => Object.assign)()
+export const is = /* @__PURE__ */ (() => Object.is)()
+export const freeze = /* @__PURE__ */ (() => Object.freeze)()
+export const setPrototypeOf = /* @__PURE__ */ (() => Object.setPrototypeOf)()
+
+/**
+ * #### a Type precompiled to validate without arktype, frozen with what it holds
+ */
+export interface Validator {
+	(
+		data: unknown,
+		pipedFromCtx?: Traversal,
+		onFail?: ArkErrors.Handler | null
+	): unknown
+}
+
+export class Validator {
+	declare meta: ArkEnv.meta
+	declare allows: (data: unknown) => boolean
+	declare assert: (data: unknown, pipedFromCtx?: Traversal) => unknown
+	declare "~standard": StandardSchemaV1.Props
+	declare withContext: (context: ArkEnv.context) => ContextualTarget
+	// a member the build bakes is the validator's own. One it doesn't reads
+	// undefined, and under the "development" condition throws with the fix
+	declare expression: string
+	declare description: string
+	declare json: JsonStructure
+	declare toJSON: () => JsonStructure
+	declare toJsonSchema: () => JsonSchema
+
+	traverse(
+		data: unknown,
+		pipedFromCtx?: Traversal
+	): ArkErrors | {} | null | undefined {
+		return this(data, pipedFromCtx, null) as never
+	}
+
+	from(input: unknown): unknown {
+		return this.assert(input)
+	}
+
+	// a build without the expression member has none to print, and one whose
+	// validators all lack it ships no read of it
+	toString(): string {
+		return holdsExpression && this.expression !== undefined ?
+				`Type<${this.expression}>`
+			:	"Type"
+	}
+}
+
+const getOwnPropertyDescriptors = /* @__PURE__ */ (() =>
+	Object.getOwnPropertyDescriptors)()
+
+// as its own, where the class has only a getter
+export const own = <t extends object>(validator: t, attributes: object): t =>
+	Object.defineProperties(validator, getOwnPropertyDescriptors(attributes))
+
+// what a module reads of a validator it imports, which a build reading one
+// module at a time bakes there, as the validator's own module can't see it
+export const bakeInto = <t>(
+	validator: t,
+	{ "~standard": standard, ...attributes }: Omit<ValidatorAttributes, "meta">
+): t => {
+	// a Type arktype created, as where a site is left to it, has each member
+	if (validator instanceof Validator && Object.isExtensible(validator)) {
+		const prior: BakedJsonSchema | undefined = Reflect.getOwnPropertyDescriptor(
+			validator,
+			"toJsonSchema"
+		)?.value
+		const baked = attributes.toJsonSchema as BakedJsonSchema | undefined
+		// another module's bake may answer a target this one doesn't, and
+		// writes what this one does as it would
+		if (prior && baked) {
+			attributes.toJsonSchema = freeze((opts?: JsonSchemaOptions) => {
+				try {
+					return baked(opts)
+				} catch (e) {
+					if (e instanceof Error && e.message === bakedJsonSchemaOptionsMessage)
+						return prior(opts)
+					throw e
+				}
+			})
+		}
+		// another module's bake of any other member is what this one's would
+		// be, and code may already hold it
+		for (const member in attributes) {
+			if (
+				member !== "toJsonSchema" &&
+				Reflect.getOwnPropertyDescriptor(validator, member)
+			)
+				delete attributes[member as keyof typeof attributes]
+		}
+		own(validator, attributes)
+		if (
+			standard &&
+			!Reflect.getOwnPropertyDescriptor(validator["~standard"], "jsonSchema")
+				?.value
+		)
+			own(validator["~standard"], standard)
+	}
+	return validator
+}
+
+type StandardFailure = StandardSchemaV1.FailureResult & {
+	_s: () => string
+}
+
+// what reads a failure's message, as @ark/schema's standardFailure.ts has it
+// and says why: one getter for every failure, calling what the failure holds
+// to write its errors' summary
+const failureMessage: PropertyDescriptor & ThisType<StandardFailure> = {
+	get() {
+		return this._s()
+	},
+	enumerable: true
+}
+
+// a validator bound to `context`, or itself when no callback in the bundle reads context
+export const withContextOf = (
+	validator: ContextualTarget,
+	context: ArkEnv.context
+): ContextualTarget =>
+	readsContext ? schemaWithContextOf(validator, context) : validator
+
+// a validation Standard Schema asked for, in the context its options pass.
+// Inlines standardResultOf so bundles with ~standard ship one helper instead of two
+export const standardValidated = (
+	validator: Validator,
+	input: unknown,
+	options: StandardSchemaV1.Options | undefined
+): StandardSchemaV1.Result<unknown> => {
+	const context = readsContext ? options?.libraryOptions?.context : undefined
+	// Standard Schema returns its issues, so a configured onFail isn't called.
+	// Every validator with a ~standard takes a third argument, and one whose
+	// build configures no onFail ignores it
+	const out =
+		readsContext && context !== undefined ?
+			inContext(context as never, () => validator(input, undefined, null))
+		:	validator(input, undefined, null)
+	return out instanceof ArkErrors ?
+			Object.defineProperty(
+				Object.defineProperty({ issues: out.issues }, "_s", {
+					value: () => (out as ArkErrors).summary,
+					writable: true
+				}),
+				"message",
+				failureMessage
+			)
+		:	{ value: out }
+}
+
+// A Standard Schema consumer shows each issue beside its path, which its
+// message doesn't name, so each is its error's own. The failure's own message
+// is the errors' summary, written once a consumer reads it. Each `ArkErrors`
+// implementation attaches a data-free non-enumerable `toJSON` to `out.issues`,
+// so JSON.stringify on the failure serializes `{ issues, message }` without
+// leaking input data or needing a separate failure `toJSON` descriptor. Written
+// here rather than imported from @ark/schema: each name this module imports is
+// one more esbuild's minifier numbers a bundle's names past, whether or not the
+// bundle holds what it names, and one more took a byte of the Valibot login form
+// gzipped (its export `lo` became `co`), which holds no `~standard` at all
+export const standardResultOf = (
+	out: unknown
+): StandardSchemaV1.Result<unknown> =>
+	out instanceof ArkErrors ?
+		Object.defineProperty(
+			Object.defineProperty({ issues: out.issues }, "_s", {
+				value: () => (out as ArkErrors).summary,
+				writable: true
+			}),
+			"message",
+			failureMessage
+		)
+	:	{ value: out }
+
+// shorter at each site than a literal
+export const siteOf = ((
+	code: ArkErrorCode,
+	description?: string,
+	message?: string
+): SiteContext => ({ code, description, x: message })) satisfies Fn
+
+// a key's site where its value isn't a basis, expecting the value's brief where missing
+export const requiredSiteOf = ((description?: string): FailureSite => ({
+	m: { code: "required", description }
+})) satisfies Fn
+
+// a key's site, expecting what its basis does unless the basis is described apart
+export const keySiteOf = ((
+	code: ArkErrorCode,
+	description?: string,
+	missing = description
+): FailureSite => ({
+	v: siteOf(code, description),
+	m: { code: "required", description: missing }
+})) satisfies Fn
+
+const standardOf = (
+	validator: Validator,
+	attributes: ValidatorAttributes
+): StandardSchemaV1.Props =>
+	freeze({
+		vendor: "arktype",
+		version: 1,
+		validate: freeze((input: unknown, options?: StandardSchemaV1.Options) =>
+			standardValidated(validator, input, options)
+		),
+		...attributes["~standard"]
+	})
+
+// parenthesized (kept by `satisfies`) to compile as the module loads
+export const createValidator = ((
+	rootApply: RootApply,
+	allows: (data: unknown) => boolean,
+	attributes: ValidatorAttributes,
+	id: string,
+	holes?: readonly unknown[]
+): Validator =>
+	createValidatorWith(
+		(_, configuredOnFail) =>
+			((
+				data: unknown,
+				pipedFromCtx?: Traversal,
+				onFail: FailHandler | null = configuredOnFail
+			) =>
+				pipedFromCtx ?
+					rootApply(data, pipedInto(pipedFromCtx))
+				:	rootApply(data, onFail)) satisfies Fn,
+		[allows],
+		id,
+		attributes,
+		holes
+	)) satisfies Fn
+
+// make returns the validator itself, so each site calls it directly
+export const createValidatorWith = ((
+	make: (parts: readonly Fn[], onFail: FailHandler | null) => Fn,
+	parts: readonly Fn[],
+	id: string,
+	attributes: ValidatorAttributes = { meta: emptyMeta },
+	holes?: readonly unknown[]
+): Validator => {
+	const validator: Validator = setPrototypeOf(
+		// a meta's onFail (e.g. a matcher's) overrides the configured one
+		make(parts, attributes.meta.onFail ?? runtimeConfig.onFail),
+		freeze(Validator.prototype)
+	)
+	// an own arrow function, since it is often detached, e.g. when passing to tRPC
+	validator.assert = freeze((data: unknown, pipedFromCtx?: Traversal) =>
+		validator(data, pipedFromCtx, throwOnDefault)
+	)
+	own(validator, attributes)
+	validator.allows = freeze(parts[0] as never)
+	validator["~standard"] = standardOf(validator, attributes)
+	validator.withContext = freeze((context: ArkEnv.context) =>
+		withContextOf(validator, context)
+	)
+	return holdHoles(freeze(validator), id, holes)
+}) satisfies Fn
+
+type ValidatorArgs = [
+	pipedFromCtx?: Traversal | undefined,
+	onFail?: FailHandler | null | undefined
+]
+
+// a validator called with a traversal adds its errors there
+const pipedInto =
+	(ctx: Traversal): FailHandler =>
+	errors =>
+		ctx.piped(errors)
+
+export const pipedIntoUndetailed = (
+	pipedFromCtx: Traversal,
+	out: unknown
+): unknown => {
+	if (!(out instanceof ArkErrors)) return out
+	const errors = errorsOf(pipedFromCtx)
+	if (errors._merge) errors._merge(out, pipedFromCtx.path)
+	else {
+		for (const issue of out._)
+			errors._.push({ ...issue, path: [...pipedFromCtx.path, ...issue.path] })
+	}
+	return errors
+}
+
+// a non-compact root apply's validator, declaring only data
+export const callingRootApply = ((
+	[, rootApply]: readonly Fn[],
+	configuredOnFail: FailHandler | null
+): Fn =>
+	((data: unknown, ...args: ValidatorArgs) =>
+		!args.length ? rootApply(data, configuredOnFail)
+		: args[0] ? rootApply(data, pipedInto(args[0]))
+		: rootApply(
+				data,
+				args[1] === undefined ? configuredOnFail : args[1]
+			)) satisfies Fn) satisfies Fn
+
+// a validator's Allows and root apply as load returns them, created at their
+// first call, for one no creator reads as variables
+export const deferred = (load: () => readonly Fn[]): readonly Fn[] => {
+	let parts: readonly Fn[] | undefined
+	const partAt =
+		(i: number): Fn =>
+		(data: unknown, arg: unknown) =>
+			(parts ??= load())[i](data, arg)
+	return [partAt(0), partAt(1)]
+}
+
+// what the validators of one creation share, created once
+export const once = <t>(load: () => t): (() => t) => {
+	let loaded: t | undefined
+	return () => (loaded ??= load())
+}
+
+// callingRootApply creating its parts at its first call
+export const callingDeferredRootApply = ((
+	parts: Fn[],
+	configuredOnFail: FailHandler | null
+): Fn => {
+	const bind = () => ([allows, rootApply] = parts[1]() as unknown as Fn[])
+	// eslint-disable-next-line no-var
+	var allows: Fn = (data: unknown) => (bind(), allows(data))
+	// eslint-disable-next-line no-var
+	var rootApply: Fn = (data: unknown, onFail: unknown) => (
+		bind(),
+		rootApply(data, onFail)
+	)
+	parts[0] = (data: unknown) => allows(data)
+	return ((data: unknown, ...args: ValidatorArgs) =>
+		!args.length ? rootApply(data, configuredOnFail)
+		: args[0] ? rootApply(data, pipedInto(args[0]))
+		: rootApply(
+				data,
+				args[1] === undefined ? configuredOnFail : args[1]
+			)) satisfies Fn
+}) satisfies Fn
+
+type ValidatorParts = [
+	rootApply: RootApply,
+	allows: (data: unknown) => boolean,
+	attributes: ValidatorAttributes,
+	id: string
+]
+
+const copiesByParts = /* @__PURE__ */ new WeakMap<ValidatorParts, InternTable>()
+
+// a folded factory's validator, interned by the holes received
+export const rekeyed = (
+	parts: ValidatorParts,
+	holes: readonly unknown[]
+): Validator => {
+	let copies = copiesByParts.get(parts)
+	if (!copies) copiesByParts.set(parts, (copies = new InternTable()))
+	return intern(copies, holes, () => createValidator(...parts, holes))
+}
+
+type TypeOnlyMember =
+	| typeof inferred
+	| "t"
+	| "infer"
+	| "inferIn"
+	| "inferOut"
+	| "inferIntrospectableOut"
+	| "Symbol"
+
+// what a Type has that a validator lacks, so reading it reads undefined
+export type UnavailableMember = Exclude<
+	keyof (ArrayType & DateType & NumberType & ObjectType & StringType),
+	keyof Validator | keyof Function | TypeOnlyMember | IntrospectionMember
+>
+
+// calls the handler a call's fallback has for a code, else the configured one
+type FallBack = (code: string, ctx: object, configured?: Fn) => unknown
+
+interface JsonSchemaOptions {
+	target?: unknown
+	dialect?: unknown
+	fallback?: unknown
+}
+
+// returns the target index (-1 if unsupported) or undefined for the default
+// target; throws on any option a baked schema can't answer
+const bakedTargetOf = (
+	opts: JsonSchemaOptions | undefined,
+	allowsFallback: boolean
+): number | undefined => {
+	let target: number | undefined
+	let hasUndefinedDialect = false
+	for (const k in opts) {
+		const value = opts[k as keyof JsonSchemaOptions]
+		if (k === "target") {
+			if (value !== undefined)
+				target = supportedJsonSchemaTargets.indexOf(value as never)
+		} else if (k === "dialect") {
+			if (value === undefined) hasUndefinedDialect = true
+			else throwError(bakedJsonSchemaOptionsMessage)
+		} else if (k === "fallback") {
+			if (!allowsFallback && value !== undefined && value !== null)
+				throwError(bakedJsonSchemaOptionsMessage)
+		} else throwError(bakedJsonSchemaOptionsMessage)
+	}
+	// arktype resolves target to dialect only when target is defined;
+	// `{ dialect: undefined }` alone clears the configured dialect
+	if (hasUndefinedDialect && target === undefined)
+		throwError(bakedJsonSchemaOptionsMessage)
+	return target
+}
+
+// a target's is 0 where the validator doesn't bake its schema
+export const bakedJsonSchema = (
+	write: () => JsonSchema,
+	byTarget: readonly ((() => JsonSchema) | 0)[],
+	// no fallback wrote it, so a call's changes nothing
+	ignoresFallback?: 1
+): ((opts?: JsonSchemaOptions) => JsonSchema) =>
+	freeze((opts?: JsonSchemaOptions) => {
+		const target = bakedTargetOf(opts, !!ignoresFallback)
+		const written = target === undefined ? write : byTarget[target]
+		return written ? written() : throwError(bakedJsonSchemaOptionsMessage)
+	})
+
+// a baked schema written again with the fallback a call passes, as the build
+// recorded arktype writing it; a target's replay is 0 where it has none
+export const replayedJsonSchema = (
+	write: () => JsonSchema,
+	byTarget: readonly ((() => JsonSchema) | 0)[],
+	// each target's, then the default's
+	replays: readonly (((fallBack: FallBack) => JsonSchema) | 0)[]
+): ((opts?: JsonSchemaOptions) => JsonSchema) =>
+	freeze((opts?: JsonSchemaOptions) => {
+		const target = bakedTargetOf(opts, true)
+		const fallback = opts?.fallback
+		// a nullish fallback names no handler
+		if (fallback === undefined || fallback === null) {
+			const written = target === undefined ? write : byTarget[target]
+			return written ? written() : throwError(bakedJsonSchemaOptionsMessage)
+		}
+		const replay = replays[target ?? byTarget.length]
+		return replay ?
+				replay(fallingBackTo(fallback))
+			:	throwError(bakedJsonSchemaOptionsMessage)
+	})
+
+// arktype calls a function for every code, else an object's handler for the
+// code or its default, else the configured one
+const fallingBackTo = (fallback: unknown): FallBack => {
+	const byCode = (
+		typeof fallback === "function" ?
+			{ default: fallback }
+		:	fallback) as Record<string, Fn | undefined>
+	return (code, ctx, configured) => {
+		const handler = byCode[code] ?? byCode.default ?? configured
+		return handler ? handler(ctx) : throwError(bakedJsonSchemaOptionsMessage)
+	}
+}
+
+type BakedJsonSchema = ReturnType<typeof bakedJsonSchema>
+
+type JsonSchemaWritersByTarget = readonly (() => JsonSchema)[]
+
+export const bakedStandardJsonSchema = (
+	input: JsonSchemaWritersByTarget,
+	output: JsonSchemaWritersByTarget
+): StandardJSONSchemaV1.Converter =>
+	freeze({
+		input: freeze((opts: StandardJSONSchemaV1.Options) =>
+			writeStandardJsonSchema(input, opts)
+		),
+		output: freeze((opts: StandardJSONSchemaV1.Options) =>
+			writeStandardJsonSchema(output, opts)
+		)
+	})
+
+const writeStandardJsonSchema = (
+	writers: JsonSchemaWritersByTarget,
+	opts: StandardJSONSchemaV1.Options
+) => {
+	const i = supportedJsonSchemaTargets.indexOf(
+		validateStandardJsonSchemaTarget(opts.target)
+	)
+	if (opts.libraryOptions && Object.keys(opts.libraryOptions).length)
+		throwError(bakedJsonSchemaOptionsMessage)
+	return writers[i]() as Record<string, unknown>
+}
+
+// @ark/schema's ToJsonSchema.Error, so instanceof holds as it does for arktype's
+export const throwJsonSchemaError = (
+	code: ToJsonSchema.Code,
+	message: string,
+	context: object
+): never => {
+	throw new ToJsonSchemaError(code, context as never, "", message)
+}
+
+// arktype's error where no handler writes a code, the first line of whose
+// message is fixed at build and the rest its context, as arktype prints it
+export const fallbackThrower =
+	(code: ToJsonSchema.Code, header: string) =>
+	(ctx: object): never =>
+		throwJsonSchemaError(
+			code,
+			header + printable(ctx, { quoteKeys: false, indent: 4 }),
+			ctx
+		)
+
+export const throwUnbaked = (reason: string): never =>
+	throwError(writeUnbakedMessage(reason))
+
+// arktype's own wrapper, named as arktype names it
+export const typedFn = (
+	raw: Fn,
+	params: Validator,
+	returns: Validator
+): InternalTypedFn =>
+	freeze(new InternalTypedFn(raw, params as never, returns as never))
+
+// only type.errors exists without the parser
+export const type: { errors: typeof ArkErrors } = /* @__PURE__ */ freeze({
+	errors: ArkErrors
+})
+
+// string.url's predicate in a size build, without isParsableUrl's fast path
+export const canParseUrl = ((s: string): boolean =>
+	URL.canParse(s)) satisfies Fn
+
+// a site whose message is configured for its code rather than its Type, which
+// its issue notes, as a union lists errors saying one where it would say a
+// message each error's Type shares
+export const codeSiteOf = ((
+	code: ArkErrorCode,
+	description: string | undefined,
+	message: string
+): SiteContext => ({
+	code,
+	description,
+	x: message,
+	text: codedIssue
+})) satisfies Fn
+
+type Writer = string | Fn | undefined
+
+const defineProperty = /* @__PURE__ */ (() => Object.defineProperty)()
+
+// written once first read; keeps is 1 if the issue takes expected, 4 if its
+// actual describes its data, which a default message leaves out, 2 if its
+// message is configured for its code and 8 if its default message names its
+// value by the label its meta holds
+const writeIssue = (
+	issue: ArkIssue,
+	context: Record<string, unknown>,
+	[expected, actual, message]: readonly Writer[],
+	keeps: number
+): void => {
+	const text: Record<string, unknown> = {
+		expected: issue.expected,
+		// one supplied where it's raised, which is its own
+		message: context.message
+	}
+	if (keeps & 2 && text.message === undefined) codedIssue(issue)
+	// a missing key's label is its value's. Each read of the flag is its
+	// statement's own, so a build labeling nothing folds both
+	if (labelsValues && keeps & 8) {
+		labeledIssue(
+			issue,
+			(
+				(issue.code === "required" ? context.valueMeta : context.meta) as {
+					label: string
+				}
+			).label
+		)
+	}
+	const writeText = () => {
+		const error: Record<string, unknown> = {
+			data: issue.data,
+			path: issue.path,
+			...context,
+			propString: stringifyPath(issue.path)
+		}
+		const write = (writer: Writer, ...args: unknown[]): unknown =>
+			typeof writer === "function" ? writer(...args, enInfo) : writer
+		error.expected = context.expected ?? write(expected, error) ?? text.expected
+		if (context.actual !== undefined) error.actual = context.actual
+		else {
+			if (keeps & 4) describeActual(error)
+			error.actual = write(actual, issue.data, error)
+		}
+		if (keeps & 1) text.expected = error.expected
+		text.message ??=
+			labelsValues && keeps & 8 ?
+				`${issue._n} ${write(message, error)}`
+			:	write(message, error)
+		for (const k in text) {
+			defineProperty(issue, k, {
+				value: text[k],
+				writable: true,
+				enumerable: true,
+				configurable: true
+			})
+		}
+	}
+	for (const k in text) {
+		defineProperty(issue, k, {
+			get: () => (writeText(), issue[k as never]),
+			enumerable: true,
+			configurable: true
+		})
+	}
+}
+
+// a site whose text a function writes
+export const writtenSiteOf = ((
+	code: ArkErrorCode,
+	description: string | undefined,
+	context: Record<string, unknown>,
+	writers: readonly Writer[],
+	keeps = 0
+): SiteContext => ({
+	code,
+	description,
+	text: issue => writeIssue(issue, context, writers, keeps)
+})) satisfies Fn
+
+// a traversal writing the text configure() sets for a code a callback raises
+export const raisingTraversalOf = (
+	Base: typeof Traversal,
+	writtenByCode: Record<string, [writers: readonly Writer[], keeps: number]>
+): typeof Traversal =>
+	class extends Base {
+		protected override raise(input: ArkErrorInput): ArkError {
+			const issue = super.raise(input)
+			const written = writtenByCode[issue.code]
+			if (written) {
+				const context = { ...(input as object), path: issue.path }
+				writeIssue(issue, context, ...written)
+			}
+			return issue
+		}
+	}
+
+// a site held as an object, as a checker is its own, fails where it's passed
+// a ctx; passed none (or filter's index), it stops at its first failure
+export const failsAt = ((
+	ctx: FailureContext | undefined,
+	site: FailureSite,
+	data: unknown
+): boolean | undefined =>
+	!ctx?._e || failsSite(ctx, site as SiteContext, data)) satisfies Fn
+
+// as failsAt, of a site written from literals, passed as a ctx takes them
+export const failsWith = ((
+	ctx: FailureContext | undefined,
+	...failure: Parameters<FailureContext["_e"]>
+): boolean | undefined => !ctx?._e || ctx._e(...failure)) satisfies Fn
+
+// as failsKey, stopping where it's passed no ctx
+export const failsKeyWith = ((
+	ctx: FailureContext | undefined,
+	...failure: KeyFailure
+): boolean | undefined => !ctx?._e || failsKey(ctx, ...failure)) satisfies Fn
+
+// what failsKey is passed after its ctx
+type KeyFailure =
+	Parameters<typeof failsKey> extends [unknown, ...infer failure] ? failure
+	:	never
+
+// as failsAt, at a key of data: the missing key or its value
+export const failsAtKey = ((
+	ctx: FailureContext | undefined,
+	site: FailureSite,
+	data: unknown,
+	key: PropertyKey
+): boolean | undefined =>
+	!ctx?._e || failsKeySite(ctx, site, data, key)) satisfies Fn
+
+// a discriminant deeper than one key misses below data, entering each key but the last
+export const failsAtPath = ((
+	ctx: FailureContext | undefined,
+	site: FailureSite,
+	data: unknown,
+	[k, ...deeper]: PropertyKey[]
+): boolean | undefined =>
+	!ctx?._e ||
+	(deeper.length ?
+		ctx._k((value, ctx) => !failsAtPath(ctx, site, value, deeper), data, k)
+	:	failsKeySite(ctx, site, data, k))) satisfies Fn
+
+// passed what a missing key says after the key, as a ctx's _k is
+export const failsIn = ((
+	ctx: FailureContext | undefined,
+	apply: CompactApply,
+	data: unknown,
+	key: PropertyKey,
+	...missing: MissingText
+): boolean | undefined =>
+	ctx?._e ?
+		ctx._k(apply, data, key, ...missing)
+	:	!(apply as Fn)((data as Record<PropertyKey, unknown>)[key])) satisfies Fn
+
+// a union's issue where it's written its own text, expecting what its branches
+// did unless that's what's written
+export const ownIssue = ((site: FailureSite): UnionIssueOf =>
+	(path, data, errors) => {
+		const issue = issueAt(path, site, data, undefined)
+		// writes each error's message, as arktype's union does
+		const listed = writeListed(errors)
+		// its errors' paths written from its own, as arktype's union expects
+		issue.expected ??=
+			path.length ? writeFromPath(path, errors, writeListed) : listed
+		// a message its errors share is its own, as arktype's union's is, unless
+		// one is configured for it
+		const shared = isCustomIssue(issue) ? undefined : sharedMessageOf(errors)
+		if (shared !== undefined) {
+			issue.message = shared
+			// which names no label of its own
+			if (labelsValues) delete (issue as { _n?: string })._n
+		}
+		issue.errors = errors
+		return issue
+	}) satisfies Fn
+
+// adds a union's issue of what each branch reported first, each one that's a
+// union of its own being what it lists
+export const failsListed = ((
+	ctx: any,
+	firsts: readonly ArkIssue[],
+	data: unknown,
+	issueOf: UnionIssueOf
+): boolean | undefined => {
+	const path = traversesUnions ? (ctx._p ?? ctx.path) : ctx._p
+	// a shared object reports one issue to each branch reaching it, listed once;
+	// a union listing none, like one of bases, is its own
+	const errors = [
+		...new Set(
+			firsts.flatMap(first => (first.errors?.length ? first.errors : first))
+		)
+	]
+	const issue = issueOf(path, data, errors)
+	if (traversesUnions && !ctx._p) ctx.addError(issue)
+	else ctx._.push(issue)
+	return stopsAtFirst || ctx.failFast
+}) satisfies Fn
+
+// what a ctx's _e and failsUnion are while an Allows reading its ctx asks it:
+// a failure stops there, adding no issue
+export const stops = (): true => true
+
+// whether a union fails, by the first issue of each branch; none where one that
+// a write or a getter has made valid since passes
+export const failsBranches = ((
+	ctx: any,
+	branches: readonly CompactApply[],
+	data: unknown,
+	issueOf: UnionIssueOf
+): boolean | undefined => {
+	if (!ctx?._e) return true
+	// a branch that fails adds no issue to a ctx that's only asked, so none
+	// would be read as passing: each is asked as arktype's union asks it
+	if (traversesUnions && ctx._e === stops) {
+		return !branches.some(branch =>
+			allowsInBranchBy(ctx, branch as never, data)
+		)
+	}
+	const firsts: ArkIssue[] = []
+	for (const branch of branches) {
+		let first: ArkIssue | undefined
+		if (traversesUnions && !ctx._p) {
+			ctx.pushBr()
+			branch(data, ctx)
+			first = ctx.popBr().error
+		} else {
+			const issues = new (stopsAtFirst ? ArkErrors : FirstIssues)()
+			issues._p = ctx._p.slice()
+			branch(data, issues)
+			first = issues._[0]
+		}
+		if (!first) return
+		firsts.push(first)
+	}
+	return failsListed(ctx, firsts, data, issueOf)
+}) satisfies Fn
+
+// compact roots report into ArkErrors, loading no Traversal
+export const applyErrors = (
+	apply: CompactApply,
+	data: unknown,
+	config: unknown,
+	onFail: ArkErrors.Handler | null,
+	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
+): unknown => {
+	const ctx = new Ctx(data, config)
+	apply(data, ctx)
+	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
+	return (
+		!errors?.count ? data
+		: onFail ? onFail(errors)
+		: errors
+	)
+}
+
+export const applyNodeErrors = (
+	node: { tApply: CompactApply },
+	data: unknown,
+	config: unknown,
+	onFail: ArkErrors.Handler | null,
+	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
+): unknown => applyErrors(node.tApply, data, config, onFail, Ctx)
+
+// a root array's Apply from i, the first element `allows` rejected
+const elementsFrom =
+	(
+		allows: (data: unknown) => boolean,
+		apply: CompactApply,
+		i: number,
+		data: readonly unknown[]
+	): CompactApply =>
+	(_, ctx) => {
+		for (let j = i; j < data.length; j++)
+			if (!allows(data[j]) && ctx._k(apply, data, j)) return false
+		return true
+	}
+
+export const applyElements = (
+	allows: (data: unknown) => boolean,
+	apply: CompactApply,
+	i: number,
+	data: readonly unknown[],
+	args: ValidatorArgs,
+	onFail: ArkErrors.Handler | null,
+	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
+): unknown =>
+	applyCallErrors(elementsFrom(allows, apply, i, data), data, args, onFail, Ctx)
+
+export const applyCallErrors = (
+	apply: CompactApply,
+	data: unknown,
+	args: ValidatorArgs,
+	onFail: ArkErrors.Handler | null,
+	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
+): unknown => {
+	const ctx = new Ctx(data, runtimeConfig)
+	apply(data, ctx)
+	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
+	if (!errors?.count) return data
+	if (args.length) {
+		if (args[0]) return args[0].piped(errors as never)
+		if (args[1] !== undefined) onFail = args[1] as never
+	}
+	return onFail ? onFail(errors) : errors
+}
+
+// Errors of a class no build wrote to find its issues once read, as an
+// unbundled runtime's or another build's: a class beside it that does, its
+// prototype the errors', built with what finds them as the class itself is
+// where a build wrote it to
+const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
+	class Unread {
+		// named as the fields of errors written to wait are
+		declare _a: CompactApply
+		declare _d: unknown
+		declare _f?: ArkIssue[]
+
+		constructor(data: unknown, config: unknown, apply: CompactApply) {
+			this._a = apply
+			this._d = data
+		}
+
+		get _(): ArkIssue[] {
+			return (this._f ??= issuesOf(this._a, this._d, new Ctx()))
+		}
+	}
+	// a Ctx, built without the fields its constructor sets
+	setPrototypeOf(Unread.prototype, Ctx.prototype)
+	// keeps the prototype's own constructor, still not enumerable
+	Unread.prototype.constructor = Ctx
+	return Unread as never
+}
+
+let unreadArkErrors: IssuesClass | undefined
+
+const unreadClasses = /* @__PURE__ */ new Map<IssuesClass, IssuesClass>()
+
+// A class's, defined at its first failure, as defining it at load costs
+// startup. ArkErrors' is held in a variable of its own: nearly every failing
+// call asks for it, and looking it up in the Map was nearly half of what a
+// call that leaves its errors unread costs (on schemabenchmarks.dev's invalid
+// product, 255 instructions a call where this is 139)
+const unreadOf = (Ctx: IssuesClass): IssuesClass => {
+	if (Ctx === ArkErrors) return (unreadArkErrors ??= unreadClassOf(Ctx))
+	let unread = unreadClasses.get(Ctx)
+	if (!unread) unreadClasses.set(Ctx, (unread = unreadClassOf(Ctx)))
+	return unread
+}
+
+// An Apply reporting into ArkErrors calls no user code, so its issues can wait
+// until they're read: errors are built with what finds them, in the place a
+// traversal takes after its data and config. A build that holds such a call
+// writes its errors' class to find them (findsOnRead), so they're that class
+// and the bundle holds nothing more for them to wait with
+export const unreadErrors = (
+	apply: CompactApply,
+	data: unknown,
+	onFail: ArkErrors.Handler | null,
+	Ctx: IssuesClass = ArkErrors
+): unknown => {
+	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
+	return onFail ? onFail(errors) : errors
+}
+
+export const unreadCallErrors = (
+	apply: CompactApply,
+	data: unknown,
+	args: ValidatorArgs,
+	onFail?: ArkErrors.Handler | null,
+	Ctx: IssuesClass = ArkErrors
+): unknown => {
+	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
+	if (args.length) {
+		if (args[0]) return args[0].piped(errors as never)
+		if (args[1] !== undefined) onFail = args[1] as never
+	}
+	return onFail ? onFail(errors) : errors
+}
+
+export const emptyMeta: ArkEnv.meta = /* @__PURE__ */ freeze({})
+
+interface UnreadFields {
+	_a?: CompactApply
+	_d: unknown
+	_f?: ArkIssue[]
+	// the first issue, found alone
+	_1?: WrittenIssue
+}
+
+type WrittenIssue = ArkErrors["issues"][number]
+
+/**
+ * The first of `errors.issues`. Errors finding their issues once read find
+ * only it, walking their data until it fails.
+ */
+export const firstIssue = (errors: ArkErrors): WrittenIssue => {
+	const unread = errors as ArkErrors & UnreadFields
+	if (unread._1) return unread._1
+	if (!unread._a || unread._f) return errors.issues[0]
+	const ctx = new FirstIssues()
+	issuesOf(unread._a, unread._d, ctx)
+	return (unread._1 = ctx.issues[0])
+}
+
+// errors "none"'s failure, its one issue built once read
+export const InvalidErrors: new (data: unknown) => ArkErrors =
+	/* @__PURE__ */ (() => {
+		class Invalid {
+			declare _d: unknown
+			declare _f?: ArkIssue[]
+
+			constructor(data: unknown) {
+				this._d = data
+			}
+
+			get _(): ArkIssue[] {
+				return (this._f ??= [
+					{
+						code: "predicate",
+						path: [],
+						data: this._d,
+						expected: "valid",
+						message: "is invalid"
+					}
+				])
+			}
+		}
+		setPrototypeOf(Invalid.prototype, ArkErrors.prototype)
+		// keeps the prototype's own constructor, still not enumerable
+		Invalid.prototype.constructor = ArkErrors
+		return Invalid as never
+	})()
+
+export const unreadElements = (
+	allows: (data: unknown) => boolean,
+	apply: CompactApply,
+	i: number,
+	data: readonly unknown[],
+	args: ValidatorArgs,
+	onFail?: ArkErrors.Handler | null,
+	Ctx?: IssuesClass
+): unknown =>
+	unreadCallErrors(
+		elementsFrom(allows, apply, i, data),
+		data,
+		args,
+		onFail,
+		Ctx
+	)
+
+export type HoleKind = "function" | "class" | "symbol"
+
+// an arity (0, 1 or 2+) or a description
+type HoleFact = string | number
+
+export const factOfHole = (
+	hole: unknown,
+	kind: HoleKind = "function",
+	classes: Record<string, unknown> = {}
+): HoleFact => {
+	if (kind === "symbol" || typeof hole !== "function" || isValidator(hole))
+		return describeValue(hole)
+	if (kind === "function") return Math.min(hole.length, 2)
+	const builtinName = getBuiltinNameOfConstructor(hole)
+	if (builtinName) return `the builtin ${builtinName}`
+	const { prototype } = hole
+	if (!hasDomain(prototype, "object")) return "a function without a prototype"
+	// compared with the builtins and other classes the definition holds
+	const ancestors: string[] = []
+	for (
+		let ancestor = prototypeOf(prototype);
+		ancestor;
+		ancestor = prototypeOf(ancestor)
+	) {
+		const { constructor } = ancestor
+		const ancestorName =
+			typeof constructor === "function" &&
+			constructor.prototype === ancestor &&
+			getBuiltinNameOfConstructor(constructor)
+		if (ancestorName) ancestors.push(ancestorName)
+		for (const label in classes) {
+			if ((classes[label] as Function).prototype === ancestor)
+				ancestors.push(label)
+		}
+	}
+	return ancestors.length ?
+			`a class extending ${ancestors.join(", ")}`
+		:	"a class"
+}
+
+export const describeShape = (value: unknown): string => {
+	if (!hasDomain(value, "object")) return describeValue(value)
+	if (value instanceof Date) return `a Date at ${dateGetTime.call(value)}`
+	if (value instanceof RegExp) return `the RegExp ${value}`
+	if (Array.isArray(value)) return `an array of length ${value.length}`
+	const prototype = prototypeOf(value)
+	if (prototype !== Object.prototype && prototype !== null)
+		return describeValue(value)
+	const kind = prototype ? "object" : "null-prototype object"
+	const keys = Reflect.ownKeys(value)
+	return keys.length ?
+			`${prototype ? "an" : "a"} ${kind} with keys ${keys.map(String).join(", ")}`
+		:	`an empty ${kind}`
+}
+
+/**
+ * What a plain object or array of primitives holds, as 53 bits: what kind it
+ * is, then each own key and its value as Object.is tells it from another. A
+ * build writes it for what a site read whole, like an enum's values, in place
+ * of each key and value, which would name them all again
+ */
+export const digestOf = (value: object): string => {
+	let low = 0xdeadbeef
+	let high = 0x41c6ce57
+	// a part's end is mixed in too, so no two splits of one text agree
+	const add = (part: string) => {
+		for (let i = 0; i <= part.length; i++) {
+			const code = i < part.length ? part.charCodeAt(i) : 0x10ffff
+			low = Math.imul(low ^ code, 2654435761)
+			high = Math.imul(high ^ code, 1597334677)
+		}
+	}
+	const prototype = prototypeOf(value)
+	add(
+		Array.isArray(value) ? "array"
+		: prototype === Object.prototype ? "object"
+		: prototype === null ? "null"
+		: "instance"
+	)
+	for (const k of Reflect.ownKeys(value)) {
+		if (k === "length" && Array.isArray(value)) continue
+		const v: unknown = Reflect.get(value, k)
+		add(String(k))
+		add(typeof v)
+		add(Object.is(v, -0) ? "-0" : String(v))
+	}
+	low =
+		Math.imul(low ^ (low >>> 16), 2246822507) ^
+		Math.imul(high ^ (high >>> 13), 3266489909)
+	high =
+		Math.imul(high ^ (high >>> 16), 2246822507) ^
+		Math.imul(low ^ (low >>> 13), 3266489909)
+	return (4294967296 * (2097151 & high) + (low >>> 0)).toString(36)
+}
+
+export const writeDigestMismatchMessage = <label extends string>(
+	label: label
+): `${label} holds other keys or values than it was precompiled with` =>
+	`${label} holds other keys or values than it was precompiled with`
+
+// what a check says of a value a build written for size doesn't name
+const unnamed = "A value a validator reads"
+
+export const checkDigest = (
+	value: unknown,
+	expected: string,
+	label: string = unnamed
+): void => {
+	if (!hasDomain(value, "object") || digestOf(value) !== expected)
+		throwError(writeDigestMismatchMessage(label))
+}
+
+export const checkFacts = (
+	actual: HoleFact,
+	expected: HoleFact,
+	label: string = unnamed
+): void => {
+	if (actual !== expected) {
+		throwError(
+			writeCreationMismatchMessage(
+				label,
+				describeFact(actual),
+				describeFact(expected)
+			)
+		)
+	}
+}
+
+// a function's fact alone, its arity, so a program whose holes are functions
+// ships nothing of what tells a class or a symbol from the one a build read
+export const checkArity = (
+	value: unknown,
+	expected: number,
+	label?: string
+): void =>
+	checkFacts(
+		typeof value !== "function" || isValidator(value) ?
+			describeValue(value)
+		:	Math.min(value.length, 2),
+		expected,
+		label
+	)
+
+const describeFact = (fact: HoleFact): string =>
+	typeof fact === "string" ? fact : (
+		`a function of ${
+			fact === 0 ? "no parameters"
+			: fact === 1 ? "1 parameter"
+			: "2 or more parameters"
+		}`
+	)
+
+export const checkIdentity = (
+	value: unknown,
+	expected: unknown,
+	label: string = unnamed,
+	expectedLabel = "another it reads"
+): void => {
+	if (value !== expected)
+		throwError(writeIdentityMismatchMessage(label, expectedLabel))
+}
+
+type DefaultKey = [id: string, holes: readonly unknown[]]
+
+const checkedDefaultOf = ([id, holes]: DefaultKey): InternTable => {
+	let table = checkedDefaults.next(id)
+	for (const hole of holes) table = table.next(hole)
+	return table
+}
+
+// checked once per key, thrown in en as a ParseError
+export const checkDefault = (
+	validator: Validator,
+	value: unknown,
+	key: PropertyKey | null,
+	defaultKey: DefaultKey
+): void => {
+	const checked = checkedDefaultOf(defaultKey)
+	if (checked.value) return
+	const out = validator.traverse(value)
+	if (out instanceof ArkErrors) {
+		if (key === null) throwParseError(`Default ${out.summary}`)
+		const atPath = new ArkErrors()
+		mergeIssues(atPath, out, [key])
+		throwParseError(`Default for ${atPath.summary}`)
+	}
+	checked.value = true
+}
+
+export const checkInput = (
+	value: unknown,
+	expected: unknown,
+	label: string = unnamed
+): void => {
+	if (!is(value, expected)) {
+		throwError(
+			writeCreationMismatchMessage(
+				label,
+				describeValue(value),
+				describeValue(expected)
+			)
+		)
+	}
+}
+
+// a module's progress is `undefined` before its body runs
+export const checkProgress = (
+	progress: number | undefined,
+	at: number,
+	name: string
+): void => {
+	if (progress === undefined || progress < at)
+		throw new ReferenceError(`Cannot access '${name}' before initialization`)
+}
+
+export const checkFunction = (
+	value: unknown,
+	label: string = unnamed
+): void => {
+	if (typeof value !== "function") {
+		throwError(
+			writeCreationMismatchMessage(label, describeValue(value), "a function")
+		)
+	}
+}
+
+// a value holding a cell a validator reads, set only once its site has run
+export const checkHeld = (
+	value: unknown,
+	label: string = unnamed,
+	kind: "Type" | "Module" | "Scope" | "Generic" = "Type"
+): void => {
+	if (value === undefined) {
+		throwError(
+			writeCreationMismatchMessage(
+				label,
+				describeValue(value),
+				`the ${kind} it was at build`
+			)
+		)
+	}
+}
+
+// kept off the value so a program can't read it
+const holesByValue = new WeakMap<
+	object,
+	[id: string | undefined, holes: readonly unknown[]]
+>()
+
+export const holdHoles = (<value extends object>(
+	value: value,
+	id?: string,
+	holes: readonly unknown[] = []
+): value => {
+	holesByValue.set(value, [id, freeze(holes)])
+	return value
+}) satisfies Fn
+
+export const holesOf = ((
+	holder: unknown,
+	id: string,
+	label: string = unnamed,
+	kind: "Type" | "Module" | "Scope" | "Generic" = "Type"
+): readonly unknown[] => {
+	const created = holesByValue.get(holder as object)
+	if (created?.[0] !== id) {
+		return throwError(
+			writeCreationMismatchMessage(
+				label,
+				created ? `another ${kind}` : describeValue(holder),
+				`the ${kind} it was at build`
+			)
+		)
+	}
+	return created[1]
+}) satisfies Fn
+
+// a factory's check of a value it receives
+export const receiverOf = ((
+	id: string,
+	label?: string,
+	kind?: "Module" | "Scope" | "Generic"
+) =>
+	((holder: unknown): readonly unknown[] =>
+		holesOf(holder, id, label, kind)) satisfies Fn) satisfies Fn
+
+// held weakly so a call's functions don't outlive it
+class InternTable {
+	value: unknown = undefined
+	private readonly tablesByObject = new WeakMap<object, InternTable>()
+	// a symbol is a WeakMap key only in engines since ES2023
+	private readonly tablesByValue = new Map<unknown, InternTable>()
+
+	next(hole: unknown): InternTable {
+		const tables =
+			hasDomain(hole, "object") ? this.tablesByObject : this.tablesByValue
+		let next = tables.get(hole as never)
+		if (!next) tables.set(hole as never, (next = new InternTable()))
+		return next
+	}
+}
+
+export const internTable = (): InternTable => new InternTable()
+
+const tablesByKey = /* @__PURE__ */ new Map<string, InternTable>()
+
+// a key's table, so modules written apart can intern alike
+export const internedTable = (key: string): InternTable => {
+	let table = tablesByKey.get(key)
+	if (!table) tablesByKey.set(key, (table = new InternTable()))
+	return table
+}
+
+const checkedDefaults = /* @__PURE__ */ new InternTable()
+
+// returns what it created before for the same holes
+export const intern = <value>(
+	table: InternTable,
+	holes: readonly unknown[],
+	create: () => value,
+	// defaults a Type created first may not have checked
+	defaults: readonly DefaultKey[] = []
+): value => {
+	for (const hole of holes) table = table.next(hole)
+	if (
+		table.value !== undefined &&
+		defaults.some(key => !checkedDefaultOf(key).value)
+	)
+		create()
+	return (table.value ??= create()) as value
+}
+
+const tablesByHolder = /* @__PURE__ */ new InternTable()
+
+// as intern, in the table of an object a module declares for it
+export const internIn = <value>(
+	holder: object,
+	holes: readonly unknown[],
+	create: () => value,
+	defaults?: readonly DefaultKey[]
+): value => intern(tablesByHolder.next(holder), holes, create, defaults)
+
+// what a key names, created by whichever module reaches it first
+export const interned = <value, args extends unknown[]>(
+	key: string,
+	create: (...args: args) => value,
+	...args: args
+): value => intern(internedTable(key), [], () => create(...args))
+
+const helpersKey = /* @__PURE__ */ Symbol.for("arktype.helpers")
+
+// a mock, or a module a test runner replaced, fails
+export const checkHelper = (
+	helper: unknown,
+	file: string,
+	name: string,
+	label: string
+): void => {
+	const registered = (
+		Reflect.get(globalThis, helpersKey) as
+			| Record<string, Record<string, unknown>>
+			| undefined
+	)?.[file]
+	if (!registered || !(name in registered) || registered[name] !== helper) {
+		throwError(
+			writeCreationMismatchMessage(
+				label,
+				describeValue(helper),
+				`the function ${file} exports as \`${name}\``
+			)
+		)
+	}
+}
+
+const isValidator = (value: unknown) => value instanceof Validator
+
+// described by kind, so a bundle ships no printer
+const describeValue = (value: unknown) =>
+	isValidator(value) ?
+		Reflect.getOwnPropertyDescriptor(value, "expression") ?
+			String(value)
+		:	"a Type"
+	: typeof value === "string" ? JSON.stringify(value)
+	: typeof value === "function" ? "a function"
+	: value !== null && typeof value === "object" ? "an object"
+	: String(value)
+
+export const writeCreationMismatchMessage = <
+	label extends string,
+	actual extends string,
+	expected extends string
+>(
+	label: label,
+	actual: actual,
+	expected: expected
+): writeCreationMismatchMessage<label, actual, expected> =>
+	`${label} is ${actual}, but was precompiled as ${expected}`
+
+export type writeCreationMismatchMessage<
+	label extends string,
+	actual extends string,
+	expected extends string
+> = `${label} is ${actual}, but was precompiled as ${expected}`
+
+export const writeIdentityMismatchMessage = <
+	label extends string,
+	expectedLabel extends string
+>(
+	label: label,
+	expectedLabel: expectedLabel
+): writeIdentityMismatchMessage<label, expectedLabel> =>
+	`${label} is not ${expectedLabel}, which it was at build`
+
+export type writeIdentityMismatchMessage<
+	label extends string,
+	expectedLabel extends string
+> = `${label} is not ${expectedLabel}, which it was at build`
+
+export const bakedJsonSchemaOptionsMessage =
+	'A standalone validator\'s JSON Schema takes only a target it was built with, and a fallback only where it was built to apply one; set members["toJsonSchema"] true, or build with runtime: "arktype"'
+
+export type bakedJsonSchemaOptionsMessage = typeof bakedJsonSchemaOptionsMessage
+
+export const writeUnbakedMessage = <reason extends string>(
+	reason: reason
+): writeUnbakedMessage<reason> =>
+	`${reason}. Build with runtime: "arktype" to write it where it's read.`
+
+export type writeUnbakedMessage<reason extends string> =
+	`${reason}. Build with runtime: "arktype" to write it where it's read.`
+
+// json is shared between nodes, so frozen deeply
+export const deepFreeze = <t>(value: t): t => {
+	// what it holds more than once is frozen where it's made
+	if (value && typeof value === "object" && !Object.isFrozen(value))
+		for (const k in freeze(value)) deepFreeze(value[k])
+	return value
+}
+
+// declared last, so a build labeling nothing drops it without splitting the
+// declarations around it in two, which costs it bytes
+
+// a site whose default message names its value by a label, which its issue
+// notes, as a summary leaves out the key the label names
+export const labelSiteOf = ((
+	code: ArkErrorCode,
+	description: string | undefined,
+	message: string,
+	label: string
+): SiteContext => ({
+	code,
+	description,
+	x: message,
+	text: issue => labeledIssue(issue, label)
+})) satisfies Fn

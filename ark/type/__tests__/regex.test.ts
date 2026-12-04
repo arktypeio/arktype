@@ -1,6 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { intrinsic, writeInvalidOperandMessage } from "@ark/schema"
-import { regex, type Type, type } from "arktype"
+import { regex, scope, type Regex, type Type, type } from "arktype"
 
 contextualize(() => {
 	describe("intersection", () => {
@@ -64,6 +64,25 @@ contextualize(() => {
 			const B = type(new RegExp("a", "ig"))
 			attest(A.json).equals(B.json)
 		})
+
+		it("g and y flags keep no state between checks", () => {
+			const $ = scope({})
+			const G = $.type(/a/g)
+			attest([G.allows("a"), G.allows("a"), G.allows("ba")]).equals([
+				true,
+				true,
+				true
+			])
+			attest(G("a")).equals("a")
+			attest(G("a")).equals("a")
+
+			const Y = $.type(/a/y)
+			attest([Y.allows("a"), Y.allows("a"), Y.allows("ba")]).equals([
+				true,
+				true,
+				false
+			])
+		})
 	})
 
 	describe("chained", () => {
@@ -72,6 +91,45 @@ contextualize(() => {
 			const Expected = type("/foo/")
 			attest<typeof Expected>(T)
 			attest(T.json).equals(Expected.json)
+
+			const CaseInsensitive = type("string").matching({
+				rule: "^a$",
+				flags: "i"
+			})
+			attest<"a" | "A">(CaseInsensitive.infer)
+			attest(CaseInsensitive.allows("A")).equals(true)
+
+			const FromArkRegex = type("string").matching(regex("^ok$", "i"))
+			attest<"ok" | "oK" | "Ok" | "OK">(FromArkRegex.infer)
+			attest(FromArkRegex.allows("OK")).equals(true)
+
+			const dynFlags = "i" as string
+			const DynamicFlags = type("string").matching({
+				rule: "^a$",
+				flags: dynFlags
+			})
+			attest<string>(DynamicFlags.infer)
+			attest(DynamicFlags.allows("A")).equals(true)
+		})
+
+		it("invalid pattern", () => {
+			// as a regex literal in a definition throws
+			// @ts-expect-error
+			attest(() => type("string").matching("a{2,1}"))
+				.throws.snap(
+					"ParseError: SyntaxError: Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier"
+				)
+				.type.errors("Quantifier {2,1} min cannot exceed max")
+			// @ts-expect-error
+			attest(() => type("string").matching("("))
+				.throws("Unterminated group")
+				.type.errors("Missing )")
+			// @ts-expect-error
+			attest(() => type("string").matching({ rule: "a", flags: "zz" }))
+				.throws.snap(
+					"ParseError: SyntaxError: Invalid flags supplied to RegExp constructor 'zz'"
+				)
+				.type.errors("Flag 'z' must be one of")
 		})
 
 		it("invalid operand", () => {
@@ -95,8 +153,12 @@ contextualize(() => {
 	})
 
 	it("arkregex integration", () => {
+		const Email = regex("^.*@.*$")
+
+		attest<Regex<`${string}@${string}`>>(Email)
+
 		const T = type({
-			email: regex("^.*@.*$")
+			email: Email
 		})
 
 		attest(T.expression).snap("{ email: /^.*@.*$/ }")
@@ -139,6 +201,13 @@ contextualize(() => {
 			const T = type("/^a\\/b$/")
 			attest(T.json).snap({ domain: "string", pattern: ["^a/b$"] })
 			attest(T.allows("a/b")).equals(true)
+		})
+
+		it("escaped terminator in a class", () => {
+			const T = type("/^[\\/]$/")
+			attest(T.json).snap({ domain: "string", pattern: ["^[/]$"] })
+			attest(T.expression).snap("/^[\\/]$/")
+			attest(type.raw(T.expression).json).equals(T.json)
 		})
 	})
 })

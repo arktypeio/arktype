@@ -1,6 +1,6 @@
 {
 	"name": "@ark/fast-check",
-	"version": "0.0.20",
+	"version": "0.0.25",
 	"license": "MIT",
 	"author": {
 		"name": "David Blass",
@@ -36,15 +36,14 @@
 		"build": "ts ../repo/build.ts",
 		"test": "node ../repo/testPackage.ts"
 	},
-	"dependencies": {
-		"arktype": "workspace:*",
-		"@ark/schema": "workspace:*",
-		"@ark/util": "workspace:*"
+	"devDependencies": {
+		"arktype": "workspace:*"
 	},
 	"publishConfig": {
 		"access": "public"
 	},
 	"peerDependencies": {
-		"fast-check": "3"
+		"arktype": "workspace:*",
+		"fast-check": "3 || 4"
 	}
 }

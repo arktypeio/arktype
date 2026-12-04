@@ -3,7 +3,7 @@ import {
 	writeInvalidKeysMessage,
 	writeNonStructuralOperandMessage
 } from "@ark/schema"
-import { scope, type } from "arktype"
+import { keywords, scope, type } from "arktype"
 
 contextualize(() => {
 	it("parsed", () => {
@@ -44,6 +44,13 @@ contextualize(() => {
 		attest(BasicUser.expression).equals(Expected.expression)
 	})
 
+	it("invoked", () => {
+		const T = keywords.Pick({ a: "string", b: "number" }, "'a'").or("string[]")
+
+		attest<{ a: string } | string[]>(T.t)
+		attest(T.expression).snap("{ a: string } | string[]")
+	})
+
 	it("invalid key", () => {
 		const User = type({
 			name: "string"
@@ -55,6 +62,20 @@ contextualize(() => {
 			.type.errors.snap(
 				'Argument of type \'"length"\' is not assignable to parameter of type \'"name" | cast<"name">\'.'
 			)
+	})
+
+	it("drops sequence constraints when picking or omitting props from an array intersection", () => {
+		const ArrWithProps = type
+			.raw(["string", "number"])
+			.and({ a: "string", b: "number" }) as any
+		const Picked = ArrWithProps.pick("a")
+		attest(Picked.expression).snap("{ a: string }")
+		attest(Picked({ a: "hi" })).equals({ a: "hi" })
+		attest(Picked({}).toString()).snap("a must be a string (was missing)")
+
+		const Omitted = ArrWithProps.omit("b")
+		attest(Omitted.expression).snap("{ a: string }")
+		attest(Omitted({ a: "hi" })).equals({ a: "hi" })
 	})
 
 	it("non-structure", () => {

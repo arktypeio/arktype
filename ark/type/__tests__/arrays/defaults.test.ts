@@ -1,6 +1,5 @@
 import { attest, contextualize } from "@ark/attest"
-import { Traversal } from "@ark/schema"
-import { type } from "arktype"
+import { scope, type } from "arktype"
 import { defaultablePostOptionalMessage } from "arktype/internal/parser/tupleLiteral.ts"
 
 contextualize(() => {
@@ -15,10 +14,8 @@ contextualize(() => {
 		})
 		attest(T([])).equals([5])
 		attest(T([1])).equals([1])
-		attest(T([null]).toString()).snap(
-			"value at [0] must be a number (was null)"
-		)
-		attest(T([1, 2]).toString()).snap("must be at most length 1 (was 2)")
+		attest(T([null]).toString()).snap("[0] must be a number")
+		attest(T([1, 2]).toString()).snap("must be at most 1 item")
 	})
 
 	it("string", () => {
@@ -32,12 +29,8 @@ contextualize(() => {
 		})
 		attest(T([])).equals(["foo"])
 		attest(T(["bar"])).snap(["bar"])
-		attest(T([false]).toString()).snap(
-			"value at [0] must be a string (was boolean)"
-		)
-		attest(T(["foo", "bar"]).toString()).snap(
-			"must be at most length 1 (was 2)"
-		)
+		attest(T([false]).toString()).snap("[0] must be a string")
+		attest(T(["foo", "bar"]).toString()).snap("must be at most 1 item")
 	})
 
 	it("defaults following prefix", () => {
@@ -54,9 +47,7 @@ contextualize(() => {
 		attest(T(["", 7])).equals(["", 7])
 
 		attest(T([]).toString()).snap("must be non-empty")
-		attest(T(["foo", "bar"]).toString()).snap(
-			"value at [1] must be a number (was a string)"
-		)
+		attest(T(["foo", "bar"]).toString()).snap("[1] must be a number")
 	})
 
 	it("defaults preceding variadic", () => {
@@ -82,9 +73,7 @@ contextualize(() => {
 		attest(T([]).toString()).snap("must be non-empty")
 		// all positional elements including optionals
 		// must be specified before variadic elements
-		attest(T([5, 5]).toString()).snap(
-			"value at [1] must be a string (was a number)"
-		)
+		attest(T([5, 5]).toString()).snap("[1] must be a string")
 	})
 
 	it("empty array default in tuple literal", () => {
@@ -107,6 +96,14 @@ contextualize(() => {
 		attest<[number?]>(T.inferIn)
 
 		attest(T.in.expression).snap("[number?]")
+	})
+
+	it("defaulted morph element is optional in inferIn", () => {
+		const T = type(["string", ["string.numeric.parse", "=", "10"]])
+		attest<[string, string?]>(T.inferIn)
+		attest<[string, number]>(T.inferOut)
+		attest(T(["hi"])).equals(["hi", 10])
+		attest(T(["hi", "25"])).equals(["hi", 25])
 	})
 
 	it("output extracted as required", () => {
@@ -140,15 +137,72 @@ contextualize(() => {
 
 	it("compiled defaults use correct values", () => {
 		const T = type(["string = 'foo'"])
-		const internal = T.internal
 
-		// Call traverseApply directly with a Traversal context
-		// This exercises the JIT-compiled code path
-		const data: string[] = []
-		const ctx = new Traversal(data, internal.$.resolvedConfig)
-		internal.traverseApply(data, ctx)
-		const result = ctx.finalize(null)
+		attest(T([])).equals(["foo"])
+	})
 
-		attest(result).equals(["foo"])
+	it("spread preserves defaulted elements", () => {
+		const Inner = type(["string", "number = 0"])
+		const T = type(["boolean", "...", Inner])
+		attest(T.t).type.toString.snap("[boolean, string, Default<number, 0>]")
+		attest(T.expression).snap("[boolean, string, number = 0]")
+		attest(T([true, "hi"])).equals([true, "hi", 0])
+		attest(T([true, "hi", 5])).equals([true, "hi", 5])
+		attest(T([true, "hi", "bad"]).toString()).snap("[2] must be a number")
+		attest(T([true, "hi", 5, 6]).toString()).snap("must be at most 3 items")
+
+		const WithOptional = type([
+			"boolean",
+			"...",
+			type(["string", "number = 0", "boolean?"])
+		])
+		attest(WithOptional.expression).snap(
+			"[boolean, string, number = 0, boolean?]"
+		)
+		attest(WithOptional([true, "hi"])).equals([true, "hi", 0])
+		attest(WithOptional([true, "hi", 2, false])).equals([true, "hi", 2, false])
+
+		attest(() =>
+			// @ts-expect-error
+			type(["string?", "...", type(["number = 0"])])
+		).throwsAndHasTypeError(defaultablePostOptionalMessage)
+	})
+
+	describe("without exactOptionalPropertyTypes", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { exactOptionalPropertyTypes: false, jitless })
+
+			it(`replaces an undefined element${jitless ? " jitless" : ""}`, () => {
+				const T = $.type(["string", "number = 5", "boolean = true"])
+				attest(T.expression).snap(
+					"[string, (number | undefined) = 5, (undefined | false | true) = true]"
+				)
+				attest(T(["a", undefined] as never)).equals(["a", 5, true])
+				attest(T(["a", 1, undefined] as never)).equals(["a", 1, true])
+				attest(T(["a"])).equals(["a", 5, true])
+				attest(T.out.expression).snap("[string, number, boolean]")
+				attest(T.required().expression).snap("[string, number, boolean]")
+			})
+
+			it(`doesn't transform an undefined its default replaces${jitless ? " jitless" : ""}`, () => {
+				const inputs: unknown[] = []
+				const Length = type("string | undefined").pipe(s => {
+					inputs.push(s)
+					return s?.length ?? -1
+				})
+				const T = $.type(["string", [Length, "=", "xx"]])
+				attest(T(["a", undefined] as never)).equals(["a", 2])
+				attest(inputs).equals(["xx"])
+			})
+		}
+
+		it("a default can't be the undefined it replaces", () => {
+			attest(() =>
+				scope({}, { exactOptionalPropertyTypes: false }).type([
+					"string",
+					["number", "=", undefined as never]
+				])
+			).throws.snap("ParseError: Default must be a number")
+		})
 	})
 })

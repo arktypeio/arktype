@@ -3,7 +3,11 @@ import {
 	registeredReference,
 	writeNonPrimitiveNonFunctionDefaultValueMessage
 } from "@ark/schema"
-import { deepClone } from "@ark/util"
+import {
+	deepClone,
+	writeInvalidDateMessage,
+	writeMalformedNumericLiteralMessage
+} from "@ark/util"
 import { scope, type } from "arktype"
 import type { Default, Out, To } from "arktype/internal/attributes.ts"
 import { shallowDefaultableMessage } from "arktype/internal/parser/ast/validate.ts"
@@ -39,8 +43,12 @@ contextualize(() => {
 			attest(O.json).snap({
 				required: [{ key: "a", value: "string" }],
 				optional: [
-					{ default: "$ark.fnDefaultTo5", key: "baz", value: "number" },
 					{ default: 5, key: "bar", value: "number" },
+					{
+						default: registeredReference(fnDefaultTo5),
+						key: "baz",
+						value: "number"
+					},
 					{ default: 5, key: "foo", value: "number" }
 				],
 				domain: "object"
@@ -54,9 +62,7 @@ contextualize(() => {
 			})
 			attest(O({ a: "" })).equals({ a: "", foo: 5, bar: 5, baz: 5 })
 			attest(O({ bar: 4 }).toString()).snap("a must be a string (was missing)")
-			attest(O({ a: "", bar: "" }).toString()).snap(
-				"bar must be a number (was a string)"
-			)
+			attest(O({ a: "", bar: "" }).toString()).snap("bar must be a number")
 		})
 
 		// https://github.com/arktypeio/arktype/issues/1335
@@ -72,6 +78,13 @@ contextualize(() => {
 
 			attest(types.foo({})).equals({ test: "test" })
 			attest(types.foo({ test: "provided" })).equals({ test: "provided" })
+		})
+
+		it("-0", () => {
+			const T = type({
+				negativeZero: ["number", "=", -0]
+			})
+			attest(Object.is(T.assert({}).negativeZero, -0)).equals(true)
 		})
 
 		it("unions are defaultable", () => {
@@ -93,7 +106,7 @@ contextualize(() => {
 
 			attest(O({})).snap({ boo: false })
 			attest(O({ boo: true })).snap({ boo: true })
-			attest(O({ boo: 5 }).toString()).snap("boo must be boolean (was 5)")
+			attest(O({ boo: 5 }).toString()).snap("boo must be boolean")
 		})
 
 		it("validated default in scope", () => {
@@ -174,16 +187,14 @@ contextualize(() => {
 				// @ts-expect-error
 				type({ foo: "string", bar: ["number", "=", "5"] })
 			)
-				.throws.snap(
-					"ParseError: Default for bar must be a number (was a string)"
-				)
+				.throws.snap("ParseError: Default for bar must be a number")
 				.type.errors(
 					"Type 'string' is not assignable to type 'defaultFor<number>'."
 				)
 		})
 
 		it("unassignable default thunk tuple", () => {
-			attest(() =>
+			attest(
 				type({
 					foo: [
 						{ foo: "true" },
@@ -193,19 +204,26 @@ contextualize(() => {
 							foo: false
 						})
 					]
-				})
+				})({}).toString()
 			)
-				.throws.snap("ParseError: Default for foo.foo must be true (was false)")
+				.snap("foo.foo must be true")
 				.type.errors.snap("Type 'false' is not assignable to type 'true'.")
 		})
 
 		it("unassignable default string", () => {
 			// @ts-expect-error
 			attest(() => type({ foo: "number = true" }))
-				.throws.snap(
-					"ParseError: Default for foo must be a number (was boolean)"
-				)
+				.throws.snap("ParseError: Default for foo must be a number")
 				.type.errors("Default value true must be assignable to number")
+		})
+
+		it("unassignable default ignores onFail", () => {
+			for (const onFail of [(errors: type.errors) => errors.throw(), () => 5]) {
+				attest(() =>
+					// @ts-expect-error
+					scope({}, { onFail }).type({ a: ["number", "=", "5"] })
+				).throws.snap("ParseError: Default for a must be a number")
+			}
 		})
 
 		it("morphed", () => {
@@ -235,11 +253,11 @@ contextualize(() => {
 			attest(ProcessForm({ bool_value: "on" })).snap({ bool_value: true })
 
 			attest(ProcessForm({ bool_value: true }).toString()).snap(
-				"bool_value must be a string (was boolean)"
+				"bool_value must be a string"
 			)
 		})
 
-		it("primitive morph precomputed", () => {
+		it("primitive morph runs when applied", () => {
 			let callCount = 0
 
 			const toggle = (b: boolean) => {
@@ -263,13 +281,14 @@ contextualize(() => {
 						default: false,
 						key: "blep",
 						value: {
-							in: [{ unit: false }, { unit: true }],
-							morphs: [toggleRef]
+							morphs: [[{ unit: false }, { unit: true }], toggleRef]
 						}
 					}
 				],
 				domain: "object"
 			})
+
+			attest(callCount).equals(0)
 
 			const out = T({})
 
@@ -277,7 +296,7 @@ contextualize(() => {
 			attest(callCount).equals(1)
 
 			T({})
-			attest(callCount).equals(1)
+			attest(callCount).equals(2)
 		})
 
 		it("default preserved on pipe to node", () => {
@@ -304,13 +323,18 @@ contextualize(() => {
 						default: false,
 						key: "blep",
 						value: {
-							in: [{ unit: false }, { unit: true }],
-							morphs: [toggleRef, [{ unit: false }, { unit: true }]]
+							morphs: [
+								[{ unit: false }, { unit: true }],
+								toggleRef,
+								[{ unit: false }, { unit: true }]
+							]
 						}
 					}
 				],
 				domain: "object"
 			})
+
+			attest(callCount).equals(0)
 
 			const out = T({})
 
@@ -318,7 +342,26 @@ contextualize(() => {
 			attest(callCount).equals(1)
 
 			T({})
-			attest(callCount).equals(1)
+			attest(callCount).equals(2)
+		})
+
+		it("primitive morph output is not shared", () => {
+			let calls = 0
+			const T = type({
+				at: [type("number").pipe(n => n || ++calls), "=", 0]
+			})
+			attest(T({})).equals({ at: 1 })
+			attest(T({})).equals({ at: 2 })
+			attest(T({ at: 0 })).equals({ at: 3 })
+		})
+
+		it("narrowed default is checked when defined", () => {
+			const isEven = (n: number) => n % 2 === 0
+			attest(() =>
+				type({ n: [type("number").narrow(isEven), "=", 3] })
+			).throws.snap(
+				"ParseError: Default for n must be valid according to isEven"
+			)
 		})
 
 		it("primitive morphed to object not premorphed", () => {
@@ -345,6 +388,54 @@ contextualize(() => {
 		})
 	})
 
+	it("replaces an explicit undefined without exactOptionalPropertyTypes", () => {
+		const $ = scope({}, { exactOptionalPropertyTypes: false })
+		const T = $.type({ a: "number = 5", b: "string = 'x'" })
+		attest<{ a: number; b: string }>(T.infer)
+		attest(T({ a: undefined, b: undefined })).equals({ a: 5, b: "x" })
+		attest(T({ a: 1 })).equals({ a: 1, b: "x" })
+		const Deleted = $.type({ a: ["number", "=", () => 5], "+": "delete" })
+		attest(Deleted({ a: undefined, z: 1 })).equals({ a: 5 })
+	})
+
+	it("doesn't transform an undefined its default replaces", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { exactOptionalPropertyTypes: false, jitless })
+			const inputs: unknown[] = []
+			const Length = type("string | undefined").pipe(s => {
+				inputs.push(s)
+				return s?.length ?? -1
+			})
+			const T = $.type({ a: [Length, "=", "xx"] })
+			attest(T({ a: undefined })).equals({ a: 2 })
+			attest(inputs).equals(["xx"])
+			inputs.length = 0
+			// an index signature's transform is skipped with it
+			const Indexed = $.type({
+				a: [Length, "=", "xx"],
+				"[string]": ["unknown", "=>", v => v]
+			})
+			attest(Indexed({ a: undefined, b: 1 })).equals({ a: 2, b: 1 })
+			attest(inputs).equals(["xx"])
+		}
+	})
+
+	it("replaces an undefined element of a tuple deleting undeclared keys", () => {
+		for (const jitless of [false, true]) {
+			const T = scope({}, { exactOptionalPropertyTypes: false, jitless })
+				.type(["string", "number = 1", "boolean = true"])
+				.onUndeclaredKey("delete")
+			// its first call isn't compiled
+			for (let call = 0; call < 2; call++) {
+				attest(T(["a", undefined])).equals(["a", 1, true])
+				attest(T(["a", 2, undefined])).equals(["a", 2, true])
+				attest(T(["a", undefined, false])).equals(["a", 1, false])
+				const held: [string, number, boolean] = ["a", 2, false]
+				attest(T(held)).is(held)
+			}
+		}
+	})
+
 	describe("string parsing", () => {
 		it("number", () => {
 			const T = type({ key: "number = 42" })
@@ -365,6 +456,14 @@ contextualize(() => {
 		it("string", () => {
 			const T = type({ key: 'string = "default value"' })
 			const Expected = type({ key: ["string", "=", "default value"] })
+
+			attest<typeof Expected>(T)
+			attest(T.json).equals(Expected.json)
+		})
+
+		it("any whitespace around the value", () => {
+			const T = type({ key: "string =  \t''  " })
+			const Expected = type({ key: ["string", "=", ""] })
 
 			attest<typeof Expected>(T)
 			attest(T.json).equals(Expected.json)
@@ -433,10 +532,21 @@ contextualize(() => {
 		it("incorrect default type", () => {
 			// @ts-expect-error
 			attest(() => type({ foo: "string", bar: "number = true" }))
-				.throws.snap(
-					"ParseError: Default for bar must be a number (was boolean)"
-				)
+				.throws.snap("ParseError: Default for bar must be a number")
 				.type.errors("Default value true must be assignable to number")
+		})
+
+		it("incorrect default type for a branded or piped base", () => {
+			// @ts-expect-error
+			attest(() => type({ foo: "string#id = 5" }))
+				.throws.snap("ParseError: Default for foo must be a string")
+				.type.errors("Default value 5 must be assignable to string#id")
+			// @ts-expect-error
+			attest(() => type({ foo: "string.trim |> string.lower = 5" }))
+				.throws.snap("ParseError: Default for foo must be a string")
+				.type.errors(
+					"Default value 5 must be assignable to string.trim |> string.lower"
+				)
 		})
 
 		it("non-literal", () => {
@@ -444,6 +554,39 @@ contextualize(() => {
 				// @ts-expect-error
 				type({ foo: "string", bar: "unknown = number" })
 			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("number"))
+		})
+
+		it("number literal TypeScript can't narrow", () => {
+			// @ts-expect-error
+			attest(() => type({ foo: "number = 1.50" })).throwsAndHasTypeError(
+				writeMalformedNumericLiteralMessage("1.50", "number")
+			)
+			// malformed before it's unassignable, as parsing reads it first
+			// @ts-expect-error
+			attest(() => type({ foo: "string = 0x10" })).throwsAndHasTypeError(
+				writeMalformedNumericLiteralMessage("0x10", "number")
+			)
+			attest(() =>
+				// @ts-expect-error
+				type({ foo: "number = 9007199254740993" })
+			).throwsAndHasTypeError(
+				writeMalformedNumericLiteralMessage("9007199254740993", "number")
+			)
+			// @ts-expect-error
+			attest(() => type({ foo: "bigint = 0x10n" })).throwsAndHasTypeError(
+				writeMalformedNumericLiteralMessage("0x10n", "bigint")
+			)
+		})
+
+		it("operand that sets no root", () => {
+			// @ts-expect-error
+			attest(() => type({ foo: "number = (1)" })).throwsAndHasTypeError(
+				"Default value '(1)' must be a literal value"
+			)
+			// @ts-expect-error
+			attest(() => type({ foo: "string = keyof a" })).throwsAndHasTypeError(
+				"Default value 'keyof a' must be a literal value"
+			)
 		})
 
 		it("validated default in scope", () => {
@@ -470,6 +613,21 @@ contextualize(() => {
 					domain: "object"
 				}
 			})
+		})
+
+		// https://github.com/arktypeio/arktype/issues/1510
+		it("default of an alias configured in scope", () => {
+			const $ = scope({
+				version: type.string.describe("a version"),
+				tag: type.string.configure({ description: "a tag" }, "self"),
+				release: { version: "version = 'v0'", tag: "tag = 'latest'" }
+			}).export()
+
+			attest($.release.t).type.toString.snap(`{
+	version: Default<string, "v0">
+	tag: Default<string, "latest">
+}`)
+			attest($.release({})).equals({ version: "v0", tag: "latest" })
 		})
 
 		it("optional with default", () => {
@@ -514,6 +672,15 @@ contextualize(() => {
 			attest<{ foo?: number }>(T.inferIn)
 
 			attest(T.in.expression).snap("{ foo?: number }")
+		})
+
+		it("shared defaultable input optional", () => {
+			const A = type({ foo: "number = 0" })
+			const B = type({ foo: "number = 0", bar: "string" })
+
+			attest(A.in.expression).snap("{ foo?: number }")
+			attest(B.in.expression).snap("{ bar: string, foo?: number }")
+			attest(B.in({ bar: "" })).equals({ bar: "" })
 		})
 
 		it("defaultable output extracted as required", () => {
@@ -591,10 +758,232 @@ contextualize(() => {
 			// [] is assignable only to array/tuple input types
 			// @ts-expect-error
 			attest(() => type({ foo: "number = []" }))
-				.throws.snap(
-					"ParseError: Default for foo must be a number (was an object)"
-				)
+				.throws.snap("ParseError: Default for foo must be a number")
 				.type.errors("Default value [] must be assignable to number")
+		})
+
+		it("unit-literal array defaults via string syntax", () => {
+			const SingleQuoted = type({ hosts: "string[] = ['localhost']" })
+			attest(SingleQuoted.t).type.toString.snap(
+				'{ hosts: Default<string[], ["localhost"]> }'
+			)
+			attest<{ hosts?: string[] }>(SingleQuoted.inferIn)
+			attest<{ hosts: string[] }>(SingleQuoted.infer)
+			attest(SingleQuoted({})).equals({ hosts: ["localhost"] })
+			attest(SingleQuoted({ hosts: ["a"] })).equals({ hosts: ["a"] })
+
+			const DoubleQuoted = type({ hosts: 'string[] = ["a", "b"]' })
+			attest(DoubleQuoted.t).type.toString.snap(
+				'{ hosts: Default<string[], ["a", "b"]> }'
+			)
+			attest(DoubleQuoted({})).equals({ hosts: ["a", "b"] })
+
+			const Ports = type({ ports: "number[] = [3000, 8080]" })
+			attest(Ports.t).type.toString.snap(
+				"{ ports: Default<number[], [3000, 8080]> }"
+			)
+			attest(Ports({})).equals({ ports: [3000, 8080] })
+
+			const Nums = type({ nums: "number[] = [-1, 0, 3.14]" })
+			attest(Nums.t).type.toString.snap(
+				"{ nums: Default<number[], [-1, 0, 3.14]> }"
+			)
+			attest(Nums({})).equals({ nums: [-1, 0, 3.14] })
+
+			const Bigints = type({ bigs: "bigint[] = [-5n, 0n]" })
+			attest(Bigints.t).type.toString.snap(
+				"{ bigs: Default<bigint[], [-5n, 0n]> }"
+			)
+			attest(Bigints({})).equals({ bigs: [-5n, 0n] })
+
+			const Flags = type({ flags: "boolean[] = [true, false]" })
+			attest(Flags.t).type.toString.snap(
+				"{ flags: Default<boolean[], [true, false]> }"
+			)
+			attest(Flags({})).equals({ flags: [true, false] })
+
+			const Mixed = type({
+				items:
+					"(string | number | null | undefined | bigint)[] = ['a', 1, null, undefined, 2n]"
+			})
+			attest(Mixed.t).type.toString.snap(`{
+	items: Default<
+		(string | number | bigint | null | undefined)[],
+		["a", 1, null, undefined, 2n]
+	>
+}`)
+			attest(Mixed({})).equals({ items: ["a", 1, null, undefined, 2n] })
+
+			const Spaced = type({
+				a: "string[] = [ 'a' , 'b' ]",
+				b: "string[] = [ ]"
+			})
+			attest(Spaced.t).type.toString.snap(`{
+	a: Default<string[], ["a", "b"]>
+	b: Default<string[], []>
+}`)
+			attest(Spaced({})).equals({ a: ["a", "b"], b: [] })
+
+			const SpecialChars = type({
+				items: "string[] = ['a, b', 'c]d', 'it\\'s', \"x\\\"y\"]"
+			})
+			attest(SpecialChars.t).type.toString.snap(`{
+	items: Default<string[], ["a, b", "c]d", "it's", 'x"y']>
+}`)
+			attest(SpecialChars({})).equals({
+				items: ["a, b", "c]d", "it's", 'x"y']
+			})
+
+			attest(SingleQuoted.toJsonSchema()).snap({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				type: "object",
+				properties: {
+					hosts: {
+						type: "array",
+						items: { type: "string" },
+						default: ["localhost"]
+					}
+				}
+			})
+		})
+
+		it("unit-literal array default returns a fresh copy each call", () => {
+			const O = type({ hosts: "string[] = ['localhost']" })
+			const a = O.assert({})
+			a.hosts.push("mutated")
+			const b = O.assert({})
+			attest(a.hosts !== b.hosts).equals(true)
+			attest(b.hosts).equals(["localhost"])
+		})
+
+		it("unit-literal Date array default returns fresh array and Dates each call", () => {
+			const O = type({ dates: "Date[] = [d'2025-01-01']" })
+			attest(O.t).type.toString.snap("{ dates: Default<Date[], [Date]> }")
+			const a = O.assert({})
+			const b = O.assert({})
+			attest(a.dates !== b.dates).equals(true)
+			attest(a.dates[0] !== b.dates[0]).equals(true)
+			attest(a.dates[0].toISOString()).equals("2025-01-01T00:00:00.000Z")
+		})
+
+		it("unit-literal array default in tuple", () => {
+			const T = type(["string", "string[] = ['localhost']"])
+			attest(T(["ok"])).equals(["ok", ["localhost"]])
+		})
+
+		it("unit-literal array default validates against base Type at definition time", () => {
+			attest(() =>
+				type({
+					// @ts-expect-error
+					nums: "number[] = ['a']"
+				})
+			)
+				.throws.snap("ParseError: Default for nums[0] must be a number")
+				.type.errors("Default value ['a'] must be assignable to number[]")
+
+			attest(() =>
+				type({
+					items: "string[] >= 2 = ['onlyOne']"
+				})
+			).throws.snap("ParseError: Default for items must be at least 2 items")
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					name: "string = ['a']"
+				})
+			)
+				.throws.snap("ParseError: Default for name must be a string")
+				.type.errors("Default value ['a'] must be assignable to string")
+		})
+
+		it("unit-literal array default rejects invalid syntax and non-unit elements", () => {
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a',]"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("['a',]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = [,]"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("[,]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a' 'b']"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("['a' 'b']"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = [string]"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("[string]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a', foo]"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("['a', foo]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "unknown[] = [[]]"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("[[]]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a'"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("['a'"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "number[] = [01]"
+				})
+			)
+				.throws.snap(
+					"ParseError: '01' was parsed as a number but could not be narrowed to a literal value. Avoid unnecessary leading or trailing zeros and other abnormal notation"
+				)
+				.type.errors(writeNonLiteralDefaultMessage("[01]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "number[] = [-0]"
+				})
+			)
+				.throws.snap(
+					"ParseError: '-0' was parsed as a number but could not be narrowed to a literal value. Avoid unnecessary leading or trailing zeros and other abnormal notation"
+				)
+				.type.errors(writeNonLiteralDefaultMessage("[-0]"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a',,'b']"
+				})
+			).throwsAndHasTypeError(writeNonLiteralDefaultMessage("['a',,'b']"))
+
+			attest(() =>
+				type({
+					// @ts-expect-error
+					a: "string[] = ['a']x"
+				})
+			)
+				.throws(writeUnexpectedCharacterMessage("x"))
+				.type.errors(writeNonLiteralDefaultMessage("['a']x"))
 		})
 
 		it("empty object default via string syntax", () => {
@@ -655,18 +1044,14 @@ contextualize(() => {
 			// {} is assignable only to object input types
 			// @ts-expect-error
 			attest(() => type({ foo: "number = {}" }))
-				.throws.snap(
-					"ParseError: Default for foo must be a number (was an object)"
-				)
+				.throws.snap("ParseError: Default for foo must be a number")
 				.type.errors("Default value {} must be assignable to number")
 		})
 
 		it("empty object default rejects array base", () => {
 			// @ts-expect-error
 			attest(() => type({ foo: "string[] = {}" }))
-				.throws.snap(
-					"ParseError: Default for foo must be an array (was object)"
-				)
+				.throws.snap("ParseError: Default for foo must be an array")
 				.type.errors("Default value {} must be assignable to string[]")
 		})
 	})
@@ -721,9 +1106,7 @@ contextualize(() => {
 					// @ts-expect-error
 					() => type({ foo: ["number", "=", true] })
 				)
-					.throws.snap(
-						"ParseError: Default for foo must be a number (was boolean)"
-					)
+					.throws.snap("ParseError: Default for foo must be a number")
 					.type.errors.snap(
 						"Type 'boolean' is not assignable to type 'defaultFor<number>'."
 					)
@@ -734,9 +1117,7 @@ contextualize(() => {
 					// @ts-expect-error
 					() => type({ foo: ["number[]", "=", true] })
 				)
-					.throws.snap(
-						"ParseError: Default for foo must be an array (was boolean)"
-					)
+					.throws.snap("ParseError: Default for foo must be an array")
 					.type.errors.snap(
 						"Type 'boolean' is not assignable to type '() => number[]'."
 					)
@@ -747,9 +1128,7 @@ contextualize(() => {
 					// @ts-expect-error
 					() => type({ foo: [{ bar: "false" }, "=", true] })
 				)
-					.throws.snap(
-						"ParseError: Default for foo must be an object (was boolean)"
-					)
+					.throws.snap("ParseError: Default for foo must be an object")
 					.type.errors.snap(
 						"Type 'boolean' is not assignable to type '() => { bar: false; }'."
 					)
@@ -761,7 +1140,7 @@ contextualize(() => {
 					() => type({ foo: [["number[]", "|", "string"], "=", true] })
 				)
 					.throws.snap(
-						"ParseError: Default for foo must be a string or an object (was boolean)"
+						"ParseError: Default for foo must be a string or an array"
 					)
 					.type.errors.snap(
 						"Type 'boolean' is not assignable to type 'defaultFor<string | number[]>'."
@@ -774,9 +1153,7 @@ contextualize(() => {
 					// @ts-expect-error
 					() => type("number[]", "|", "string").default(true)
 				)
-					.throws.snap(
-						"ParseError: Default must be a string or an object (was boolean)"
-					)
+					.throws.snap("ParseError: Default must be a string or an array")
 					.type.errors.snap(
 						"Argument of type 'boolean' is not assignable to parameter of type 'defaultFor<string | number[]>'."
 					)
@@ -787,13 +1164,13 @@ contextualize(() => {
 				attest(
 					// @ts-expect-error
 					() => type("number[]", "|", "string").default(() => true)
+				).type.errors(
+					"Type 'boolean' is not assignable to type 'string | number[]'."
 				)
-					.throws.snap(
-						"ParseError: Default must be a string or an object (was boolean)"
-					)
-					.type.errors(
-						"Type 'boolean' is not assignable to type 'string | number[]'."
-					)
+				const T = type({
+					foo: type("number[]", "|", "string").default((() => true) as never)
+				})
+				attest(T({}).toString()).snap("foo must be a string or an array")
 			})
 		})
 
@@ -801,7 +1178,7 @@ contextualize(() => {
 			it("string", () => {
 				// @ts-expect-error
 				attest(() => type({ foo: ["string.numeric.parse = true"] }))
-					.throws("must be a string (was boolean)")
+					.throws("must be a string")
 					.type.errors(
 						"Default value true must be assignable to string.numeric.parse"
 					)
@@ -810,16 +1187,20 @@ contextualize(() => {
 			it("tuple", () => {
 				// @ts-expect-error
 				attest(() => type({ foo: ["string.numeric.parse", "=", true] }))
-					.throws("must be a string (was boolean)")
+					.throws("must be a string")
 					.type.errors(
 						"Type 'boolean' is not assignable to type 'defaultFor<string>'."
 					)
 			})
 
 			it("function", () => {
-				// @ts-expect-error
-				attest(() => type({ foo: ["string.numeric.parse", "=", () => true] }))
-					.throws("must be a string (was boolean)")
+				attest(
+					// @ts-expect-error
+					type({ foo: ["string.numeric.parse", "=", () => true] })(
+						{}
+					).toString()
+				)
+					.snap("foo must be a string")
 					.type.errors("Type 'boolean' is not assignable to type 'string'.")
 			})
 
@@ -827,7 +1208,7 @@ contextualize(() => {
 				const Numtos = type("number").pipe(s => `${s}`)
 				// @ts-expect-error
 				attest(() => type({ foo: [Numtos, "=", true] }))
-					.throws("must be a number (was boolean)")
+					.throws("must be a number")
 					.type.errors(
 						"Type 'boolean' is not assignable to type 'defaultFor<number>'."
 					)
@@ -836,9 +1217,29 @@ contextualize(() => {
 			it("reference function", () => {
 				const Numtos = type("number").pipe(s => `${s}`)
 				// @ts-expect-error
-				attest(() => type({ foo: [Numtos, "=", () => true] }))
-					.throws("must be a number (was boolean)")
+				attest(type({ foo: [Numtos, "=", () => true] })({}).toString())
+					.snap("foo must be a number")
 					.type.errors("Type 'boolean' is not assignable to type 'number'.")
+			})
+
+			it("described by its output", () => {
+				const Flag = type("'true' | 'false'")
+					.pipe(s => s === "true")
+					.describe("boolean")
+				// @ts-expect-error
+				attest(() => type({ flag: [Flag, "=", false] })).throws.snap(
+					'ParseError: Default for flag must be "false" or "true"'
+				)
+			})
+
+			it("input described", () => {
+				const Flag = type("'true' | 'false'")
+					.describe("a flag")
+					.pipe(s => s === "true")
+				// @ts-expect-error
+				attest(() => type({ flag: [Flag, "=", false] })).throws.snap(
+					"ParseError: Default for flag must be a flag"
+				)
 			})
 		})
 
@@ -937,32 +1338,59 @@ contextualize(() => {
 		})
 
 		it("checks the returned value", () => {
-			attest(() => {
-				// @ts-expect-error
-				type({ foo: ["number", "=", () => "bar"] })
-			})
-				.throws.snap(
-					"ParseError: Default for foo must be a number (was a string)"
-				)
+			// @ts-expect-error
+			attest(type({ foo: ["number", "=", () => "bar"] })({}).toString())
+				.snap("foo must be a number")
 				.type.errors("Type 'string' is not assignable to type 'number'.")
 
-			attest(() => {
-				// @ts-expect-error
-				type({ foo: ["number[]", "=", () => "bar"] })
-			})
-				.throws.snap(
-					"ParseError: Default for foo must be an array (was string)"
-				)
+			// @ts-expect-error
+			attest(type({ foo: ["number[]", "=", () => "bar"] })({}).toString())
+				.snap("foo must be an array")
 				.type.errors.snap("Type 'string' is not assignable to type 'number[]'.")
 
-			attest(() => {
+			attest(
 				// @ts-expect-error
-				type({ foo: [{ a: "number" }, "=", () => ({ a: "bar" })] })
-			})
-				.throws.snap(
-					"ParseError: Default for foo.a must be a number (was a string)"
-				)
+				type({ foo: [{ a: "number" }, "=", () => ({ a: "bar" })] })(
+					{}
+				).toString()
+			)
+				.snap("foo.a must be a number")
 				.type.errors.snap("Type 'string' is not assignable to type 'number'.")
+		})
+
+		it("checks only string syntax defaults when defined", () => {
+			let calls = 0
+			type({
+				a: [
+					"number",
+					"=",
+					// @ts-expect-error
+					() => {
+						calls++
+						return []
+					}
+				]
+			})
+			attest(calls).equals(0)
+			// @ts-expect-error
+			attest(() => type({ a: "number = []" })).throws.snap(
+				"ParseError: Default for a must be a number"
+			)
+		})
+
+		it("validates each result of the factory", () => {
+			const $ = scope({})
+			let calls = 0
+			const factory = () => (calls++ ? "x" : 1) as never
+			const T = $.type({ a: ["number", "=", factory] })
+			attest(T({})).equals({ a: 1 })
+			attest(T({}).toString()).snap("a must be a number")
+
+			const Deleting = $.type({ "+": "delete", a: ["number", "=", factory] })
+			attest(Deleting({ b: 1 }).toString()).snap("a must be a number")
+
+			const Tuple = $.type([["number", "=", factory]])
+			attest(Tuple([]).toString()).snap("[0] must be a number")
 		})
 
 		it("morphs the returned value", () => {
@@ -978,13 +1406,13 @@ contextualize(() => {
 			attest(() => {
 				// @ts-expect-error
 				type({ bar: ["Function", "=", class {}] })
-			})
-				.throws.snap(
-					"TypeError: Class constructors cannot be invoked without 'new'"
-				)
-				.type.errors(
-					"Type 'typeof (Anonymous class)' is not assignable to type '() => Function'"
-				)
+			}).type.errors(
+				"Type 'typeof (Anonymous class)' is not assignable to type '() => Function'"
+			)
+			const T = type({ bar: ["Function", "=", class {}] } as never)
+			attest(() => T({})).throws.snap(
+				"TypeError: Class constructors cannot be invoked without 'new'"
+			)
 			attest(() => {
 				// @ts-expect-error
 				type({ bar: ["number", "=", (a: number) => a] })
@@ -996,8 +1424,8 @@ contextualize(() => {
 		it("default factory may return different values", () => {
 			let i = 0
 			const T = type({ bar: type("number[]").default(() => [++i]) })
-			attest(T.assert({}).bar).snap([3])
-			attest(T.assert({}).bar).snap([4])
+			attest(T.assert({}).bar).snap([1])
+			attest(T.assert({}).bar).snap([2])
 		})
 
 		it("default function factory", () => {
@@ -1012,8 +1440,8 @@ contextualize(() => {
 			attest<{
 				bar: Default<Function, () => number>
 			}>(T.t)
-			attest(T.assert({}).bar()).snap(3)
-			attest(T.assert({}).bar()).snap(4)
+			attest(T.assert({}).bar()).snap(1)
+			attest(T.assert({}).bar()).snap(2)
 		})
 
 		it("allows union factory", () => {
@@ -1021,8 +1449,8 @@ contextualize(() => {
 			const T = type({
 				foo: [["number", "|", "number[]"], "=", () => (i % 2 ? ++i : [++i])]
 			})
+			attest(T.assert({})).snap({ foo: [1] })
 			attest(T.assert({})).snap({ foo: 2 })
-			attest(T.assert({})).snap({ foo: [3] })
 		})
 
 		it("default array", () => {
@@ -1039,23 +1467,16 @@ contextualize(() => {
 		})
 
 		it("default array is checked", () => {
-			attest(() => {
+			const T = type({
 				// @ts-expect-error
-				type({ bar: type("number[]").default(() => ["a"]) })
-			}).throws.snap(
-				"ParseError: Default value at [0] must be a number (was a string)"
-			)
-
-			attest(() => {
-				type({
-					baz: type("number[]")
-						.pipe(v => v.map(e => e.toString()))
-						// @ts-expect-error
-						.default(() => ["a"])
-				})
-			}).throws.snap(
-				"ParseError: Default value at [0] must be a number (was a string)"
-			)
+				bar: type("number[]").default(() => ["a"]),
+				baz: type("number[]")
+					.pipe(v => v.map(e => e.toString()))
+					// @ts-expect-error
+					.default(() => ["a"])
+			})
+			attest(T({}).toString()).snap(`bar[0] must be a number
+baz[0] must be a number`)
 		})
 
 		it("default object", () => {
@@ -1082,12 +1503,11 @@ contextualize(() => {
 				type({ foo: type({ foo: "string" }).default({}) })
 			}).throws(writeNonPrimitiveNonFunctionDefaultValueMessage(null))
 
-			attest(() => {
-				type({
-					// @ts-expect-error
-					bar: type({ foo: "number" }).default(() => ({ foo: "foostr" }))
-				})
-			}).throws.snap("ParseError: Default foo must be a number (was a string)")
+			const T = type({
+				// @ts-expect-error
+				bar: type({ foo: "number" }).default(() => ({ foo: "foostr" }))
+			})
+			attest(T({}).toString()).snap("bar.foo must be a number")
 		})
 	})
 
@@ -1103,5 +1523,176 @@ contextualize(() => {
 
 		attest<number>(t.defaulted)
 		attest<number | undefined>(t.nested?.defaulted)
+	})
+
+	it("rejects invalid date literal inside array default at runtime", () => {
+		attest(() => type({ dates: "Date[] = [d'not-a-date']" })).throws(
+			writeInvalidDateMessage("not-a-date")
+		)
+	})
+
+	it("a default isn't checked against what no data reaches with it", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			// no data holds both a `c` of 1 and one of "a"
+			const L = $.type({ c: "1", b: "false = false" })
+			const R = $.type({ c: "'a' = 'a'", "b?": "0" })
+			// whichever is intersected first, though only R's keys meet `b` before `c`
+			attest(L.or("0").and(R.or("0")).expression).equals("0")
+			attest(R.or("0").and(L.or("0")).expression).equals("0")
+			attest(() => L.and(R)).throws(
+				'ParseError: Intersection at c of 1 and "a" results in an unsatisfiable type'
+			)
+			attest(() => R.and(L)).throws(
+				'ParseError: Intersection at c of "a" and 1 results in an unsatisfiable type'
+			)
+			// nor are two defaults that differ
+			const One = $.type({ z: "1", b: "number = 1" })
+			const Two = $.type({ "z?": "2", b: "number = 2" })
+			attest(One.or("0").and(Two.or("0")).expression).equals("0")
+			attest(Two.or("0").and(One.or("0")).expression).equals("0")
+
+			// data without `c` reaches both of these, so `b` can't default
+			const Open = $.type({ "c?": "1", b: "false = false" })
+			attest(() => Open.or("0").and($.type({ "c?": "'a'", "b?": "0" }))).throws(
+				"ParseError: Default for b must be never"
+			)
+		}
+	})
+
+	it("an index signature checks the default of a key it matches", () => {
+		for (const jitless of [false, true]) {
+			const $ = scope({}, { jitless })
+			// as it checks a value the data holds at the key
+			attest(() =>
+				$.type({ "[string]": "number > 0", count: "number = 0" })
+			).throws("ParseError: Default for count must be positive")
+			attest(() =>
+				$.type({ count: "number = 0" }).and({ "[string]": "number > 0" })
+			).throws("ParseError: Default for count must be positive")
+			// with no value both allow, the key allows nothing
+			attest(() =>
+				$.type({ "[string]": "string", count: "number = 0" })
+			).throws("ParseError: Default for count must be never")
+			attest(() =>
+				$.type({ "[string]": "string" }).and({ count: "number = 0" })
+			).throws("ParseError: Default for count must be never")
+			// what a morph of the signature's is given
+			attest(() =>
+				$.type({
+					"[string]": "string.numeric.parse",
+					count: "string = 'five'"
+				})
+			).throws(
+				"ParseError: Default for count must be a well-formed numeric string"
+			)
+
+			// one its signatures allow, or whose key they don't match, is kept
+			const T = $.type({
+				"[string]": "number >= 0",
+				"[/^x/]": "string",
+				"[symbol]": "string",
+				count: "number = 0"
+			})
+			attest(T({})).equals({ count: 0 })
+			attest(T({ count: -1 }).toString()).equals("count must be non-negative")
+			// as is a key without one, which then allows nothing
+			attest(
+				$.type({ "[string]": "string", "count?": "number" }).expression
+			).equals("{ [string]: string, count?: never }")
+		}
+	})
+
+	it("a default a cyclic value rejects is rejected each time it's defined", () => {
+		const $ = scope({ node: { "next?": "node" } })
+		// checked once node resolves, which is after its prop is created
+		const define = () =>
+			$.type({
+				// @ts-expect-error
+				a: ["node", "=", 0]
+			})
+		attest(define).throws("Default for a must be an object")
+		attest(define).throws("Default for a must be an object")
+		// @ts-expect-error
+		attest(() => $.type({ a: "node = 0" })).throws(
+			"Default for a must be an object"
+		)
+
+		// index signature with cyclic target must also reject on both 1st and 2nd call
+		const defineIndexed = () =>
+			$.type({
+				"[string]": "node",
+				a: "unknown = 0"
+			})
+		attest(defineIndexed).throws("Default for a must be an object")
+		attest(defineIndexed).throws("Default for a must be an object")
+
+		// @ts-expect-error
+		const defineElement = () => $.type([["node", "=", 0]])
+		attest(defineElement).throws("Default must be an object")
+		attest(defineElement).throws("Default must be an object")
+	})
+
+	it("a default is checked where the definition it was first in threw before it was", () => {
+		const $ = scope({ node: { "next?": "node" } })
+		attest(() =>
+			$.type({
+				// @ts-expect-error
+				a: ["node", "=", 0],
+				b: ["null", "&", "string"]
+			})
+		).throws("Intersection of null and string results in an unsatisfiable type")
+		attest(() =>
+			$.type({
+				// @ts-expect-error
+				a: ["node", "=", 0]
+			})
+		).throws("Default for a must be an object")
+	})
+
+	it("a default a cyclic value rejects is rejected each time it's intersected with it", () => {
+		const $ = scope({ node: { "next?": "node" } })
+		// the intersection is cached before node resolves, which is when its
+		// default is checked
+		const define = () =>
+			$.type([{ "a?": "node | number" }, "&", { a: ["unknown", "=", "x"] }])
+		attest(define).throws("Default for a must be a number or an object")
+		attest(define).throws("Default for a must be a number or an object")
+
+		// or where the definition it was first in threw before it was checked
+		const nested = [
+			{ "b?": "node | string" },
+			"&",
+			{ b: ["unknown", "=", 0] }
+		] as const
+		attest(() => $.type({ nested, c: ["null", "&", "string"] })).throws(
+			"Intersection of null and string results in an unsatisfiable type"
+		)
+		attest(() => $.type(nested)).throws(
+			"Default for b must be a string or an object"
+		)
+
+		// one it allows is the same Type each time
+		const T = $.type([
+			{ "a?": "node | number" },
+			"&",
+			{ a: ["unknown", "=", 0] }
+		])
+		attest(T({})).equals({ a: 0 })
+		attest(
+			$.type([
+				{ "a?": "node | number" },
+				"&",
+				{ a: ["unknown", "=", 0] }
+			]).equals(T)
+		).equals(true)
+	})
+
+	it("a default a cyclic value allows is defined again as the same Type", () => {
+		const $ = scope({ node: { "next?": "node" } })
+		const T = $.type({ a: ["node | number", "=", 0] })
+		attest(T.expression).snap("{ a: number | { next?: $node } = 0 }")
+		attest(T({})).equals({ a: 0 })
+		attest($.type({ a: ["node | number", "=", 0] }).equals(T)).equals(true)
 	})
 })

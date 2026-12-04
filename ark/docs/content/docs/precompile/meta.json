@@ -1,0 +1,16 @@
+{
+	"title": "Precompile",
+	"description": "Construct your Types when you build",
+	"root": true,
+	"pages": [
+		"index",
+		"dynamic-vs-precompiled",
+		"setup",
+		"validators",
+		"options",
+		"size-at-scale",
+		"benchmarks",
+		"troubleshooting",
+		"advanced"
+	]
+}

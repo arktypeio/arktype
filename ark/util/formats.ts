@@ -1,0 +1,224 @@
+// formats tested faster than by their RegExps; each accepts its RegExp's language
+import { isDigitCode } from "./numbers.ts"
+
+// unsigned, so codes below each range wrap above it
+const isHexCode = (code: number) =>
+	(code - 48) >>> 0 < 10 || ((code | 32) - 97) >>> 0 < 6
+
+export const uuidMatcher: RegExp =
+	/^(?:[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-[1-8][\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}|0{8}-(?:0{4}-){3}0{12}|[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12})$/
+
+// uuidMatcher, its classes written out: V8 loops a class counted past 3 through a
+// register, ~23 instructions per char against ~7, where charCodeAt costs ~37
+const uuidWrittenOut =
+	// eslint-disable-next-line unicorn/better-regex
+	/^(?:[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[1-8][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[89ABab][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]|0{8}-(?:0{4}-){3}0{12}|[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12})$/
+
+// its length rejects most strings before the RegExp
+export const isUuid = (s: string): boolean =>
+	s.length === 36 && uuidWrittenOut.test(s)
+
+// based on https://github.com/validatorjs/validator.js/blob/master/src/lib/isIP.js
+export const ipv4Matcher: RegExp =
+	/^((?:(?:[1-9]|1\d|2[0-4])?\d|25[0-5])\.){3}(?:(?:[1-9]|1\d|2[0-4])?\d|25[0-5])$/
+
+// the index after the segment at i, or -1
+const ipv4SegmentEnd = (s: string, i: number, length: number) => {
+	const first = i < length ? s.charCodeAt(i++) - 48 : -1
+	if (!(first >= 0 && first <= 9)) return -1
+	// a segment starting with 0 is 0
+	if (first === 0 || i === length) return i
+	const second = s.charCodeAt(i) - 48
+	if (!(second >= 0 && second <= 9) || ++i === length) return i
+	const third = s.charCodeAt(i) - 48
+	if (!(third >= 0 && third <= 9)) return i
+	return first * 100 + second * 10 + third <= 255 ? i + 1 : -1
+}
+
+// the index after an address at i, or -1
+const ipv4AddressEnd = (s: string, i: number, length: number) => {
+	i = ipv4SegmentEnd(s, i, length)
+	for (let dots = 0; dots < 3; dots++) {
+		if (i === -1 || i === length || s.charCodeAt(i) !== 46) return -1
+		i = ipv4SegmentEnd(s, i + 1, length)
+	}
+	return i
+}
+
+export const isIpv4 = (s: string): boolean =>
+	ipv4AddressEnd(s, 0, s.length) === s.length
+
+// V8 compiles a copy of a non-capturing group per repetition when there are few, so those capture
+export const ipv6Matcher: RegExp =
+	/^(?:(?:(?:[\dA-Fa-f]{1,4}:){6}|::(?:[\dA-Fa-f]{1,4}:){0,5}|[\dA-Fa-f]{1,4}::(?:[\dA-Fa-f]{1,4}:){0,4}|([\dA-Fa-f]{1,4}:){2}:([\dA-Fa-f]{1,4}:){0,3}|([\dA-Fa-f]{1,4}:){3}:([\dA-Fa-f]{1,4}:){0,2}|(?:[\dA-Fa-f]{1,4}:){4}:([\dA-Fa-f]{1,4}:)?|(?:[\dA-Fa-f]{1,4}:){5}:)(?:[\dA-Fa-f]{1,4}:[\dA-Fa-f]{1,4}|((?:(?:[1-9]|1\d|2[0-4])?\d|25[0-5])\.){3}(?:(?:[1-9]|1\d|2[0-4])?\d|25[0-5]))|(?:([\dA-Fa-f]{1,4}:){1,6}|:):[\dA-Fa-f]{0,4}|(?:[\dA-Fa-f]{1,4}:){7}:)(%[\d.A-Za-z]+)?$/
+
+// a zone's letters, digits and dots, from i to the end
+const isZoneFrom = (s: string, i: number, length: number) => {
+	if (i === length) return false
+	while (i < length) {
+		const code = s.charCodeAt(i++)
+		if (!(isDigitCode(code) || code === 46 || ((code | 32) - 97) >>> 0 < 26))
+			return false
+	}
+	return true
+}
+
+export const isIpv6 = (s: string): boolean => {
+	const length = s.length
+	let segments = 0
+	let isCompressed = false
+	// where the segment being read starts
+	let start = 0
+	// where the address ends, before a zone
+	let end = 0
+	for (; end < length; end++) {
+		const code = s.charCodeAt(end)
+		if (code === 58) {
+			if (end !== start) {
+				if (end - start > 4) return false
+				segments++
+			} else if (end === 0) {
+				// "::" at the start
+				if (s.charCodeAt(1) !== 58) return false
+			} else if (isCompressed) return false
+			else isCompressed = true
+			start = end + 1
+		} else if (!isHexCode(code)) {
+			// an IPv4 address ends an address as its last 2 segments
+			if (code === 46) {
+				end = ipv4AddressEnd(s, start, length)
+				if (end === -1 || (end !== length && s.charCodeAt(end) !== 37))
+					return false
+				segments += 2
+				start = end
+			} else if (code !== 37) return false
+			break
+		}
+	}
+	if (start !== end) {
+		if (end - start > 4) return false
+		segments++
+	}
+	// a colon ends an address only in "::"
+	else if (s.charCodeAt(end - 1) === 58 && s.charCodeAt(end - 2) !== 58)
+		return false
+	return (
+		(isCompressed ? segments < 8 : segments === 8) &&
+		(end === length || isZoneFrom(s, end + 1, length))
+	)
+}
+
+// ISO 8601 date/time modernized from https://github.com/validatorjs/validator.js/blob/master/src/lib/isISO8601.js
+// Based on https://tc39.es/ecma262/#sec-date-time-string-format, the T
+// delimiter for date/time is mandatory. Written without lookaheads or
+// backreferences so JSON Schema (RE2) and fast-check can read it:
+// - extended (YYYY-MM-DD) and basic (YYYYMMDD) dates are separate alternatives
+//   so mixed delimiters are rejected
+// - extended (HH:mm:ss) and basic (HHmmss) times are separate alternatives,
+//   with 24:00 / 2400 allowing only zero seconds and fractional parts
+// - a day must exist in its month, so February 29th and ordinal day 366 are
+//   alternatives after a leap year: divisible by 4 and not by 100, or by 400
+// - week 53 exists only in 53-week ISO years (determined by year mod 400)
+export const iso8601Matcher: RegExp =
+	/^(?:[+-]?(?:\d{4}(?:-(?:(?:0[1-9]|1[0-2])(?:-(?:0[1-9]|1\d|2[0-8]))?|(?:0[13-9]|1[0-2])-(?:29|30)|(?:0[13578]|1[02])-31)|(?:(?:0[1-9]|1[0-2])(?:0[1-9]|1\d|2[0-8])|(?:0[13-9]|1[0-2])(?:29|30)|(?:0[13578]|1[02])31)|-?(?:W(?:0[1-9]|[1-4]\d|5[0-2])(?:-?[1-7])?|00[1-9]|0[1-9]\d|[12]\d\d|3(?:[0-5]\d|6[0-5])))?|(?:\d\d(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)(?:-02-29|0229|-?366))|\+?(?:(?:[02468][048]|[13579][26])(?:0[49]|15|2[06]|3[27]|4[38]|54|6[05]|7[16]|8[28]|9[39])|(?:[02468][159]|[13579][37])(?:05|1[16]|2[28]|3[39]|44|5[06]|6[17]|7[28]|8[49]|95)|(?:[02468][26]|[13579][048])(?:0[17]|1[28]|2[49]|35|4[06]|5[27]|6[38]|74|8[05]|9[16])|(?:[02468][37]|[13579][159])(?:[27]0|[38]1|[49]2|[05]3|[16]4|25|[37]6|87|[049]8|59))-?W53(?:-?[1-7])?)(?:T(?:(?:[01]\d|2[0-3])(?:(?::[0-5]\d){1,2}|(?:[0-5]\d){1,2})?(?:[,.]\d+)?|24(?::00(?::00)?|00(?:00)?)(?:[,.]0+)?)(?:[Zz]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?)?$/
+
+// syntactic structure of iso8601Matcher, capturing calendar fields checked below
+const iso8601Structure =
+	/^([+-])?(\d{4})(?:-(\d\d)(?:-(\d\d))?|(\d\d)(\d\d)|-?(?:W(\d\d)(?:-?[1-7])?|(\d{3})))?(?:T(?:(?:[01]\d|2[0-3])(?:(?::[0-5]\d){1,2}|(?:[0-5]\d){1,2})?(?:[,.]\d+)?|24(?::00(?::00)?|00(?:00)?)(?:[,.]0+)?)(?:[Zz]|[+-](?:[01]\d|2[0-3])(?::?[0-5]\d)?)?)?$/
+
+// Gregorian day-of-week index of Dec 31 in year y (0 = Sun .. 6 = Sat); a year
+// has 53 ISO weeks iff Dec 31 of y is Thursday (4) or Dec 31 of y - 1 is Wednesday (3)
+const isoYearEndDay = (y: number): number =>
+	(y + (y >> 2) - ((y / 100) | 0) + ((y / 400) | 0)) % 7
+
+// exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
+export const isIso8601Compact = (s: string): boolean => {
+	const m = iso8601Structure.exec(s)
+	if (!m) return false
+	const y = +m[2]
+	const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)
+	if (m[3] || m[5]) {
+		const mo = +(m[3] || m[5])
+		if (mo < 1 || mo > 12) return false
+		const d = m[4] || m[6]
+		if (d) {
+			const day = +d
+			if (
+				day < 1 ||
+				day > (mo === 2 ? 28 + +leap : 30 + ((mo + +(mo > 7)) & 1))
+			)
+				return false
+		}
+	} else if (m[7]) {
+		const w = +m[7]
+		if (
+			w < 1 ||
+			w > 53 ||
+			(w === 53 &&
+				(m[1] === "-" ||
+					(isoYearEndDay(y) !== 4 && (y === 0 || isoYearEndDay(y - 1) !== 3))))
+		)
+			return false
+	} else if (m[8]) {
+		const ord = +m[8]
+		if (ord < 1 || ord > 365 + +leap) return false
+	}
+	return true
+}
+
+// iso8601Matcher's YYYY-MM-DD and YYYY-MM-DDTHH:mm:ss with a fraction and Z or an
+// offset, which V8 tests faster than its alternations, for days every month has
+const commonIso8601 =
+	// eslint-disable-next-line unicorn/better-regex
+	/^\d\d\d\d-(?:0[1-9]|1[0-2])-(?:1\d|0[1-9]|2[0-8])(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[,.]\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/
+
+// a string that can't start one is rejected before the RegExps
+export const isIso8601 = (s: string): boolean => {
+	const code = s.charCodeAt(0)
+	return (
+		(isDigitCode(code) || code === 43 || code === 45) &&
+		(commonIso8601.test(s) || isIso8601Compact(s))
+	)
+}
+
+// ISO 8601 / RFC 3339 calendar-valid YYYY-MM-DD date (years 0000-9999), without
+// lookaheads or backreferences so JSON Schema (RE2) and fast-check read it
+export const iso8601DateMatcher: RegExp =
+	/^(?:\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|02-(?:0[1-9]|1\d|2[0-8]))|(?:\d\d(?:0[48]|[2468][048]|[13579][26])|(?:[02468][048]|[13579][26])00)-02-29)$/
+
+export const isIso8601Date = (s: string): boolean => {
+	if (s.length !== 10 || s.charCodeAt(4) !== 45 || s.charCodeAt(7) !== 45)
+		return false
+	const y0 = s.charCodeAt(0) - 48
+	const y1 = s.charCodeAt(1) - 48
+	const y2 = s.charCodeAt(2) - 48
+	const y3 = s.charCodeAt(3) - 48
+	const m0 = s.charCodeAt(5) - 48
+	const m1 = s.charCodeAt(6) - 48
+	const d0 = s.charCodeAt(8) - 48
+	const d1 = s.charCodeAt(9) - 48
+	if (
+		(y0 | y1 | y2 | y3 | m0 | m1 | d0 | d1) < 0 ||
+		y0 > 9 ||
+		y1 > 9 ||
+		y2 > 9 ||
+		y3 > 9 ||
+		m0 > 9 ||
+		m1 > 9 ||
+		d0 > 9 ||
+		d1 > 9
+	)
+		return false
+	const month = m0 * 10 + m1
+	const day = d0 * 10 + d1
+	if (month < 1 || month > 12 || day < 1) return false
+	if (day <= 28) return true
+	if (month === 2) {
+		if (day > 29) return false
+		const year = y0 * 1000 + y1 * 100 + y2 * 10 + y3
+		return (year & 3) === 0 && (year % 100 !== 0 || year % 400 === 0)
+	}
+	return (
+		day <= (month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31)
+	)
+}

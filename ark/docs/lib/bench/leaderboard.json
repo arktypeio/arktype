@@ -1,0 +1,1697 @@
+{
+	"measured": "2026-11-19",
+	"runs": {
+		"form": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		},
+		"sb": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		},
+		"sury": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		},
+		"moltar": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		},
+		"ata": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		},
+		"startup": {
+			"commit": "591cc38d7",
+			"date": "2026-11-19"
+		}
+	},
+	"sources": {
+		"arkType": [
+			"results/arktype-20710020e.json",
+			"results/arktype-ba691ac56.json"
+		],
+		"counts": [
+			"results/counts-a306152ce.json",
+			"results/counts-latest-2026-10-24.json",
+			"results/newest/moltar-counts.json"
+		],
+		"startup": "results/newest/startup.json",
+		"forms": ["results/forms-642b4517e.json", "results/newest/forms.json"],
+		"sbCounts": [
+			"results/sb-counts-6c5fd9862.json",
+			"results/sb-counts-latest-2026-10-24.json",
+			"results/sb-counts-aot-init-2026-10-25.json",
+			"results/sb-counts-init-11067f517.json",
+			"results/newest/sb-counts.json"
+		],
+		"sbDownload": [
+			"results/sb-download-ajv-standalone-2026-10-24.json",
+			"results/newest/sb-download.json"
+		],
+		"suryCounts": [
+			"results/sury-counts-6c5fd9862.json",
+			"results/sury-counts-latest-2026-10-24.json",
+			"results/sury-counts-aot-2026-10-25.json",
+			"results/newest/sury-counts.json"
+		],
+		"surySize": [
+			"results/sury-size-396778442.json",
+			"results/sury-size-latest-2026-10-25.json",
+			"results/newest/sury-size.json"
+		],
+		"ataCounts": [
+			"results/ata-counts-pinned-2026-10-24.json",
+			"results/ata-counts-latest-2026-10-24.json",
+			"results/newest/ata-counts.json"
+		],
+		"downloads": "results/downloads-2026-10-26.json"
+	},
+	"downloads": {
+		"week": "2026-10-16 to 2026-10-22",
+		"weekly": {
+			"ajv": 249308485,
+			"Zod (compiled)": 221643257,
+			"Zod": 221643257,
+			"Zod Mini": 221643257,
+			"Zod 3": 221643257,
+			"TypeBox": 81996242,
+			"Effect Schema": 31551008,
+			"Joi": 15736800,
+			"Valibot": 14436274,
+			"Yup": 7451643,
+			"@cfworker/json-schema": 6709707,
+			"Superstruct": 4325353,
+			"@exodus/schemasafe": 2815227,
+			"io-ts": 1780315,
+			"ArkType": 1445087,
+			"@sapphire/shapeshift": 1000634,
+			"sury": 269129,
+			"Typia": 211406,
+			"runtypes": 147816,
+			"pure-parse": 45285,
+			"zod-compiler": 40310,
+			"@remix-run/data-schema": 32295,
+			"decoders": 18035,
+			"rescript-schema": 12657,
+			"ts-auto-guard": 10319,
+			"ata": 3913,
+			"@sinclair/typemap/valibot": 1971,
+			"spectypes": 534,
+			"ts-runtime-checks": 294,
+			"stnl": 97,
+			"type-predicate-generator": 87,
+			"@sx3/gate": 19,
+			"@railway-ts/pipelines": 14,
+			"@ts-runtypes": 9,
+			"paseri": 0
+		}
+	},
+	"suites": [
+		{
+			"category": "speed",
+			"id": "moltar",
+			"label": "moltar's typescript-runtime-type-benchmarks",
+			"unit": "instructions per call",
+			"source": [
+				"results/counts-a306152ce.json",
+				"results/counts-latest-2026-10-24.json",
+				"results/newest/moltar-counts.json"
+			],
+			"rows": [
+				{
+					"id": "parseSafe",
+					"results": {
+						"ArkType": 184.3738995,
+						"@ts-runtypes": 208.9415115,
+						"Typia": 212.6764985,
+						"@sx3/gate": 233.3666,
+						"rescript-schema": 233.374907,
+						"ata": 219.683682,
+						"paseri": 257.688896,
+						"Zod (compiled)": 250.360083,
+						"sury": 269.3594805,
+						"spectypes": 370.003275,
+						"pure-parse": 550.681038
+					}
+				},
+				{
+					"id": "assertLoose",
+					"results": {
+						"ArkType": 66.0157015,
+						"@ts-runtypes": 83.010784,
+						"Typia": 82.0119525,
+						"@sx3/gate": 132.01314,
+						"rescript-schema": 130.0143125,
+						"ata": 94.0139245,
+						"Zod (compiled)": 153.014825,
+						"paseri": 97.0116555,
+						"sury": 166.0135265,
+						"spectypes": 94.0110985,
+						"pure-parse": 199.0097035,
+						"ts-runtime-checks": 74.0140355,
+						"TypeBox": 82.0101115,
+						"type-predicate-generator": 79.0101065,
+						"stnl": 100.008196,
+						"ts-auto-guard": 78.0135255,
+						"@sinclair/typemap/valibot": 141.011412,
+						"ajv": 293.0177165
+					}
+				},
+				{
+					"id": "assertStrict",
+					"results": {
+						"ArkType": 332.018391,
+						"@ts-runtypes": 296.0155,
+						"Typia": 324.3219105,
+						"@sx3/gate": 408.012087,
+						"rescript-schema": 510.009276,
+						"ata": 292.015563,
+						"paseri": 343.012124,
+						"Zod (compiled)": 431.009998,
+						"sury": 536.010492,
+						"ts-runtime-checks": 425.0112265,
+						"spectypes": 480.691795,
+						"TypeBox": 331.3157635,
+						"@sinclair/typemap/valibot": 390.0472835,
+						"ajv": 644.7582185
+					}
+				},
+				{
+					"id": "parseStrict",
+					"results": {
+						"ArkType": 339.0158445,
+						"@ts-runtypes": 302.013983,
+						"Typia": 334.3147815,
+						"@sx3/gate": 415.011174,
+						"rescript-schema": 521.0107905,
+						"ata": 297.01417,
+						"paseri": 352.0199665,
+						"Zod (compiled)": 610.3657205,
+						"sury": 538.012733,
+						"spectypes": 488.6854955,
+						"pure-parse": 1577.2677055,
+						"ts-runtime-checks": 428.0139835,
+						"TypeBox": 372.3170295
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "speed",
+			"id": "homepage",
+			"label": "the homepage's benchmark",
+			"unit": "ns per call",
+			"source": "benchData.json scenarios",
+			"rows": [
+				{
+					"id": "parse moltar",
+					"results": {
+						"Valibot": 477,
+						"Zod": 143,
+						"Zod (compiled)": 16.8,
+						"Zod Mini": 771,
+						"Typia": 8.25,
+						"ajv": 14.4,
+						"TypeBox": 99.5,
+						"ArkType": 4.84
+					}
+				},
+				{
+					"id": "parse moltar strict",
+					"results": {
+						"Valibot": 531,
+						"Zod": 200,
+						"Zod (compiled)": 32.9,
+						"Zod Mini": 855,
+						"Typia": 30.3,
+						"ajv": 28.9,
+						"TypeBox": 26.7,
+						"ArkType": 18
+					}
+				},
+				{
+					"id": "parse product",
+					"results": {
+						"Valibot": 6320,
+						"Zod": 5730,
+						"Zod (compiled)": 1340,
+						"Zod Mini": 10000,
+						"Typia": 2620,
+						"ajv": 1090,
+						"TypeBox": 1400,
+						"ArkType": 323
+					}
+				},
+				{
+					"id": "parse items",
+					"results": {
+						"Valibot": 16000,
+						"Zod": 4200,
+						"Zod (compiled)": 731,
+						"Zod Mini": 23600,
+						"Typia": 320,
+						"ajv": 491,
+						"TypeBox": 371,
+						"ArkType": 293
+					}
+				},
+				{
+					"id": "parse discriminated",
+					"results": {
+						"Valibot": 437,
+						"Zod": 96.6,
+						"Zod (compiled)": 16.5,
+						"Zod Mini": 231,
+						"Typia": 13.3,
+						"ajv": 12.1,
+						"TypeBox": 10.2,
+						"ArkType": 4.5
+					}
+				},
+				{
+					"id": "parse rotating",
+					"results": {
+						"Valibot": 82.7,
+						"Zod": 92.8,
+						"Zod (compiled)": 23.9,
+						"Zod Mini": 133,
+						"Typia": 7.22,
+						"ajv": 17.1,
+						"TypeBox": 6.6,
+						"ArkType": 5.31
+					}
+				},
+				{
+					"id": "parse constraints",
+					"results": {
+						"Valibot": 465,
+						"Zod": 551,
+						"Zod (compiled)": 70.8,
+						"Zod Mini": 973,
+						"Typia": 177,
+						"ajv": 70.1,
+						"TypeBox": 71.8,
+						"ArkType": 53
+					}
+				},
+				{
+					"id": "parse morph",
+					"results": {
+						"Valibot": 59.5,
+						"Zod": 123,
+						"Zod (compiled)": 22.9,
+						"Zod Mini": 112,
+						"TypeBox": 2830,
+						"ArkType": 17.4
+					}
+				},
+				{
+					"id": "parse defaults",
+					"results": {
+						"Valibot": 227,
+						"Zod": 68.2,
+						"Zod (compiled)": 51.4,
+						"Zod Mini": 400,
+						"ajv": 15.6,
+						"TypeBox": 1140,
+						"ArkType": 7.74
+					}
+				},
+				{
+					"id": "parse items morph",
+					"results": {
+						"Valibot": 21400,
+						"Zod": 17100,
+						"Zod (compiled)": 2390,
+						"Zod Mini": 35500,
+						"TypeBox": 793000,
+						"ArkType": 1580
+					}
+				},
+				{
+					"id": "parse items defaults",
+					"results": {
+						"Valibot": 16400,
+						"Zod": 4880,
+						"Zod (compiled)": 2680,
+						"Zod Mini": 26500,
+						"ajv": 799,
+						"TypeBox": 72200,
+						"ArkType": 1170
+					}
+				},
+				{
+					"id": "parse moltar morph",
+					"results": {
+						"Valibot": 540,
+						"Zod": 253,
+						"Zod (compiled)": 33.4,
+						"Zod Mini": 905,
+						"TypeBox": 32700,
+						"ArkType": 21.9
+					}
+				},
+				{
+					"id": "parse tree",
+					"results": {
+						"Valibot": 5340,
+						"Zod": 8810,
+						"Zod (compiled)": 8820,
+						"Zod Mini": 15200,
+						"Typia": 2300,
+						"ajv": 914,
+						"TypeBox": 363,
+						"ArkType": 214
+					}
+				},
+				{
+					"id": "strip moltar",
+					"results": {
+						"Valibot": 468,
+						"Zod": 140,
+						"Zod (compiled)": 17.9,
+						"Zod Mini": 796,
+						"Typia": 460,
+						"ajv": 611,
+						"TypeBox": 7660,
+						"ArkType": 13
+					}
+				},
+				{
+					"id": "strip product",
+					"results": {
+						"Valibot": 6300,
+						"Zod": 5700,
+						"Zod (compiled)": 1320,
+						"Zod Mini": 10100,
+						"Typia": 4150,
+						"ajv": 2820,
+						"TypeBox": 41100,
+						"ArkType": 650
+					}
+				},
+				{
+					"id": "issues moltar",
+					"results": {
+						"Valibot": 739,
+						"Zod": 1890,
+						"Zod (compiled)": 1780,
+						"Zod Mini": 2730,
+						"Typia": 275,
+						"ajv": 29.6,
+						"TypeBox": 9920,
+						"ArkType": 75.8
+					}
+				},
+				{
+					"id": "issues moltar strict",
+					"results": {
+						"Valibot": 898,
+						"Zod": 2300,
+						"Zod (compiled)": 2270,
+						"Zod Mini": 3110,
+						"Typia": 1290,
+						"ajv": 70.1,
+						"TypeBox": 14600,
+						"ArkType": 121
+					}
+				},
+				{
+					"id": "issues product",
+					"results": {
+						"Valibot": 10300,
+						"Zod": 20500,
+						"Zod (compiled)": 23600,
+						"Zod Mini": 24300,
+						"Typia": 12300,
+						"ajv": 1330,
+						"TypeBox": 66700,
+						"ArkType": 1210
+					}
+				},
+				{
+					"id": "issues items",
+					"results": {
+						"Valibot": 16300,
+						"Zod": 6870,
+						"Zod (compiled)": 6770,
+						"Zod Mini": 26600,
+						"Typia": 3180,
+						"ajv": 537,
+						"TypeBox": 438000,
+						"ArkType": 418
+					}
+				},
+				{
+					"id": "issues patterns",
+					"results": {
+						"Valibot": 7850,
+						"Zod": 10400,
+						"Zod (compiled)": 18400,
+						"Zod Mini": 10100,
+						"Typia": 15800,
+						"ajv": 7510,
+						"TypeBox": 18300,
+						"ArkType": 3330
+					}
+				},
+				{
+					"id": "errors moltar",
+					"results": {
+						"Valibot": 750,
+						"Zod": 1910,
+						"Zod (compiled)": 1680,
+						"Zod Mini": 2700,
+						"Typia": 518,
+						"ajv": 30.8,
+						"TypeBox": 9840,
+						"ArkType": 101
+					}
+				},
+				{
+					"id": "errors moltar strict",
+					"results": {
+						"Valibot": 903,
+						"Zod": 2260,
+						"Zod (compiled)": 2250,
+						"Zod Mini": 3140,
+						"Typia": 1470,
+						"ajv": 71.9,
+						"TypeBox": 14800,
+						"ArkType": 172
+					}
+				},
+				{
+					"id": "errors product",
+					"results": {
+						"Valibot": 10000,
+						"Zod": 19300,
+						"Zod (compiled)": 17900,
+						"Zod Mini": 23700,
+						"Typia": 14800,
+						"ajv": 1350,
+						"TypeBox": 67800,
+						"ArkType": 2260
+					}
+				},
+				{
+					"id": "errors items",
+					"results": {
+						"Valibot": 16300,
+						"Zod": 6340,
+						"Zod (compiled)": 6910,
+						"Zod Mini": 27100,
+						"Typia": 3580,
+						"ajv": 540,
+						"TypeBox": 330000,
+						"ArkType": 465
+					}
+				},
+				{
+					"id": "errors patterns",
+					"results": {
+						"Valibot": 7920,
+						"Zod": 10400,
+						"Zod (compiled)": 18200,
+						"Zod Mini": 10100,
+						"Typia": 15900,
+						"ajv": 7500,
+						"TypeBox": 18700,
+						"ArkType": 3380
+					}
+				},
+				{
+					"id": "first moltar",
+					"results": {
+						"Valibot": 728,
+						"Zod": 1800,
+						"Zod (compiled)": 1720,
+						"Zod Mini": 2770,
+						"Typia": 6030,
+						"ajv": 30.4,
+						"TypeBox": 9920,
+						"ArkType": 106
+					}
+				},
+				{
+					"id": "first moltar strict",
+					"results": {
+						"Valibot": 716,
+						"Zod": 2290,
+						"Zod (compiled)": 2210,
+						"Zod Mini": 3140,
+						"Typia": 6260,
+						"ajv": 32.4,
+						"TypeBox": 6290,
+						"ArkType": 112
+					}
+				},
+				{
+					"id": "first product",
+					"results": {
+						"Valibot": 390,
+						"Zod": 20600,
+						"Zod (compiled)": 16600,
+						"Zod Mini": 22900,
+						"Typia": 6210,
+						"ajv": 29,
+						"TypeBox": 6690,
+						"ArkType": 79.6
+					}
+				},
+				{
+					"id": "first items",
+					"results": {
+						"Valibot": 8580,
+						"Zod": 6530,
+						"Zod (compiled)": 6700,
+						"Zod Mini": 27200,
+						"Typia": 7590,
+						"ajv": 351,
+						"TypeBox": 173000,
+						"ArkType": 342
+					}
+				},
+				{
+					"id": "first patterns",
+					"results": {
+						"Valibot": 7840,
+						"Zod": 10500,
+						"Zod (compiled)": 17900,
+						"Zod Mini": 10200,
+						"Typia": 22100,
+						"ajv": 7500,
+						"TypeBox": 18400,
+						"ArkType": 3390
+					}
+				},
+				{
+					"id": "allows moltar",
+					"results": {
+						"Valibot": 461,
+						"Zod": 136,
+						"Zod (compiled)": 8.01,
+						"Zod Mini": 784,
+						"Typia": 4.84,
+						"ajv": 14.2,
+						"TypeBox": 98.3,
+						"ArkType": 3.75
+					}
+				},
+				{
+					"id": "allows moltar invalid",
+					"results": {
+						"Valibot": 720,
+						"Zod": 239,
+						"Zod (compiled)": 8.52,
+						"Zod Mini": 1010,
+						"Typia": 4.79,
+						"ajv": 29.8,
+						"TypeBox": 98.5,
+						"ArkType": 3.65
+					}
+				}
+			]
+		},
+		{
+			"category": "startup",
+			"id": "startup",
+			"label": "startup.ts",
+			"unit": "instructions beyond the baseline",
+			"source": "results/newest/startup.json",
+			"rows": [
+				{
+					"id": "form",
+					"results": {
+						"ArkType": 818970,
+						"Valibot": 2483129.5,
+						"Zod": 44097654,
+						"Zod (compiled)": 52409263.5,
+						"Zod Mini": 11493238.5
+					}
+				},
+				{
+					"id": "login",
+					"results": {
+						"ArkType": 686890,
+						"Valibot": 2351870.5,
+						"Zod": 43723128.5,
+						"Zod (compiled)": 51553215.5,
+						"Zod Mini": 11412373.5,
+						"Typia": 2446239.5,
+						"ajv": 1868632.5,
+						"TypeBox": 87937352.5
+					}
+				},
+				{
+					"id": "moltar",
+					"results": {
+						"ArkType": 939997,
+						"Valibot": 2287325,
+						"Zod": 53958065,
+						"Zod (compiled)": 58626421.5,
+						"Zod Mini": 10519639,
+						"Typia": 1335403,
+						"ajv": 1610946,
+						"TypeBox": 89414311
+					}
+				},
+				{
+					"id": "shop",
+					"results": {
+						"ArkType": 9360164.5,
+						"Valibot": 12298290,
+						"Zod": 102342753.5,
+						"Zod (compiled)": 126147803.5,
+						"Zod Mini": 37027325,
+						"Typia": 33412571.5,
+						"ajv": 32908670,
+						"TypeBox": 207624921
+					}
+				}
+			],
+			"paired": {
+				"rounds": 20,
+				"wins": {
+					"form": {
+						"Valibot": 20,
+						"Zod": 20,
+						"Zod (compiled)": 20,
+						"Zod Mini": 20
+					},
+					"login": {
+						"Valibot": 20,
+						"Zod": 20,
+						"Zod (compiled)": 20,
+						"Zod Mini": 20,
+						"Typia": 20,
+						"ajv": 20,
+						"TypeBox": 20
+					},
+					"moltar": {
+						"Valibot": 20,
+						"Zod": 20,
+						"Zod (compiled)": 20,
+						"Zod Mini": 20,
+						"Typia": 17,
+						"ajv": 20,
+						"TypeBox": 20
+					},
+					"shop": {
+						"Valibot": 20,
+						"Zod": 20,
+						"Zod (compiled)": 20,
+						"Zod Mini": 20,
+						"Typia": 20,
+						"ajv": 20,
+						"TypeBox": 20
+					}
+				}
+			}
+		},
+		{
+			"category": "startup",
+			"id": "homepageStartup",
+			"label": "the homepage's cold start",
+			"unit": "ms",
+			"source": "benchData.json startup",
+			"rows": [
+				{
+					"id": "login",
+					"results": {
+						"Valibot": 3.32,
+						"Zod": 12.2,
+						"Zod (compiled)": 13.1,
+						"Zod Mini": 5.35,
+						"Typia": 3.26,
+						"ajv": 3.2,
+						"TypeBox": 16.8,
+						"ArkType": 3.34
+					}
+				},
+				{
+					"id": "moltar",
+					"results": {
+						"Valibot": 3.36,
+						"Zod": 13.7,
+						"Zod (compiled)": 13.5,
+						"Zod Mini": 5.15,
+						"Typia": 3.15,
+						"ajv": 3.01,
+						"TypeBox": 16.5,
+						"ArkType": 3.07
+					}
+				},
+				{
+					"id": "shop",
+					"results": {
+						"Valibot": 5.27,
+						"Zod": 25.3,
+						"Zod (compiled)": 30.3,
+						"Zod Mini": 10.8,
+						"Typia": 8.04,
+						"ajv": 8.62,
+						"TypeBox": 43.3,
+						"ArkType": 5.79
+					}
+				}
+			]
+		},
+		{
+			"category": "size",
+			"id": "form",
+			"label": "valibot.dev's login form",
+			"unit": "B gzipped",
+			"source": ["results/forms-642b4517e.json", "results/newest/forms.json"],
+			"rows": [
+				{
+					"id": "login form",
+					"results": {
+						"ArkType": 917,
+						"Valibot": 1564,
+						"Zod": 25076,
+						"Zod Mini": 5124,
+						"Typia": 1252,
+						"TypeBox": 22788,
+						"Effect Schema": 83215,
+						"runtypes": 5051,
+						"Superstruct": 1623,
+						"Yup": 13519,
+						"Joi": 54732,
+						"ajv": 935
+					}
+				}
+			],
+			"builds": {
+				"dynamic": 98064,
+				"smallest": 878
+			},
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "size",
+			"id": "homepageSize",
+			"label": "the homepage's apps",
+			"unit": "B gzipped",
+			"source": "benchData.json size, ArkType's from results/arktype-ba691ac56.json",
+			"rows": [
+				{
+					"id": "login",
+					"results": {
+						"Valibot": 1678,
+						"Zod": 25055,
+						"Zod (compiled)": 32929,
+						"Zod Mini": 5110,
+						"Typia": 1235,
+						"ajv": 626,
+						"TypeBox": 41859,
+						"ArkType": 1140
+					}
+				},
+				{
+					"id": "moltar",
+					"results": {
+						"Valibot": 1462,
+						"Zod": 26400,
+						"Zod (compiled)": 34219,
+						"Zod Mini": 4714,
+						"Typia": 1229,
+						"ajv": 757,
+						"TypeBox": 41880,
+						"ArkType": 1188
+					}
+				},
+				{
+					"id": "shop",
+					"results": {
+						"Valibot": 3626,
+						"Zod": 28082,
+						"Zod (compiled)": 35896,
+						"Zod Mini": 10202,
+						"Typia": 16714,
+						"ajv": 8838,
+						"TypeBox": 42902,
+						"ArkType": 5074
+					}
+				},
+				{
+					"id": "saas",
+					"results": {
+						"Valibot": 5173,
+						"ArkType": 9592
+					}
+				}
+			]
+		},
+		{
+			"category": "speed",
+			"id": "sb",
+			"label": "schemabenchmarks.dev",
+			"unit": "instructions per call",
+			"source": [
+				"results/sb-counts-6c5fd9862.json",
+				"results/sb-counts-latest-2026-10-24.json",
+				"results/sb-counts-aot-init-2026-10-25.json",
+				"results/sb-counts-init-11067f517.json",
+				"results/newest/sb-counts.json"
+			],
+			"rows": [
+				{
+					"id": "parsing invalid",
+					"results": {
+						"paseri": 13525.66596,
+						"@railway-ts/pipelines": 7049.64752,
+						"@remix-run/data-schema": 3560.35818,
+						"@sapphire/shapeshift": 1408962.05625,
+						"ata": 301.286985,
+						"decoders": 359226.81057142856,
+						"Effect Schema": 6149.88443,
+						"io-ts": 60660.38223728813,
+						"Joi": 28034.575642857144,
+						"runtypes": 1650839.0683333334,
+						"Superstruct": 59322.749818181815,
+						"sury": 30335.58128413284,
+						"TypeBox": 98596.36639097745,
+						"Typia": 112744.2447936508,
+						"Valibot": 4648.335565,
+						"Yup": 472313.18323809525,
+						"Zod": 120082.66909677419,
+						"Zod (compiled)": 121619.15715789473,
+						"Zod Mini": 204700.51544186045,
+						"Zod 3": 295142.72275,
+						"zod-compiler": 250.314575,
+						"ArkType": 161.37781
+					}
+				},
+				{
+					"id": "parsing valid",
+					"results": {
+						"paseri": 11041.941555,
+						"@railway-ts/pipelines": 155723.29841509435,
+						"@remix-run/data-schema": 77512.64788617886,
+						"@sapphire/shapeshift": 168314.86211320755,
+						"ata": 6843.57718,
+						"decoders": 88141.67892982456,
+						"Effect Schema": 78483.50724137931,
+						"io-ts": 57536.5249893617,
+						"Joi": 318119.59116666665,
+						"runtypes": 699027.9172307692,
+						"Superstruct": 461111.2490588235,
+						"sury": 14188.87723,
+						"TypeBox": 9786.6566,
+						"Typia": 16791.39527,
+						"Valibot": 72594.87442666666,
+						"Yup": 955778.3135555555,
+						"Zod": 59822.65358974359,
+						"Zod (compiled)": 13979.22772815534,
+						"Zod Mini": 127440.19463636364,
+						"Zod 3": 122333.91236697248,
+						"zod-compiler": 13537.90606,
+						"ArkType": 5984.42973
+					}
+				},
+				{
+					"id": "standard valid",
+					"results": {
+						"paseri": 11036.866014440433,
+						"@railway-ts/pipelines": 155389.27232941176,
+						"@remix-run/data-schema": 78038.73686614173,
+						"ata": 6836.235425,
+						"decoders": 87736.335477707,
+						"Effect Schema": 83566.8005046729,
+						"Joi": 355895.2752631579,
+						"sury": 14221.78687,
+						"Typia": 16790.27872,
+						"Valibot": 72639.66001785714,
+						"Yup": 1205949.6749090909,
+						"Zod": 59699.366971098265,
+						"Zod (compiled)": 13989.444105849581,
+						"Zod Mini": 127337.8433402062,
+						"Zod 3": 121574.44816666667,
+						"zod-compiler": 13570.377295,
+						"ArkType": 6114.44685
+					}
+				},
+				{
+					"id": "standard invalid",
+					"results": {
+						"paseri": 36900.339354231975,
+						"@railway-ts/pipelines": 195490.96755555554,
+						"@remix-run/data-schema": 126727.57861538461,
+						"ata": 34644.06003448276,
+						"decoders": 624806.198,
+						"Effect Schema": 16403.188835,
+						"Joi": 32256.28576388889,
+						"sury": 29701.560143426294,
+						"Typia": 170909.26808,
+						"Valibot": 111786.62539130435,
+						"Yup": 3598132.29,
+						"Zod": 143590.00498630136,
+						"Zod (compiled)": 144045.31292537315,
+						"Zod Mini": 211862.1287142857,
+						"Zod 3": 244480.18826666666,
+						"zod-compiler": 59296.34205479452,
+						"ArkType": 29002.231357894736
+					}
+				},
+				{
+					"id": "string date-time valid",
+					"results": {
+						"paseri": 637.420755,
+						"@railway-ts/pipelines": 13465.258375,
+						"ajv": 6124.737675,
+						"ata": 562.438815,
+						"Joi": 23350.88251,
+						"sury": 618.446595,
+						"TypeBox": 14226.01639,
+						"Typia": 4547.975415,
+						"Yup": 12227.994075,
+						"Zod": 867.796595,
+						"Zod Mini": 867.70546,
+						"Zod 3": 7615.439635,
+						"ArkType": 489.48607
+					}
+				},
+				{
+					"id": "string date valid",
+					"results": {
+						"paseri": 535.46624,
+						"@railway-ts/pipelines": 11172.7585,
+						"@sapphire/shapeshift": 1332.431225,
+						"ajv": 2211.872575,
+						"ata": 245.41748,
+						"sury": 493.419125,
+						"TypeBox": 10158.94186,
+						"Typia": 2360.510165,
+						"Valibot": 834.780205,
+						"Zod": 803.91844,
+						"Zod Mini": 800.85028,
+						"Zod 3": 1436.525885
+					}
+				},
+				{
+					"id": "string time valid",
+					"results": {
+						"paseri": 389.47001,
+						"@railway-ts/pipelines": 3126.281715,
+						"ajv": 2502.395625,
+						"ata": 325.418915,
+						"sury": 383.46501,
+						"TypeBox": 10427.63093,
+						"Typia": 1216.684835
+					}
+				},
+				{
+					"id": "string email valid",
+					"results": {
+						"paseri": 1132.440185,
+						"@railway-ts/pipelines": 1416.79598,
+						"@sapphire/shapeshift": 4653.263155,
+						"ajv": 775.420855,
+						"ata": 824.428815,
+						"Joi": 13901.948245,
+						"sury": 1165.487485,
+						"TypeBox": 8796.285765,
+						"Typia": 772.463945,
+						"Valibot": 1008.853235,
+						"Yup": 6454.650655,
+						"Zod": 1149.70363,
+						"Zod Mini": 1149.685555,
+						"Zod 3": 1813.36709,
+						"ArkType": 647.489395
+					}
+				},
+				{
+					"id": "string url valid",
+					"results": {
+						"paseri": 1240.495975,
+						"@railway-ts/pipelines": 2838.389375,
+						"@sapphire/shapeshift": 2284.01103,
+						"ajv": 1444.47038,
+						"Joi": 3336.35007,
+						"sury": 1592.462655,
+						"TypeBox": 9310.052775,
+						"Typia": 1694.469125,
+						"Valibot": 1669.902265,
+						"Yup": 9627.54743,
+						"Zod": 2267.835015,
+						"Zod Mini": 2264.682855,
+						"Zod 3": 2956.796865,
+						"ArkType": 755.470065
+					}
+				},
+				{
+					"id": "string uuid valid",
+					"results": {
+						"paseri": 1181.429195,
+						"@railway-ts/pipelines": 2117.902715,
+						"@sapphire/shapeshift": 1287.04119,
+						"ajv": 1366.46967,
+						"ata": 490.41894,
+						"Joi": 3508.052125,
+						"sury": 1371.41167,
+						"TypeBox": 9298.816383763839,
+						"Typia": 1363.4394,
+						"Valibot": 1712.77554,
+						"Yup": 6796.41761,
+						"Zod": 1479.782855,
+						"Zod Mini": 1482.87314,
+						"Zod 3": 2053.51499,
+						"ArkType": 526.44204
+					}
+				},
+				{
+					"id": "string ipv4 valid",
+					"results": {
+						"paseri": 474.470035,
+						"@sapphire/shapeshift": 723.053325,
+						"ajv": 414.46996,
+						"ata": 413.46015,
+						"Joi": 2143.454885,
+						"sury": 428.44751,
+						"TypeBox": 8353.778035,
+						"Typia": 411.432975,
+						"Valibot": 820.832595,
+						"Zod": 726.862,
+						"Zod Mini": 726.827175,
+						"Zod 3": 1136.23063,
+						"ArkType": 229.52704
+					}
+				},
+				{
+					"id": "string ipv6 valid",
+					"results": {
+						"paseri": 890.470075,
+						"@sapphire/shapeshift": 1474.927305,
+						"ajv": 3242.921105,
+						"ata": 851.41838,
+						"Joi": 2481.29298,
+						"sury": 859.4701,
+						"TypeBox": 8777.016245,
+						"Typia": 3239.970225,
+						"Valibot": 1178.88567,
+						"Zod": 4262.90488,
+						"Zod Mini": 4267.44982,
+						"Zod 3": 2383.53822,
+						"ArkType": 811.47984
+					}
+				},
+				{
+					"id": "string date invalid",
+					"results": {
+						"paseri": 288.420845,
+						"@railway-ts/pipelines": 1045.73038,
+						"@sapphire/shapeshift": 27451.01712,
+						"ajv": 414.51923,
+						"ata": 23.460245,
+						"sury": 26734.829013071896,
+						"TypeBox": 4294.481015,
+						"Typia": 307.410055,
+						"Valibot": 1203.56824,
+						"Zod": 4427.89536,
+						"Zod Mini": 4417.85135,
+						"Zod 3": 10518.89434074074
+					}
+				},
+				{
+					"id": "string date-time invalid",
+					"results": {
+						"paseri": 279.46589,
+						"@railway-ts/pipelines": 1135.872505,
+						"ajv": 844.931695,
+						"ata": 91.47002,
+						"Joi": 12293.944086956522,
+						"sury": 26779.434,
+						"TypeBox": 4854.453405,
+						"Typia": 380.43448,
+						"Yup": 121492.17441791044,
+						"Zod": 4415.76642,
+						"Zod Mini": 4418.78071,
+						"Zod 3": 16201.36919,
+						"ArkType": 45.4981
+					}
+				},
+				{
+					"id": "string time invalid",
+					"results": {
+						"paseri": 279.46417,
+						"@railway-ts/pipelines": 1107.55416,
+						"ajv": 468.274835,
+						"ata": 90.418905,
+						"sury": 26723.310085,
+						"TypeBox": 4380.422355,
+						"Typia": 322.441855
+					}
+				},
+				{
+					"id": "string email invalid",
+					"results": {
+						"paseri": 600.43767,
+						"@railway-ts/pipelines": 1197.44285,
+						"@sapphire/shapeshift": 28286.254025974027,
+						"ajv": 543.352705,
+						"ata": 398.40886,
+						"Joi": 12666.048435,
+						"sury": 27104.990490765173,
+						"TypeBox": 4486.908005,
+						"Typia": 406.427105,
+						"Valibot": 1349.534335,
+						"Yup": 121101.09453488373,
+						"Zod": 4733.00189,
+						"Zod Mini": 4728.867365,
+						"Zod 3": 10572.514103773585,
+						"ArkType": 372.487265
+					}
+				},
+				{
+					"id": "string uuid invalid",
+					"results": {
+						"paseri": 279.47002,
+						"@railway-ts/pipelines": 1036.894985,
+						"@sapphire/shapeshift": 26677.83005952381,
+						"ajv": 363.47884,
+						"ata": 23.440535,
+						"Joi": 11951.1271,
+						"sury": 26742.409506578948,
+						"TypeBox": 4262.54758,
+						"Typia": 223.436975,
+						"Valibot": 1194.292625,
+						"Yup": 120265.49901492537,
+						"Zod": 4410.79441,
+						"Zod Mini": 4406.669195,
+						"Zod 3": 10087.24143083004,
+						"ArkType": 23.48616
+					}
+				},
+				{
+					"id": "string url invalid",
+					"results": {
+						"paseri": 1420.909895,
+						"@railway-ts/pipelines": 30941.6584604811,
+						"@sapphire/shapeshift": 61714.06606060606,
+						"ajv": 363.494455,
+						"Joi": 12451.121815,
+						"sury": 26959.651238709677,
+						"TypeBox": 4895.044675,
+						"Typia": 223.407335,
+						"Valibot": 1827.76585,
+						"Yup": 119265.73107936508,
+						"Zod": 1724.05628,
+						"Zod Mini": 1725.198735,
+						"Zod 3": 44161.364312195125,
+						"ArkType": 371.43461
+					}
+				},
+				{
+					"id": "string ipv4 invalid",
+					"results": {
+						"paseri": 300.462715,
+						"@sapphire/shapeshift": 26692.310896341463,
+						"ajv": 380.54517,
+						"ata": 244.408535,
+						"Joi": 16765.539955555556,
+						"sury": 26745.640825,
+						"TypeBox": 4262.25638,
+						"Typia": 240.47002,
+						"Valibot": 1183.37129,
+						"Zod": 4440.009195,
+						"Zod Mini": 4439.78007,
+						"Zod 3": 10129.937102739726,
+						"ArkType": 43.468015
+					}
+				},
+				{
+					"id": "string ipv6 invalid",
+					"results": {
+						"paseri": 542.519215,
+						"@sapphire/shapeshift": 26639.817402985074,
+						"ajv": 1847.352525,
+						"ata": 259.552295,
+						"Joi": 17111.06403305785,
+						"sury": 26972.240743589744,
+						"TypeBox": 4663.290015,
+						"Typia": 1703.98444,
+						"Valibot": 1361.34049,
+						"Zod": 956.91113,
+						"Zod Mini": 954.582345,
+						"Zod 3": 10656.779242105264,
+						"ArkType": 47.47242
+					}
+				},
+				{
+					"id": "validation valid",
+					"results": {
+						"@railway-ts/pipelines": 157305.24036585365,
+						"@sapphire/shapeshift": 168596.52929411764,
+						"ajv": 43865.164,
+						"ata": 6379.03328,
+						"Effect Schema": 78175.6514,
+						"io-ts": 31309.852535,
+						"runtypes": 700193.6792307693,
+						"Superstruct": 466220.8166,
+						"sury": 13974.546372093024,
+						"TypeBox": 9683.185695,
+						"Typia": 16693.817705,
+						"Valibot": 73557.74683040936,
+						"Yup": 1223102.6322857144,
+						"Zod": 60338.31919298245,
+						"Zod (compiled)": 10276.02519,
+						"Zod Mini": 128804.97722033899,
+						"zod-compiler": 13480.331899082568,
+						"ArkType": 5942.974005
+					}
+				},
+				{
+					"id": "validation invalid",
+					"results": {
+						"@railway-ts/pipelines": 7017.152555,
+						"@sapphire/shapeshift": 1421439.3553333334,
+						"ajv": 410.383765,
+						"ata": 168.43872,
+						"Effect Schema": 6129.59056,
+						"io-ts": 846.404895,
+						"runtypes": 1646210.883,
+						"Superstruct": 64103.95938461539,
+						"sury": 30189.41978913738,
+						"TypeBox": 159.422835,
+						"Typia": 67.82361,
+						"Valibot": 4490.391915,
+						"Yup": 727651.0158181818,
+						"Zod": 11883.001316129032,
+						"Zod (compiled)": 175.45263,
+						"Zod Mini": 27477.057325842696,
+						"zod-compiler": 150.42017,
+						"ArkType": 29.402835
+					}
+				},
+				{
+					"id": "string duration valid",
+					"results": {
+						"@railway-ts/pipelines": 1342.769955,
+						"ajv": 794.51914,
+						"ata": 599.11978,
+						"Joi": 2496.511445,
+						"sury": 588.46574,
+						"TypeBox": 8868.17188,
+						"Typia": 791.43448,
+						"Zod": 1465.908535,
+						"Zod Mini": 1465.768695,
+						"Zod 3": 1365.39983
+					}
+				},
+				{
+					"id": "string duration invalid",
+					"results": {
+						"@railway-ts/pipelines": 1015.13232,
+						"ajv": 445.458175,
+						"ata": 256.152595,
+						"Joi": 12105.48956,
+						"sury": 27259.933384615386,
+						"TypeBox": 4370.036225,
+						"Typia": 305.390275,
+						"Zod": 4496.987225,
+						"Zod Mini": 4493.94167,
+						"Zod 3": 10131.712995
+					}
+				},
+				{
+					"id": "codec encode",
+					"results": {
+						"Effect Schema": 2475.61449,
+						"io-ts": 629.927945,
+						"sury": 650.992665,
+						"TypeBox": 58222.493237410075,
+						"Zod": 1010.681755,
+						"Zod (compiled)": 1026.914105,
+						"Zod Mini": 1007.65544
+					}
+				},
+				{
+					"id": "codec decode",
+					"results": {
+						"Effect Schema": 3516.38984,
+						"io-ts": 1549.69395,
+						"sury": 1559.285495,
+						"TypeBox": 58943.351217391304,
+						"Zod": 1688.512155,
+						"Zod (compiled)": 1618.72438,
+						"Zod Mini": 1686.468265
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "speed",
+			"id": "sury",
+			"label": "Sury's schema benchmark",
+			"unit": "instructions per call",
+			"source": [
+				"results/sury-counts-6c5fd9862.json",
+				"results/sury-counts-latest-2026-10-24.json",
+				"results/sury-counts-aot-2026-10-25.json",
+				"results/newest/sury-counts.json"
+			],
+			"rows": [
+				{
+					"id": "parse",
+					"results": {
+						"sury": 316.55493,
+						"Zod": 1173.498955,
+						"TypeBox": 152.980025,
+						"Valibot": 8176.551015,
+						"ArkType": 85,
+						"Zod (compiled)": 263.720385
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "speed",
+			"id": "ata",
+			"label": "ata's validator-benchmarks",
+			"unit": "instructions per document",
+			"source": [
+				"results/ata-counts-pinned-2026-10-24.json",
+				"results/ata-counts-latest-2026-10-24.json",
+				"results/newest/ata-counts.json"
+			],
+			"rows": [
+				{
+					"id": "verdict-valid|user",
+					"results": {
+						"ata": 1267.4949868307183,
+						"ajv": 2368.126016606577,
+						"@exodus/schemasafe": 1909.407296930182,
+						"@cfworker/json-schema": 45235.30034839924,
+						"Typia": 1335.7397671227995,
+						"TypeBox": 1464.043899332929,
+						"Zod": 6652.250538437597,
+						"Valibot": 5722.115048366013,
+						"ArkType": 934.2970102831027,
+						"Zod (compiled)": 1251.766066559024
+					}
+				},
+				{
+					"id": "verdict-valid|order",
+					"results": {
+						"ata": 6370.34345014245,
+						"ajv": 19723.955321637426,
+						"@exodus/schemasafe": 30023.92945386064,
+						"@cfworker/json-schema": 459351.44666666666,
+						"Typia": 12494.507844022884,
+						"TypeBox": 14983.731461988304,
+						"Zod": 56694.59487179487,
+						"Valibot": 55434.83491666667,
+						"ArkType": 5450.5357889329225,
+						"Zod (compiled)": 8253.516443474042
+					}
+				},
+				{
+					"id": "verdict-invalid|user",
+					"results": {
+						"ata": 1389.3992802285654,
+						"ajv": 1328.9376796969955,
+						"@exodus/schemasafe": 1549.396017119839,
+						"@cfworker/json-schema": 92177.47928104576,
+						"Typia": 1347.9044497086534,
+						"TypeBox": 1400.4345066420947,
+						"Zod": 17300.284841653247,
+						"Valibot": 4881.544148606811,
+						"ArkType": 747.7455750190404,
+						"Zod (compiled)": 18394.534228395063
+					}
+				},
+				{
+					"id": "verdict-invalid|order",
+					"results": {
+						"ata": 3723.7367862763613,
+						"ajv": 6714.111384432561,
+						"@exodus/schemasafe": 13222.150984126984,
+						"@cfworker/json-schema": 192931.8418253968,
+						"TypeBox": 5117.234974747475,
+						"Typia": 4312.28903402854,
+						"Zod": 71781.82518518518,
+						"ArkType": 1831.5974032905474,
+						"Valibot": 26369.40095238095,
+						"Zod (compiled)": 75417.15311111111
+					}
+				},
+				{
+					"id": "errors-invalid|user",
+					"results": {
+						"ata": 3006.556671361502,
+						"ajv": 3350.601301469067,
+						"@exodus/schemasafe": 4030.242431372549,
+						"@cfworker/json-schema": 114224.08074074074,
+						"Typia": 6566.605589668616,
+						"TypeBox": 19681.865868606703,
+						"Zod": 26855.000383141763,
+						"Valibot": 29183.16376984127,
+						"ArkType": 4346.945901671583,
+						"Zod (compiled)": 33441.13229885058
+					}
+				},
+				{
+					"id": "errors-invalid|order",
+					"results": {
+						"ata": 7908.4291378192665,
+						"ajv": 20863.712577777776,
+						"@exodus/schemasafe": 40970.30730555556,
+						"@cfworker/json-schema": 454916.466031746,
+						"Typia": 26272.924913580246,
+						"TypeBox": 209065.63555555555,
+						"Zod": 90018.79403794037,
+						"Valibot": 62266.92805555555,
+						"ArkType": 11997.140485409653,
+						"Zod (compiled)": 92567.55685185186
+					}
+				},
+				{
+					"id": "blocked-verdict-valid|user",
+					"results": {
+						"ata": 1267.4938419087478,
+						"@cfworker/json-schema": 45234.16182967398,
+						"Typia": 1335.7364812260537,
+						"TypeBox": 4927.539245826137,
+						"Zod": 9899.546277678037,
+						"Valibot": 5719.710140809012,
+						"ArkType": 934.2941860030378
+					}
+				},
+				{
+					"id": "blocked-verdict-valid|order",
+					"results": {
+						"ata": 6370.469605496454,
+						"Typia": 12485.450707070708,
+						"@cfworker/json-schema": 458393.6477777778,
+						"TypeBox": 93705.89180555556,
+						"Zod": 104466.9862345679,
+						"Valibot": 55421.93237891738,
+						"ArkType": 5452.924374348773
+					}
+				},
+				{
+					"id": "verdict-valid|config",
+					"results": {
+						"ata": 399246.26870421245,
+						"ajv": 612778.2369565218,
+						"@exodus/schemasafe": 576602.9782051282,
+						"@cfworker/json-schema": 8427100.46574074
+					}
+				},
+				{
+					"id": "verdict-invalid|config",
+					"results": {
+						"ata": 171223.10452755904,
+						"@exodus/schemasafe": 636653.2103386809,
+						"ajv": 668572.2073076923,
+						"@cfworker/json-schema": 4018811.2893442623
+					}
+				},
+				{
+					"id": "errors-invalid|config",
+					"results": {
+						"ata": 687999.115,
+						"@exodus/schemasafe": 1418764.271551724,
+						"@cfworker/json-schema": 8207254.902083334,
+						"ajv": 1342010.879588015
+					}
+				},
+				{
+					"id": "blocked-verdict-valid|config",
+					"results": {
+						"ata": 399926.6761270492,
+						"@cfworker/json-schema": 8439520.821666667
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "startup",
+			"id": "sbStartup",
+			"label": "schemabenchmarks.dev's initialization",
+			"unit": "instructions per call",
+			"source": [
+				"results/sb-counts-6c5fd9862.json",
+				"results/sb-counts-latest-2026-10-24.json",
+				"results/sb-counts-aot-init-2026-10-25.json",
+				"results/sb-counts-init-11067f517.json",
+				"results/newest/sb-counts.json"
+			],
+			"rows": [
+				{
+					"id": "initialization",
+					"results": {
+						"paseri": 15.95665,
+						"@railway-ts/pipelines": 7474.28064,
+						"@remix-run/data-schema": 67895.78807142857,
+						"@sapphire/shapeshift": 573918.2171111112,
+						"ajv": 19.963915,
+						"ata": 16278.164721153846,
+						"decoders": 32351.674676616916,
+						"Effect Schema": 176302.9867012987,
+						"io-ts": 29722.305265,
+						"Joi": 1139831.84,
+						"Superstruct": 42192.19559322034,
+						"runtypes": 11849727.982,
+						"sury": 70500.91913043478,
+						"TypeBox": 119322.4561,
+						"Typia": 297.70264,
+						"Valibot": 23352.533395,
+						"Yup": 1025126.0126666666,
+						"Zod": 877938.816,
+						"Zod (compiled)": 2459013.636,
+						"Zod Mini": 750401.5430909091,
+						"Zod 3": 506556.0324,
+						"ArkType": 15.969995,
+						"zod-compiler": 15.942605
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "startup",
+			"id": "suryStartup",
+			"label": "Sury's build and parse once",
+			"unit": "instructions per call",
+			"source": [
+				"results/sury-counts-6c5fd9862.json",
+				"results/sury-counts-latest-2026-10-24.json",
+				"results/sury-counts-aot-2026-10-25.json",
+				"results/newest/sury-counts.json"
+			],
+			"rows": [
+				{
+					"id": "build",
+					"results": {
+						"sury": 200511.94726666666,
+						"TypeBox": 153.00001,
+						"Zod": 912940.003,
+						"Valibot": 9381.108775,
+						"ArkType": 90.999815,
+						"Zod (compiled)": 563063.897
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "size",
+			"id": "sbSize",
+			"label": "schemabenchmarks.dev's download",
+			"unit": "B gzipped",
+			"source": [
+				"results/sb-download-ajv-standalone-2026-10-24.json",
+				"results/newest/sb-download.json"
+			],
+			"rows": [
+				{
+					"id": "download",
+					"results": {
+						"@railway-ts/pipelines": 1568,
+						"Superstruct": 1935,
+						"@remix-run/data-schema": 1923,
+						"Typia": 1846,
+						"ArkType": 1547,
+						"Valibot": 2058,
+						"decoders": 3506,
+						"io-ts": 3617,
+						"paseri": 3633,
+						"runtypes": 4828,
+						"ajv": 2718,
+						"Zod Mini": 6816,
+						"sury": 15790,
+						"Yup": 13076,
+						"TypeBox": 13634,
+						"Zod (compiled)": 15561,
+						"Zod 3": 13052,
+						"Effect Schema": 23949,
+						"Zod": 24272,
+						"zod-compiler": 25995,
+						"@sapphire/shapeshift": 25288,
+						"Joi": 52943,
+						"ata": 131004
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		},
+		{
+			"category": "size",
+			"id": "surySize",
+			"label": "Sury's schema bundled as a check",
+			"unit": "B gzipped",
+			"source": [
+				"results/sury-size-396778442.json",
+				"results/sury-size-latest-2026-10-25.json",
+				"results/newest/sury-size.json"
+			],
+			"rows": [
+				{
+					"id": "schema",
+					"results": {
+						"sury": 11599,
+						"Zod": 64686,
+						"TypeBox": 213,
+						"Valibot": 1198,
+						"ArkType": 270
+					}
+				}
+			],
+			"measured": {
+				"rivals": "2026-11-19",
+				"arkType": "591cc38d7"
+			}
+		}
+	]
+}

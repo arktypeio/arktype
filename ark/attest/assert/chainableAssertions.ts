@@ -5,12 +5,11 @@ import {
 	type Constructor,
 	type ErrorType,
 	type isDisjoint
-} from "@ark/util"
+} from "arktype/util"
 import prettier from "@prettier/sync"
 import { type } from "arktype"
-import * as assert from "node:assert/strict"
 import { isDeepStrictEqual } from "node:util"
-import type { Completions } from "../cache/getCachedAssertions.ts"
+import type { Completions, Definitions } from "../cache/getCachedAssertions.ts"
 import {
 	getSnapshotByName,
 	queueSnapshotUpdate,
@@ -24,6 +23,7 @@ import {
 	TypeAssertionMapping,
 	assertEqualOrMatching,
 	assertEquals,
+	assertIs,
 	assertSatisfies,
 	callAssertedFunction,
 	getThrownMessage,
@@ -86,7 +86,7 @@ export class ChainableAssertions implements AssertionRecord {
 	}
 
 	is(expected: unknown): this {
-		assert.equal(this.unversionedActual, expected)
+		assertIs(expected, this.unversionedActual)
 		return this
 	}
 
@@ -101,16 +101,14 @@ export class ChainableAssertions implements AssertionRecord {
 	}
 
 	instanceOf(expected: Constructor): this {
-		if (!(this.versionableActual instanceof expected)) {
+		const actual = this.unversionedActual
+		if (!(actual instanceof expected)) {
 			throwAssertionError({
 				stack: this.ctx.assertionStack,
 				message: `Expected an instance of ${expected.name} (was ${
-					(
-						typeof this.versionableActual === "object" &&
-						this.versionableActual !== null
-					) ?
-						this.versionableActual.constructor.name
-					:	this.serializedActual
+					typeof actual === "object" && actual !== null ?
+						(actual.constructor?.name ?? printable(actual))
+					:	printable(actual)
 				})`
 			})
 		}
@@ -142,7 +140,7 @@ export class ChainableAssertions implements AssertionRecord {
 				// to give a clearer error message. This avoid problems with objects
 				// like subtypes of array that do not pass node's deep equality test
 				// but serialize to the same value.
-				if (printable(args[0]) !== printable(this.unversionedActual))
+				if (printable(expectedSerialized) !== printable(this.serializedActual))
 					assertEquals(expectedSerialized, this.serializedActual, this.ctx)
 			}
 			return this
@@ -153,11 +151,17 @@ export class ChainableAssertions implements AssertionRecord {
 				id,
 				opts?.path
 			)
-			if (!expectedSnapshot || this.ctx.cfg.updateSnapshots) {
+			if (expectedSnapshot === undefined || this.ctx.cfg.updateSnapshots) {
+				const position = caller()
+				if (this.ctx.cfg.failOnMissingSnapshots) {
+					throw new MissingSnapshotError(
+						`.snap.toFile("${id}") at ${positionToString(position)} must be populated.`
+					)
+				}
 				if (this.snapRequiresUpdate(expectedSnapshot)) {
 					updateExternalSnapshot({
 						serializedValue: this.serializedActual,
-						position: caller(),
+						position,
 						name: id,
 						customPath: opts?.path
 					})
@@ -239,11 +243,22 @@ export class ChainableAssertions implements AssertionRecord {
 		return this.snap
 	}
 
+	get definitions(): any {
+		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
+
+		this.ctx.versionableActual = new TypeAssertionMapping(data => {
+			if (data.definitionsError) throw new Error(data.definitionsError)
+			return { actual: data.definitions ?? null }
+		})
+		this.ctx.lastSnapName = "definitions"
+		return this.snap
+	}
+
 	get jsdoc(): any {
 		if (this.ctx.cfg.skipTypes) return chainableNoOpProxy
 
 		this.ctx.versionableActual = new TypeAssertionMapping(data => ({
-			actual: formatTypeString(data.jsdoc ?? "")
+			actual: data.jsdoc ?? ""
 		}))
 		this.ctx.allowRegex = true
 		return this.immediateOrChained()
@@ -271,6 +286,9 @@ export class ChainableAssertions implements AssertionRecord {
 			},
 			get completions() {
 				return self.completions
+			},
+			get definitions() {
+				return self.definitions
 			}
 		}
 	}
@@ -360,6 +378,7 @@ export type comparableValueAssertion<expected, kind extends AssertionKind> = {
 	instanceOf: (constructor: Constructor) => nextAssertions<kind>
 	is: (value: expected) => nextAssertions<kind>
 	completions: CompletionsSnap
+	definitions: DefinitionsSnap
 	jsdoc: comparableValueAssertion<string, kind>
 	satisfies: <const def>(
 		def: type.validate<def> &
@@ -375,6 +394,11 @@ export interface CompletionsSnap {
 	unwrap: Unwrapper<Completions>
 }
 
+export interface DefinitionsSnap {
+	(value?: Definitions): void
+	unwrap: Unwrapper<Definitions>
+}
+
 export type TypeAssertionsRoot = {
 	type: TypeAssertionProps
 }
@@ -383,6 +407,7 @@ export type TypeAssertionProps = {
 	toString: valueFromTypeAssertion<string | RegExp>
 	errors: valueFromTypeAssertion<string | RegExp, string>
 	completions: CompletionsSnap
+	definitions: DefinitionsSnap
 }
 
 export type ExternalSnapshotOptions = {

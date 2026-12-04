@@ -1,34 +1,26 @@
 import {
 	domainDescriptions,
 	domainOf,
+	hasDomain,
+	isDate,
 	printable,
+	printDecimal,
+	timeOf,
 	type Domain,
 	type JsonPrimitive
 } from "@ark/util"
-import type {
-	BaseErrorContext,
-	BaseNormalizedSchema,
-	declareNode
-} from "../shared/declare.ts"
-import { Disjoint } from "../shared/disjoint.ts"
+import { compileSerializedValue, type NodeCompiler } from "../shared/compile.ts"
+import type { BaseErrorContext, declareNode } from "../shared/declare.ts"
 import {
 	defaultValueSerializer,
 	implementNode,
 	type nodeImplementationOf
 } from "../shared/implement.ts"
-import type { JsonSchema } from "../shared/jsonSchema.ts"
-import { $ark } from "../shared/registry.ts"
-import type { ToJsonSchema } from "../shared/toJsonSchema.ts"
+import { registeredReference } from "../shared/registry.ts"
 import type { TraverseAllows } from "../shared/traversal.ts"
 import { InternalBasis } from "./basis.ts"
-import type { DomainNode } from "./domain.ts"
-import { defineRightwardIntersections } from "./utils.ts"
 
 export declare namespace Unit {
-	export interface Schema<value = unknown> extends BaseNormalizedSchema {
-		readonly unit: value
-	}
-
 	export interface Inner<value = unknown> {
 		readonly unit: value
 	}
@@ -38,131 +30,116 @@ export declare namespace Unit {
 
 	export interface Declaration extends declareNode<{
 		kind: "unit"
-		schema: Schema
-		normalizedSchema: Schema
 		inner: Inner
-		errorContext: ErrorContext
+		errorCtx: ErrorContext
 	}> {}
 
 	export type Node = UnitNode
 }
 
+const dateTimeOf = (v: unknown): number | undefined =>
+	isDate(v) ? timeOf(v) : undefined
+
+const printUnit = (unit: unknown): string => {
+	if (isDate(unit)) {
+		const time = timeOf(unit)
+		if (time === undefined) return printable({ ...unit }, { ownDataOnly: true })
+		if (Number.isNaN(time)) return "Invalid Date"
+	}
+	return printable(unit, { ownDataOnly: true })
+}
+
+// "" reads as what a form field holds, as `non-empty` reads for its opposite
+const describeUnit = (unit: unknown): string =>
+	unit === "" ? "empty" : printUnit(unit)
+
+const serializeUnit = (unit: unknown): JsonPrimitive => {
+	const time = dateTimeOf(unit)
+	return (
+		time !== undefined ?
+			Number.isNaN(time) ?
+				"Invalid Date"
+			:	(unit as Date).toISOString()
+		: hasDomain(unit, "object") || typeof unit === "symbol" ?
+			registeredReference(unit)
+		:	(defaultValueSerializer(unit) as JsonPrimitive)
+	)
+}
+
 const implementation: nodeImplementationOf<Unit.Declaration> =
 	implementNode<Unit.Declaration>({
 		kind: "unit",
-		hasAssociatedError: true,
+		ownErr: true,
 		keys: {
 			unit: {
-				preserveUndefined: true,
-				serialize: schema =>
-					schema instanceof Date ?
-						schema.toISOString()
-					:	defaultValueSerializer(schema)
+				keepUndef: true,
+				serialize: serializeUnit
 			}
 		},
-		normalize: schema => schema,
 		defaults: {
-			description: node => printable(node.unit),
-			problem: ({ expected, actual }) =>
-				`${expected === actual ? `must be reference equal to ${expected} (serialized to the same value)` : `must be ${expected} (was ${actual})`}`
-		},
-		intersections: {
-			unit: (l, r) => Disjoint.init("unit", l, r),
-			...defineRightwardIntersections("unit", (l, r) => {
-				if (r.allows(l.unit)) return l
-
-				// will always be a disjoint at this point, but we try to use
-				// a domain Disjoint if possible since it's better for discrimination
-
-				const rBasis = r.hasKind("intersection") ? r.basis : r
-				if (rBasis) {
-					const rDomain =
-						rBasis.hasKind("domain") ? rBasis : (
-							($ark.intrinsic.object as DomainNode)
-						)
-					if (l.domain !== rDomain.domain) {
-						const lDomainDisjointValue =
-							(
-								l.domain === "undefined" ||
-								l.domain === "null" ||
-								l.domain === "boolean"
-							) ?
-								l.domain
-							:	($ark.intrinsic[l.domain] as DomainNode)
-						return Disjoint.init("domain", lDomainDisjointValue, rDomain)
-					}
-				}
-
-				return Disjoint.init(
-					"assignability",
-					l,
-					r.hasKind("intersection") ?
-						r.children.find(
-							rConstraint => !rConstraint.allows(l.unit as never)
-						)!
-					:	r
-				)
-			})
+			description: node => describeUnit(node.unit)
 		}
 	})
 
 export class UnitNode extends InternalBasis<Unit.Declaration> {
-	compiledValue: JsonPrimitive = (this.json as any).unit
-	serializedValue: string =
-		typeof this.unit === "string" || this.unit instanceof Date ?
-			JSON.stringify(this.compiledValue)
-		:	`${this.compiledValue}`
+	/** its unit as JSON: a Date by its ISO string, an object or symbol by its registered reference */
+	unitJson: JsonPrimitive = serializeUnit(this.unit)
+	/** its unit written as a JavaScript literal, as compiled code compares data to it */
+	jsUnit: string =
+		dateTimeOf(this.unit) !== undefined ?
+			JSON.stringify(this.unitJson)
+		:	compileSerializedValue(this.unit)
 
-	compiledCondition: string = compileEqualityCheck(
-		this.unit,
-		this.serializedValue
-	)
-	compiledNegation: string = compileEqualityCheck(
-		this.unit,
-		this.serializedValue,
-		"negated"
-	)
-	expression: string = printable(this.unit)
-	domain: Domain = domainOf(this.unit)
-
-	get defaultShortDescription(): string {
-		return this.domain === "object" ?
-				domainDescriptions.object
-			:	this.description
+	override sameInner(r: UnitNode): boolean {
+		return this.unitJson === r.unitJson
 	}
 
-	protected innerToJsonSchema(ctx: ToJsonSchema.Context): JsonSchema {
+	jsCond(js: NodeCompiler, data: string): string {
+		const time = dateTimeOf(this.unit)
 		return (
-			// this is the more standard JSON schema representation, especially for Open API
-			this.unit === null ? { type: "null" }
-			: $ark.intrinsic.jsonPrimitive.allows(this.unit) ? { const: this.unit }
-			: ctx.fallback.unit({ code: "unit", base: {}, unit: this.unit })
+			time !== undefined ?
+				Number.isNaN(time) ?
+					`${data} instanceof Date && Number.isNaN(${js.ref(timeOf)}(${data}))`
+				:	`${data} instanceof Date && ${js.ref(timeOf)}(${data}) === ${time}`
+			: Number.isNaN(this.unit) ? `Number.isNaN(${data})`
+			: hasDomain(this.unit, "object") || typeof this.unit === "symbol" ?
+				`${data} === ${js.ref(this.unit)}`
+			:	`${data} === ${this.jsUnit}`
 		)
 	}
 
-	traverseAllows: TraverseAllows =
-		this.unit instanceof Date ?
-			data => data instanceof Date && data.toISOString() === this.compiledValue
-		: Number.isNaN(this.unit) ? data => Number.isNaN(data)
-		: data => data === this.unit
+	expression: string =
+		dateTimeOf(this.unit) !== undefined ?
+			this.unitJson === "Invalid Date" ?
+				"Invalid Date"
+			:	`d'${this.unitJson}'`
+		: typeof this.unit === "number" ? printDecimal(this.unit)
+		: printUnit(this.unit)
+	domain: Domain = domainOf(this.unit)
+
+	get brief(): string {
+		return (
+			this.domain === "object" ? domainDescriptions.object
+			: this.meta.keyword === undefined && this.meta.expected === undefined ?
+				this.description
+			:	describeUnit(this.unit)
+		)
+	}
+
+	tAllows: TraverseAllows = (() => {
+		const time = dateTimeOf(this.unit)
+		return (
+			time !== undefined ?
+				Number.isNaN(time) ?
+					data => data instanceof Date && Number.isNaN(timeOf(data))
+				:	data => data instanceof Date && timeOf(data) === time
+			: Number.isNaN(this.unit) ? data => Number.isNaN(data)
+			: data => data === this.unit
+		)
+	})()
 }
 
 export const Unit = {
-	implementation,
+	impl: implementation,
 	Node: UnitNode
-}
-
-const compileEqualityCheck = (
-	unit: unknown,
-	serializedValue: JsonPrimitive,
-	negated?: "negated"
-) => {
-	if (unit instanceof Date) {
-		const condition = `data instanceof Date && data.toISOString() === ${serializedValue}`
-		return negated ? `!(${condition})` : condition
-	}
-
-	if (Number.isNaN(unit)) return `${negated ? "!" : ""}Number.isNaN(data)`
-
-	return `data ${negated ? "!" : "="}== ${serializedValue}`
 }

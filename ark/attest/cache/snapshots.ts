@@ -8,10 +8,12 @@ import {
 	writeJson,
 	type SourcePosition
 } from "@ark/fs"
-import { throwInternalError } from "@ark/util"
+import { throwInternalError } from "arktype/util"
+import { execFileSync } from "node:child_process"
 import { existsSync } from "node:fs"
+import { createRequire } from "node:module"
 import { basename, dirname, isAbsolute, join } from "node:path"
-import { getConfig } from "../config.ts"
+import { defaultFormatCmd, getConfig } from "../config.ts"
 import { getSnapCallArgs as getSnapCallArgsTs7 } from "../ts7/snapshots.ts"
 import { getFileKey, isTs7 } from "../utils.ts"
 import {
@@ -37,13 +39,16 @@ export const resolveSnapshotPath = (
 	return join(dirname(testFile), customPath ?? "assert.snapshots.json")
 }
 
+const readSnapshotFile = (path: string): Record<string, unknown> =>
+	existsSync(path) ? readJson(path) : {}
+
 export const getSnapshotByName = (
 	file: string,
 	name: string,
 	customPath: string | undefined
-): object => {
+): unknown => {
 	const snapshotPath = resolveSnapshotPath(file, customPath)
-	return (readJson(snapshotPath)?.[basename(file)] as any)?.[name]
+	return (readSnapshotFile(snapshotPath)[basename(file)] as any)?.[name]
 }
 
 /**
@@ -114,7 +119,7 @@ export const updateExternalSnapshot = ({
 	customPath
 }: ExternalSnapshotArgs): void => {
 	const snapshotPath = resolveSnapshotPath(position.file, customPath)
-	const snapshotData = readJson(snapshotPath) ?? {}
+	const snapshotData = readSnapshotFile(snapshotPath)
 	const fileKey = basename(position.file)
 	snapshotData[fileKey] = {
 		...(snapshotData[fileKey] as object),
@@ -168,7 +173,12 @@ const snapshotArgsToQueuedUpdate = ({
 	const snapCallArgs = getSnapCallArgs(position, snapFunctionName)
 	let newArgText =
 		typeof serializedValue === "string" && serializedValue.includes("\n") ?
-			"`" + serializedValue.replace(/`/g, "\\`").replace(/\${/g, "\\${") + "`"
+			"`" +
+			serializedValue
+				.replace(/\\/g, "\\\\")
+				.replace(/`/g, "\\`")
+				.replace(/\${/g, "\\${") +
+			"`"
 		:	JSON.stringify(serializedValue)
 
 	newArgText = newArgText
@@ -206,6 +216,23 @@ export const writeUpdates = (queuedUpdates: QueuedUpdate[]): void => {
 	runFormatterIfAvailable(queuedUpdates)
 }
 
+// resolve prettier's JS CLI directly so formatting avoids npm exec .cmd shims on Windows
+const resolvePrettierBin = (): string | undefined => {
+	for (const from of [join(process.cwd(), "package.json"), import.meta.url]) {
+		try {
+			const pkgPath = createRequire(from).resolve("prettier/package.json")
+			const pkg = readJson(pkgPath) as { bin?: string | Record<string, string> }
+			const relBin = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.prettier
+			if (!relBin) continue
+			const binPath = join(dirname(pkgPath), relBin)
+			if (existsSync(binPath)) return binPath
+		} catch {
+			// try next resolution root
+		}
+	}
+	return undefined
+}
+
 const runFormatterIfAvailable = (queuedUpdates: QueuedUpdate[]) => {
 	const { formatCmd: formatter, shouldFormat } = getConfig()
 	if (!shouldFormat) return
@@ -214,7 +241,18 @@ const runFormatterIfAvailable = (queuedUpdates: QueuedUpdate[]) => {
 		const updatedPaths = [
 			...new Set(queuedUpdates.map(update => filePath(update.position.file)))
 		]
-		shell(`${formatter} ${updatedPaths.join(" ")}`)
+		if (formatter === defaultFormatCmd) {
+			const prettierBin = resolvePrettierBin()
+			if (prettierBin) {
+				execFileSync(
+					process.execPath,
+					[prettierBin, "--write", ...updatedPaths],
+					{ stdio: "inherit" }
+				)
+				return
+			}
+		}
+		shell(`${formatter} ${updatedPaths.map(p => JSON.stringify(p)).join(" ")}`)
 	} catch {
 		// If formatter is unavailable or skipped, do nothing.
 	}

@@ -7,6 +7,10 @@ export type AssertionsByFile = Record<string, TypeAssertionData[]>
 
 export type Completions = Record<string, string[]> | string
 
+export type DefinitionTarget = string | string[] | null
+
+export type Definitions = DefinitionTarget | Record<string, DefinitionTarget>
+
 export type ArgAssertionData = {
 	type: string
 	relationships: {
@@ -23,6 +27,9 @@ export type TypeRelationshipAssertionData = {
 	completions: Completions
 	/** JSDoc comment for the first argument, if any */
 	jsdoc?: string
+	/** Go-to-Definition targets for the first argument or marked positions, if requested */
+	definitions?: Definitions
+	definitionsError?: string
 }
 
 export type TypeBenchmarkingAssertionData = {
@@ -67,9 +74,9 @@ export const isPositionWithinRange = (
 ): boolean => {
 	if (line < start.line || line > end.line) return false
 
-	if (line === start.line) return char >= start.char
+	if (line === start.line && char < start.char) return false
 
-	if (line === end.line) return char <= end.char
+	if (line === end.line && char > end.char) return false
 
 	return true
 }

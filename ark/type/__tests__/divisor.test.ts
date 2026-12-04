@@ -1,5 +1,10 @@
 import { attest, contextualize } from "@ark/attest"
-import { intrinsic, writeIndivisibleMessage } from "@ark/schema"
+import {
+	intrinsic,
+	writeIndivisibleMessage,
+	writeNonIntegerDivisorMessage,
+	zeroDivisorMessage
+} from "@ark/schema"
 import { type } from "arktype"
 import { writeInvalidDivisorMessage } from "arktype/internal/parser/shift/operator/divisor.ts"
 
@@ -48,6 +53,12 @@ contextualize(() => {
 			attest(() => type("number%2.3")).throws(writeInvalidDivisorMessage("2.3"))
 		})
 
+		it("non-integer chained divisor", () => {
+			attest(() => type("number").divisibleBy(1.5)).throws(
+				writeNonIntegerDivisorMessage(1.5)
+			)
+		})
+
 		it("non-numeric divisor", () => {
 			// @ts-expect-error
 			attest(() => type("number%foobar")).throwsAndHasTypeError(
@@ -60,6 +71,18 @@ contextualize(() => {
 			attest(() => type("number%0")).throwsAndHasTypeError(
 				writeInvalidDivisorMessage(0)
 			)
+			attest(() => type("number").divisibleBy(0)).throws(zeroDivisorMessage)
+		})
+
+		it("negative divisor", () => {
+			const T = type("number % -2")
+			attest(T.expression).snap("number % 2")
+			attest(T.equals("number % 2")).equals(true)
+			attest(T.toJsonSchema()).snap({
+				$schema: "https://json-schema.org/draft/2020-12/schema",
+				type: "integer",
+				multipleOf: 2
+			})
 		})
 
 		it("unknown", () => {
@@ -73,6 +96,34 @@ contextualize(() => {
 			// @ts-expect-error
 			attest(() => type("string%1")).throwsAndHasTypeError(
 				writeIndivisibleMessage(intrinsic.string)
+			)
+		})
+
+		it("indivisible literal", () => {
+			// @ts-expect-error
+			attest(() => type("'a' % 2"))
+				.throws('Divisor operand must be a number (was "a")')
+				// TypeScript escapes the quotes of a string literal type it prints
+				.type.errors('Divisor operand must be a number (was \\"a\\")')
+			// @ts-expect-error
+			attest(() => type("5n % 2")).throwsAndHasTypeError(
+				"Divisor operand must be a number (was 5n)"
+			)
+			// @ts-expect-error
+			attest(() => type("'' % 2")).throwsAndHasTypeError(
+				"Divisor operand must be a number (was empty)"
+			)
+		})
+
+		it("indivisible builtin object", () => {
+			// structurally a Set is also a WeakSet, which it isn't at runtime
+			// @ts-expect-error
+			attest(() => type("Set % 2")).throwsAndHasTypeError(
+				"Divisor operand must be a number (was a Set)"
+			)
+			// @ts-expect-error
+			attest(() => type("File % 2")).throwsAndHasTypeError(
+				"Divisor operand must be a number (was a File instance)"
 			)
 		})
 
@@ -132,6 +183,15 @@ contextualize(() => {
 			attest(() => type("number%3&8")).throws.snap(
 				"ParseError: Intersection of % 3 and 8 results in an unsatisfiable type"
 			)
+		})
+
+		it("overflowing lcm reduces to 0", () => {
+			const T = type
+				.schema({ domain: "number", divisor: 3 })
+				.and(type.schema({ domain: "number", divisor: 2 ** 1023 }))
+			attest(T.expression).snap("0")
+			attest(T.allows(0)).equals(true)
+			attest(T.allows(3)).equals(false)
 		})
 	})
 })

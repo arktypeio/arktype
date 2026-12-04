@@ -1,0 +1,66 @@
+{
+	"name": "arksets",
+	"description": "arktype's internal set algebra and the reader behind fromJsonSchema",
+	"version": "0.0.1-beta.1",
+	"private": true,
+	"license": "MIT",
+	"author": {
+		"name": "David Blass",
+		"email": "david@arktype.io",
+		"url": "https://arktype.io"
+	},
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/arktypeio/arktype.git",
+		"directory": "ark/sets"
+	},
+	"type": "module",
+	"main": "./out/index.js",
+	"types": "./out/index.d.ts",
+	"typesVersions": {
+		"*": {
+			"internal": [
+				"./out/internal.d.ts"
+			],
+			"internal/*": [
+				"./out/*"
+			]
+		}
+	},
+	"exports": {
+		".": {
+			"ark-ts": "./index.ts",
+			"default": "./out/index.js"
+		},
+		"./internal": {
+			"ark-ts": "./internal.ts",
+			"default": "./out/internal.js"
+		},
+		"./internal/*.ts": {
+			"ark-ts": "./*.ts",
+			"types": "./out/*.d.ts",
+			"default": "./out/internal.js"
+		},
+		"./internal/*.js": {
+			"ark-ts": "./*.ts",
+			"types": "./out/*.d.ts",
+			"default": "./out/internal.js"
+		}
+	},
+	"files": [
+		"out"
+	],
+	"scripts": {
+		"build": "ts ../repo/build.ts",
+		"test": "ts ../repo/testPackage.ts",
+		"tnt": "ts ../repo/testPackage.ts --skipTypes"
+	},
+	"dependencies": {
+		"@ark/schema": "workspace:*",
+		"@ark/util": "workspace:*"
+	},
+	"devDependencies": {
+		"ajv": "8.20.0",
+		"fast-check": "4.10.2"
+	}
+}

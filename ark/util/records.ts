@@ -1,9 +1,9 @@
 import type { array } from "./arrays.ts"
 import type { Primitive } from "./domain.ts"
-import { noSuggest, ZeroWidthSpace } from "./errors.ts"
+import { noSuggest } from "./errors.ts"
 import { flatMorph } from "./flatMorph.ts"
 import type { Fn } from "./functions.ts"
-import type { defined, show } from "./generics.ts"
+import type { brand, defined, show } from "./generics.ts"
 import type { Key } from "./keys.ts"
 import type { intersectUnion } from "./unionToTuple.ts"
 
@@ -93,7 +93,7 @@ export type entriesOf<o extends object> = entryOf<o>[]
  * of keys, e.g. those defined internally as configs
  */
 export const entriesOf: <o extends object>(o: o) => entryOf<o>[] =
-	Object.entries as never
+	/* @__PURE__ */ (() => Object.entries as never)()
 
 export type Entry<
 	key extends PropertyKey = PropertyKey,
@@ -136,6 +136,9 @@ export type extractKeyed<o extends object, k extends unionKeyOf<o>> = Extract<
 	{ [_ in k]?: unknown }
 >
 
+export const hasOwn = (o: object, k: PropertyKey): boolean =>
+	Object.prototype.hasOwnProperty.call(o, k)
+
 export const hasKey = <o extends object, k extends unionKeyOf<o>>(
 	o: o,
 	k: k
@@ -163,12 +166,23 @@ export type requiredKeyOf<o> =
 
 export type optionalKeyOf<o> = Exclude<keyof o, requiredKeyOf<o>>
 
+// a brand is an intersection with an object that records what it brands under
+// a key of its own (see Brand). Copied like a prop, that key would leave the
+// merged object branded as what one operand was before the merge, so it is
+// left out of both. It is tested for along with a shared key, in the one check
+// a merge of unbranded objects with no key in common makes
 export type merge<base, props> =
 	base extends unknown ?
 		props extends unknown ?
-			keyof base & keyof props extends never ?
+				| (keyof base & keyof props)
+				| (typeof brand & (keyof base | keyof props)) extends never ?
 				show<base & props>
-			:	show<omit<base, keyof props & keyof base> & props>
+			: typeof brand extends keyof props ?
+				show<
+					omit<base, (keyof props | typeof brand) & keyof base> &
+						omit<props, typeof brand & keyof props>
+				>
+			:	show<omit<base, (keyof props | typeof brand) & keyof base> & props>
 		:	never
 	:	never
 
@@ -181,21 +195,8 @@ export type propValueOf<o> = o[keyof o]
 
 export const InnerDynamicBase = class {} as new <t extends object>(base: t) => t
 
-export declare class Covariant<t> {
-	/**
-	 * Patterns of the form `interface Example<T> extends T {}` don't count as using `T`.
-	 * From tsc's point of view when calculating variance it may as well look like `interface Example<T> {}`.
-	 * Fundamentally this ordinarily means `Example<T>` will always be assignable to `Example<U>` and
-	 * vice versa.
-	 *
-	 * Obviously this is a problem, so `Covariant` exists to add an unobtrusive covariant usage of the type
-	 * parameter, making `Example<T>` assignable to `Example<U>` only if `T` is a subtype of `U`.
-	 */
-	private " covariant"?: t
-}
-
 /** @ts-ignore (needed to extend `t`) **/
-export interface DynamicBase<t extends object> extends t, Covariant<t> {}
+export interface DynamicBase<out t extends object> extends t {}
 export class DynamicBase<t extends object> {
 	constructor(properties: t) {
 		Object.assign(this, properties)
@@ -219,10 +220,8 @@ export const splitByKeys = <o extends object, leftKeys extends keySetOf<o>>(
 	const l: any = {}
 	const r: any = {}
 	let k: keyof o
-	for (k in o) {
-		if (k in leftKeys) l[k] = o[k]
-		else r[k] = o[k]
-	}
+	for (k in o)
+		if (hasOwn(o, k)) defineValue(hasOwn(leftKeys, k) ? l : r, k, o[k])
 	return [l, r]
 }
 
@@ -282,8 +281,10 @@ export type ifEmptyObjectLiteral<t, onTrue = true, onFalse = false> =
 
 export type EmptyObject = Record<PropertyKey, never>
 
-export const isEmptyObject = (o: object): o is EmptyObject =>
-	Object.keys(o).length === 0
+export const isEmptyObject = (o: object): o is EmptyObject => {
+	for (const k in o) if (hasOwn(o, k)) return false
+	return true
+}
 
 export const stringAndSymbolicEntriesOf = (o: object): Entry<Key>[] => [
 	...Object.entries(o),
@@ -294,19 +295,31 @@ export const stringAndSymbolicEntriesOf = (o: object): Entry<Key>[] => [
 export const defineProperties: <base extends object, merged extends object>(
 	base: base,
 	merged: merged
-) => merge<base, merged> = (base, merged) =>
+) => merge<base, merged> = ((base: object, merged: object) =>
 	// declared like this to avoid https://github.com/microsoft/TypeScript/issues/55049
 	Object.defineProperties(
 		base,
 		Object.getOwnPropertyDescriptors(merged)
-	) as never
+	) as never) satisfies Fn
+
+export const defineValue = (
+	o: object,
+	k: PropertyKey,
+	value: unknown
+): object =>
+	Object.defineProperty(o, k, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true
+	})
 
 /** Copies enumerable keys of o to a new object in alphabetical order */
 export const withAlphabetizedKeys: <o extends object>(o: o) => o = (o: any) => {
 	const keys = Object.keys(o).sort()
 	const result: any = {}
 
-	for (let i = 0; i < keys.length; i++) result[keys[i]] = o[keys[i]]
+	for (let i = 0; i < keys.length; i++) defineValue(result, keys[i], o[keys[i]])
 
 	return result
 }
@@ -321,7 +334,7 @@ export const invert = <t extends Record<PropertyKey, PropertyKey>>(
 	t: t
 ): invert<t> => flatMorph(t as any, (k, v) => [v, k]) as never
 
-export const unset = noSuggest(`unset${ZeroWidthSpace}`)
+export const unset = /* @__PURE__ */ noSuggest("unset\u{200B}")
 
 export type unset = typeof unset
 

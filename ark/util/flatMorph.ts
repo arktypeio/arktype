@@ -1,7 +1,7 @@
 import { append, type array, type listable } from "./arrays.ts"
 import type { conform, show } from "./generics.ts"
 import type { Key } from "./keys.ts"
-import type { Entry, entryOf } from "./records.ts"
+import { defineValue, hasOwn, type Entry, type entryOf } from "./records.ts"
 import type { intersectUnion } from "./unionToTuple.ts"
 
 type objectFromListableEntries<transformed extends readonly GroupableEntry[]> =
@@ -83,13 +83,15 @@ export const flatMorph: FlatMorph = (
 ): any => {
 	const result: any = {}
 	const inputIsArray = Array.isArray(o)
-	let outputShouldBeArray = false
+	let outputShouldBeArray: boolean | undefined
 
-	for (const [i, entry] of Object.entries(o).entries()) {
+	const entries = Object.entries(o)
+	for (let i = 0; i < entries.length; i++) {
+		const entry = entries[i]
 		const mapped =
-			inputIsArray ? flatMapEntry(i, entry[1]) : flatMapEntry(...entry, i)
-
-		outputShouldBeArray ||= typeof mapped[0] === "number"
+			inputIsArray ?
+				flatMapEntry(i, entry[1])
+			:	flatMapEntry(entry[0], entry[1], i)
 
 		const flattenedEntries =
 			Array.isArray(mapped[0]) || mapped.length === 0 ?
@@ -100,8 +102,15 @@ export const flatMorph: FlatMorph = (
 				// so it doesn't get spread when the result is flattened
 			:	[mapped as GroupableEntry]
 
-		for (const [k, v] of flattenedEntries) {
-			if (typeof k === "object") result[k.group] = append(result[k.group], v)
+		for (let j = 0; j < flattenedEntries.length; j++) {
+			const k = flattenedEntries[j][0]
+			const v = flattenedEntries[j][1]
+			outputShouldBeArray =
+				outputShouldBeArray !== false && typeof k === "number"
+			if (typeof k === "object") {
+				const existing = hasOwn(result, k.group) ? result[k.group] : undefined
+				defineValue(result, k.group, append(existing, v))
+			} else if (k === "__proto__") defineValue(result, k, v)
 			else result[k] = v
 		}
 	}

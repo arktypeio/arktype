@@ -1,11 +1,19 @@
-import { flatMorph } from "@ark/util"
+import { flatMorph } from "arktype/util"
 import ts from "typescript"
 
 import { getConfig } from "../config.ts"
 import { getFileKey } from "../utils.ts"
+import {
+	duplicateDefinitionMarkerError,
+	findDefinitionMarkers,
+	formatDefinitionPath,
+	normalizeDefinitionTargets,
+	type DefinitionsResult
+} from "./definitions.ts"
 import type {
 	ArgAssertionData,
 	AssertionsByFile,
+	DefinitionTarget,
 	TypeAssertionData,
 	TypeRelationship
 } from "./getCachedAssertions.ts"
@@ -84,6 +92,11 @@ export const analyzeAssertCall = (
 	}
 
 	if (jsdoc) result.jsdoc = jsdoc
+	if (hasDefinitionsCall(assertCall)) {
+		const defs = getDefinitions(assertCall)
+		if ("definitions" in defs) result.definitions = defs.definitions
+		if (defs.definitionsError) result.definitionsError = defs.definitionsError
+	}
 
 	return result
 }
@@ -218,6 +231,179 @@ const getCompletions = (attestCall: ts.CallExpression) => {
 	return flatMorph(completions, (prefix, entries) =>
 		entries.length >= 1 ? [prefix, entries.sort()] : []
 	)
+}
+
+const hasDefinitionsCall = (callExpr: ts.CallExpression): boolean => {
+	let current: ts.Node | undefined = callExpr.parent
+	while (current) {
+		if (
+			ts.isPropertyAccessExpression(current) &&
+			current.name.text === "definitions"
+		)
+			return true
+		if (
+			ts.isPropertyAccessExpression(current) ||
+			ts.isCallExpression(current) ||
+			ts.isParenthesizedExpression(current) ||
+			ts.isAwaitExpression(current)
+		)
+			current = current.parent
+		else break
+	}
+	return false
+}
+
+const findTokenAt = (
+	root: ts.Node,
+	pos: number,
+	file: ts.SourceFile
+): ts.Node | undefined => {
+	if (pos < root.getStart(file) || pos >= root.end) return undefined
+	let found: ts.Node | undefined
+	ts.forEachChild(root, child => {
+		found ??= findTokenAt(child, pos, file)
+	})
+	return found ?? root
+}
+
+const getDeclarationNameText = (name: ts.Node, file: ts.SourceFile): string =>
+	(
+		ts.isIdentifier(name) ||
+		ts.isStringLiteral(name) ||
+		ts.isNumericLiteral(name)
+	) ?
+		name.text
+	:	name.getText(file)
+
+const getDeclarationPath = (node: ts.Node, file: ts.SourceFile): string => {
+	const parts: string[] = []
+	let current: ts.Node | undefined = node
+	while (current && !ts.isSourceFile(current)) {
+		if (
+			(ts.isPropertySignature(current) ||
+				ts.isPropertyAssignment(current) ||
+				ts.isShorthandPropertyAssignment(current) ||
+				ts.isPropertyDeclaration(current) ||
+				ts.isMethodSignature(current) ||
+				ts.isMethodDeclaration(current) ||
+				ts.isGetAccessorDeclaration(current) ||
+				ts.isSetAccessorDeclaration(current) ||
+				ts.isVariableDeclaration(current) ||
+				ts.isTypeAliasDeclaration(current) ||
+				ts.isInterfaceDeclaration(current) ||
+				ts.isClassDeclaration(current) ||
+				ts.isFunctionDeclaration(current) ||
+				ts.isEnumDeclaration(current) ||
+				ts.isEnumMember(current) ||
+				ts.isParameter(current) ||
+				ts.isModuleDeclaration(current)) &&
+			current.name
+		)
+			parts.unshift(getDeclarationNameText(current.name, file))
+
+		current = current.parent
+	}
+	return parts.join(".")
+}
+
+const resolveDefinitionsAtToken = (
+	tok: ts.Node,
+	file: ts.SourceFile
+): DefinitionTarget => {
+	const ls = TsServer.instance.virtualEnv.languageService
+	const program = ls.getProgram()
+	const tokStart = tok.getStart(file)
+	const defs = ls.getDefinitionAtPosition(file.fileName, tokStart) ?? []
+	const isObjectPropertyKey =
+		ts.isPropertyAssignment(tok.parent) && tok.parent.name === tok
+
+	const paths: string[] = []
+	for (const def of defs) {
+		if (
+			isObjectPropertyKey &&
+			def.fileName === file.fileName &&
+			def.textSpan.start === tokStart
+		)
+			continue
+
+		const defFile = program?.getSourceFile(def.fileName)
+		const defNode =
+			defFile ? findTokenAt(defFile, def.textSpan.start, defFile) : undefined
+		const symbolPath =
+			defFile && defNode ? getDeclarationPath(defNode, defFile) : def.name
+		paths.push(
+			formatDefinitionPath({
+				callFile: file.fileName,
+				defFile: def.fileName,
+				symbolPath
+			})
+		)
+	}
+	return normalizeDefinitionTargets(paths)
+}
+
+const unwrapTargetExpression = (expr: ts.Expression): ts.Expression => {
+	let current = expr
+	while (true) {
+		if (ts.isParenthesizedExpression(current)) current = current.expression
+		else if (
+			ts.isAsExpression(current) ||
+			ts.isSatisfiesExpression(current) ||
+			ts.isTypeAssertionExpression(current) ||
+			ts.isNonNullExpression(current)
+		)
+			current = current.expression
+		else if (ts.isArrowFunction(current) && !ts.isBlock(current.body))
+			current = current.body
+		else return current
+	}
+}
+
+const getDefinitions = (attestCall: ts.CallExpression): DefinitionsResult => {
+	const arg = attestCall.arguments[0]
+	if (!arg) return { definitions: null }
+
+	const file = attestCall.getSourceFile()
+	const text = file.getFullText()
+	const markers = findDefinitionMarkers(text, arg.getStart(file), arg.end)
+
+	if (markers.length) {
+		const map: Record<string, DefinitionTarget> = Object.create(null)
+		for (const marker of markers) {
+			const tok = findTokenAt(arg, marker.pos, file)
+			if (!tok) continue
+			const key = marker.label || getDeclarationNameText(tok, file)
+			if (key in map)
+				return { definitionsError: duplicateDefinitionMarkerError(key) }
+			map[key] = resolveDefinitionsAtToken(tok, file)
+		}
+		return { definitions: map }
+	}
+
+	const target = unwrapTargetExpression(arg)
+	if (ts.isPropertyAccessExpression(target))
+		return { definitions: resolveDefinitionsAtToken(target.name, file) }
+
+	if (ts.isIdentifier(target))
+		return { definitions: resolveDefinitionsAtToken(target, file) }
+
+	if (ts.isObjectLiteralExpression(target)) {
+		const map: Record<string, DefinitionTarget> = Object.create(null)
+		for (const prop of target.properties) {
+			if (
+				!ts.isPropertyAssignment(prop) &&
+				!ts.isShorthandPropertyAssignment(prop)
+			)
+				continue
+			const key = getDeclarationNameText(prop.name, file)
+			if (key in map)
+				return { definitionsError: duplicateDefinitionMarkerError(key) }
+			map[key] = resolveDefinitionsAtToken(prop.name, file)
+		}
+		return { definitions: map }
+	}
+
+	return { definitions: null }
 }
 
 export type DiagnosticData = {

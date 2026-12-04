@@ -1,5 +1,5 @@
 import { attest, contextualize } from "@ark/attest"
-import { hasDomain, type domainDescriptions } from "@ark/util"
+import { hasDomain, type domainDescriptions } from "arktype/util"
 import assert from "node:assert"
 
 type Obj = {
@@ -11,6 +11,10 @@ const obj: Obj = { prop1: "", prop2: "", extra: "" }
 
 type Ark = {
 	ark: "type"
+}
+
+type Ref = {
+	$ref: "#/a" | "#/b"
 }
 
 type Arks = {
@@ -26,6 +30,11 @@ contextualize(() => {
 		attest({ ark: "t" } as Ark).completions({ t: ["type"] })
 		//@ts-expect-error
 		attest({ ark: "ty" } as Ark).completions({ ty: ["type"] })
+	})
+
+	it("punctuation", () => {
+		// @ts-expect-error
+		attest({ $ref: "#/" } as Ref).completions({ "#/": ["#/a", "#/b"] })
 	})
 
 	it(".type.completions", () => {

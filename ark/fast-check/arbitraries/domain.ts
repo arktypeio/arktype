@@ -1,6 +1,6 @@
-import type { nodeOfKind } from "@ark/schema"
+import type { nodeOfKind } from "arktype/schema"
 import * as fc from "fast-check"
-import { buildStructureArbitrary } from "../arktypeFastCheck.ts"
+import { buildStructureArbitrary } from "../buildArbitrary.ts"
 import type { Ctx } from "../fastCheckContext.ts"
 import { buildNumberArbitrary } from "./number.ts"
 import { buildStringArbitrary } from "./string.ts"
@@ -9,8 +9,10 @@ export const buildDomainArbitrary: BuildDomainArbitrary = {
 	number: node => buildNumberArbitrary(node),
 	string: node => buildStringArbitrary(node),
 	object: (node, ctx) =>
-		node.hasKind("domain") ? fc.object() : buildStructureArbitrary(node, ctx),
-	symbol: () => fc.constant(Symbol()),
+		node.is("domain") || !node.structure ?
+			fc.object()
+		:	buildStructureArbitrary(node, ctx),
+	symbol: () => fc.string().map(s => Symbol(s)),
 	bigint: () => fc.bigInt()
 }
 

@@ -4,13 +4,14 @@ import {
 	implementNode,
 	type nodeImplementationOf
 } from "../shared/implement.ts"
-import type { JsonSchema } from "../shared/jsonSchema.ts"
 import { $ark } from "../shared/registry.ts"
 import type { TraverseAllows } from "../shared/traversal.ts"
 import {
 	BaseRange,
-	parseExclusiveKey,
+	formatBoundCount,
 	type BaseRangeInner,
+	type BoundUnit,
+	type BoundUnitInput,
 	type UnknownExpandedRangeSchema
 } from "./range.ts"
 
@@ -18,23 +19,23 @@ export declare namespace Min {
 	export interface Inner extends BaseRangeInner {
 		rule: number
 		exclusive?: true
+		unit?: BoundUnit
 	}
 
-	export interface NormalizedSchema extends UnknownExpandedRangeSchema {
+	export interface ExpandedSchema extends UnknownExpandedRangeSchema {
 		rule: number
+		unit?: BoundUnitInput
 	}
 
-	export type Schema = NormalizedSchema | number
+	export type Schema = ExpandedSchema | number
 
 	export interface ErrorContext extends BaseErrorContext<"min">, Inner {}
 
 	export interface Declaration extends declareNode<{
 		kind: "min"
-		schema: Schema
-		normalizedSchema: NormalizedSchema
 		inner: Inner
 		prerequisite: number
-		errorContext: ErrorContext
+		errorCtx: ErrorContext
 	}> {}
 
 	export type Node = MinNode
@@ -43,40 +44,33 @@ export declare namespace Min {
 const implementation: nodeImplementationOf<Min.Declaration> =
 	implementNode<Min.Declaration>({
 		kind: "min",
-		collapsibleKey: "rule",
-		hasAssociatedError: true,
+		bareKey: "rule",
+		ownErr: true,
 		keys: {
 			rule: {},
-			exclusive: parseExclusiveKey
-		},
-		normalize: schema =>
-			typeof schema === "number" ? { rule: schema } : schema,
-		defaults: {
-			description: node => {
-				if (node.rule === 0) return node.exclusive ? "positive" : "non-negative"
-				return `${node.exclusive ? "more than" : "at least"} ${node.rule}`
+			exclusive: {},
+			unit: {
+				unserialized: true
 			}
 		},
-		intersections: {
-			min: (l, r) => (l.isStricterThan(r) ? l : r)
+		defaults: {
+			description: node => {
+				if (node.rule === 0 && !node.unit)
+					return node.exclusive ? "positive" : "non-negative"
+				return `${node.exclusive ? "more than" : "at least"} ${formatBoundCount(node.rule, node.unit)}`
+			}
 		},
-		obviatesBasisDescription: true
+		coversNoun: true
 	})
 
 export class MinNode extends BaseRange<Min.Declaration> {
-	readonly impliedBasis: BaseRoot = $ark.intrinsic.number.internal
+	readonly implied: BaseRoot = $ark.kw.number.internal
 
-	traverseAllows: TraverseAllows<number> =
+	tAllows: TraverseAllows<number> =
 		this.exclusive ? data => data > this.rule : data => data >= this.rule
-
-	reduceJsonSchema(schema: JsonSchema.Numeric): JsonSchema.Numeric {
-		if (this.exclusive) schema.exclusiveMinimum = this.rule
-		else schema.minimum = this.rule
-		return schema
-	}
 }
 
 export const Min = {
-	implementation,
+	impl: implementation,
 	Node: MinNode
 }

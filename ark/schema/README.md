@@ -1,6 +1,6 @@
 # @ark/schema
 
-Underlying schema language parsed from arktype syntax.
+Internal. Underlying schema language parsed from arktype syntax. It isn't published: `arktype` bundles it and exposes it as `arktype/schema`.
 
 The parts of ArkType's type system that exist in TS (i.e. not runtime-only constraints like bounds, divisors, custom predicates, morphs etc.) are structured like this:
 
@@ -16,3 +16,7 @@ The parts of ArkType's type system that exist in TS (i.e. not runtime-only const
   - Index: all keys that satisfy an index type must have values satisfying the corresponding value type
 
 In this system, `L` extends/subtypes/is assignable to `R` if and only if the intersection `L & R` is equal to `L`.
+
+## Docs
+
+`arktype/schema` isn't semver-stable: an export can change or go in any release. See [arktype.io/docs/internals](https://arktype.io/docs/internals) for its node kinds, schemas, `rootSchema` and `schemaScope`, and how it relates to the set algebra and `arktype`.

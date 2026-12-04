@@ -1,0 +1,70 @@
+name: Precompile (@ark/aot) Bug
+description: Report a bug in @ark/aot, a bundler plugin, ark check, or ark emit
+labels: ["bug", "aot"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check [Precompile setup](https://arktype.io/docs/precompile/setup) and [Dynamic vs precompiled](https://arktype.io/docs/precompile/dynamic-vs-precompiled) before filing.
+  - type: dropdown
+    id: bundler
+    attributes:
+      label: Bundler / Driver
+      options:
+        - Vite
+        - Next.js (Turbopack)
+        - Next.js (Webpack)
+        - esbuild
+        - Rollup / Rolldown
+        - Webpack
+        - Rspack
+        - Bun
+        - Node loader (@ark/aot/node)
+        - CLI only (ark check / ark emit)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `npx arktype --version` and `node -v`, plus `@ark/aot`, bundler, and TypeScript versions.
+      placeholder: |
+        arktype: 3.0.0
+        @ark/aot: 3.0.0
+        bundler: vite 8.x
+        typescript: 6.x
+        node: v24.x
+    validations:
+      required: true
+  - type: textarea
+    id: ark_json
+    attributes:
+      label: ark.json and plugin options
+      description: Paste your `ark.json` (or `"ark"` key in `package.json`) and any options passed to `precompile.*()` or `withPrecompile()`.
+      render: json
+  - type: textarea
+    id: check_output
+    attributes:
+      label: Output of `npx arktype check` (or build error)
+      description: Paste the exact diagnostic or build failure.
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    id: shadow_check
+    attributes:
+      label: "Tested with `shadow: true`?"
+      description: "For runtime mismatches, `shadow: true` runs dynamic and precompiled validators side by side and prints the diff."
+      options:
+        - Not applicable (build or check error)
+        - Yes, shadow reported a mismatch
+        - Yes, shadow matched
+        - Not yet
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: Smallest schema definition, call site, or repo link that reproduces the issue.
+    validations:
+      required: true

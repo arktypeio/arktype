@@ -1,11 +1,7 @@
 import { attest, contextualize } from "@ark/attest"
 import { postfixAfterOptionalOrDefaultableMessage } from "@ark/schema"
-import { type } from "arktype"
-import {
-	badFnReturnTypeMessage,
-	type Return,
-	type TypedFn
-} from "arktype/internal/fn.ts"
+import { type, type Default, type To } from "arktype"
+import { badFnReturnTypeMessage, type TypedFn } from "arktype/internal/fn.ts"
 import {
 	multipleVariadicMesage,
 	optionalOrDefaultableAfterVariadicMessage
@@ -25,7 +21,7 @@ contextualize(() => {
 	it("0 params explicit return", () => {
 		const f = type.fn(":", "5")(() => 5)
 
-		attest<TypedFn<() => 5, {}, Return.introspectable>>(f)
+		attest<TypedFn<() => 5, {}, { returns: 5 }>>(f)
 
 		attest(f()).equals(5)
 
@@ -43,14 +39,14 @@ contextualize(() => {
 
 		// @ts-expect-error
 		attest(() => len(1)).throws.snap(
-			"TraversalError: value at [0] must be a string or an object (was a number)"
+			"TraversalError: [0] must be a string or an array"
 		)
 	})
 
 	it("1 param explicit return", () => {
 		const len = type.fn("string | unknown[]", ":", "number")(s => s.length)
 
-		attest<TypedFn<(s: string) => number, {}, Return.introspectable>>(len)
+		attest<TypedFn<(s: string) => number, {}, { returns: number }>>(len)
 
 		attest(len.expression).snap("(string | Array) => number")
 
@@ -58,7 +54,7 @@ contextualize(() => {
 
 		// @ts-expect-error
 		attest(() => len(1)).throws.snap(
-			"TraversalError: value at [0] must be a string or an object (was a number)"
+			"TraversalError: [0] must be a string or an array"
 		)
 	})
 
@@ -84,7 +80,7 @@ contextualize(() => {
 		)((s, n) => s === `${n}`)
 
 		attest<
-			TypedFn<(s: string, n: number) => boolean, {}, Return.introspectable>
+			TypedFn<(s: string, n: number) => boolean, {}, { returns: boolean }>
 		>(isNumericEquivalent)
 
 		attest(isNumericEquivalent.expression).snap("(string, number) => boolean")
@@ -98,10 +94,25 @@ contextualize(() => {
 		}, type.number)
 
 		const f = type.fn(stringToLength, ":", stringToLength)(n => n.toFixed(2))
-		attest<TypedFn<(n: string) => number, {}, Return.introspectable>>(f)
+		attest<
+			TypedFn<
+				(n: string) => number,
+				{},
+				{
+					returns: (In: string) => To<number>
+					params: [(In: string) => To<number>]
+				}
+			>
+		>(f)
 		attest(f.expression).snap(
 			"((In: string) => To<number>) => (In: string) => To<number>"
 		)
+		// the attached Types are the morphs, whose input the signature distills out
+		attest<[(In: string) => To<number>]>(f.params.t)
+		attest(f.params.expression).snap("[(In: string) => To<number>]")
+		attest<(In: string) => To<number>>(f.returns.t)
+		attest(f.returns.expression).snap("(In: string) => To<number>")
+		attest(f.returns("abc")).equals(3)
 	})
 
 	it("nary inferred return", () => {
@@ -251,7 +262,7 @@ contextualize(() => {
 		o: { o: 15 }
 	) => { p: 16 },
 	{},
-	introspectable
+	{ returns: { p: 16 } }
 >`)
 	})
 
@@ -273,9 +284,11 @@ contextualize(() => {
 		)((v: string | number): 0 | 1 => (v === "foo" ? 1 : 0))
 
 		// signature should be wider from the declaration with name "v" from implementation
-		attest(f).type.toString.snap(
-			"TypedFn<(v: string) => number, {}, introspectable>"
-		)
+		attest(f).type.toString.snap(`TypedFn<
+	(v: string) => number,
+	{},
+	{ returns: number }
+>`)
 	})
 
 	it("attached params", () => {
@@ -312,7 +325,40 @@ contextualize(() => {
 
 	it("name", () => {
 		const f = type.fn("string")(function originalName() {})
-		attest(f.name).snap("bound typed originalName")
+		attest(f.name).snap("typed originalName")
+	})
+
+	it("preserves this binding when called as a method", () => {
+		const greeter = {
+			prefix: "hi, ",
+			greet: type.fn("string")(function (this: any, name) {
+				return `${this.prefix}${name}`
+			})
+		}
+		attest(greeter.greet("Ada")).equals("hi, Ada")
+		const other = { prefix: "hey, ", greet: greeter.greet }
+		attest(other.greet("Grace")).equals("hey, Grace")
+		attest(
+			Function.prototype.call.call(greeter.greet, { prefix: "yo, " }, "Lin")
+		).equals("yo, Lin")
+
+		class Counter {
+			value: number
+			constructor(value: number) {
+				this.value = value
+			}
+			add = type.fn(
+				"number",
+				":",
+				"number"
+			)(function (this: any, n) {
+				this.value += n
+				return this.value
+			})
+		}
+		const counter = new Counter(10)
+		attest(counter.add(5)).equals(15)
+		attest(counter.value).equals(15)
 	})
 
 	it("raw", () => {
@@ -323,7 +369,7 @@ contextualize(() => {
 
 		attest(len("foo")).equals(3)
 		attest(() => len(1)).throws.snap(
-			"TraversalError: value at [0] must be a string or an object (was a number)"
+			"TraversalError: [0] must be a string or an array"
 		)
 	})
 
@@ -427,9 +473,7 @@ contextualize(() => {
 
 			const f = $.type.fn("xxx", ":", "zzz")(s => s.length)
 
-			attest<TypedFn<(s: string) => number, typeof $.t, Return.introspectable>>(
-				f
-			)
+			attest<TypedFn<(s: string) => number, typeof $.t, { returns: number }>>(f)
 
 			attest(f("foo")).equals(3)
 
@@ -437,7 +481,7 @@ contextualize(() => {
 
 			// @ts-expect-error
 			attest(() => f(null))
-				.throws.snap("TraversalError: value at [0] must be a string (was null)")
+				.throws.snap("TraversalError: [0] must be a string")
 				.type.errors.snap(
 					"Argument of type 'null' is not assignable to parameter of type 'string'."
 				)
@@ -468,6 +512,24 @@ contextualize(() => {
 			attest(f.expression).snap("(string, number = 5, boolean?) => unknown")
 		})
 
+		it("defaulted morph parameter", () => {
+			const f = type.fn("string", ["string.numeric.parse", "=", "10"])(
+				(s, n) => `${s}:${n * 2}`
+			)
+			attest<
+				TypedFn<
+					(s: string, n?: string) => string,
+					{},
+					{ params: [string, (In: Default<string, "10">) => To<number>] }
+				>
+			>(f)
+			attest(f("hi")).equals("hi:20")
+			attest(f("hi", "7")).equals("hi:14")
+			attest(() => f("hi", "nope")).throws.snap(
+				"TraversalError: [1] must be a well-formed numeric string"
+			)
+		})
+
 		it("non-variadic array", () => {
 			const join = type.fn("string[]")((...parts) => parts.join(","))
 
@@ -485,6 +547,20 @@ contextualize(() => {
 			attest(join.expression).snap("(...string[]) => string")
 		})
 
+		it("variadic union of arrays", () => {
+			const count = type.fn(
+				"...",
+				"string[] | number[]"
+			)((...items) => items.length)
+
+			attest(count.expression).snap("(...(number[] | string[])) => unknown")
+			attest(count("a", "b")).equals(2)
+			attest(count(1, 2, 3)).equals(3)
+			attest(() => count(1, "a" as never)).throws.snap(
+				"TraversalError: [1] must be a number or [0] must be a string"
+			)
+		})
+
 		it("intro example", () => {
 			const safe = type.fn(
 				"string",
@@ -493,7 +569,7 @@ contextualize(() => {
 
 			attest(safe("arktype", 2.2)).snap("arktype@2.2 is safe AF.")
 			attest(() => safe("shitescript", "*" as any)).throws.snap(
-				"TraversalError: value at [1] must be a number (was a string)"
+				"TraversalError: [1] must be a number"
 			)
 		})
 
@@ -506,11 +582,10 @@ contextualize(() => {
 			})
 
 			it("error on optional post-variadic in spread", () => {
-				// no type error yet, ideally would have one if tuple
-				// parsing were more precise for nested spread tuples
 				attest(() =>
+					// @ts-expect-error
 					type.fn("...", "string[]", "...", ["string?"])(() => {})
-				).throws(optionalOrDefaultableAfterVariadicMessage)
+				).throwsAndHasTypeError(optionalOrDefaultableAfterVariadicMessage)
 			})
 
 			it("errors on postfix following optional", () => {

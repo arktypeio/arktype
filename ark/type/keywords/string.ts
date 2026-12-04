@@ -1,123 +1,229 @@
 import {
-	ArkErrors,
+	type ArkEnv,
+	$ark,
+	constraintInputOf,
 	intrinsic,
 	node,
-	rootSchema,
+	raisesAsNode,
 	type Intersection,
 	type JsonSchema,
-	type Morph,
-	type mutableNormalizedRootOfKind,
-	type Traversal
+	type Predicate
 } from "@ark/schema"
 import {
+	cached,
 	flatMorph,
+	ipv4Matcher,
+	ipv6Matcher,
+	isIso8601,
+	iso8601DateMatcher,
+	iso8601Matcher,
 	numericStringMatcher,
+	uuidMatcher,
 	wellFormedIntegerMatcher,
 	type Json
 } from "@ark/util"
 import type { To } from "../attributes.ts"
 import type { Module, Submodule } from "../module.ts"
-import { Scope } from "../scope.ts"
-import { number } from "./number.ts"
+import { keywordModule } from "../scope.ts"
+import {
+	capitalizeString,
+	isEpochString,
+	isJsonString,
+	isLuhnValid,
+	isParsableDate,
+	isParsableUrl,
+	isRegexPattern,
+	lowercaseString,
+	normalizationsByForm,
+	parseBoolean,
+	parseDate,
+	parseEpoch,
+	parseInteger,
+	parseIsoDate,
+	parseJson,
+	parseNumeric,
+	parsesFinite,
+	parseUrl,
+	trimString,
+	uppercaseString
+} from "./functions.ts"
+import { keywordMeta, type KeywordPhraseAlias } from "./phrases.ts"
+
+export { isLuhnValid } from "./functions.ts"
+
+// each raises the error its node would add, so is passed what that node's
+// configured to say in place of the keyword's text
+for (const raising of [
+	isEpochString,
+	isJsonString,
+	isRegexPattern,
+	parseDate,
+	parseInteger,
+	parseIsoDate,
+	parseJson,
+	parseUrl
+])
+	raisesAsNode.add(raising)
 
 // non-trivial expressions should have an explanation or attribution
 
+// the pattern carries the annotations, so they're written wherever it's constrained further
 export const regexStringNode = (
 	regex: RegExp,
-	description: string,
-	jsonSchemaFormat?: JsonSchema.Format
-): Intersection.Node => {
-	const schema: mutableNormalizedRootOfKind<"intersection"> = {
-		domain: "string",
-		pattern: {
-			rule: regex.source,
-			flags: regex.flags,
-			meta: description
-		}
-	}
+	alias: KeywordPhraseAlias,
+	annotations?: Pick<JsonSchema.String, "format" | "contentEncoding">
+): Intersection.Node =>
+	node("intersection", {
+		domain: node("domain", { domain: "string" }),
+		pattern: [
+			node("pattern", {
+				...constraintInputOf("pattern", regex),
+				meta: { ...keywordMeta(alias), ...annotations }
+			})
+		],
+		...(annotations && { meta: annotations })
+	}) as never
 
-	if (jsonSchemaFormat) schema.meta = { format: jsonSchemaFormat }
+// a string its keyword's predicate checks, written in JSON Schema as jsonSchema
+const predicateStringNode = (
+	predicate: Predicate,
+	alias: KeywordPhraseAlias,
+	jsonSchema?: JsonSchema,
+	meta?: ArkEnv.meta
+): Intersection.Node =>
+	node("intersection", {
+		domain: node("domain", { domain: "string" }),
+		predicate: [
+			node("predicate", {
+				meta:
+					jsonSchema ?
+						{ ...keywordMeta(alias), jsonSchema }
+					:	keywordMeta(alias),
+				predicate
+			})
+		],
+		...(meta && { meta })
+	}) as never
 
-	return node("intersection", schema) as never
-}
-
-const stringIntegerRoot = regexStringNode(
-	wellFormedIntegerMatcher,
-	"a well-formed integer string"
+const stringIntegerRoot = cached(() =>
+	regexStringNode(wellFormedIntegerMatcher, "string.integer")
 )
 
-export const stringInteger: stringInteger.module = Scope.module(
+export const safeInteger = cached(() =>
+	node("intersection", {
+		domain: node("domain", { domain: "number" }),
+		divisor: node("divisor", { rule: 1 }),
+		min: node("min", { rule: Number.MIN_SAFE_INTEGER }),
+		max: node("max", { rule: Number.MAX_SAFE_INTEGER })
+	})
+)
+
+export const stringInteger: stringInteger.module = keywordModule(
 	{
 		root: stringIntegerRoot,
-		parse: rootSchema({
-			in: stringIntegerRoot,
-			morphs: (s: string, ctx: Traversal) => {
-				const parsed = Number.parseInt(s)
-				return Number.isSafeInteger(parsed) ? parsed : (
-						ctx.error(
-							"an integer in the range Number.MIN_SAFE_INTEGER to Number.MAX_SAFE_INTEGER"
-						)
-					)
-			},
-			declaredOut: intrinsic.integer
-		})
+		parse: () =>
+			node("morph", {
+				morphs: [stringIntegerRoot(), parseInteger],
+				declaredOut: safeInteger()
+			})
 	},
 	{
 		name: "string.integer"
 	}
 ) as never
 
+type stringInteger$ = {
+	root: string
+	parse: (In: string) => To<number>
+}
+
 export declare namespace stringInteger {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<stringInteger$>
 
-	export type $ = {
-		root: string
-		parse: (In: string) => To<number>
-	}
+	export type $ = stringInteger$
 }
 
-const hex = regexStringNode(/^[\dA-Fa-f]+$/, "hex characters only")
+const hex = () => regexStringNode(/^[\dA-Fa-f]+$/, "string.hex")
 
-const base58 = regexStringNode(/^[1-9A-HJ-NP-Za-km-z]+$/, "base58-encoded")
-
-const base64 = Scope.module(
+const base64: base64.module = keywordModule(
 	{
-		root: regexStringNode(
-			/^(?:[\d+/A-Za-z]{4})*(?:[\d+/A-Za-z]{2}==|[\d+/A-Za-z]{3}=)?$/,
-			"base64-encoded"
-		),
-		url: regexStringNode(
-			/^(?:[\w-]{4})*(?:[\w-]{2}(?:==|%3D%3D)?|[\w-]{3}(?:=|%3D)?)?$/,
-			"base64url-encoded"
-		)
+		root: () =>
+			regexStringNode(
+				/^(?:[\d+/A-Za-z]{4})*(?:[\d+/A-Za-z]{2}==|[\d+/A-Za-z]{3}=)?$/,
+				"string.base64",
+				{ contentEncoding: "base64" }
+			),
+		url: () =>
+			regexStringNode(
+				/^(?:[\w-]{4})*(?:[\w-]{2}(?:==|%3D%3D)?|[\w-]{3}(?:=|%3D)?)?$/,
+				"string.base64.url",
+				{ contentEncoding: "base64url" }
+			)
 	},
 	{
 		name: "string.base64"
 	}
-)
+) as never
+
+type base64$ = {
+	root: string
+	url: string
+}
 
 declare namespace base64 {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<base64$>
 
-	export type $ = {
-		root: string
-		url: string
-	}
+	export type $ = base64$
 }
 
-const preformattedCapitalize = regexStringNode(/^[A-Z].*$/, "capitalized")
+const stringBooleanRoot = cached(() =>
+	node("union", {
+		branches: [node("unit", { unit: "false" }), node("unit", { unit: "true" })]
+	})
+)
 
-export const capitalize: capitalize.module = Scope.module(
+export const stringBoolean: stringBoolean.module = keywordModule(
 	{
-		root: rootSchema({
-			in: "string",
-			morphs: (s: string) => s.charAt(0).toUpperCase() + s.slice(1),
-			declaredOut: preformattedCapitalize
-		}),
+		root: stringBooleanRoot,
+		parse: () =>
+			node("morph", {
+				morphs: [stringBooleanRoot(), parseBoolean],
+				declaredOut: intrinsic.boolean
+			})
+	},
+	{
+		name: "string.boolean"
+	}
+) as never
+
+type stringBoolean$ = {
+	root: "true" | "false"
+	parse: (In: "true" | "false") => To<boolean>
+}
+
+export declare namespace stringBoolean {
+	export type module = Module<submodule>
+
+	export type submodule = Submodule<stringBoolean$>
+
+	export type $ = stringBoolean$
+}
+
+export const preformattedCapitalize = cached(() =>
+	regexStringNode(/^(?:[^a-z][\S\s]*)?$/, "string.capitalize.preformatted")
+)
+
+export const capitalize: capitalize.module = keywordModule(
+	{
+		root: () =>
+			node("morph", {
+				morphs: [intrinsic.string, capitalizeString],
+				declaredOut: preformattedCapitalize()
+			}),
 		preformatted: preformattedCapitalize
 	},
 	{
@@ -125,52 +231,40 @@ export const capitalize: capitalize.module = Scope.module(
 	}
 ) as never
 
+type capitalize$ = {
+	root: (In: string) => To<string>
+	preformatted: string
+}
+
 export declare namespace capitalize {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<capitalize$>
 
-	export type $ = {
-		root: (In: string) => To<string>
-		preformatted: string
-	}
-}
-
-// https://github.com/validatorjs/validator.js/blob/master/src/lib/isLuhnNumber.js
-export const isLuhnValid = (creditCardInput: string): boolean => {
-	const sanitized = creditCardInput.replace(/[ -]+/g, "")
-	let sum = 0
-	let digit: string
-	let tmpNum: number
-	let shouldDouble = false
-	for (let i = sanitized.length - 1; i >= 0; i--) {
-		digit = sanitized.substring(i, i + 1)
-		tmpNum = Number.parseInt(digit, 10)
-		if (shouldDouble) {
-			tmpNum *= 2
-			sum += tmpNum >= 10 ? (tmpNum % 10) + 1 : tmpNum
-		} else sum += tmpNum
-
-		shouldDouble = !shouldDouble
-	}
-	return !!(sum % 10 === 0 ? sanitized : false)
+	export type $ = capitalize$
 }
 
 // https://github.com/validatorjs/validator.js/blob/master/src/lib/isCreditCard.js
 const creditCardMatcher: RegExp =
-	/^(?:4\d{12}(?:\d{3,6})?|5[1-5]\d{14}|(222[1-9]|22[3-9]\d|2[3-6]\d{2}|27[01]\d|2720)\d{12}|6(?:011|5\d\d)\d{12,15}|3[47]\d{13}|3(?:0[0-5]|[68]\d)\d{11}|(?:2131|1800|35\d{3})\d{11}|6[27]\d{14}|^(81\d{14,17}))$/
+	/^(?:4\d{12}(?:\d{3,6})?|(?:5[1-5]|6[27])\d{14}|(?:222[1-9]|22[3-9]\d|2[3-6]\d\d|27[01]\d|2720)\d{12}|6(?:011|5\d\d)\d{12,15}|3[47]\d{13}|3(?:0[0-5]|[68]\d)\d{11}|(?:2131|1800|35\d{3})\d{11}|81\d{14,17})$/
 
-export const creditCard = rootSchema({
-	domain: "string",
-	pattern: {
-		meta: "a credit card number",
-		rule: creditCardMatcher.source
-	},
-	predicate: {
-		meta: "a credit card number",
-		predicate: isLuhnValid
-	}
-})
+export const creditCard = cached(() =>
+	node("intersection", {
+		domain: node("domain", { domain: "string" }),
+		pattern: [
+			node("pattern", {
+				meta: keywordMeta("string.creditCard"),
+				rule: creditCardMatcher.source
+			})
+		],
+		predicate: [
+			node("predicate", {
+				meta: keywordMeta("string.creditCard"),
+				predicate: isLuhnValid
+			})
+		]
+	})
+)
 
 type DayDelimiter = "." | "/" | "-"
 
@@ -211,11 +305,7 @@ export type DateOptions = {
 	format?: DateFormat
 }
 
-// ISO 8601 date/time modernized from https://github.com/validatorjs/validator.js/blob/master/src/lib/isISO8601.js
-// Based on https://tc39.es/ecma262/#sec-date-time-string-format, the T
-// delimiter for date/time is mandatory. Regex from validator.js strict matcher:
-export const iso8601Matcher =
-	/^([+-]?\d{4}(?!\d{2}\b))((-?)((0[1-9]|1[0-2])(\3([12]\d|0[1-9]|3[01]))?|W([0-4]\d|5[0-3])(-?[1-7])?|(00[1-9]|0[1-9]\d|[12]\d{2}|3([0-5]\d|6[1-6])))(T((([01]\d|2[0-3])((:?)[0-5]\d)?|24:?00)([,.]\d+(?!:))?)?(\17[0-5]\d([,.]\d+)?)?([Zz]|([+-])([01]\d|2[0-3]):?([0-5]\d)?)?)?)?$/
+export { iso8601DateMatcher, iso8601Matcher }
 
 type ParsedDayParts = {
 	y?: string
@@ -236,11 +326,9 @@ export const tryParseDatePattern = (
 		const result = new Date(data)
 		return isValidDateInstance(result) ? result : "a valid date"
 	}
-	if (opts.format === "iso") {
-		return iso8601Matcher.test(data) ?
-				new Date(data)
-			:	writeFormattedExpected("iso")
-	}
+	if (opts.format === "iso")
+		return isIso8601(data) ? new Date(data) : writeFormattedExpected("iso")
+
 	const dataParts = data.split(dayDelimiterMatcher)
 	// will be the first delimiter matched, if there is one
 	const delimiter: string | undefined = data[dataParts[0].length]
@@ -268,84 +356,70 @@ export const tryParseDatePattern = (
 	return writeFormattedExpected(opts.format)
 }
 
-const isParsableDate = (s: string) => !Number.isNaN(new Date(s).valueOf())
+const parsableDate = cached(() =>
+	predicateStringNode(isParsableDate, "string.date", { format: "date-time" })
+)
 
-const parsableDate = rootSchema({
-	domain: "string",
-	predicate: {
-		meta: "a parsable date",
-		predicate: isParsableDate
-	}
-}).assertHasKind("intersection")
+const epochRoot = cached(() =>
+	stringInteger.root.internal
+		.rawConstrain("predicate", {
+			meta: keywordMeta("string.date.epoch"),
+			predicate: isEpochString
+		})
+		.configure(keywordMeta("string.date.epoch"), "self")
+		.assertIs("intersection")
+)
 
-const epochRoot = stringInteger.root.internal
-	.narrow((s, ctx) => {
-		// this is safe since it has already
-		// been validated as an integer string
-		const n = Number.parseInt(s)
-		const out = number.epoch(n)
-		if (out instanceof ArkErrors) {
-			ctx.errors.merge(out)
-			return false
-		}
-		return true
-	})
-	.configure(
-		{
-			description: "an integer string representing a safe Unix timestamp"
-		},
-		"self"
-	)
-	.assertHasKind("intersection")
-
-const epoch = Scope.module(
+const epoch: Module<stringDate.epoch.$> = keywordModule(
 	{
 		root: epochRoot,
-		parse: rootSchema({
-			in: epochRoot,
-			// parse as a number so the string is treated as milliseconds
-			// rather than passed to the Date string parser
-			morphs: (s: string) => new Date(Number.parseInt(s)),
-			declaredOut: intrinsic.Date
-		})
+		parse: () =>
+			node("morph", {
+				morphs: [epochRoot(), parseEpoch],
+				declaredOut: intrinsic.Date
+			})
 	},
 	{
 		name: "string.date.epoch"
 	}
+) as never
+
+const isoRoot = cached(() =>
+	regexStringNode(iso8601Matcher, "string.date.iso", {
+		format: "date-time"
+	}).internal.assertIs("intersection")
 )
 
-const isoRoot = regexStringNode(
-	iso8601Matcher,
-	"an ISO 8601 (YYYY-MM-DDTHH:mm:ss.sssZ) date"
-).internal.assertHasKind("intersection")
+const isoDate = cached(() =>
+	regexStringNode(iso8601DateMatcher, "string.date.iso.date", {
+		format: "date"
+	})
+)
 
-const iso = Scope.module(
+const iso: Module<stringDate.iso.$> = keywordModule(
 	{
 		root: isoRoot,
-		parse: rootSchema({
-			in: isoRoot,
-			morphs: (s: string) => new Date(s),
-			declaredOut: intrinsic.Date
-		})
+		date: isoDate,
+		parse: () =>
+			node("morph", {
+				morphs: [isoRoot(), parseIsoDate],
+				declaredOut: intrinsic.Date
+			})
 	},
 	{
 		name: "string.date.iso"
 	}
-)
+) as never
 
-export const stringDate: stringDate.module = Scope.module(
+export const stringDate: stringDate.module = keywordModule(
 	{
 		root: parsableDate,
-		parse: rootSchema({
-			declaredIn: parsableDate,
-			in: "string",
-			morphs: (s: string, ctx: Traversal) => {
-				const date = new Date(s)
-				if (Number.isNaN(date.valueOf())) return ctx.error("a parsable date")
-				return date
-			},
-			declaredOut: intrinsic.Date
-		}),
+		parse: () =>
+			node("morph", {
+				declaredIn: parsableDate(),
+				morphs: [intrinsic.string, parseDate],
+				declaredOut: intrinsic.Date
+			}),
 		iso,
 		epoch
 	},
@@ -354,171 +428,126 @@ export const stringDate: stringDate.module = Scope.module(
 	}
 ) as never
 
+type stringDateIso$ = {
+	root: string
+	date: string
+	parse: (In: string) => To<Date>
+}
+
+type stringDateEpoch$ = {
+	root: string
+	parse: (In: string) => To<Date>
+}
+
+type stringDate$ = {
+	root: string
+	parse: (In: string) => To<Date>
+	iso: Submodule<stringDateIso$>
+	epoch: Submodule<stringDateEpoch$>
+}
+
 export declare namespace stringDate {
 	export type module = Module<stringDate.submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<stringDate$>
 
-	export type $ = {
-		root: string
-		parse: (In: string) => To<Date>
-		iso: iso.submodule
-		epoch: epoch.submodule
-	}
+	export type $ = stringDate$
 
 	export namespace iso {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<stringDateIso$>
 
-		export type $ = {
-			root: string
-			parse: (In: string) => To<Date>
-		}
+		export type $ = stringDateIso$
 	}
 
 	export namespace epoch {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<stringDateEpoch$>
 
-		export type $ = {
-			root: string
-			parse: (In: string) => To<Date>
-		}
+		export type $ = stringDateEpoch$
 	}
 }
 
-const email = regexStringNode(
-	// considered https://colinhacks.com/essays/reasonable-email-regex but it includes a lookahead
-	// which breaks some integrations e.g. fast-check
+const email = () =>
+	regexStringNode(
+		// lookahead-free (RE2 & fast-check safe) dot-atom local part and RFC 1123 domain labels:
+		// rejects leading/trailing/consecutive dots and leading/trailing domain hyphens while
+		// allowing apostrophes (RFC 5322 atext) and punycode labels (xn--)
+		/^[\w%'+-]+(?:\.[\w%'+-]+)*@[\dA-Za-z](?:[\dA-Za-z-]*[\dA-Za-z])?(?:\.[\dA-Za-z](?:[\dA-Za-z-]*[\dA-Za-z])?)*\.[A-Za-z]{2,}$/,
+		"string.email",
+		{ format: "email" }
+	)
 
-	// regex based on:
-	// https://www.regular-expressions.info/email.html
-	/^[\w%+.-]+@[\d.A-Za-z-]+\.[A-Za-z]{2,}$/,
-	"an email address",
-	"email"
-)
-
-// based on https://github.com/validatorjs/validator.js/blob/master/src/lib/isIP.js
-const ipv4Segment = "(?:[0-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5])"
-const ipv4Address = `(${ipv4Segment}[.]){3}${ipv4Segment}`
-const ipv4Matcher = new RegExp(`^${ipv4Address}$`)
-
-const ipv6Segment = "(?:[0-9a-fA-F]{1,4})"
-const ipv6Matcher = new RegExp(
-	"^(" +
-		`(?:${ipv6Segment}:){7}(?:${ipv6Segment}|:)|` +
-		`(?:${ipv6Segment}:){6}(?:${ipv4Address}|:${ipv6Segment}|:)|` +
-		`(?:${ipv6Segment}:){5}(?::${ipv4Address}|(:${ipv6Segment}){1,2}|:)|` +
-		`(?:${ipv6Segment}:){4}(?:(:${ipv6Segment}){0,1}:${ipv4Address}|(:${ipv6Segment}){1,3}|:)|` +
-		`(?:${ipv6Segment}:){3}(?:(:${ipv6Segment}){0,2}:${ipv4Address}|(:${ipv6Segment}){1,4}|:)|` +
-		`(?:${ipv6Segment}:){2}(?:(:${ipv6Segment}){0,3}:${ipv4Address}|(:${ipv6Segment}){1,5}|:)|` +
-		`(?:${ipv6Segment}:){1}(?:(:${ipv6Segment}){0,4}:${ipv4Address}|(:${ipv6Segment}){1,6}|:)|` +
-		`(?::((?::${ipv6Segment}){0,5}:${ipv4Address}|(?::${ipv6Segment}){1,7}|:))` +
-		")(%[0-9a-zA-Z.]{1,})?$"
-)
-
-export const ip: ip.module = Scope.module(
+export const ip: ip.module = keywordModule(
 	{
-		root: ["v4 | v6", "@", "an IP address"],
-		v4: regexStringNode(ipv4Matcher, "an IPv4 address", "ipv4"),
-		v6: regexStringNode(ipv6Matcher, "an IPv6 address", "ipv6")
+		root: ["v4 | v6", "@", keywordMeta("string.ip")],
+		v4: () => regexStringNode(ipv4Matcher, "string.ip.v4", { format: "ipv4" }),
+		v6: () => regexStringNode(ipv6Matcher, "string.ip.v6", { format: "ipv6" })
 	},
 	{
 		name: "string.ip"
 	}
 ) as never
 
+type ip$ = {
+	root: string
+	v4: string
+	v6: string
+}
+
 export declare namespace ip {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<ip$>
 
-	export type $ = {
-		root: string
-		v4: string
-		v6: string
-	}
+	export type $ = ip$
 }
 
-const jsonStringDescription = "a JSON string"
+const jsonRoot = () =>
+	predicateStringNode(
+		isJsonString,
+		"string.json",
+		{ type: "string", contentMediaType: "application/json" },
+		keywordMeta("string.json")
+	)
 
-export const writeJsonSyntaxErrorProblem = (error: unknown): string => {
-	if (!(error instanceof SyntaxError)) throw error
-	return `must be ${jsonStringDescription} (${error})`
-}
-
-const jsonRoot = rootSchema({
-	meta: jsonStringDescription,
-	domain: "string",
-	predicate: {
-		meta: jsonStringDescription,
-		predicate: (s: string, ctx) => {
-			try {
-				JSON.parse(s)
-				return true
-			} catch (e) {
-				return ctx.reject({
-					code: "predicate",
-					expected: jsonStringDescription,
-					problem: writeJsonSyntaxErrorProblem(e)
-				})
-			}
-		}
-	}
-})
-
-const parseJson: Morph<string> = (s: string, ctx: Traversal) => {
-	if (s.length === 0) {
-		return ctx.error({
-			code: "predicate",
-			expected: jsonStringDescription,
-			actual: "empty"
-		})
-	}
-	try {
-		return JSON.parse(s)
-	} catch (e) {
-		return ctx.error({
-			code: "predicate",
-			expected: jsonStringDescription,
-			problem: writeJsonSyntaxErrorProblem(e)
-		})
-	}
-}
-
-export const json: stringJson.module = Scope.module(
+export const json: stringJson.module = keywordModule(
 	{
 		root: jsonRoot,
-		parse: rootSchema({
-			meta: "safe JSON string parser",
-			in: "string",
-			morphs: parseJson,
-			declaredOut: intrinsic.jsonObject
-		})
+		parse: () =>
+			node("morph", {
+				meta: keywordMeta("string.json.parse"),
+				morphs: [intrinsic.string, parseJson],
+				declaredOut: intrinsic.jsonData
+			})
 	},
 	{
 		name: "string.json"
 	}
 ) as never
 
+type stringJson$ = {
+	root: string
+	parse: (In: string) => To<Json>
+}
+
 export declare namespace stringJson {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<stringJson$>
 
-	export type $ = {
-		root: string
-		parse: (In: string) => To<Json>
-	}
+	export type $ = stringJson$
 }
 
-const preformattedLower = regexStringNode(/^[a-z]*$/, "only lowercase letters")
+export const preformattedLower = cached(() =>
+	regexStringNode(/^[^A-Z]*$/, "string.lower.preformatted")
+)
 
-const lower: lower.module = Scope.module(
+const lower: lower.module = keywordModule(
 	{
-		root: rootSchema({
-			in: "string",
-			morphs: (s: string) => s.toLowerCase(),
-			declaredOut: preformattedLower
-		}),
+		root: () =>
+			node("morph", {
+				morphs: [intrinsic.string, lowercaseString],
+				declaredOut: preformattedLower()
+			}),
 		preformatted: preformattedLower
 	},
 	{
@@ -526,31 +555,40 @@ const lower: lower.module = Scope.module(
 	}
 ) as never
 
+type lower$ = {
+	root: (In: string) => To<string>
+	preformatted: string
+}
+
 export declare namespace lower {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<lower$>
 
-	export type $ = {
-		root: (In: string) => To<string>
-		preformatted: string
-	}
+	export type $ = lower$
 }
 
 export const normalizedForms = ["NFC", "NFD", "NFKC", "NFKD"] as const
 
 export type NormalizedForm = (typeof normalizedForms)[number]
 
-const preformattedNodes = flatMorph(
+export const preformattedNodes = flatMorph(
 	normalizedForms,
 	(i, form) =>
 		[
 			form,
-			rootSchema({
-				domain: "string",
-				predicate: (s: string) => s.normalize(form) === s,
-				meta: `${form}-normalized unicode`
-			})
+			cached(() =>
+				node("intersection", {
+					domain: node("domain", { domain: "string" }),
+					predicate: [
+						node("predicate", {
+							meta: keywordMeta(`string.normalize.${form}.preformatted`),
+							predicate: normalizationsByForm[form].predicate
+						})
+					],
+					meta: keywordMeta(`string.normalize.${form}.preformatted`)
+				})
+			)
 		] as const
 )
 
@@ -559,15 +597,15 @@ const normalizeNodes = flatMorph(
 	(i, form) =>
 		[
 			form,
-			rootSchema({
-				in: "string",
-				morphs: (s: string) => s.normalize(form),
-				declaredOut: preformattedNodes[form]
-			})
+			() =>
+				node("morph", {
+					morphs: [intrinsic.string, normalizationsByForm[form].morphs],
+					declaredOut: preformattedNodes[form]()
+				})
 		] as const
 )
 
-export const NFC = Scope.module(
+export const NFC: Module<normalize.NFC.$> = keywordModule(
 	{
 		root: normalizeNodes.NFC,
 		preformatted: preformattedNodes.NFC
@@ -575,9 +613,9 @@ export const NFC = Scope.module(
 	{
 		name: "string.normalize.NFC"
 	}
-)
+) as never
 
-export const NFD = Scope.module(
+export const NFD: Module<normalize.NFD.$> = keywordModule(
 	{
 		root: normalizeNodes.NFD,
 		preformatted: preformattedNodes.NFD
@@ -585,9 +623,9 @@ export const NFD = Scope.module(
 	{
 		name: "string.normalize.NFD"
 	}
-)
+) as never
 
-export const NFKC = Scope.module(
+export const NFKC: Module<normalize.NFKC.$> = keywordModule(
 	{
 		root: normalizeNodes.NFKC,
 		preformatted: preformattedNodes.NFKC
@@ -595,9 +633,9 @@ export const NFKC = Scope.module(
 	{
 		name: "string.normalize.NFKC"
 	}
-)
+) as never
 
-export const NFKD = Scope.module(
+export const NFKD: Module<normalize.NFKD.$> = keywordModule(
 	{
 		root: normalizeNodes.NFKD,
 		preformatted: preformattedNodes.NFKD
@@ -605,9 +643,9 @@ export const NFKD = Scope.module(
 	{
 		name: "string.normalize.NFKD"
 	}
-)
+) as never
 
-export const normalize = Scope.module(
+export const normalize: normalize.module = keywordModule(
 	{
 		root: "NFC",
 		NFC,
@@ -618,130 +656,126 @@ export const normalize = Scope.module(
 	{
 		name: "string.normalize"
 	}
-)
+) as never
+
+type normalizeForm$ = {
+	root: (In: string) => To<string>
+	preformatted: string
+}
+
+type normalize$ = {
+	root: (In: string) => To<string>
+	NFC: Submodule<normalizeForm$>
+	NFD: Submodule<normalizeForm$>
+	NFKC: Submodule<normalizeForm$>
+	NFKD: Submodule<normalizeForm$>
+}
 
 export declare namespace normalize {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<normalize$>
 
-	export type $ = {
-		root: (In: string) => To<string>
-		NFC: NFC.submodule
-		NFD: NFD.submodule
-		NFKC: NFKC.submodule
-		NFKD: NFKD.submodule
-	}
+	export type $ = normalize$
 
 	export namespace NFC {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<normalizeForm$>
 
-		export type $ = {
-			root: (In: string) => To<string>
-			preformatted: string
-		}
+		export type $ = normalizeForm$
 	}
 
 	export namespace NFD {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<normalizeForm$>
 
-		export type $ = {
-			root: (In: string) => To<string>
-			preformatted: string
-		}
+		export type $ = normalizeForm$
 	}
 
 	export namespace NFKC {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<normalizeForm$>
 
-		export type $ = {
-			root: (In: string) => To<string>
-			preformatted: string
-		}
+		export type $ = normalizeForm$
 	}
 
 	export namespace NFKD {
-		export type submodule = Submodule<$>
+		export type submodule = Submodule<normalizeForm$>
 
-		export type $ = {
-			root: (In: string) => To<string>
-			preformatted: string
-		}
+		export type $ = normalizeForm$
 	}
 }
 
-const numericRoot = regexStringNode(
-	numericStringMatcher,
-	"a well-formed numeric string"
+const numericRoot = cached(() =>
+	regexStringNode(numericStringMatcher, "string.numeric")
 )
 
-export const stringNumeric: stringNumeric.module = Scope.module(
+export const stringNumeric: stringNumeric.module = keywordModule(
 	{
 		root: numericRoot,
-		parse: rootSchema({
-			in: numericRoot,
-			morphs: (s: string) => Number.parseFloat(s),
-			declaredOut: intrinsic.number
-		})
+		parse: () => {
+			const root = numericRoot()
+			// so its output is a number as number is configured
+			const input =
+				$ark.cfg!.numberAllowsInfinity ?
+					root
+				:	node("intersection", {
+						...root.inner,
+						predicate: [
+							node("predicate", {
+								predicate: parsesFinite,
+								// JSON Schema can't say it, so the pattern stands for it
+								meta: {
+									...keywordMeta("string.numeric.parse"),
+									jsonSchema: {}
+								}
+							})
+						]
+					})
+			return node("morph", {
+				morphs: [input, parseNumeric],
+				declaredOut: intrinsic.number
+			})
+		}
 	},
 	{
 		name: "string.numeric"
 	}
 ) as never
 
+type stringNumeric$ = {
+	root: string
+	parse: (In: string) => To<number>
+}
+
 export declare namespace stringNumeric {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<stringNumeric$>
 
-	export type $ = {
-		root: string
-		parse: (In: string) => To<number>
-	}
+	export type $ = stringNumeric$
 }
 
-const regexPatternDescription = "a regex pattern"
-const regex = rootSchema({
-	domain: "string",
-	predicate: {
-		meta: regexPatternDescription,
-		predicate: (s: string, ctx) => {
-			try {
-				new RegExp(s)
-				return true
-			} catch (e) {
-				return ctx.reject({
-					code: "predicate",
-					expected: regexPatternDescription,
-					problem: String(e)
-				})
-			}
-		}
-	},
-	meta: { format: "regex" }
-})
+const regex = () =>
+	predicateStringNode(isRegexPattern, "string.regex", { format: "regex" })
 
 const semverMatcher =
 	/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*))*))?(?:\+([\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*))?$/
 
-const semver = regexStringNode(
-	semverMatcher,
-	"a semantic version (see https://semver.org/)"
+const semver = () => regexStringNode(semverMatcher, "string.semver")
+
+export const preformattedTrim = cached(() =>
+	regexStringNode(
+		// no leading or trailing whitespace
+		/^\S[\S\s]*\S$|^\S?$/,
+		"string.trim.preformatted"
+	)
 )
 
-const preformattedTrim = regexStringNode(
-	// no leading or trailing whitespace
-	/^\S.*\S$|^\S?$/,
-	"trimmed"
-)
-
-const trim: trim.module = Scope.module(
+const trim: trim.module = keywordModule(
 	{
-		root: rootSchema({
-			in: "string",
-			morphs: (s: string) => s.trim(),
-			declaredOut: preformattedTrim
-		}),
+		root: () =>
+			node("morph", {
+				morphs: [intrinsic.string, trimString],
+				declaredOut: preformattedTrim()
+			}),
 		preformatted: preformattedTrim
 	},
 	{
@@ -749,26 +783,30 @@ const trim: trim.module = Scope.module(
 	}
 ) as never
 
+type trim$ = {
+	root: (In: string) => To<string>
+	preformatted: string
+}
+
 export declare namespace trim {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<trim$>
 
-	export type $ = {
-		root: (In: string) => To<string>
-		preformatted: string
-	}
+	export type $ = trim$
 }
 
-const preformattedUpper = regexStringNode(/^[A-Z]*$/, "only uppercase letters")
+export const preformattedUpper = cached(() =>
+	regexStringNode(/^[^a-z]*$/, "string.upper.preformatted")
+)
 
-const upper: upper.module = Scope.module(
+const upper: upper.module = keywordModule(
 	{
-		root: rootSchema({
-			in: "string",
-			morphs: (s: string) => s.toUpperCase(),
-			declaredOut: preformattedUpper
-		}),
+		root: () =>
+			node("morph", {
+				morphs: [intrinsic.string, uppercaseString],
+				declaredOut: preformattedUpper()
+			}),
 		preformatted: preformattedUpper
 	},
 	{
@@ -776,157 +814,156 @@ const upper: upper.module = Scope.module(
 	}
 ) as never
 
+type upper$ = {
+	root: (In: string) => To<string>
+	preformatted: string
+}
+
 declare namespace upper {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<upper$>
 
-	export type $ = {
-		root: (In: string) => To<string>
-		preformatted: string
-	}
+	export type $ = upper$
 }
 
-const isParsableUrl = (s: string) => URL.canParse(s)
+const urlRoot = cached(() =>
+	// URL.canParse and RFC 3986 differ only at the edges, e.g. a space in a path
+	predicateStringNode(isParsableUrl, "string.url", { format: "uri" })
+)
 
-const urlRoot = rootSchema({
-	domain: "string",
-	predicate: {
-		meta: "a URL string",
-		predicate: isParsableUrl
-	},
-	// URL.canParse allows a subset of the RFC-3986 URI spec
-	// since there is no other serializable validation, best include a format
-	meta: { format: "uri" }
-})
+// http(s), cased without the i flag, which JSON Schema's pattern can't write,
+// then no space or control character, which a URL parser would strip or encode
+// eslint-disable-next-line no-control-regex
+const httpUrlMatcher = /^[Hh][Tt]{2}[Pp][Ss]?:\/\/[^\x00- \x7f]*$/
 
-export const url: url.module = Scope.module(
+// a URL a browser opens as a page, unlike mailto:, javascript: or ftp:
+const httpUrl = cached(() =>
+	node("intersection", {
+		domain: node("domain", { domain: "string" }),
+		pattern: [
+			node("pattern", {
+				meta: keywordMeta("string.url.http"),
+				rule: httpUrlMatcher.source
+			})
+		],
+		predicate: [
+			node("predicate", {
+				meta: {
+					...keywordMeta("string.url.http"),
+					jsonSchema: { format: "uri" }
+				},
+				predicate: isParsableUrl
+			})
+		]
+	})
+)
+
+export const urlProto = cached(() => node("proto", { proto: URL }))
+
+export const url: url.module = keywordModule(
 	{
 		root: urlRoot,
-		parse: rootSchema({
-			declaredIn: urlRoot,
-			in: "string",
-			morphs: (s: string, ctx: Traversal) => {
-				try {
-					return new URL(s)
-				} catch {
-					return ctx.error("a URL string")
-				}
-			},
-			declaredOut: rootSchema(URL)
-		})
+		http: httpUrl,
+		parse: () =>
+			node("morph", {
+				declaredIn: urlRoot(),
+				morphs: [intrinsic.string, parseUrl],
+				declaredOut: urlProto()
+			})
 	},
 	{
 		name: "string.url"
 	}
 ) as never
 
+type url$ = {
+	root: string
+	http: string
+	parse: (In: string) => To<URL>
+}
+
 export declare namespace url {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<url$>
 
-	export type $ = {
-		root: string
-		parse: (In: string) => To<URL>
-	}
+	export type $ = url$
 }
 
+const uuidVersions = [1, 2, 3, 4, 5, 6, 7, 8] as const
+
 // based on https://github.com/validatorjs/validator.js/blob/master/src/lib/isUUID.js
-export const uuid = Scope.module(
+export const uuid: uuid.module = keywordModule(
 	{
-		// the meta tuple expression ensures the error message does not delegate
-		// to the individual branches, which are too detailed
 		root: [
-			"versioned | nil | max",
+			// one pattern: a union with the literals would make them required keys of an index signature
+			uuidMatcher,
 			"@",
-			{ description: "a UUID", format: "uuid" }
+			{ ...keywordMeta("string.uuid"), format: "uuid" }
 		],
-		"#nil": "'00000000-0000-0000-0000-000000000000'",
-		"#max": "'ffffffff-ffff-ffff-ffff-ffffffffffff'",
-		"#versioned":
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-[1-8][\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-		v1: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-1[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv1"
-		),
-		v2: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-2[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv2"
-		),
-		v3: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-3[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv3"
-		),
-		v4: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-4[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv4"
-		),
-		v5: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-5[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv5"
-		),
-		v6: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-6[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv6"
-		),
-		v7: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-7[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv7"
-		),
-		v8: regexStringNode(
-			/^[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-8[\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}$/,
-			"a UUIDv8"
-		)
+		...flatMorph(uuidVersions, (i, version) => [
+			`v${version}`,
+			() =>
+				regexStringNode(
+					new RegExp(
+						`^[\\dA-Fa-f]{8}-[\\dA-Fa-f]{4}-${version}[\\dA-Fa-f]{3}-[89ABab][\\dA-Fa-f]{3}-[\\dA-Fa-f]{12}$`
+					),
+					`string.uuid.v${version}`,
+					{ format: "uuid" }
+				)
+		])
 	},
 	{
 		name: "string.uuid"
 	}
-)
+) as never
+
+type uuid$ = {
+	root: string
+	v1: string
+	v2: string
+	v3: string
+	v4: string
+	v5: string
+	v6: string
+	v7: string
+	v8: string
+}
 
 export declare namespace uuid {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<uuid$>
 
-	export type $ = {
-		root: string
-		v1: string
-		v2: string
-		v3: string
-		v4: string
-		v5: string
-		v6: string
-		v7: string
-		v8: string
-	}
+	export type $ = uuid$
 
 	export namespace $ {
 		export type flat = {}
 	}
 }
 
-export const string = Scope.module(
+export const string: string.module = keywordModule(
 	{
-		root: intrinsic.string,
-		alpha: regexStringNode(/^[A-Za-z]*$/, "only letters"),
-		alphanumeric: regexStringNode(
-			/^[\dA-Za-z]*$/,
-			"only letters and digits 0-9"
-		),
+		root: () => intrinsic.string,
+		alpha: () => regexStringNode(/^[A-Za-z]*$/, "string.alpha"),
+		alphanumeric: () => regexStringNode(/^[\dA-Za-z]*$/, "string.alphanumeric"),
 		hex,
-		base58,
+		base58: () => regexStringNode(/^[1-9A-HJ-NP-Za-km-z]+$/, "string.base58"),
 		base64,
+		boolean: stringBoolean,
 		capitalize,
 		creditCard,
 		date: stringDate,
-		digits: regexStringNode(/^\d*$/, "only digits 0-9"),
+		digits: () => regexStringNode(/^\d*$/, "string.digits"),
 		email,
 		integer: stringInteger,
 		ip,
 		json,
 		lower,
 		normalize,
+		// unanchored: any one character that isn't whitespace
+		nonblank: () => regexStringNode(/\S/, "string.nonblank"),
 		numeric: stringNumeric,
 		regex,
 		semver,
@@ -938,36 +975,40 @@ export const string = Scope.module(
 	{
 		name: "string"
 	}
-)
+) as never
+
+type string$ = {
+	root: string
+	alpha: string
+	alphanumeric: string
+	hex: string
+	base58: string
+	base64: Submodule<base64$>
+	boolean: Submodule<stringBoolean$>
+	capitalize: Submodule<capitalize$>
+	creditCard: string
+	date: Submodule<stringDate$>
+	digits: string
+	email: string
+	integer: Submodule<stringInteger$>
+	ip: Submodule<ip$>
+	json: Submodule<stringJson$>
+	lower: Submodule<lower$>
+	normalize: Submodule<normalize$>
+	nonblank: string
+	numeric: Submodule<stringNumeric$>
+	regex: string
+	semver: string
+	trim: Submodule<trim$>
+	upper: Submodule<upper$>
+	url: Submodule<url$>
+	uuid: Submodule<uuid$>
+}
 
 export declare namespace string {
 	export type module = Module<string.submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<string$>
 
-	export type $ = {
-		root: string
-		alpha: string
-		alphanumeric: string
-		hex: string
-		base58: string
-		base64: base64.submodule
-		capitalize: capitalize.submodule
-		creditCard: string
-		date: stringDate.submodule
-		digits: string
-		email: string
-		integer: stringInteger.submodule
-		ip: ip.submodule
-		json: stringJson.submodule
-		lower: lower.submodule
-		normalize: normalize.submodule
-		numeric: stringNumeric.submodule
-		regex: string
-		semver: string
-		trim: trim.submodule
-		upper: upper.submodule
-		url: url.submodule
-		uuid: uuid.submodule
-	}
+	export type $ = string$
 }

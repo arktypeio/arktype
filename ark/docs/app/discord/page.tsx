@@ -2,8 +2,10 @@ import { redirect } from "next/navigation"
 import { defineMetadata } from "../metadata.ts"
 
 export const metadata = defineMetadata({
-	title: "ArkType Discord",
-	ogImage: "ogDiscord.png"
+	title: "Discord",
+	ogImage: "ogDiscord.png",
+	url: "/discord",
+	sharedTitle: "Discord · ArkType"
 })
 
 export default function DiscordPage() {
