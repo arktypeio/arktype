@@ -1,7 +1,6 @@
 {
 	"recommendations": [
 		"oxc.oxc-vscode",
-		"dbaeumer.vscode-eslint",
 		// Language support from the repo's pinned TypeScript 7
 		"TypeScriptTeam.native-preview",
 		// Run/debug tests inline via VSCode's Test Explorer

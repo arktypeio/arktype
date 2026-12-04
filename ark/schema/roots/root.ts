@@ -1,3 +1,4 @@
+// oxlint-disable-next-line typescript/consistent-type-imports -- `inferred` keys a declared field, a value position
 import {
 	arkKind,
 	arrayEquals,

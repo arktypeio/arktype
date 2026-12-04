@@ -1132,8 +1132,8 @@ export class StructureGen extends Gen {
 		for (let i = 0; i < n; i++)
 			def.push(this.chance(0.8) ? this.stringDef() : this.operandDef(0))
 		if (this.chance(0.5)) def.push(":", this.stringDef())
-		else if (this.chance(0.1)) def.push(":")
 		// eslint-disable-next-line no-dupe-else-if -- each chance() draws anew
+		else if (this.chance(0.1)) def.push(":")
 		else if (this.chance(0.1)) def.push(":", "string", ":", "number")
 		return def
 	}

@@ -1,0 +1,31 @@
+{
+	"jsPlugins": [{ "name": "import-js", "specifier": "eslint-plugin-import" }],
+	"overrides": [
+		{
+			"files": [
+				"**/ark/type/**",
+				"**/ark/schema/**",
+				"**/ark/sets/**",
+				"**/ark/util/**"
+			],
+			"rules": {
+				"import-js/no-extraneous-dependencies": [
+					"warn",
+					{ "devDependencies": true }
+				]
+			}
+		},
+		{
+			"files": ["**/ark/attest/**", "**/ark/fs/**", "**/ark/docs/**"],
+			"rules": {
+				"import-js/no-extraneous-dependencies": "warn"
+			}
+		},
+		{
+			"files": ["**/__tests__/**", "**/*.bench.ts", "**/*.test.ts"],
+			"rules": {
+				"import-js/no-extraneous-dependencies": "off"
+			}
+		}
+	]
+}

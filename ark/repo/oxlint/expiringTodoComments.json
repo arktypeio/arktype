@@ -1,0 +1,9 @@
+{
+	"jsPlugins": [{ "name": "unicorn-js", "specifier": "eslint-plugin-unicorn" }],
+	"rules": {
+		"unicorn-js/expiring-todo-comments": [
+			"warn",
+			{ "allowWarningComments": false }
+		]
+	}
+}

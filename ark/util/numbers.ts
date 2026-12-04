@@ -39,7 +39,7 @@ export type NonNegativeIntegerLiteral<n extends bigint = bigint> =
  */
 export const wellFormedNumberMatcher: RegExp =
 	// sources are public (keywords, JSON Schema), so keep their groups
-	// eslint-disable-next-line unicorn/better-regex
+	// eslint-disable-next-line unicorn-js/better-regex
 	/^(?:(?!^-0\.?0*$)(?:-?(?:(?:0|[1-9]\d*)(?:\.\d*[1-9])?)))$/
 
 export const isWellFormedNumber: RegExp["test"] = s =>
