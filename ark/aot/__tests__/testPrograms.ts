@@ -1102,9 +1102,8 @@ const heldTypes: fc.Arbitrary<FragmentOf> = fc
 				:	writes[write](h, tb)
 			const fn = `bump${id}`
 			if (written && place === "containers") containers.push(written)
-			if (written && place.startsWith("fn")) {
+			if (written && place.startsWith("fn"))
 				containers.push(`export const ${fn} = () => {\n${indented(written)}\n}`)
-			}
 			const call =
 				place === "fnCalledBefore" || place === "fnCalledMid" ?
 					`${fn}()`
