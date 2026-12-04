@@ -1903,6 +1903,71 @@ console.log(type({ n: Max })({ n: 2 }) instanceof type.errors)
 		attest(missing).equals([])
 	})
 
+	it("webpack does not register ~arktype/* in unplugin's virtual filesystem via resolverFactory", async () => {
+		const root = writeFixture(
+			{
+				"main.js": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+console.log(User({ name: "Ada" }).name)
+`
+			},
+			tempPath("webpackResolverVirtual")
+		)
+		let virtualRequest: string | undefined
+		let resolvedPath: string | false | undefined
+		const probe = {
+			apply: (compiler: webpack.Compiler) => {
+				compiler.hooks.compilation.tap("probe", compilation => {
+					compilation.hooks.finishModules.tapPromise("probe", async () => {
+						for (const mod of compilation.modules) {
+							for (const dep of mod.dependencies) {
+								const req = (dep as { request?: string }).request
+								if (req?.startsWith("~arktype/")) {
+									virtualRequest = req
+									break
+								}
+							}
+							if (virtualRequest) break
+						}
+						if (!virtualRequest) return
+						const resolver = compilation.resolverFactory.get("normal")
+						resolvedPath = await new Promise<string | false | undefined>(
+							resolve =>
+								resolver.resolve({}, root, virtualRequest!, {}, (_err, res) =>
+									resolve(res)
+								)
+						)
+					})
+				})
+			}
+		}
+		const compiler = webpack({
+			mode: "production",
+			context: root,
+			entry: "./main.js",
+			target: "node",
+			devtool: false,
+			output: { path: join(root, "out") },
+			plugins: [precompile.webpack({ cwd: root }), probe]
+		})
+		await new Promise<void>((resolve, reject) => {
+			compiler.run((error, stats) => {
+				compiler.close(() => {
+					if (error) return reject(error)
+					if (stats?.hasErrors())
+						return reject(new Error(stats.toString("errors-only")))
+					resolve()
+				})
+			})
+		})
+		attest(virtualRequest?.startsWith("~arktype/")).equals(true)
+		attest(resolvedPath).equals(undefined)
+		attest(run(readFileSync(join(root, "out", "main.js"), "utf8"))).equals(
+			"Ada\n"
+		)
+	})
+
 	it("keeps a configured worker until its config changes", async () => {
 		const root = tempPath("watched")
 		const write = (file: string, text: string) =>

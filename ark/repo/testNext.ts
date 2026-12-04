@@ -521,6 +521,29 @@ assertRendered("webpack", build(webpack, "--webpack"))
 
 assertPruned("webpack")
 
+// Next's TraceEntryPointsPlugin calls webpack's normal resolver directly;
+// ~arktype/* must not leak into .nft.json as nonexistent _virtual_ paths
+const nftFilesIn = (dir: string): string[] =>
+	readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+		const full = join(dir, entry.name)
+		return (
+			entry.isDirectory() ? nftFilesIn(full)
+			: entry.name.endsWith(".nft.json") ? [full]
+			: []
+		)
+	})
+for (const nftFile of nftFilesIn(join(appDir, ".next"))) {
+	const { files } = JSON.parse(readFileSync(nftFile, "utf8")) as {
+		files: string[]
+	}
+	const virtualEntries = files.filter(file => file.includes("_virtual_"))
+	if (virtualEntries.length) {
+		throw new Error(
+			`webpack build leaked virtual modules into ${nftFile}: ${virtualEntries.join(", ")}`
+		)
+	}
+}
+
 console.log(
 	"▲ Building it with webpack, Next leaving the pages router's dependencies external..."
 )

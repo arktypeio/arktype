@@ -1,5 +1,9 @@
 # @ark/aot
 
+## 3.0.3
+
+- Stopped `@ark/aot/unplugin` from resolving `~arktype/*` in webpack's `resolveId` hook (webpack already loads them via the `arktype:` scheme), preventing nonexistent `_virtual_%00~arktype%2F*` entries from leaking into Next.js `.nft.json` build traces under `next build --webpack` (#1826).
+
 ## 3.0.2
 
 - Cut standalone bundle sizes across presets and error modes:

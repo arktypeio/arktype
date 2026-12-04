@@ -1522,6 +1522,12 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 					this.error(message)
 				}
 				if (id.startsWith("~arktype/")) {
+					// webpack loads ~arktype/* through the `arktype:` scheme in
+					// normalModuleFactory.hooks.beforeResolve; returning a virtual id
+					// here lets direct resolverFactory callers (like Next.js's
+					// TraceEntryPointsPlugin) create in-memory `_virtual_` VFS entries
+					// that miss depModMap and leak into `.nft.json` build traces
+					if (meta.framework === "webpack") return
 					const problem = importer && copiedProblemOf(this, id, importer)
 					return problem ? refuse(problem) : virtual + id
 				}
