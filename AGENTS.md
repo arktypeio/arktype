@@ -78,3 +78,8 @@ To add a number keyword, use `node("intersection", …)` with a `domain` node an
 - `experimentalTernaries: true`: `?` at end of line, `:` on next line
 - `arrowParens: "avoid"`: `x => x` not `(x) => x`
 - Tests use `attest` with `.snap()` for snapshots
+
+## Releases & Versioning
+
+- Any release touching `arktype`, `@ark/aot`, or `@ark/util` must bump all published packages in lockstep via `pnpm bump` (updating `arkAotVersion`, `arktypeVersion`, `arkUtilVersion`, `precompiledForArktype_*`, docs, and changelogs; gated by `ark/repo/__tests__/versions.test.ts`).
+- Leaf packages (`@ark/attest`, `@ark/fs`, `arkregex`) may bump solo when `arktype` is unchanged.
