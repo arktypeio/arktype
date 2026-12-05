@@ -381,7 +381,10 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		else if (
 			!sequence &&
 			rejection === "false" &&
-			this.children.every(child => child.jsCond !== undefined)
+			// a structure's conjunction is a condition, or its Allows called
+			this.children.every(
+				child => child.jsCond !== undefined || child.is("structure")
+			)
 		) {
 			js.return(
 				this.children.map(child => `(${js.condition(child)})`).join(" && ") ||
