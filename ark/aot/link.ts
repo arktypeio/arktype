@@ -2564,17 +2564,19 @@ class Linker {
 				)
 				return commit()
 			}
-			if (
-				(helper === "dDef" || helper === "dDefF") &&
-				(parent.arguments.length === 4 || parent.arguments.length === 5)
-			) {
-				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
-				read.unit.edits.appendLeft(
-					parent.arguments[parent.arguments.length - 1].end,
-					parent.arguments.length === 4 ?
-						`, void 0, ${copiedMsg}`
-					:	`, ${copiedMsg}`
+			// msg is dDef's fifth argument, before the rarer defaultsUndefined
+			if (helper === "dDef" || helper === "dDefF") {
+				const [, , , def, msg] = parent.arguments
+				if (
+					!def ||
+					(msg &&
+						(msg.type !== "UnaryExpression" || msg.operator !== "void")) ||
+					parent.arguments.length > 6
 				)
+					return false
+				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
+				if (msg) read.unit.edits.overwrite(msg.start, msg.end, copiedMsg)
+				else read.unit.edits.appendLeft(def.end, `, ${copiedMsg}`)
 				return commit()
 			}
 		}

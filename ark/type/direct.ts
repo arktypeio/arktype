@@ -782,8 +782,8 @@ export const dDef = (
 	k: string,
 	fn: DirectCheck,
 	def: unknown,
-	defsUndef?: 1,
-	msg?: string
+	msg?: string,
+	defsUndef?: 1
 ): boolean => {
 	const ch = un(fn)
 	return pr.length && probeK(d, k, ch, 5 | (defsUndef ? 2 : 0), def, msg) ?
@@ -796,8 +796,8 @@ export const dDefF = (
 	k: string,
 	fn: DirectCheck,
 	write: DirectDefaultWrite,
-	defsUndef?: 1,
-	msg?: string
+	msg?: string,
+	defsUndef?: 1
 ): boolean => {
 	const ch = un(fn)
 	return pr.length && probeK(d, k, ch, 9 | (defsUndef ? 2 : 0), write, msg) ?

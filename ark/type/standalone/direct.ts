@@ -668,9 +668,9 @@ const writeDirectProp = (
 			const valRef = readDirectHot(js, prop.value)
 			const undefArg = prop.defaultsUndefined ? "1" : undefined
 			if (isLiteralDefault(prop))
-				return `runtime.dDef(${formatInlineArgs("d", keyLit, valRef, writeLiteral(js, prop.default), undefArg)})`
+				return `runtime.dDef(${formatInlineArgs("d", keyLit, valRef, writeLiteral(js, prop.default), undefined, undefArg)})`
 
-			return `runtime.dDefF(${formatInlineArgs("d", keyLit, valRef, writeDefaultWrite(js, prop), undefArg)})`
+			return `runtime.dDefF(${formatInlineArgs("d", keyLit, valRef, writeDefaultWrite(js, prop), undefined, undefArg)})`
 		}
 		if (!deletes) {
 			const narrow =
