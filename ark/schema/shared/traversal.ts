@@ -32,7 +32,6 @@ import {
 	type CompactApply,
 	type FailureContext,
 	type FailureSite,
-	type MissingText,
 	type SiteContext,
 	type UnionSite
 } from "./issues.ts"
@@ -246,15 +245,21 @@ export class InternalTraversal implements FailureContext {
 		apply: CompactApply,
 		data: unknown,
 		key: PropertyKey,
-		...missing: MissingText
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
 	): boolean | undefined {
 		this.path.push(key)
 		// read first, as only a value that's undefined can be a missing key's,
 		// and whether a key any site passes is in data is a call
 		const value = (data as Record<PropertyKey, unknown>)[key]
 		const stops =
-			value === undefined && missing.length && !(key in (data as object)) ?
-				this._e(data, "required", ...missing)
+			(
+				value === undefined &&
+				arguments.length > 3 &&
+				!(key in (data as object))
+			) ?
+				this._e(data, "required", expected, message, text)
 			:	!apply(value, this)
 		this.path.pop()
 		return stops

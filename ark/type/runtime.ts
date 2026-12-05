@@ -123,6 +123,7 @@ export {
 	failsKey,
 	failsKeySite,
 	failsSite,
+	failsVal,
 	FirstIssues,
 	FirstIssueTraversal,
 	fixConfig,

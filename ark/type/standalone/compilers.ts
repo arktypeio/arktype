@@ -100,7 +100,7 @@ class StandaloneCompiler extends TraversalCompiler {
 		// a context has nothing a missing key fails, so its key is only entered
 		return key === undefined ?
 				`ctx._e(${data}, ${failure})`
-			:	`ctx._k((data, ctx) => !ctx._e(data, ${failure}), ${data}, ${key})`
+			:	`runtime.failsVal(ctx, ${data}, ${key}, ${failure})`
 	}
 
 	// what a ctx is passed after data for a site written from literals that's
