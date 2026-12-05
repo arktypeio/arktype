@@ -80,6 +80,7 @@ class StandaloneCompiler extends TraversalCompiler {
 	override readonly readsApplied = true
 	// named for its content as compiled, before the size forms that follow from it
 	readonly naming: boolean = this.link.unit === undefined
+	protected readonly forSize: boolean = false
 
 	// A site written from literals fails as them: its code, what it expects
 	// and its message, passed to the ctx where it fails, so a bundle holds no
@@ -184,7 +185,7 @@ class StandaloneCompiler extends TraversalCompiler {
 	// which a function reading the key by its value would slow at every valid
 	// key of invalid data. A size build writes its own forms
 	override optionalKeyHolds(key: string, fails: string): string {
-		if (!this.shortest) {
+		if (!this.forSize) {
 			const applied = appliedAt(fails, key)
 			if (applied) {
 				return applied[0] ?
@@ -200,7 +201,7 @@ class StandaloneCompiler extends TraversalCompiler {
 		fails: string,
 		missing: string
 	): string {
-		if (!this.shortest) {
+		if (!this.forSize) {
 			const applied = appliedAt(fails, key)
 			if (applied) {
 				const plainPrefix = `runtime.failsKey(ctx, data, ${key}, "required", `
@@ -309,7 +310,7 @@ class StandaloneCompiler extends TraversalCompiler {
 					inlined(writeSiteOf(value, JSON.stringify, "keySiteOf", missing))
 				:	ref
 		}
-		if (!this.shortest) {
+		if (!this.forSize) {
 			const inlineMissing = inlineMissingOf(site)
 			if (inlineMissing) {
 				if (!value) {
@@ -352,14 +353,14 @@ class StandaloneCompiler extends TraversalCompiler {
 		says: string | undefined,
 		node: BaseNode
 	): string | undefined {
-		if (this.shortest || says !== undefined) return
+		if (this.forSize || says !== undefined) return
 		const failure = this.failureOf(this.site(node))
 		if (failure === undefined) return
 		return `runtime.applyPred(ctx, ${predicate}, data, ${failure})`
 	}
 
 	override requiredEnumHolds(prop: BaseNode, key: string): string | undefined {
-		if (this.shortest) return
+		if (this.forSize) return
 		const { value, errorCtx } = prop as nodeOfKind<"required">
 		if (!onlyMisses(value)) return
 		const values = stringEnumValuesOf(value)
@@ -374,7 +375,7 @@ class StandaloneCompiler extends TraversalCompiler {
 	}
 
 	override enumApply(node: UnionNode): string | undefined {
-		if (this.shortest) return
+		if (this.forSize) return
 		const values = stringEnumValuesOf(node)
 		if (!values) return
 		return `!runtime.enumKey(ctx, data, void 0, ${values.map(v => JSON.stringify(v)).join(", ")})`
@@ -820,6 +821,9 @@ class UnifiedCompiler extends StandaloneCompiler {
 	// a key's union value is applied by its own traversal, which allows unpassed
 	override failingSiteOf(): undefined {}
 	override failingApplyOf(): undefined {}
+	override applyPredicate(): undefined {}
+	override requiredEnumHolds(): undefined {}
+	override enumApply(): undefined {}
 
 	// read where it fails, as a site is, so a unit needn't receive it. Each
 	// stops where it's passed no ctx, as failsAtKey does at a key
@@ -906,6 +910,7 @@ class UnifiedFirstIssueCompiler extends UnifiedCompiler {
 // writes Allows' checks as the returns they stand for
 const forSize = (compiler: typeof StandaloneCompiler) =>
 	class extends compiler {
+		override readonly forSize = true
 		override readonly shortest: boolean = !this.naming
 		// a literal of the values a copy holds is shorter than one of nulls
 		override readonly copiesValues: boolean = this.shortest

@@ -618,14 +618,9 @@ interface BaseCreatorInfo {
 	rtName: string
 }
 
+// factory helpers whose argument is unwrapped once by un() at construction time;
+// per-call helpers (dOpt, dDef, dAr, dNa, ...) call their check directly and must keep ._ / .allows
 const directUnwrapArg: Record<string, number> = {
-	dOpt: 2,
-	dDef: 2,
-	dDefF: 2,
-	dHas: 2,
-	dReq: 1,
-	dAr: 1,
-	dOptA: 2,
 	dArr: 0,
 	dArrT: 0,
 	dArrF: 0,
@@ -638,17 +633,9 @@ const directUnwrapArg: Record<string, number> = {
 	dRec: 0,
 	dNu: 0,
 	dSay: 0,
-	dNa: 1,
-	dOptNa: 2,
 	dNaFR: 0,
-	dNaP: 1,
-	dOptNaP: 2,
-	dNaBy: 1,
-	dOptNaBy: 2,
 	dNaFP: 0,
 	dNaF: 0,
-	dNaRej: 1,
-	dOptNaRej: 2,
 	dNaRejF: 0,
 	dObjKOr: 0
 }
