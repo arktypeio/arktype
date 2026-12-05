@@ -27,7 +27,7 @@ import {
 	type SiteContext
 } from "arktype/schema/runtime"
 import type { Fn } from "@ark/util"
-import { describeValues, type Checker } from "./checkers.ts"
+import { describeValues, printValue, type Checker } from "./checkers.ts"
 import { failsBranches, stops } from "./runtime.ts"
 
 export { hasOwn }
@@ -709,7 +709,7 @@ export const dNRX = ((
 
 export const dU = ((
 	value: unknown,
-	description = typeof value === "string" ? JSON.stringify(value) : `${value}`
+	description = printValue(value)
 ): DirectCheck => {
 	const f: DirectCheck = (v, c, m) => v === value || dFail(v, f, c, "unit", m)
 	return dPure(f, description)

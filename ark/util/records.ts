@@ -305,6 +305,9 @@ export const defineProperties: <base extends object, merged extends object>(
 export const defineProperty: typeof Object.defineProperty =
 	/* @__PURE__ */ (() => Object.defineProperty)()
 
+export const setPrototypeOf: typeof Object.setPrototypeOf =
+	/* @__PURE__ */ (() => Object.setPrototypeOf)()
+
 export const defineValue = (
 	o: object,
 	k: PropertyKey,

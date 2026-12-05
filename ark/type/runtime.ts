@@ -31,6 +31,7 @@ import {
 	messageOf,
 	readsContext,
 	runtimeConfig,
+	setPrototypeOf,
 	sharedMessageOf,
 	stopsAtFirst,
 	supportedJsonSchemaTargets,
@@ -232,7 +233,7 @@ export const precompiledForArktype_3_0_4 = true
 export const assign = /* @__PURE__ */ (() => Object.assign)()
 export const is = /* @__PURE__ */ (() => Object.is)()
 export const freeze = /* @__PURE__ */ (() => Object.freeze)()
-export const setPrototypeOf = /* @__PURE__ */ (() => Object.setPrototypeOf)()
+export { setPrototypeOf }
 
 /**
  * #### a Type precompiled to validate without arktype, frozen with what it holds

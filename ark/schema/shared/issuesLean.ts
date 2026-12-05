@@ -386,6 +386,8 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 		message: issue.message
 	})
 
+const identMatcher = /^[$_a-z][\w$]*$/i
+
 // the path as issues.ts writes it
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
@@ -394,7 +396,7 @@ export const pathOf = (issue: {
 	for (const k of issue.path) {
 		path +=
 			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !/^[$_a-z][\w$]*$/i.test(String(k)) ?
+			: bracketsKeys && !identMatcher.test(String(k)) ?
 				`[${JSON.stringify(k) ?? String(k)}]`
 			:	(path && ".") + String(k)
 	}
@@ -437,31 +439,25 @@ const isLabeledIssue = (
 
 // an issue's line of a summary, as issues.ts's issueLineOf
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage =
-		writesText || labelsValues ? messageOf(issue) : undefined
-	const message =
-		issue.message ??
-		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
+	if (listsUnions && (issue as ArkIssue)._l !== undefined)
+		return (issue as ArkIssue)._l!
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	return (
-		listsUnions && (issue as ArkIssue)._l !== undefined ?
-			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
-			labeledPathOf(issue) + message
-		: path ?
-			path +
-			((
-				writesText &&
-				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage!)
-			) ?
-				": "
-			:	" ") +
-			message
-		:	message
-	)
+	if ((writesText || labelsValues) && issue.message !== undefined) {
+		const defaultMessage = messageOf(issue)
+		if (labelsValues && isLabeledIssue(issue, issue.message, defaultMessage))
+			return labeledPathOf(issue) + issue.message
+		if (
+			writesText &&
+			path &&
+			!(issue.message === "is invalid" && issue.expected === "valid") &&
+			!issue.message.startsWith(defaultMessage)
+		)
+			return path + ": " + issue.message
+	}
+	const message = issue.message ?? messageOf(issue)
+	return path ? path + " " + message : message
 }
 
 // an issue's line of a summary, as issues.ts's lineOf
