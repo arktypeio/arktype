@@ -174,6 +174,8 @@ export abstract class BaseProp<
 			})
 		) {
 			if (js.trav === "Apply") {
+				const enumHolds = js.requiredEnumHolds?.(this, key)
+				if (enumHolds !== undefined) return enumHolds
 				// a value a condition decides is checked by it before it's applied,
 				// a union by its branches
 				const condition =

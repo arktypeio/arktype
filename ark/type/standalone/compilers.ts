@@ -358,6 +358,28 @@ class StandaloneCompiler extends TraversalCompiler {
 		return `runtime.applyPred(ctx, ${predicate}, data, ${failure})`
 	}
 
+	override requiredEnumHolds(prop: BaseNode, key: string): string | undefined {
+		if (this.shortest) return
+		const { value, errorCtx } = prop as nodeOfKind<"required">
+		if (!onlyMisses(value)) return
+		const values = stringEnumValuesOf(value)
+		if (!values) return
+		const site = issueSiteOf({
+			v: discriminantTextOf(value),
+			m: errorCtx
+		} as never)
+		const missing = missingDescriptionOf(site)
+		if (missing === undefined || missing !== formatEnumValues(values)) return
+		return `!runtime.enumKey(ctx, data, ${key}, ${values.map(v => JSON.stringify(v)).join(", ")})`
+	}
+
+	override enumApply(node: UnionNode): string | undefined {
+		if (this.shortest) return
+		const values = stringEnumValuesOf(node)
+		if (!values) return
+		return `!runtime.enumKey(ctx, data, void 0, ${values.map(v => JSON.stringify(v)).join(", ")})`
+	}
+
 	// a union no branch allows reports what each branch's first issue expected,
 	// unless it can only be what its description lists
 	override unionFails(node: UnionNode): string {
@@ -528,6 +550,33 @@ const onlyMisses = (value: BaseNode): value is UnionNode =>
 	!value.missLists &&
 	!value.hasAlias &&
 	Object.values(value.discriminant.cases).every(c => c === true)
+
+const formatEnumValues = (values: readonly string[]): string =>
+	`"${values.slice(0, -1).join('", "')}" or "${values[values.length - 1]}"`
+
+// string-literal units of a union whose miss expects their formatted JSON list
+const stringEnumValuesOf = (value: BaseNode): string[] | undefined => {
+	if (!onlyMisses(value) || value.branches.length < 3) return
+	const values: string[] = []
+	for (const branch of value.branches) {
+		if (
+			!branch.is("unit") ||
+			typeof branch.unit !== "string" ||
+			!branch.unit ||
+			/["\\\r\n]/.test(branch.unit)
+		)
+			return
+		values.push(branch.unit)
+	}
+	const discContext = discriminantContextOf(value)
+	if (
+		!isInlineSite(discContext) ||
+		!isDescribed(discContext) ||
+		discContext.description !== formatEnumValues(values)
+	)
+		return
+	return values
+}
 
 // arktype writes a union's text from its branches' first issues unless it's
 // written its own

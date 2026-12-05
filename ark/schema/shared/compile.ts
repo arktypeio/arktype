@@ -332,6 +332,8 @@ export abstract class NodeCompiler extends CompiledFunction<
 		says: string | undefined,
 		node: BaseNode
 	): string | undefined
+	requiredEnumHolds?(prop: BaseNode, key: string): string | undefined
+	enumApply?(node: UnionNode): string | undefined
 
 	// returns the call of a function its unit declares for a rare path
 	abstract outline(

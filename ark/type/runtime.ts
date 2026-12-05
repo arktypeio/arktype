@@ -1067,6 +1067,24 @@ export const reqKeyByM = ((
 			message
 		)) satisfies Fn
 
+// checks a string-literal enum on the cold error path (at `key` of `data`, or
+// `data` itself when `key` is undefined), naming the key and each literal once
+// and formatting the expected list only on failure
+export const enumKey = ((
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey | undefined,
+	...values: string[]
+): boolean | undefined => {
+	const value =
+		key === undefined ? data : (data as Record<PropertyKey, unknown>)[key]
+	if (values.includes(value as string)) return false
+	const expected = `"${values.slice(0, -1).join('", "')}" or "${values[values.length - 1]}"`
+	return key === undefined ?
+			ctx._e(data, "discriminant", expected)
+		:	failsKey(ctx, data, key, "discriminant", expected)
+}) satisfies Fn
+
 // applies a narrow predicate that may report issues on ctx itself, adding the
 // default predicate issue only if it returned falsy without reporting one
 export const applyPred = ((
