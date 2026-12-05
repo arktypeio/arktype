@@ -27,6 +27,7 @@ import {
 	labeledIssue,
 	labelsValues,
 	mergeIssues,
+	messageOf,
 	readsContext,
 	runtimeConfig,
 	sharedMessageOf,
@@ -1171,9 +1172,11 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const ctx = new FirstIssues()
-	issuesOf(unread._a, unread._d, ctx)
-	return (unread._1 = ctx.issues[0])
+	// its message written alone, as reading the scratch errors' issues would
+	// define their toJSON, which costs more than finding the issue does
+	const issue = issuesOf(unread._a, unread._d, new FirstIssues())[0]
+	issue.message ??= messageOf(issue)
+	return (unread._1 = issue as WrittenIssue)
 }
 
 // errors "none"'s failure, its one issue built once read
