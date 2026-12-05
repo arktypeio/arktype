@@ -1,4 +1,4 @@
-import type { array } from "@ark/util"
+import { defineProperty, type array } from "@ark/util"
 import type { ArkErrorCode } from "./errors.ts"
 import type {
 	ArkIssue,
@@ -181,7 +181,7 @@ const Issues: new () => Issues = (
 					throw new definedThrown(this as never)
 				const thrown = Error(this.summary)
 				thrown.name = "TraversalError"
-				throw Object.defineProperty(thrown, "arkErrors", { value: this })
+				throw defineProperty(thrown, "arkErrors", { value: this })
 			}
 
 			toJSON(): readonly IssueJson[] {
@@ -256,7 +256,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 	for (const issue of issues) issue.message ??= messageOf(issue)
 	return (issues as IssuesWithToJson).toJSON ?
 			(issues as WrittenIssue[])
-		:	(Object.defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
+		:	(defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
 }
 
 export class FirstIssues extends Issues {
@@ -370,7 +370,7 @@ export const isCustomIssue = (issue: ArkIssue): boolean =>
 
 // as issues.ts's codedIssue, labeledIssue, notedAs and movedIssue
 export const codedIssue = <issue extends ArkIssue>(issue: issue): issue =>
-	Object.defineProperty(issue, "_c", { value: 2 })
+	defineProperty(issue, "_c", { value: 2 })
 
 export const notedAs = (issue: ArkIssue, copy: ArkIssue): ArkIssue =>
 	labelsValues && issue._n !== undefined ? labeledIssue(copy, issue._n)
@@ -506,7 +506,7 @@ const ThrownIssues: new (errors: Issues) => ThrownIssues =
 				// assigned, as a field's initializer compiles where the class is defined
 				this.name = "TraversalError"
 				// defined, so it's neither enumerable nor writable
-				Object.defineProperty(this, "arkErrors", { value: errors })
+				defineProperty(this, "arkErrors", { value: errors })
 			}
 		}))()
 
@@ -518,8 +518,7 @@ export { ThrownIssues as TraversalError }
 export const labeledIssue = <issue extends ArkIssue>(
 	issue: issue,
 	label: string
-): issue =>
-	Object.defineProperty(issue, "_n", { value: label, configurable: true })
+): issue => defineProperty(issue, "_n", { value: label, configurable: true })
 
 // as issues.ts's labeledPathOf
 export const labeledPathOf = (issue: {

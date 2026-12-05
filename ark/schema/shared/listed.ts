@@ -1,5 +1,4 @@
-import type { array } from "@ark/util"
-import type { ArkErrorCode } from "./errors.ts"
+import { defineProperty, type array } from "@ark/util"
 import { labelsValues, rewritesUnions, writesText } from "./issueFeatures.ts"
 import {
 	isCustomIssue,
@@ -81,37 +80,46 @@ export const sharedMessageOf = (
 
 // a union's issue, which says what its branches' first issues did: its line
 // of a summary with their paths whole, and its message and what it expects
-// with them from its own, as arktype's union is written
-class ListedIssue implements ArkIssue {
-	code: ArkErrorCode = "union"
-	declare path: PropertyKey[]
-	declare data: unknown
-	declare errors: readonly ArkIssue[]
-	declare expected: string
-	declare message: string
-	// private, so only what an issue's readers see is its own
-	#line: string | undefined
-
-	constructor(
-		path: PropertyKey[],
-		data: unknown,
-		errors: readonly ArkIssue[],
-		// undefined where its message is written after its path, as any issue's is
-		line: string | undefined,
-		expected: string,
-		message = expected
-	) {
-		this.path = path
-		this.data = data
-		this.errors = errors
-		this.expected = expected
-		this.message = message
-		this.#line = line
+// with them from its own, as arktype's union is written. _l and _m are defined
+// non-enumerable so only what an issue's readers see is enumerable
+const listedOf = (
+	path: PropertyKey[],
+	data: unknown,
+	errors: readonly ArkIssue[],
+	// undefined where its message is written after its path, as any issue's is
+	line: string | undefined,
+	expected: string,
+	message = expected,
+	write?: (errors: readonly ArkIssue[]) => string
+): ArkIssue => {
+	const issue: ArkIssue = {
+		code: "union",
+		path,
+		data,
+		errors,
+		expected,
+		message
 	}
-
-	get _l(): string | undefined {
-		return this.#line
+	if (line !== undefined) defineProperty(issue, "_l", { value: line })
+	if (rewritesUnions && write) {
+		defineProperty(issue, "_m", {
+			value(this: ArkIssue, prefix: array<PropertyKey>): ArkIssue {
+				const moved = movedBy(this.errors!, error => [...prefix, ...error.path])
+				// moved alike, its errors' paths from its own are as they
+				// were, as is a message that names none
+				return listedOf(
+					[...prefix, ...this.path],
+					this.data,
+					moved,
+					this._l === undefined ? undefined : write(moved),
+					this.expected!,
+					this.message,
+					write
+				)
+			}
+		})
 	}
+	return issue
 }
 
 export type UnionIssueOf = (
@@ -162,7 +170,7 @@ const basesIssueOf = (
 	}
 	const expected = describe(errors.map(error => error.expected!))
 	// written after its path, as any issue saying what it expects is
-	const issue = new ListedIssue(
+	const issue = listedOf(
 		path.slice(),
 		data,
 		[],
@@ -177,7 +185,6 @@ const basesIssueOf = (
 // a union's issue of its branches' errors: what they share, said after its
 // path as a sentence, else what listing them writes
 const listed = (
-	Issue: typeof ListedIssue,
 	path: PropertyKey[],
 	data: unknown,
 	errors: readonly ArkIssue[],
@@ -187,9 +194,15 @@ const listed = (
 	const line = write(errors)
 	const expected = writeFromPath(path, errors, write)
 	const shared = writesText ? sharedMessageOf(errors) : undefined
-	return shared === undefined ?
-			new Issue(path.slice(), data, errors, line, expected)
-		:	new Issue(path.slice(), data, errors, undefined, expected, shared)
+	return listedOf(
+		path.slice(),
+		data,
+		errors,
+		shared === undefined ? line : undefined,
+		expected,
+		shared,
+		write
+	)
 }
 
 // its readers, what pipes a validator and Standard Schema, only call what an
@@ -197,37 +210,14 @@ const listed = (
 // no such reader or no union. Branches whose checks are all described alike
 // describe their bases alike, so they're described by the first one's, leaving
 // out what lists them
-const issueWriterOf = (
-	write: (errors: readonly ArkIssue[]) => string,
-	describeBases: (expected: string[]) => string
-): UnionIssueOf =>
-	rewritesUnions ?
-		(() => {
-			class RewrittenIssue extends ListedIssue {
-				_m(prefix: array<PropertyKey>): ArkIssue {
-					const moved = movedBy(this.errors, error => [
-						...prefix,
-						...error.path
-					])
-					// moved alike, its errors' paths from its own are as they
-					// were, as is a message that names none
-					return new RewrittenIssue(
-						[...prefix, ...this.path],
-						this.data,
-						moved,
-						this._l === undefined ? undefined : write(moved),
-						this.expected,
-						this.message
-					)
-				}
-			}
-			return (path, data, errors) =>
-				basesIssueOf(path, data, errors, describeBases) ??
-				listed(RewrittenIssue, path, data, errors, write)
-		})()
-	:	(path, data, errors) =>
-			basesIssueOf(path, data, errors, describeBases) ??
-			listed(ListedIssue, path, data, errors, write)
+const issueWriterOf =
+	(
+		write: (errors: readonly ArkIssue[]) => string,
+		describeBases: (expected: string[]) => string
+	): UnionIssueOf =>
+	(path, data, errors) =>
+		basesIssueOf(path, data, errors, describeBases) ??
+		listed(path, data, errors, write)
 
 export const listedIssue: UnionIssueOf = /* @__PURE__ */ issueWriterOf(
 	writeListed,

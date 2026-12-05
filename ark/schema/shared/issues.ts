@@ -1,4 +1,4 @@
-import { pathAt, type array } from "@ark/util"
+import { defineProperty, pathAt, type array } from "@ark/util"
 import type { ArkErrorCode } from "./errors.ts"
 import {
 	bracketsKeys,
@@ -424,7 +424,7 @@ const Issues: IssuesClass = (
 						throw new definedThrown(this as never)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
-					throw Object.defineProperty(thrown, "arkErrors", { value: this })
+					throw defineProperty(thrown, "arkErrors", { value: this })
 				}
 
 				toJSON(): readonly IssueJson[] {
@@ -515,7 +515,7 @@ const Issues: IssuesClass = (
 						throw new definedThrown(this as never)
 					const thrown = Error(this.summary)
 					thrown.name = "TraversalError"
-					throw Object.defineProperty(thrown, "arkErrors", { value: this })
+					throw defineProperty(thrown, "arkErrors", { value: this })
 				}
 
 				toJSON(): readonly IssueJson[] {
@@ -632,7 +632,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 	for (const issue of issues) issue.message ??= messageOf(issue)
 	return (issues as IssuesWithToJson).toJSON ?
 			(issues as WrittenIssue[])
-		:	(Object.defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
+		:	(defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
 }
 
 declare namespace Issues {
@@ -765,7 +765,7 @@ export const isCustomIssue = (issue: ArkIssue): boolean =>
  * configures one holds it
  */
 export const codedIssue = <issue extends ArkIssue>(issue: issue): issue =>
-	Object.defineProperty(issue, "_c", { value: 2 })
+	defineProperty(issue, "_c", { value: 2 })
 
 /**
  * @internal a copy of an issue, noted as it was. A union reads a code's note,
@@ -934,7 +934,7 @@ const ThrownIssues: new (errors: Issues) => ThrownIssues =
 				// assigned, as a field's initializer compiles where the class is defined
 				this.name = "TraversalError"
 				// defined, so it's neither enumerable nor writable
-				Object.defineProperty(this, "arkErrors", { value: errors })
+				defineProperty(this, "arkErrors", { value: errors })
 			}
 		}))()
 
@@ -962,8 +962,7 @@ export const throwIssues = (apply: CompactApply, data: unknown): never => {
 export const labeledIssue = <issue extends ArkIssue>(
 	issue: issue,
 	label: string
-): issue =>
-	Object.defineProperty(issue, "_n", { value: label, configurable: true })
+): issue => defineProperty(issue, "_n", { value: label, configurable: true })
 
 /**
  * @internal the path a labeled issue's line writes before its message, then a

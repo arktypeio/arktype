@@ -1,5 +1,5 @@
 import { throwParseError, type Fn } from "@ark/util"
-export { hasOwn } from "@ark/util"
+export { defineProperty, hasOwn } from "@ark/util"
 import type { ArkSchemaConfig, ResolvedConfig } from "./config.ts"
 import { copyConfig, isSameConfig } from "./shared/configured.ts"
 

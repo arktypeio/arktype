@@ -11,6 +11,7 @@ import {
 	allowsInBranchBy,
 	ArkErrors,
 	codedIssue,
+	defineProperty,
 	describeActual,
 	enInfo,
 	errorsOf,
@@ -368,8 +369,8 @@ export const standardValidated = (
 			inContext(context as never, () => validator(input, undefined, null))
 		:	validator(input, undefined, null)
 	return out instanceof ArkErrors ?
-			Object.defineProperty(
-				Object.defineProperty({ issues: out.issues }, "_s", {
+			defineProperty(
+				defineProperty({ issues: out.issues }, "_s", {
 					value: () => (out as ArkErrors).summary,
 					writable: true
 				}),
@@ -393,8 +394,8 @@ export const standardResultOf = (
 	out: unknown
 ): StandardSchemaV1.Result<unknown> =>
 	out instanceof ArkErrors ?
-		Object.defineProperty(
-			Object.defineProperty({ issues: out.issues }, "_s", {
+		defineProperty(
+			defineProperty({ issues: out.issues }, "_s", {
 				value: () => (out as ArkErrors).summary,
 				writable: true
 			}),
@@ -769,8 +770,6 @@ export const codeSiteOf = ((
 })) satisfies Fn
 
 type Writer = string | Fn | undefined
-
-const defineProperty = /* @__PURE__ */ (() => Object.defineProperty)()
 
 // written once first read; keeps is 1 if the issue takes expected, 4 if its
 // actual describes its data, which a default message leaves out, 2 if its

@@ -1,3 +1,4 @@
+import { defineProperty } from "@ark/util"
 import {
 	bracketsKeys,
 	mayDefineTraversalError,
@@ -23,7 +24,7 @@ export class ArkErrors {
 		}
 		return (this._ as IssuesWithToJson).toJSON ?
 				this._
-			:	Object.defineProperty(this._, "toJSON", issuesToJson)
+			:	defineProperty(this._, "toJSON", issuesToJson)
 	}
 
 	get summary(): string {
@@ -43,7 +44,7 @@ export class ArkErrors {
 		if (mayDefineTraversalError && definedThrown) throw new definedThrown(this)
 		const thrown = Error(this.summary)
 		thrown.name = "TraversalError"
-		throw Object.defineProperty(thrown, "arkErrors", { value: this })
+		throw defineProperty(thrown, "arkErrors", { value: this })
 	}
 
 	toJSON(): readonly object[] {
@@ -98,7 +99,7 @@ const ThrownErrors: new (errors: ArkErrors) => ThrownErrors =
 			constructor(errors: ArkErrors) {
 				super(errors.summary)
 				this.name = "TraversalError"
-				Object.defineProperty(this, "arkErrors", { value: errors })
+				defineProperty(this, "arkErrors", { value: errors })
 			}
 		}))()
 
