@@ -192,7 +192,10 @@
 		// import/extensions setting, so under ESLint this rule checked nothing.
 		// oxlint's does, and finds the cycles arktype's packages are built on.
 		"import/no-cycle": "off",
-		"import/no-duplicates": ["warn", { "preferInline": true }]
+		// off: once CI builds out/, oxlint resolves distinct arktype/internal/*.ts
+		// specifiers to one module and flags them as duplicates (ESLint's version
+		// never enforced it either: it crashed on TypeScript 7)
+		"import/no-duplicates": "off"
 	},
 	"overrides": [
 		{

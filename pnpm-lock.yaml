@@ -77,6 +77,9 @@ importers:
       oxlint:
         specifier: 1.96.0
         version: 1.96.0
+      prettier:
+        specifier: 3.6.2
+        version: 3.6.2
       tsup:
         specifier: 8.5.0
         version: 8.5.0(jiti@2.7.0)(postcss@8.5.33)(tsx@4.20.6)(yaml@2.9.1)

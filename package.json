@@ -121,6 +121,7 @@
 		"knip": "5.65.0",
 		"mocha": "11.7.4",
 		"oxlint": "1.96.0",
+		"prettier": "3.6.2",
 		"tsup": "8.5.0",
 		"typescript": "catalog:"
 	},
