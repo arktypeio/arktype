@@ -266,23 +266,31 @@ const engine = /* @__PURE__ */ (() => {
 		}
 		// a key read as !("k" in d) || check(d.k) is optional, however a
 		// minifier spaces or quotes it
-		if (p)
+		if (p) {
 			for (const m of src.matchAll(
 				new RegExp(
 					`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${p === "$" ? "\\$" : p}\\s*\\)`,
 					"g"
 				)
-			))
-				for (let i = 0; i < out.length; i++)
+			)) {
+				for (let i = 0; i < out.length; i++) {
 					if (out[i][0] === m[1] && !(out[i][2] & 65))
 						out[i] = [m[1], out[i][1], out[i][2] | 1, ...out[i].slice(3)]
-		const pure = out.every(
-			op =>
-				!(op[2] & 8) &&
-				(op[2] & 64 ?
-					op[2] & 48 && isPure(op[3])
-				:	isPure(op[1] as DirectCheck))
-		)
+				}
+			}
+		}
+		// 128 marks an op whose check is already pure, so the walk calls it
+		// before entering its key without reading that check's p and t, loads
+		// megamorphic across every kind of check
+		let pure = 1
+		for (const op of out as any[]) {
+			const t = op[1]
+			if (op[2] & 8) pure = 0
+			if (op[2] & 64) {
+				if (!(op[2] & 48 && isPure(op[3]))) pure = 0
+			} else if (!isPure(t)) pure = 0
+			else if (!(appliesValues && t.t?.a)) op[2] |= 128
+		}
 		if (Object.isExtensible(fn)) {
 			fn._o = out
 			if (pure) fn.p = 1
@@ -335,7 +343,11 @@ const engine = /* @__PURE__ */ (() => {
 			const miss = v === undefined && !(k in data)
 			if (miss) {
 				if (f & 1) continue
-			} else if (!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v))
+			} else if (
+				f & 128 ?
+					t(v)
+				:	!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+			)
 				continue
 			const path = pathOf(ctx)
 			path.push(k)
