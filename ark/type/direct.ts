@@ -264,6 +264,18 @@ const engine = /* @__PURE__ */ (() => {
 		} finally {
 			pr.shift()
 		}
+		// a key read as !("k" in d) || check(d.k) is optional, however a
+		// minifier spaces or quotes it
+		if (p)
+			for (const m of src.matchAll(
+				new RegExp(
+					`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${p === "$" ? "\\$" : p}\\s*\\)`,
+					"g"
+				)
+			))
+				for (let i = 0; i < out.length; i++)
+					if (out[i][0] === m[1] && !(out[i][2] & 65))
+						out[i] = [m[1], out[i][1], out[i][2] | 1, ...out[i].slice(3)]
 		const pure = out.every(
 			op =>
 				!(op[2] & 8) &&

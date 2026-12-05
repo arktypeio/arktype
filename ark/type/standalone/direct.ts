@@ -683,6 +683,12 @@ const writeDirectProp = (
 				return `runtime.dOptA(${formatInlineArgs("d", keyLit, elRef, ...arr.rules)})`
 			}
 		}
+		// inline where a delete's transform writes the object anew: the probe
+		// reads the key as optional from !("k" in d), and the check is the
+		// value's own call, which TurboFan inlines where dOpt's call it reads
+		// at every key stays megamorphic (parse defaults 27ns, 9ns inlined)
+		if (deletes && read.startsWith("d."))
+			return `(!(${keyLit} in d) || ${readDirectHot(js, prop.value)}(${read}))`
 		return `runtime.dOpt(d, ${keyLit}, ${readDirectHot(js, prop.value)})`
 	}
 	const missing = missingOf(prop)!
