@@ -106,7 +106,7 @@
 		"@ark/attest": "link:ark/attest",
 		"@ark/fast-check": "workspace:*",
 		"@ark/fs": "workspace:*",
-		"@ark/oxfmt": "0.74.0-ternaries.0",
+		"@ark/oxfmt": "0.81.0-ternaries.0",
 		"@ark/repo": "workspace:*",
 		"@ark/util": "workspace:*",
 		"@standard-schema/spec": "1.0.0",

@@ -486,7 +486,7 @@ type InternalCaseParserFn = (
 type CaseEntry = [BaseRoot, Morph] | ["default", DefaultCase]
 
 export class InternalChainedMatchParser extends Callable<InternalCaseParserFn> {
-	$: InternalScope
+	$: InternalScope;
 	in: BaseRoot | undefined
 	protected key: Key | undefined
 	protected branches: BaseRoot[] = []

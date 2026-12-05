@@ -54,8 +54,9 @@ const checkBind =
 		const bound = bind(root, constants)
 		// writing would read what a jitless scope's tests expect unread
 		if (root.$.cfg.jitless) return bound
-		const own = (finalizedUnits.get(root) ??
-			writePrecompiledUnits([root as BaseRoot]))[key]
+		const own = (
+			finalizedUnits.get(root) ?? writePrecompiledUnits([root as BaseRoot])
+		)[key]
 		const ownBound = own && evaluate(own)[0](root, constants)
 		if (
 			!ownBound ||

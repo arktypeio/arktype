@@ -33,8 +33,8 @@ importers:
         specifier: workspace:*
         version: link:ark/fs
       '@ark/oxfmt':
-        specifier: 0.74.0-ternaries.0
-        version: 0.74.0-ternaries.0
+        specifier: 0.81.0-ternaries.0
+        version: 0.81.0-ternaries.0
       '@ark/repo':
         specifier: workspace:*
         version: link:ark/repo
@@ -795,13 +795,13 @@ packages:
     resolution: {integrity: sha512-UrcABB+4bUrFABwbluTIBErXwvbsU/V7TZWfmbgJfbkwiBuziS9gxdODUyuiecfdGQ85jglMW6juS3+z5TsKLw==}
     engines: {node: '>=10'}
 
-  '@ark/oxfmt@0.74.0-ternaries.0':
-    resolution: {integrity: sha512-lYvAo6mZf7OpRy6zh3nSeZEo/1kpUEPp0/KZ8I1aqwjZ0NlMzb+dZ6p53qor94bJBn6Hw3Bg4Y9j9mIhGH7wig==}
+  '@ark/oxfmt@0.81.0-ternaries.0':
+    resolution: {integrity: sha512-jSr/axh+SeJozYizw8I8v1HKEKUTnRwZYoJL37TJXEvExd8UqJa1yGPpUB9Fmc4TUnTjZNsWuGOu6VtSZi18fA==}
     engines: {node: ^20.19.0 || >=22.12.0}
-    os: [linux, darwin, win32]
+    os: [darwin, linux, win32, freebsd, android, openharmony]
     hasBin: true
     peerDependencies:
-      '@astrojs/compiler-rs': ^0.4.0 || ^0.5.0
+      '@astrojs/compiler-rs': ^0.5.0
       svelte: ^5.0.0
       vite-plus: '*'
     peerDependenciesMeta:
@@ -8049,7 +8049,7 @@ snapshots:
 
   '@alloc/quick-lru@5.2.0': {}
 
-  '@ark/oxfmt@0.74.0-ternaries.0':
+  '@ark/oxfmt@0.81.0-ternaries.0':
     dependencies:
       tinypool: 2.2.0
 

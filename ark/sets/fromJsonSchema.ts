@@ -1333,15 +1333,13 @@ const readObject = (
 		o.dependentSchemas !== undefined
 	)
 		structure.predicate.push(...readKeyPredicates(o, pointer, ctx))
-	if (
-		!(
-			structure.required.length ||
-			structure.optional.length ||
-			structure.index.length ||
-			structure.predicate.length ||
-			structure.undeclared === "reject"
-		)
-	)
+	if (!(
+		structure.required.length ||
+		structure.optional.length ||
+		structure.index.length ||
+		structure.predicate.length ||
+		structure.undeclared === "reject"
+	))
 		return result
 	const constrained = jsonSchemaRoot({
 		domain: $ark.kw.object,
