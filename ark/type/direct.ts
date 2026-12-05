@@ -637,18 +637,25 @@ const dStr = (
 	// bounds compared as numbers, never undefined, so each compare stays a float compare
 	const hi = max ?? Infinity
 	const lo = min ?? 0
-	const isFn = typeof test === "function"
-	const passes = (s: string): boolean =>
-		!test ||
-		(isFn ? (test as (s: string) => boolean)(s) : (test as RegExp).test(s))
-	const f: DirectCheck = (v, m) =>
-		typeof v === "string" ?
-			v.length <= hi && v.length >= lo && passes(v)
-		:	coldF[0](v, f, m)
+	// a RegExp read as a function, so a check with a test calls one; apart
+	// from a check without one, which keeps feedback of its own, where one
+	// shared by both called a megamorphic test of either kind
+	const t =
+		typeof test === "function" ? test : test && ((s: string) => test.test(s))
+	const f: DirectCheck =
+		t ?
+			(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo && t(v)
+				:	coldF[0](v, f, m)
+		:	(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo
+				:	coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
-		if (!passes(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
+		if (t && !t(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
 		if (ok && v.length > hi)
 			ok = !c._e(v, "maxLength", lenMax(max!, "character"), m)
 		if (ok && v.length < lo)
@@ -929,15 +936,19 @@ const arrOpErr: InlineOpErr = (v, ctx, msg, miss, op) =>
 		!ctx._e(v, "required", "an array", msg)
 	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
 
+// its own loop rather than arrCheck's, which every array shares: inlined
+// where it's called, el is known there, and is inlined in turn
 export const dAr = (
 	v: any,
 	el: DirectCheck,
 	max?: number,
 	min?: number
-): boolean =>
-	pr.length && probe(v, arrOpErr, 96, el, max, min) ?
-		true
-	:	arrCheck(v, el, undefined, max, min)
+): boolean => {
+	if (pr.length && probe(v, arrOpErr, 96, el, max, min)) return true
+	if (!Array.isArray(v) || v.length > max! || v.length < min!) return false
+	for (let i = 0; i < v.length; i++) if (!el(v[i])) return dAt(v, i, el)
+	return true
+}
 
 export const dOptA = (
 	d: any,
