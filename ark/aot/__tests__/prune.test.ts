@@ -1817,14 +1817,15 @@ o.run()`
 			attest(
 				typeof withBuiltin === "object" &&
 					!Array.isArray(withBuiltin) &&
-					withBuiltin.issues.mayDefineTraversalError
+					withBuiltin.issues?.mayDefineTraversalError
 			).equals(false)
 			// naming TraversalError does not force validator identity interning
 			const withThrown = await writtenFrom(
 				{
 					"/main.ts": `import { type, TraversalError } from "arktype"\nconst A = type({ name: "string" })\nconst B = type({ name: "string" })\ntry {\n\tA.assert({})\n\tB.assert({})\n} catch (e) {\n\tconsole.log(e instanceof TraversalError)\n}\n`
 				},
-				"/main.ts"
+				"/main.ts",
+				{}
 			)
 			attest(
 				Array.isArray(withThrown) &&
