@@ -497,16 +497,22 @@ var engine = /* @__PURE__ */ (() => {
 					`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${p === "$" ? "\\$" : p}\\s*\\)`,
 					"g"
 				)
-			))
-				for (let i = 0; i < out.length; i++)
+			)) {
+				for (let i = 0; i < out.length; i++) {
 					if (out[i][0] === m[1] && !(out[i][2] & 65))
 						out[i] = [m[1], out[i][1], out[i][2] | 1, ...out[i].slice(3)]
+				}
+			}
 		}
-		const pure = out.every(
-			op =>
-				!(op[2] & 8) &&
-				(op[2] & 64 ? op[2] & 48 && isPure(op[3]) : isPure(op[1]))
-		)
+		let pure = 1
+		for (const op of out) {
+			const t = op[1]
+			if (op[2] & 8) pure = 0
+			if (op[2] & 64) {
+				if (!(op[2] & 48 && isPure(op[3]))) pure = 0
+			} else if (!isPure(t)) pure = 0
+			else if (!(appliesValues && t.t?.a)) op[2] |= 128
+		}
 		if (Object.isExtensible(fn)) {
 			fn._o = out
 			if (pure) fn.p = 1
@@ -547,7 +553,11 @@ var engine = /* @__PURE__ */ (() => {
 			const miss = v === void 0 && !(k in data)
 			if (miss) {
 				if (f & 1) continue
-			} else if (!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v))
+			} else if (
+				f & 128 ?
+					t(v)
+				:	!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+			)
 				continue
 			const path = pathOf2(ctx)
 			path.push(k)
@@ -613,16 +623,21 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
 	const hi = max ?? Infinity
 	const lo = min ?? 0
-	const isFn = typeof test === "function"
-	const passes = s => !test || (isFn ? test(s) : test.test(s))
-	const f = (v, m) =>
-		typeof v === "string" ?
-			v.length <= hi && v.length >= lo && passes(v)
-		:	coldF[0](v, f, m)
+	const t = typeof test === "function" ? test : test && (s => test.test(s))
+	const f =
+		t ?
+			(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo && t(v)
+				:	coldF[0](v, f, m)
+		:	(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo
+				:	coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
-		if (!passes(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
+		if (t && !t(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
 		if (ok && v.length > hi)
 			ok = !c._e(v, "maxLength", lenMax(max, "character"), m)
 		if (ok && v.length < lo)
@@ -646,7 +661,16 @@ var dUs = (
 }
 var dOpt = (d, k, fn, m) =>
 	pr.length && probeK(d, k, fn, 1, m) ? true : !(k in d) || fn(d[k])
-var arrCheck = (d, c, ctx, max, min, msg) => {
+var failArr
+var failKey
+var failIdx = 0
+var dAt = (d, i, key) => {
+	failArr = d
+	failKey = key
+	failIdx = i
+	return false
+}
+var arrCheck = (d, c, ctx, max, min, msg, key = c) => {
 	const e =
 		!Array.isArray(d) ? ["proto", "an array"]
 		: d.length > max ? ["maxLength", lenMax(max, "item")]
@@ -655,12 +679,15 @@ var arrCheck = (d, c, ctx, max, min, msg) => {
 	if (e) return !!ctx && !ctx._e(d, e[0], e[1], msg)
 	const len = d.length
 	if (!ctx) {
-		for (let i = 0; i < len; i++) if (!c(d[i])) return false
+		for (let i2 = 0; i2 < len; i2++) if (!c(d[i2])) return dAt(d, i2, c)
 		return true
 	}
 	const canSkip = !(appliesValues && c.t?.a)
+	let i =
+		canSkip && d === failArr && key === failKey && engine.p(c) ? failIdx : 0
+	failArr = failKey = void 0
 	const path = pathOf2(ctx)
-	for (let i = 0; i < len; i++) {
+	for (; i < len; i++) {
 		const v = d[i]
 		if (canSkip && engine.p(c) && c(v)) continue
 		path.push(i)
