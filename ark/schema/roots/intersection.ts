@@ -381,9 +381,12 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		else if (
 			!sequence &&
 			rejection === "false" &&
-			// a structure's conjunction is a condition, or its Allows called
+			// a structure or predicate's conjunction is a condition, or its Allows called
 			this.children.every(
-				child => child.jsCond !== undefined || child.is("structure")
+				child =>
+					child.jsCond !== undefined ||
+					child.is("structure") ||
+					child.is("predicate")
 			)
 		) {
 			js.return(

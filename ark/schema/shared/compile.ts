@@ -327,6 +327,11 @@ export abstract class NodeCompiler extends CompiledFunction<
 	// what a key's value whose condition failed is applied by, if not its Apply
 	failingApplyOf?(value: BaseNode): string | undefined
 	addsNoIssues?(predicate: Predicate): boolean
+	applyPredicate?(
+		predicate: string,
+		says: string | undefined,
+		node: BaseNode
+	): string | undefined
 
 	// returns the call of a function its unit declares for a rare path
 	abstract outline(

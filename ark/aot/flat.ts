@@ -1736,13 +1736,24 @@ const inlineCalls: UnitsPass = ({ code, program, scopes }, s, body) => {
 				call?.type !== "CallExpression" ||
 				call.callee !== references[0].id ||
 				(call.start > fn.start && call.end < fn.end) ||
-				!passesParams(call, fn) ||
+				!passesParams(call, fn, scopes) ||
 				!readsAlike(fn)
 			)
 				continue
+			const onlyReturn =
+				(
+					fn.body.type === "BlockStatement" &&
+					fn.body.body.length === 1 &&
+					fn.body.body[0].type === "ReturnStatement" &&
+					fn.body.body[0].argument
+				) ?
+					fn.body.body[0].argument
+				:	undefined
 			const [replaced, text] =
 				fn.body.type !== "BlockStatement" ?
 					[call, `(${code.slice(fn.body.start, fn.body.end)})`]
+				: onlyReturn ?
+					[call, `(${code.slice(onlyReturn.start, onlyReturn.end)})`]
 				: (
 					call.parent?.type === "ReturnStatement" &&
 					fn.body.body[fn.body.body.length - 1]?.type === "ReturnStatement"
@@ -1971,14 +1982,19 @@ const statementEndIn = (body: string, statement: Node): number =>
 
 const passesParams = (
 	call: Node & { type: "CallExpression" },
-	fn: FunctionExpressionNode
+	fn: FunctionExpressionNode,
+	scopes?: ModuleScopes
 ) =>
-	call.arguments.length === fn.params.length &&
+	(scopes ?
+		call.arguments.length <= fn.params.length
+	:	call.arguments.length === fn.params.length) &&
 	fn.params.every(
 		(param, i) =>
 			param.type === "Identifier" &&
-			call.arguments[i].type === "Identifier" &&
-			(call.arguments[i] as { name: string }).name === param.name
+			(i < call.arguments.length ?
+				call.arguments[i].type === "Identifier" &&
+				(call.arguments[i] as { name: string }).name === param.name
+			:	!scopes!.bindingsById.get(param)?.references.length)
 	)
 
 // a function written as another is, reading what that reads, is that one, as
@@ -2253,7 +2269,8 @@ const passedToFailing = new Map([
 	["failsWith", ["ctx", "data"]],
 	["failsKeyWith", ["ctx", "data", "key"]],
 	["failsIn", ["ctx", "apply", "data", "key"]],
-	["reqKeyBy", ["ctx", "allows", "apply", "data", "key"]]
+	["reqKeyBy", ["ctx", "allows", "apply", "data", "key"]],
+	["applyPred", ["ctx", "predicate", "data"]]
 ])
 
 // the bytes of literals a function must save to be written. esbuild default,

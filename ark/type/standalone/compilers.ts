@@ -282,6 +282,17 @@ class StandaloneCompiler extends TraversalCompiler {
 		return raisesNothing(predicate)
 	}
 
+	override applyPredicate(
+		predicate: string,
+		says: string | undefined,
+		node: BaseNode
+	): string | undefined {
+		if (this.shortest || says !== undefined) return
+		const failure = this.failureOf(this.site(node))
+		if (failure === undefined) return
+		return `runtime.applyPred(ctx, ${predicate}, data, ${failure})`
+	}
+
 	// a union no branch allows reports what each branch's first issue expected,
 	// unless it can only be what its description lists
 	override unionFails(node: UnionNode): string {

@@ -965,6 +965,23 @@ export const reqKeyBy = ((
 		!allows(data[key as never], ctx) && ctx._k(apply, data, key)
 	:	failsKey(ctx, data, key, "required", expected)) satisfies Fn
 
+// applies a narrow predicate that may report issues on ctx itself, adding the
+// default predicate issue only if it returned falsy without reporting one
+export const applyPred = ((
+	ctx: InternalTraversal,
+	predicate: (data: unknown, ctx: InternalTraversal) => unknown,
+	data: unknown,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): boolean => {
+	const errN = ctx.errN
+	if (!predicate(data, ctx) && ctx.errN === errN)
+		return !ctx._e(data, code, expected, message, text)
+	return !ctx.failFast || ctx.errN === errN
+}) satisfies Fn
+
 // a union's issue where it's written its own text, expecting what its branches
 // did unless that's what's written
 export const ownIssue = ((site: FailureSite): UnionIssueOf =>
