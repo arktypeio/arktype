@@ -1869,29 +1869,24 @@ export const dAlike = ((
 		return dUnion(branches, description, alikeIssue)
 	const bs = branches.map(un)
 	const f: DirectCheck = (v, c) => {
-		if (!isCtx(c)) {
-			if (isTok(v)) return probe(v, f, 0, c)
-			for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
-			return false
-		}
+		if (!isCtx(c) && isTok(v)) return probe(v, f, 0, c)
 		for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
-		const firsts: any[] = []
-		let bases = true
-		for (let i = 0; i < bs.length; i++) {
+		if (!isCtx(c)) return false
+		// each branch's first issue, none where a write or a getter has made
+		// data valid since
+		const firsts = bs.map(b => {
 			const issues = new (stopsAtFirst ? ArkErrors : FirstIssues)()
 			issues._p = c._p.slice()
-			engine.d(bs[i], v, issues)
-			const first = issues._[0]
-			if (!first) return true
-			bases &&= /^(?:domain|proto|unit)$/.test(first.code)
-			firsts.push(first)
-		}
-		const { expected } = firsts[0]
-		if (!bases) for (const first of firsts) first.message ??= messageOf(first)
+			engine.d(b, v, issues)
+			return issues._[0]
+		})
+		if (!firsts.every(Boolean)) return true
+		for (const first of firsts) first.message ??= messageOf(first)
+		const [{ expected, message }] = firsts
 		c._.push(
-			bases ?
-				alikeOf(c._p.slice(), v, [], expected, messageOf({ expected } as never))
-			:	alikeOf(c._p.slice(), v, firsts, firsts[0].message)
+			firsts.every(first => /^(?:domain|proto|unit)$/.test(first.code)) ?
+				alikeOf(c._p.slice(), v, [], expected!, message)
+			:	alikeOf(c._p.slice(), v, firsts, message!)
 		)
 		return !isStop(c)
 	}
