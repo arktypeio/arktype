@@ -11,7 +11,6 @@ export const uuidMatcher: RegExp =
 // uuidMatcher, its classes written out: V8 loops a class counted past 3 through a
 // register, ~23 instructions per char against ~7, where charCodeAt costs ~37
 const uuidWrittenOut =
-	// eslint-disable-next-line unicorn-js/better-regex
 	/^(?:[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[1-8][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[89ABab][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]|0{8}-(?:0{4}-){3}0{12}|[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12})$/
 
 // its length rejects most strings before the RegExp
@@ -169,7 +168,6 @@ export const isIso8601Compact = (s: string): boolean => {
 // iso8601Matcher's YYYY-MM-DD and YYYY-MM-DDTHH:mm:ss with a fraction and Z or an
 // offset, which V8 tests faster than its alternations, for days every month has
 const commonIso8601 =
-	// eslint-disable-next-line unicorn-js/better-regex
 	/^\d\d\d\d-(?:0[1-9]|1[0-2])-(?:1\d|0[1-9]|2[0-8])(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[,.]\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/
 
 // a string that can't start one is rejected before the RegExps

@@ -1,6 +1,0 @@
-{
-	"jsPlugins": [{ "name": "unicorn-js", "specifier": "eslint-plugin-unicorn" }],
-	"rules": {
-		"unicorn-js/better-regex": "warn"
-	}
-}

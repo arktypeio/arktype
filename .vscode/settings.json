@@ -24,7 +24,6 @@
 		"unicorn/no-typeof-undefined": { "autofix": false },
 		"unicorn/prefer-node-protocol": { "autofix": false },
 		"unicorn/prefer-regexp-test": { "autofix": false },
-		"unicorn-js/better-regex": { "autofix": false },
 		"prefer-arrow-functions/prefer-arrow-functions": { "autofix": false }
 	},
 	"typescript.preferences.preferTypeOnlyAutoImports": true,

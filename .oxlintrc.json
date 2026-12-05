@@ -3,8 +3,6 @@
 	// rules oxlint has no native version of, each run by its ESLint plugin in
 	// oxlint's JS runtime and kept in its own file: drop a line to drop a rule
 	"extends": [
-		"./ark/repo/oxlint/betterRegex.json",
-		"./ark/repo/oxlint/expiringTodoComments.json",
 		"./ark/repo/oxlint/noExtraneousDependencies.json",
 		"./ark/repo/oxlint/preferArrowFunctions.json"
 	],

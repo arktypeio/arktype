@@ -117,7 +117,6 @@
 		"dts-bundle-generator": "9.5.1",
 		"eslint-plugin-import": "2.32.0",
 		"eslint-plugin-prefer-arrow-functions": "3.9.1",
-		"eslint-plugin-unicorn": "61.0.2",
 		"fast-check": "4.10.2",
 		"knip": "5.65.0",
 		"mocha": "11.7.4",
