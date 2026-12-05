@@ -551,8 +551,7 @@ export const dCheck = ((
 	test: (data: any) => boolean,
 	missDesc?: string
 ): DirectCheck => {
-	const f: DirectCheck = (v, m) =>
-		isTok(v) ? probe(v, f, 0, m) : !!test(v)
+	const f: DirectCheck = (v, m) => (isTok(v) ? probe(v, f, 0, m) : !!test(v))
 	return dLeaf(f, code, description, missDesc)
 }) satisfies Fn
 
@@ -787,10 +786,7 @@ export const dReq = (
 	desc?: string,
 	msg?: string,
 	text?: SiteContext["text"]
-): boolean => {
-	const ch = un(fn)
-	return isTok(v) ? probe(v, reqOpErr, 80, ch, desc, msg, text) : ch(v)
-}
+): boolean => (isTok(v) ? probe(v, reqOpErr, 80, fn, desc, msg, text) : fn(v))
 
 export const dHas = (
 	d: any,
@@ -799,22 +795,13 @@ export const dHas = (
 	desc?: string | DirectCheck,
 	msg?: string,
 	text?: SiteContext["text"]
-): boolean => {
-	const ch = un(fn)
-	return pr.length && probeK(d, k, reqOpErr, 80, ch, desc, msg, text) ?
-			true
-		:	k in d && ch(d[k])
-}
+): boolean =>
+	pr.length && probeK(d, k, reqOpErr, 80, fn, desc, msg, text) ?
+		true
+	:	k in d && fn(d[k])
 
-export const dOpt = (
-	d: any,
-	k: string,
-	fn: DirectCheck,
-	m?: string
-): boolean => {
-	const ch = un(fn)
-	return pr.length && probeK(d, k, ch, 1, m) ? true : !(k in d) || ch(d[k])
-}
+export const dOpt = (d: any, k: string, fn: DirectCheck, m?: string): boolean =>
+	pr.length && probeK(d, k, fn, 1, m) ? true : !(k in d) || fn(d[k])
 
 export const dDef = (
 	d: any,
@@ -823,12 +810,10 @@ export const dDef = (
 	def: unknown,
 	msg?: string,
 	defsUndef?: 1
-): boolean => {
-	const ch = un(fn)
-	return pr.length && probeK(d, k, ch, 5 | (defsUndef ? 2 : 0), def, msg) ?
-			true
-		:	!(k in d) || ch(d[k])
-}
+): boolean =>
+	pr.length && probeK(d, k, fn, 5 | (defsUndef ? 2 : 0), def, msg) ?
+		true
+	:	!(k in d) || fn(d[k])
 
 export const dDefF = (
 	d: any,
@@ -837,12 +822,10 @@ export const dDefF = (
 	write: DirectDefaultWrite,
 	msg?: string,
 	defsUndef?: 1
-): boolean => {
-	const ch = un(fn)
-	return pr.length && probeK(d, k, ch, 9 | (defsUndef ? 2 : 0), write, msg) ?
-			true
-		:	!(k in d) || ch(d[k])
-}
+): boolean =>
+	pr.length && probeK(d, k, fn, 9 | (defsUndef ? 2 : 0), write, msg) ?
+		true
+	:	!(k in d) || fn(d[k])
 
 // array checks
 
@@ -884,12 +867,10 @@ export const dAr = (
 	el: DirectCheck,
 	max?: number,
 	min?: number
-): boolean => {
-	const c = un(el)
-	return pr.length && probe(v, arrOpErr, 96, c, max, min) ?
-			true
-		:	arrCheck(v, c, undefined, max, min)
-}
+): boolean =>
+	pr.length && probe(v, arrOpErr, 96, el, max, min) ?
+		true
+	:	arrCheck(v, el, undefined, max, min)
 
 export const dOptA = (
 	d: any,
@@ -897,12 +878,10 @@ export const dOptA = (
 	el: DirectCheck,
 	max?: number,
 	min?: number
-): boolean => {
-	const c = un(el)
-	return pr.length && probeK(d, k, arrOpErr, 97, c, max, min) ?
-			true
-		:	!(k in d) || arrCheck(d[k], c, undefined, max, min)
-}
+): boolean =>
+	pr.length && probeK(d, k, arrOpErr, 97, el, max, min) ?
+		true
+	:	!(k in d) || arrCheck(d[k], el, undefined, max, min)
 
 // zero-wrapper array loop attachment (returns loop itself)
 export const dArrL = ((loop: DirectCheck, el: DirectCheck): DirectCheck => {
@@ -1214,12 +1193,10 @@ export const dNa = (
 	passes: (data: any) => unknown,
 	message: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return isTok(v) ?
-			probe(v, naMsgOp, 64, b, passes, message, baseMsg)
-		:	b(v) && !!passes(v)
-}
+): boolean =>
+	isTok(v) ?
+		probe(v, naMsgOp, 64, base, passes, message, baseMsg)
+	:	base(v) && !!passes(v)
 
 export const dOptNa = (
 	d: any,
@@ -1228,12 +1205,10 @@ export const dOptNa = (
 	passes: (data: any) => unknown,
 	message: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return pr.length && probeK(d, k, naMsgOp, 65, b, passes, message, baseMsg) ?
-			true
-		:	!(k in d) || (b(d[k]) && !!passes(d[k]))
-}
+): boolean =>
+	pr.length && probeK(d, k, naMsgOp, 65, base, passes, message, baseMsg) ?
+		true
+	:	!(k in d) || (base(d[k]) && !!passes(d[k]))
 
 export const dNaFR = ((
 	base: DirectCheck,
@@ -1299,12 +1274,8 @@ export const dNaP = (
 	fn: (data: any) => unknown,
 	desc?: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return isTok(v) ?
-			probe(v, naOpErr, 64, b, fn, desc, baseMsg)
-		:	b(v) && !!fn(v)
-}
+): boolean =>
+	isTok(v) ? probe(v, naOpErr, 64, base, fn, desc, baseMsg) : base(v) && !!fn(v)
 
 export const dOptNaP = (
 	d: any,
@@ -1313,12 +1284,10 @@ export const dOptNaP = (
 	fn: (data: any) => unknown,
 	desc?: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return pr.length && probeK(d, k, naOpErr, 65, b, fn, desc, baseMsg) ?
-			true
-		:	!(k in d) || (b(d[k]) && !!fn(d[k]))
-}
+): boolean =>
+	pr.length && probeK(d, k, naOpErr, 65, base, fn, desc, baseMsg) ?
+		true
+	:	!(k in d) || (base(d[k]) && !!fn(d[k]))
 
 export const dNaBy = (
 	v: unknown,
@@ -1326,12 +1295,10 @@ export const dNaBy = (
 	readFn: () => (data: any) => unknown,
 	desc?: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return isTok(v) ?
-			probe(v, naOpErr, 320, b, readFn, desc, baseMsg)
-		:	b(v) && !!readFn()(v)
-}
+): boolean =>
+	isTok(v) ?
+		probe(v, naOpErr, 320, base, readFn, desc, baseMsg)
+	:	base(v) && !!readFn()(v)
 
 export const dOptNaBy = (
 	d: any,
@@ -1340,12 +1307,10 @@ export const dOptNaBy = (
 	readFn: () => (data: any) => unknown,
 	desc?: string,
 	baseMsg?: string
-): boolean => {
-	const b = un(base)
-	return pr.length && probeK(d, k, naOpErr, 321, b, readFn, desc, baseMsg) ?
-			true
-		:	!(k in d) || (b(d[k]) && !!readFn()(d[k]))
-}
+): boolean =>
+	pr.length && probeK(d, k, naOpErr, 321, base, readFn, desc, baseMsg) ?
+		true
+	:	!(k in d) || (base(d[k]) && !!readFn()(d[k]))
 
 export const dNaFP = ((
 	base: DirectCheck,
@@ -1429,12 +1394,10 @@ export const dNaRej = (
 	readFn: () => (data: any, ctx: any) => unknown,
 	baseMsg?: string,
 	desc?: string
-): boolean => {
-	const b = un(base)
-	return isTok(v) ?
-			probe(v, naRejOpErr, 64, b, readFn, baseMsg, desc)
-		:	b(v) && !!readFn()(v, { reject: () => false })
-}
+): boolean =>
+	isTok(v) ?
+		probe(v, naRejOpErr, 64, base, readFn, baseMsg, desc)
+	:	base(v) && !!readFn()(v, { reject: () => false })
 
 export const dOptNaRej = (
 	d: any,
@@ -1443,12 +1406,10 @@ export const dOptNaRej = (
 	readFn: () => (data: any, ctx: any) => unknown,
 	baseMsg?: string,
 	desc?: string
-): boolean => {
-	const b = un(base)
-	return pr.length && probeK(d, k, naRejOpErr, 65, b, readFn, baseMsg, desc) ?
-			true
-		:	!(k in d) || (b(d[k]) && !!readFn()(d[k], { reject: () => false }))
-}
+): boolean =>
+	pr.length && probeK(d, k, naRejOpErr, 65, base, readFn, baseMsg, desc) ?
+		true
+	:	!(k in d) || (base(d[k]) && !!readFn()(d[k], { reject: () => false }))
 
 export const dNaRejF = ((
 	base: DirectCheck,
@@ -1591,9 +1552,10 @@ export const dInt = ((
 			for (let i = 0; i < refinements.length; i++)
 				if (!refinements[i](v)) return false
 			if (within && !within(v)) return false
-			if (predicates)
+			if (predicates) {
 				for (let i = 0; i < predicates.length; i++)
 					if (!predicates[i](v)) return false
+			}
 			return true
 		}
 		let r: number
