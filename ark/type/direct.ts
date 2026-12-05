@@ -125,10 +125,8 @@ type ProbeState = readonly [box: any, ops: ObjOp[], map: Map<symbol, string>]
 // constant array (never reassigned) so V8 keeps its module cell kConst
 const pr: ProbeState[] = []
 
-// typeof, as instanceof's feedback, shared by every site inlining this,
-// goes megamorphic across the shapes of objects checked
 export const dNO = (v: unknown): boolean =>
-	typeof v === "object" ? v === null : typeof v !== "function"
+	!(v instanceof Object || Object(v) === v)
 
 const isCtx = (c: unknown): c is any => !!(c as any)?._e
 
@@ -195,7 +193,7 @@ const dLeaf = (
 	m: string = desc,
 	d?: string
 ): DirectCheck => {
-	f.e = (v, c, msg) => !!f(v) || !c._e(v, code, desc, msg)
+	f.e = (v, c, msg) => f(v) || !c._e(v, code, desc, msg)
 	return dPure(f, m, d)
 }
 
