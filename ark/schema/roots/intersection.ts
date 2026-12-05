@@ -390,8 +390,13 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			)
 		) {
 			js.return(
-				this.children.map(child => `(${js.condition(child)})`).join(" && ") ||
-					"true"
+				this.children
+					.map(child =>
+						child.is("predicate") ?
+							`!!(${js.condition(child)})`
+						:	`(${js.condition(child)})`
+					)
+					.join(" && ") || "true"
 			)
 		} else js.block("for (;;)", checks).return(rejection)
 	}

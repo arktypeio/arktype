@@ -760,9 +760,7 @@ const unitR0 = runtime.isValidDate
 const unitAllows = (data => unitR0(data))
 const unitApply = (data, ctx) => {
 	if (unitR0(data)) return true
-	{
-	return !ctx.failsAt(runtime.siteOf("proto", "a Date"), data)
-}
+	return (!ctx.failsAt(runtime.siteOf("proto", "a Date"), data))
 }
 
 return [unitAllows, unitApply]

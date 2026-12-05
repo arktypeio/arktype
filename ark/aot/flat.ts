@@ -1752,8 +1752,10 @@ const inlineCalls: UnitsPass = ({ code, program, scopes }, s, body) => {
 				:	undefined
 			const [replaced, text] =
 				fn.body.type !== "BlockStatement" ?
-					[call, `(${code.slice(fn.body.start, fn.body.end)})`]
-				: onlyReturn ?
+					call.parent?.type !== "ExpressionStatement" ?
+						[call, `(${code.slice(fn.body.start, fn.body.end)})`]
+					:	[]
+				: onlyReturn && call.parent?.type !== "ExpressionStatement" ?
 					[call, `(${code.slice(onlyReturn.start, onlyReturn.end)})`]
 				: (
 					call.parent?.type === "ReturnStatement" &&
