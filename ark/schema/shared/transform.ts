@@ -246,8 +246,14 @@ export const setOwnValue = (
 // keeps data's own key on its copy where the spread skipped it, as a
 // restores a declared key data holds as a non-enumerable own prop after a copy
 // (including one that shadows a prototype property)
-export const keepOwn = (out: object, data: object, k: Key): void => {
-	if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k as never])
+export function keepOwn(out: object, data: object, ...keys: Key[]): void
+export function keepOwn(out: object, data: object): void {
+	for (let i = 2; i < arguments.length; i++) {
+		// oxlint-disable-next-line prefer-rest-params -- avoids allocating a rest array per copy
+		const k = arguments[i] as Key
+		if (!hasOwn(out, k) && hasOwn(data, k))
+			setOwnValue(out, k, data[k as never])
+	}
 }
 
 /**

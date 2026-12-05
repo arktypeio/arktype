@@ -1279,11 +1279,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	jsDeclaredCopy(js: NodeCompiler, written?: Key[]): NodeCompiler {
 		if (this.sequence || this.writesInto(js)) return js
 		const copyKeys = () => {
+			const ownKeys: string[] = []
 			for (const prop of this.inOrder) {
 				if (written?.includes(prop.key) || prop.key in Object.prototype)
 					continue
-				js.line(`${js.ref(keepOwn)}(out, data, ${js.serialize(prop.key)})`)
+				ownKeys.push(js.serialize(prop.key))
 			}
+			if (ownKeys.length)
+				js.line(`${js.ref(keepOwn)}(out, data, ${ownKeys.join(", ")})`)
 			// out inherits these, so only an own one is missing
 			for (const prop of this.protoProps) {
 				js.if(
