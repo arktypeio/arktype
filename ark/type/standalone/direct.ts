@@ -1326,13 +1326,28 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 					areBooleans ? "1" : undefined
 				)
 	}
+	const branches = `[${node.branches.map(branch => readDirectInit(js, branch)).join(", ")}]`
+	const issueOf = listsBranches(node) ? listedIssueOf(node) : undefined
+	// branches failing alike that transform nothing and say no message of
+	// their own, which dAlike reports
+	if (
+		issueOf === "runtime.alikeIssue" &&
+		!fails &&
+		!node.tfs &&
+		!node.branches.some(branch => saidByNode.has(branch))
+	)
+		return writeCall(
+			"dAlike",
+			branches,
+			JSON.stringify(checkerDescriptionOf(node))
+		)
 	return writeCall(
 		"dUnion",
-		`[${node.branches.map(branch => readDirectInit(js, branch)).join(", ")}]`,
+		branches,
 		JSON.stringify(checkerDescriptionOf(node)),
-		listsBranches(node) ?
-			listedIssueOf(node)
-		:	`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`,
+		issueOf !== undefined ? issueOf : (
+			`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`
+		),
 		fails
 	)
 }

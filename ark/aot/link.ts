@@ -567,7 +567,7 @@ const stripUnusedProbes = (
 		}
 		if (p.type === "ArrayExpression" && p.parent?.type === "CallExpression") {
 			const fn = rtMember(p.parent.callee)
-			return fn === "dUnion" && p.parent.arguments[0] === p
+			return (fn === "dUnion" || fn === "dAlike") && p.parent.arguments[0] === p
 		}
 		return false
 	}
@@ -2683,6 +2683,7 @@ const directMsgFactories = new Set([
 	"dObjK",
 	"dObjKOr",
 	"dUnion",
+	"dAlike",
 	"dInt",
 	"dArr",
 	"dArrT",

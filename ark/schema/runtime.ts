@@ -21,6 +21,7 @@ export {
 	labelsValues,
 	listsUnions,
 	readsContext,
+	rewritesUnions,
 	stopsAtFirst,
 	transformsBranches,
 	traversesUnions

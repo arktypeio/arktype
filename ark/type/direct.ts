@@ -1,20 +1,27 @@
 import {
 	addErrors,
 	addMorphErrs,
+	alikeIssue,
 	appliesValues,
 	ArkErrors,
 	arrayIndexMatcher,
 	arrayPathKeyOf,
 	copyOf,
+	defineProperty,
 	describePredicate,
 	discriminatesBooleans,
 	failsInBranches,
+	FirstIssues,
 	hasOwn,
 	holdsOnlyIndices,
+	issueLineOf,
+	labelsValues,
 	listedIssue,
+	messageOf,
 	pipeApplied,
 	pipeChecked,
 	pipeTransformed,
+	rewritesUnions,
 	runtimeConfig,
 	setOwnValue,
 	silentCtx,
@@ -23,6 +30,7 @@ import {
 	transformedInApply,
 	transformsBranches,
 	transformsValid,
+	traversesUnions,
 	type ArkErrorCode,
 	type SiteContext
 } from "arktype/schema/runtime"
@@ -1816,6 +1824,78 @@ export const dUnion = ((
 				fails(data => bs.find(b => b(data))!, bs)
 			:	data => bs.find(b => b(data))!.t?.(data) ?? data
 	}
+	return f
+}) satisfies Fn
+
+// a union's issue as alikeIssue writes it of branches failing alike at its
+// path: by their basis, holding no errors, else by the first one's message,
+// with each line of a summary theirs (_l) and moved as theirs are (_m)
+const alikeOf = (
+	path: PropertyKey[],
+	data: unknown,
+	errors: any[],
+	expected: string,
+	message = expected
+): any => {
+	const issue = { code: "union", path, data, errors, expected, message }
+	if (errors.length) {
+		defineProperty(issue, "_l", { value: issueLineOf(errors[0]) })
+		if (rewritesUnions) {
+			defineProperty(issue, "_m", {
+				value(this: typeof issue, prefix: PropertyKey[]) {
+					return alikeOf(
+						[...prefix, ...this.path],
+						this.data,
+						this.errors.map(e => ({ ...e, path: [...prefix, ...e.path] })),
+						this.expected,
+						this.message
+					)
+				}
+			})
+		}
+	}
+	return issue
+}
+
+// a union whose branches can only fail alike, as string.ip's formats do
+// (alikeIssue), none saying a message of its own: reported as failsBranches
+// and alikeIssue report it where no Traversal reads its issue and nothing is
+// labeled, so an app with one ships neither those nor dUnion
+export const dAlike = ((
+	branches: readonly DirectCheck[],
+	description: string
+): DirectCheck => {
+	if (traversesUnions || labelsValues)
+		return dUnion(branches, description, alikeIssue)
+	const bs = branches.map(un)
+	const f: DirectCheck = (v, c) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
+			return false
+		}
+		for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
+		const firsts: any[] = []
+		let bases = true
+		for (let i = 0; i < bs.length; i++) {
+			const issues = new (stopsAtFirst ? ArkErrors : FirstIssues)()
+			issues._p = c._p.slice()
+			engine.d(bs[i], v, issues)
+			const first = issues._[0]
+			if (!first) return true
+			bases &&= /^(?:domain|proto|unit)$/.test(first.code)
+			firsts.push(first)
+		}
+		const { expected } = firsts[0]
+		if (!bases) for (const first of firsts) first.message ??= messageOf(first)
+		c._.push(
+			bases ?
+				alikeOf(c._p.slice(), v, [], expected, messageOf({ expected } as never))
+			:	alikeOf(c._p.slice(), v, firsts, firsts[0].message)
+		)
+		return !isStop(c)
+	}
+	f.m = description
 	return f
 }) satisfies Fn
 

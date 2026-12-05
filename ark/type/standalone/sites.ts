@@ -236,7 +236,7 @@ const discriminatesBoolean =
 
 // what adds a union's issue of its branches'
 const addsUnionIssue =
-	/runtime\.(?:failsBranches|failsListed|union|discriminateOr|dUnion|dObjKOr)\(/
+	/runtime\.(?:failsBranches|failsListed|union|discriminateOr|dUnion|dAlike|dObjKOr)\(/
 
 // a checker saying a message set apart from its path, which its issue notes
 const saysMessage =
