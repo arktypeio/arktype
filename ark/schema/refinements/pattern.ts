@@ -170,7 +170,7 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 		testsByExpression[`${this.instance}`]
 	readonly shortestTest: ((s: string) => boolean) | undefined =
 		shortestTestsByExpression[`${this.instance}`]
-	private readonly isRepeated = isRepeatedAtom(this.rule, this.flags)
+	readonly isRepeated: boolean = isRepeatedAtom(this.rule, this.flags)
 	// g and y make test start from lastIndex, which it also advances
 	private readonly resetsLastIndex =
 		this.instance.global || this.instance.sticky

@@ -11,6 +11,7 @@ import {
 	allowsInBranchBy,
 	ArkErrors,
 	codedIssue,
+	defineProperty,
 	describeActual,
 	enInfo,
 	errorsOf,
@@ -27,8 +28,10 @@ import {
 	labeledIssue,
 	labelsValues,
 	mergeIssues,
+	messageOf,
 	readsContext,
 	runtimeConfig,
+	setPrototypeOf,
 	sharedMessageOf,
 	stopsAtFirst,
 	supportedJsonSchemaTargets,
@@ -120,6 +123,7 @@ export {
 	failsKey,
 	failsKeySite,
 	failsSite,
+	failsVal,
 	FirstIssues,
 	FirstIssueTraversal,
 	fixConfig,
@@ -230,7 +234,7 @@ export const precompiledForArktype_3_0_4 = true
 export const assign = /* @__PURE__ */ (() => Object.assign)()
 export const is = /* @__PURE__ */ (() => Object.is)()
 export const freeze = /* @__PURE__ */ (() => Object.freeze)()
-export const setPrototypeOf = /* @__PURE__ */ (() => Object.setPrototypeOf)()
+export { setPrototypeOf }
 
 /**
  * #### a Type precompiled to validate without arktype, frozen with what it holds
@@ -367,8 +371,8 @@ export const standardValidated = (
 			inContext(context as never, () => validator(input, undefined, null))
 		:	validator(input, undefined, null)
 	return out instanceof ArkErrors ?
-			Object.defineProperty(
-				Object.defineProperty({ issues: out.issues }, "_s", {
+			defineProperty(
+				defineProperty({ issues: out.issues }, "_s", {
 					value: () => (out as ArkErrors).summary,
 					writable: true
 				}),
@@ -392,8 +396,8 @@ export const standardResultOf = (
 	out: unknown
 ): StandardSchemaV1.Result<unknown> =>
 	out instanceof ArkErrors ?
-		Object.defineProperty(
-			Object.defineProperty({ issues: out.issues }, "_s", {
+		defineProperty(
+			defineProperty({ issues: out.issues }, "_s", {
 				value: () => (out as ArkErrors).summary,
 				writable: true
 			}),
@@ -769,8 +773,6 @@ export const codeSiteOf = ((
 
 type Writer = string | Fn | undefined
 
-const defineProperty = /* @__PURE__ */ (() => Object.defineProperty)()
-
 // written once first read; keeps is 1 if the issue takes expected, 4 if its
 // actual describes its data, which a default message leaves out, 2 if its
 // message is configured for its code and 8 if its default message names its
@@ -926,6 +928,180 @@ export const failsIn = ((
 		ctx._k(apply, data, key, ...missing)
 	:	!(apply as Fn)((data as Record<PropertyKey, unknown>)[key])) satisfies Fn
 
+// A key's check an object's Apply writes as a call, which names the key once
+// where the check it stands for names it at each read. Each returns whether
+// its failure stops the Apply, as _k does, so the Apply writes `!` before it
+
+// applies an optional key's value where data holds it
+export const optKey = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey
+): boolean | undefined => key in data && ctx._k(apply, data, key)) satisfies Fn
+
+// as optKey, applying a value its Allows rejected
+export const optKeyBy = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey
+): boolean | undefined =>
+	key in data &&
+	!allows(data[key as never], ctx) &&
+	ctx._k(apply, data, key)) satisfies Fn
+
+// as optKeyBy, for a required key, which fails as missing what it expects
+export const reqKeyBy = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	expected: string
+): boolean | undefined =>
+	key in data ?
+		!allows(data[key as never], ctx) && ctx._k(apply, data, key)
+	:	failsKey(ctx, data, key, "required", expected)) satisfies Fn
+
+type ContextPath = {
+	_p?: PropertyKey[]
+	path?: PropertyKey[]
+}
+
+// custom-message keyed failure helpers, tree-shaken when a bundle has none
+export const failsKeyMsg = ((
+	ctx: FailureContext,
+	data: object,
+	key: PropertyKey,
+	code: ArkErrorCode,
+	expected: string | undefined,
+	missing: string | undefined,
+	message: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const value = data[key as never]
+	const stops =
+		value === undefined && !(key in data) ?
+			ctx._e(data, "required", missing ?? expected, message)
+		:	ctx._e(value, code, expected, message)
+	path.pop()
+	return stops
+}) satisfies Fn
+
+const applyKeyMsg = (
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const stops = !apply(data[key as never], ctx, message)
+	path.pop()
+	return stops
+}
+
+export const optKeyM = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined =>
+	key in data && applyKeyMsg(ctx, apply, data, key, message)) satisfies Fn
+
+export const optKeyByM = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined =>
+	key in data &&
+	!allows(data[key as never], ctx) &&
+	applyKeyMsg(ctx, apply, data, key, message)) satisfies Fn
+
+export const reqKeyM = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string,
+	expected?: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const value = data[key as never]
+	const stops =
+		value === undefined && !(key in data) ?
+			ctx._e(data, "required", expected, message)
+		:	!apply(value, ctx, message)
+	path.pop()
+	return stops
+}) satisfies Fn
+
+export const reqKeyByM = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string,
+	expected?: string
+): boolean | undefined =>
+	key in data ?
+		!allows(data[key as never], ctx) &&
+		applyKeyMsg(ctx, apply, data, key, message)
+	:	failsKeyMsg(
+			ctx,
+			data,
+			key,
+			"required",
+			expected,
+			undefined,
+			message
+		)) satisfies Fn
+
+// checks a string-literal enum on the cold error path (at `key` of `data`, or
+// `data` itself when `key` is undefined), naming the key and each literal once
+// and formatting the expected list only on failure
+export const enumKey = ((
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey | undefined,
+	...values: string[]
+): boolean | undefined => {
+	const value =
+		key === undefined ? data : (data as Record<PropertyKey, unknown>)[key]
+	if (values.includes(value as string)) return false
+	const expected = `"${values.slice(0, -1).join('", "')}" or "${values[values.length - 1]}"`
+	return key === undefined ?
+			ctx._e(data, "discriminant", expected)
+		:	failsKey(ctx, data, key, "discriminant", expected)
+}) satisfies Fn
+
+// applies a narrow predicate that may report issues on ctx itself, adding the
+// default predicate issue only if it returned falsy without reporting one
+export const applyPred = ((
+	ctx: InternalTraversal,
+	predicate: (data: unknown, ctx: InternalTraversal) => unknown,
+	data: unknown,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): boolean => {
+	const errN = ctx.errN
+	if (!predicate(data, ctx) && ctx.errN === errN)
+		return !ctx._e(data, code, expected, message, text)
+	return !ctx.failFast || ctx.errN === errN
+}) satisfies Fn
+
 // a union's issue where it's written its own text, expecting what its branches
 // did unless that's what's written
 export const ownIssue = ((site: FailureSite): UnionIssueOf =>
@@ -1071,10 +1247,9 @@ export const applyCallErrors = (
 	apply(data, ctx)
 	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
 	if (!errors?.count) return data
-	if (args.length) {
-		if (args[0]) return args[0].piped(errors as never)
-		if (args[1] !== undefined) onFail = args[1] as never
-	}
+	// a call passing neither, as most do, reads undefined for both
+	if (args[0]) return args[0].piped(errors as never)
+	if (args[1] !== undefined) onFail = args[1] as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1144,10 +1319,9 @@ export const unreadCallErrors = (
 	Ctx: IssuesClass = ArkErrors
 ): unknown => {
 	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
-	if (args.length) {
-		if (args[0]) return args[0].piped(errors as never)
-		if (args[1] !== undefined) onFail = args[1] as never
-	}
+	// a call passing neither, as most do, reads undefined for both
+	if (args[0]) return args[0].piped(errors as never)
+	if (args[1] !== undefined) onFail = args[1] as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1171,9 +1345,11 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const ctx = new FirstIssues()
-	issuesOf(unread._a, unread._d, ctx)
-	return (unread._1 = ctx.issues[0])
+	// its message written alone, as reading the scratch errors' issues would
+	// define their toJSON, which costs more than finding the issue does
+	const issue = issuesOf(unread._a, unread._d, new FirstIssues())[0]
+	issue.message ??= messageOf(issue)
+	return (unread._1 = issue as WrittenIssue)
 }
 
 // errors "none"'s failure, its one issue built once read

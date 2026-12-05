@@ -471,7 +471,7 @@ const email = () =>
 		// lookahead-free (RE2 & fast-check safe) dot-atom local part and RFC 1123 domain labels:
 		// rejects leading/trailing/consecutive dots and leading/trailing domain hyphens while
 		// allowing apostrophes (RFC 5322 atext) and punycode labels (xn--)
-		/^[\w%'+-]+(?:\.[\w%'+-]+)*@[\dA-Za-z](?:[\dA-Za-z-]*[\dA-Za-z])?(?:\.[\dA-Za-z](?:[\dA-Za-z-]*[\dA-Za-z])?)*\.[A-Za-z]{2,}$/,
+		/^[\w%'+-]+(?:\.[\w%'+-]+)*@(?:[\dA-Za-z]+(?:-+[\dA-Za-z]+)*\.)+?[A-Za-z]{2,}$/,
 		"string.email",
 		{ format: "email" }
 	)

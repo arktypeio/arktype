@@ -302,12 +302,18 @@ export const defineProperties: <base extends object, merged extends object>(
 		Object.getOwnPropertyDescriptors(merged)
 	) as never) satisfies Fn
 
+export const defineProperty: typeof Object.defineProperty =
+	/* @__PURE__ */ (() => Object.defineProperty)()
+
+export const setPrototypeOf: typeof Object.setPrototypeOf =
+	/* @__PURE__ */ (() => Object.setPrototypeOf)()
+
 export const defineValue = (
 	o: object,
 	k: PropertyKey,
 	value: unknown
 ): object =>
-	Object.defineProperty(o, k, {
+	defineProperty(o, k, {
 		value,
 		writable: true,
 		enumerable: true,

@@ -82,6 +82,7 @@ import {
 	type Configured
 } from "arktype/internal/standalone.ts"
 import MagicString, { type SourceMap } from "magic-string"
+import { isBuiltin } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type {
@@ -1884,7 +1885,7 @@ export class Precompiler {
 		})
 		if (decides) usage.combines = true
 		const wrote = this.writeProgram(program, plan)
-		if (!wrote || !decides) return wrote
+		if (!wrote || !decides || !mayCompiledBeSmaller(wrote.written)) return wrote
 		usage.combines = false
 		const compiled = this.writeProgram(program, plan)
 		if (
@@ -1937,8 +1938,12 @@ export class Precompiler {
 			}
 		}
 		// checkers write common intersections as shapes where enough do to
-		// repay the runtime they read
-		if (isOneChunk && usage.combines) {
+		// repay the runtime they read (only applies when non-Direct combinators exist)
+		if (
+			isOneChunk &&
+			usage.combines &&
+			hasNonDirectCombinators(wrote.written)
+		) {
 			usage.shapes = true
 			const shaped = this.writeProgram(program, plan)
 			const shapedLink =
@@ -2295,6 +2300,58 @@ export class Precompiler {
 		])
 	}
 
+	private externalUsesArktypeCache = new Map<string, boolean>()
+
+	private externalMayUseArktype(entryId: string): boolean {
+		const cached = this.externalUsesArktypeCache.get(entryId)
+		if (cached !== undefined) return cached
+		const visited = new Set<string>([entryId])
+		const queue = [entryId]
+		const maxChecked = 64
+		for (let i = 0; i < queue.length; i++) {
+			const id = queue[i]
+			const prior = this.externalUsesArktypeCache.get(id)
+			if (prior !== undefined) {
+				if (prior) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				continue
+			}
+			const source = this.graph.host.readFile(id)
+			if (
+				source === undefined ||
+				source.includes("arktype") ||
+				/\b(?:eval|require)\s*\(|\bimport\s*\(/.test(source)
+			) {
+				this.externalUsesArktypeCache.set(entryId, true)
+				return true
+			}
+			for (const [, spec] of source.matchAll(importSpecifier)) {
+				if (spec === "arktype" || spec.startsWith("arktype/")) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				if (spec.startsWith("node:") || isBuiltin(spec)) continue
+				const next = this.graph.host.resolve(spec, id)
+				if (!next) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				if (!visited.has(next)) {
+					if (visited.size >= maxChecked) {
+						this.externalUsesArktypeCache.set(entryId, true)
+						return true
+					}
+					visited.add(next)
+					queue.push(next)
+				}
+			}
+		}
+		this.externalUsesArktypeCache.set(entryId, false)
+		return false
+	}
+
 	private usageProgramOf(
 		program: ScannedProgram,
 		modules: ReadonlyMap<string, RuntimeModule>
@@ -2305,6 +2362,13 @@ export class Precompiler {
 			exposesLoaded: !!program.exposesLoaded,
 			modules,
 			resolve: (specifier, importer) => program.targets[importer]?.[specifier],
+			mayUseArktype: (specifier, importer) => {
+				const target =
+					program.targets[importer]?.[specifier] ??
+					this.graph.host.resolve(specifier, importer)
+				if (!target) return true
+				return this.externalMayUseArktype(target.split("?")[0])
+			},
 			reached: () =>
 				reachedModulesOf(usageProgram, this.graph, this.readModules)
 		}
@@ -9120,8 +9184,42 @@ const readsNoIdentity: UsedMember[] = [
 	"issues",
 	"summary",
 	"errors",
+	"thrown",
 	"external"
 ]
+
+// compiled nodes can only beat checkers when the bundle is too small to
+// amortize the checker runtime; skip the redundant compiled pass past that
+const mayCompiledBeSmaller = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	let bytes = 0
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			bytes += written[id].modules[specifier].length
+			if (seen.size >= 64 || bytes >= 32_000) return false
+		}
+	}
+	return true
+}
+
+// writeShape only fires on non-Direct combinators (runtime.allOf(...))
+const hasNonDirectCombinators = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			if (written[id].modules[specifier].includes("runtime.allOf(")) return true
+		}
+	}
+	return false
+}
 
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]

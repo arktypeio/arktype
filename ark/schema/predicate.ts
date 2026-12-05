@@ -121,9 +121,20 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 			js.return(`!!${condition} || !${js.error(this)}`)
 			return
 		}
+		const label = this.meta.label
+		if (label === undefined && js.applyPredicate) {
+			const call = js.applyPredicate(
+				js.ref(this.predicate),
+				this.says ? JSON.stringify(this.says) : undefined,
+				this
+			)
+			if (call !== undefined) {
+				js.return(call)
+				return
+			}
+		}
 
 		js.initErrCount()
-		const label = this.meta.label
 		// a labeled narrow names its value in what it raises, as in the error
 		// returning false adds: an unlabeled one's call is as it was. The label
 		// it runs under is a callback's that applied it, set again once it returns

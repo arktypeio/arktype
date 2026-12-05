@@ -58,21 +58,19 @@ export const numericStringMatcher: RegExp =
 
 export const isDigitCode = (code: number): boolean => code >= 48 && code <= 57
 
-// numericStringMatcher's language, read without the RegExp
-export const isNumericString = (s: string): boolean => {
-	let i = 0
-	// past the end, charCodeAt is NaN, which is no character's code
-	let code = s.charCodeAt(0)
-	const isNegative = code === 45
-	if (isNegative) code = s.charCodeAt(++i)
-	// whether each digit before the exponent is 0, since "-0" is excluded
+// numericStringMatcher's language past a leading non-negative integer
+const isNumericTail = (s: string, i: number, code: number): boolean => {
+	const isNegative = i === 0 && code === 45
 	let isZero = true
-	if (code === 48) code = s.charCodeAt(++i)
-	else if (code > 48 && code <= 57) {
-		isZero = false
-		do code = s.charCodeAt(++i)
-		while (isDigitCode(code))
-	} else if (code !== 46) return false
+	if (isNegative) {
+		code = s.charCodeAt(++i)
+		if (code === 48) code = s.charCodeAt(++i)
+		else if (code > 48 && code <= 57) {
+			isZero = false
+			do code = s.charCodeAt(++i)
+			while (isDigitCode(code))
+		} else if (code !== 46) return false
+	}
 	if (code === 46) {
 		code = s.charCodeAt(++i)
 		if (!isDigitCode(code)) return false
@@ -89,6 +87,23 @@ export const isNumericString = (s: string): boolean => {
 		while (isDigitCode(code))
 	}
 	return i === s.length && !(isNegative && isZero)
+}
+
+// numericStringMatcher's language, read without the RegExp; small fast path for
+// non-negative integers so TurboFan inlines it into loops
+export const isNumericString = (s: string): boolean => {
+	const len = s.length
+	const code = s.charCodeAt(0)
+	if (len === 1) return (code - 48) >>> 0 < 10
+	if (code > 48 && code <= 57) {
+		for (let i = 1; i < len; i++) {
+			const c = s.charCodeAt(i)
+			if ((c - 48) >>> 0 > 9) return isNumericTail(s, i, c)
+		}
+		return true
+	}
+	if (code === 48) return isNumericTail(s, 1, s.charCodeAt(1))
+	return (code === 45 || code === 46) && isNumericTail(s, 0, code)
 }
 
 export const numberLikeMatcher = /^-?\d*\.?\d*$/

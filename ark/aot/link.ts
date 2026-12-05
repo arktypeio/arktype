@@ -160,25 +160,18 @@ const oneModuleOf = (
 	const declarations = declarationsOf(codes, true)
 	if (!declarations) return
 	const { declared, imported, statements } = declarations
-	const order: string[] = []
-	const states = new Map<string, "visiting" | "done">()
-	// each declaration after what it reads eagerly
-	const visit = (name: string): "done" | "cycle" | undefined => {
-		const declaration = declared.get(name)
-		if (!declaration) return imported.has(name) ? "done" : undefined
-		const state = states.get(name)
-		if (state) return state === "done" ? "done" : "cycle"
-		states.set(name, "visiting")
-		for (const [read, isEager] of declaration.reads) {
-			const visited = visit(read)
-			if (!visited || (visited === "cycle" && isEager)) return
-		}
-		states.set(name, "done")
-		order.push(name)
-		return "done"
+	const reachable = new Set<string>()
+	const queue: string[] = []
+	const reach = (name: string): boolean => {
+		if (reachable.has(name)) return true
+		if (!declared.has(name)) return imported.has(name)
+		reachable.add(name)
+		queue.push(name)
+		return true
 	}
 	const renamed: Record<string, string> = {}
 	const exported: string[] = []
+	const exportedSet = new Set<string>()
 	for (const text of siteTexts) {
 		for (const match of text.matchAll(siteImport)) {
 			const [, names, specifier] = match
@@ -186,29 +179,407 @@ const oneModuleOf = (
 			renamed[specifier] = ""
 			for (const name of names.split(",")) {
 				const [read] = name.trim().split(/\s+as\s+/)
-				if (!declared.has(read) || visit(read) !== "done") return
-				if (!exported.includes(read)) exported.push(read)
+				if (!declared.has(read) || !reach(read)) return
+				if (!exportedSet.has(read)) {
+					exportedSet.add(read)
+					exported.push(read)
+				}
 			}
 		}
 	}
+	for (let i = 0; i < queue.length; i++)
+		for (const [read] of declared.get(queue[i])!.reads) if (!reach(read)) return
 	// a site reading a unit other than by a named import would read nothing
 	for (const text of siteTexts) {
 		for (const [, specifier] of text.matchAll(virtualSource))
 			if (specifier in codes && !(specifier in renamed)) return
 	}
-	const code = stripUnusedProbes(
-		[
-			...imported.values(),
-			...statements,
-			...order.map(name => declared.get(name)!.text),
-			`export { ${exported.join(", ")} }`
-		].join("\n"),
-		true,
-		externalProbeUsageOf(siteTexts, codes)
+	const order = clusteredOrderOf(declared, reachable)
+	if (!order) return
+	const code = dedupOneModule(
+		stripUnusedProbes(
+			[
+				...imported.values(),
+				...statements,
+				...order.map(name => declared.get(name)!.text),
+				`export { ${exported.join(", ")} }`
+			].join("\n"),
+			true,
+			externalProbeUsageOf(siteTexts, codes)
+		)
 	)
 	const specifier = `~arktype/${hashOf(code)}`
 	for (const imported in renamed) renamed[imported] = specifier
 	return { specifier, code, renamed }
+}
+
+const directPredicateArg: Record<string, number> = {
+	dNa: 2,
+	dOptNa: 3,
+	dNaFR: 1,
+	dNaP: 2,
+	dOptNaP: 3,
+	dNaFP: 1,
+	dPred: 0,
+	dPredRej: 0
+}
+
+// deduplicates repeated pure runtime calls, stateless RegExp literals, and
+// closed anonymous narrow predicates across RootUnits inside oneModuleOf
+const dedupOneModule = (code: string): string => {
+	code = withCallsOnce(code, minOneModuleCall)
+	const module = new SourceModule("dedup.js", code, "dedup.js")
+	if (module.parseErrors.length) return code
+	const { scopes } = module
+	const runtimeNames = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (
+			importSourceOf(binding) === "arktype/runtime" &&
+			isNamespaceImport(binding)
+		)
+			runtimeNames.add(binding.name)
+	}
+	const sortedRefs = [...scopes.references].sort(
+		(l, r) => l.id.start - r.id.start
+	)
+	const lowerBound = (pos: number): number => {
+		let lo = 0
+		let hi = sortedRefs.length
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1
+			if (sortedRefs[mid].id.start < pos) lo = mid + 1
+			else hi = mid
+		}
+		return lo
+	}
+	const isClosedArrow = (fn: Node): boolean => {
+		if (fn.type !== "ArrowFunctionExpression" || fn.async) return false
+		for (let i = lowerBound(fn.start); i < sortedRefs.length; i++) {
+			const { id, binding } = sortedRefs[i]
+			if (id.start >= fn.end) break
+			if (binding && (binding.id.start < fn.start || binding.id.end > fn.end))
+				return false
+		}
+		let hasSpecial = false
+		walk(fn, node => {
+			if (
+				node.type === "ThisExpression" ||
+				(node.type === "Identifier" && node.name === "arguments")
+			)
+				hasSpecial = true
+			return !hasSpecial
+		})
+		return !hasSpecial
+	}
+	// first non-import, non-effect-statement position for hoisting zero-dep helpers
+	let hoistAt = -1
+	const regexes = new Map<string, { existingName?: string; nodes: Node[] }>()
+	const arrows = new Map<string, Node[]>()
+	for (const statement of module.program.body) {
+		if (
+			statement.type === "ImportDeclaration" ||
+			(statement.type === "ExpressionStatement" &&
+				statement.expression.type === "ArrowFunctionExpression")
+		)
+			continue
+		if (hoistAt === -1) hoistAt = statement.start
+		// check for top-level `const re = /.../`
+		if (
+			statement.type === "VariableDeclaration" &&
+			statement.kind === "const" &&
+			statement.declarations.length === 1 &&
+			statement.declarations[0].id.type === "Identifier" &&
+			statement.declarations[0].init?.type === "Literal" &&
+			"regex" in statement.declarations[0].init &&
+			statement.declarations[0].init.regex
+		) {
+			const lit = statement.declarations[0].init
+			const flags = lit.regex.flags
+			if (!flags.includes("g") && !flags.includes("y")) {
+				const raw = code.slice(lit.start, lit.end)
+				const entry = regexes.get(raw)
+				if (entry) {
+					if (!entry.existingName && !entry.nodes.length)
+						entry.existingName = statement.declarations[0].id.name
+					else entry.nodes.push(lit)
+				} else {
+					regexes.set(raw, {
+						existingName: statement.declarations[0].id.name,
+						nodes: []
+					})
+				}
+			}
+			continue
+		}
+		walk(statement, node => {
+			if (node.type === "Literal" && "regex" in node && node.regex) {
+				const flags = node.regex.flags
+				if (!flags.includes("g") && !flags.includes("y")) {
+					const raw = code.slice(node.start, node.end)
+					let entry = regexes.get(raw)
+					if (!entry) regexes.set(raw, (entry = { nodes: [] }))
+					entry.nodes.push(node)
+				}
+				return false
+			}
+			if (
+				node.type === "CallExpression" &&
+				node.callee.type === "MemberExpression" &&
+				!node.callee.computed &&
+				node.callee.object.type === "Identifier" &&
+				runtimeNames.has(node.callee.object.name) &&
+				node.callee.property.type === "Identifier"
+			) {
+				const idx = directPredicateArg[node.callee.property.name]
+				if (idx !== undefined && idx < node.arguments.length) {
+					const arg = node.arguments[idx]
+					if (isClosedArrow(arg)) {
+						const raw = code.slice(arg.start, arg.end)
+						let list = arrows.get(raw)
+						if (!list) arrows.set(raw, (list = []))
+						list.push(arg)
+					}
+				}
+			}
+			return true
+		})
+	}
+	if (hoistAt === -1) return code
+	const edits = new MagicString(code)
+	const hoisted: string[] = []
+	let changed = false
+	for (const [raw, { existingName, nodes }] of regexes) {
+		const total = nodes.length + (existingName ? 1 : 0)
+		if (total < 2) continue
+		if (existingName) {
+			for (const node of nodes) {
+				edits.overwrite(node.start, node.end, existingName)
+				changed = true
+			}
+		} else {
+			const name = `re${hashOf(raw)}`
+			if (name in scopes.root.bindings) continue
+			hoisted.push(`const ${name} = ${raw}\n`)
+			for (const node of nodes) {
+				edits.overwrite(node.start, node.end, name)
+				changed = true
+			}
+		}
+	}
+	for (const [raw, nodes] of arrows) {
+		if (nodes.length < 5 || (nodes.length - 1) * (raw.length - 4) < 64) continue
+		const name = `fn${hashOf(raw)}`
+		if (name in scopes.root.bindings) continue
+		hoisted.push(`const ${name} = ${raw}\n`)
+		for (const node of nodes) {
+			edits.overwrite(node.start, node.end, name)
+			changed = true
+		}
+	}
+	if (!changed) return code
+	if (hoisted.length) {
+		hoisted.sort()
+		edits.prependLeft(hoistAt, hoisted.join(""))
+	}
+	return edits.toString()
+}
+
+const minOneModuleCall = 32
+
+const containerRuntimeCallees = new Set([
+	"dArr",
+	"dArrT",
+	"dArrF",
+	"dArrL",
+	"dArrLT",
+	"dArrLF",
+	"dEls",
+	"dElsT",
+	"dElsF",
+	"dRec",
+	"dIdx",
+	"dUnion",
+	"dDom",
+	"dObjK",
+	"dObjKOr",
+	"dClosed",
+	"dT",
+	"dTF",
+	"dDel",
+	"dDelFail",
+	"dBridge"
+])
+
+const pureCommentRe = /\/\* @__PURE__ \*\/ /g
+
+const openProbeHeaderRe =
+	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*dF\(d, _\$d\) : ([\S\s]+) }$/
+
+const openArrowHeaderRe = /^d => ![\w$.]*dNO\(d\) && ([\S\s]+)$/
+
+const declTokenRe = /"(?:[^"\\]|\\.)*"|(?<!\.)\b[\w$]+\b/g
+
+const normalizeDeclText = (
+	src: string,
+	declared: ReadonlyMap<string, Declared>
+): string => {
+	let s = src.replace(pureCommentRe, "")
+	const openProbe = openProbeHeaderRe.exec(s)
+	if (openProbe) s = `d => ${openProbe[1]}`
+	else {
+		const openArrow = openArrowHeaderRe.exec(s)
+		if (openArrow) s = `d => ${openArrow[1]}`
+	}
+	return s.replace(declTokenRe, token =>
+		token[0] === '"' || !declared.has(token) || token.startsWith("create") ?
+			token
+		:	"_"
+	)
+}
+
+const clusterKeyOf = (
+	name: string,
+	text: string,
+	declared: ReadonlyMap<string, Declared>
+): [group: number, rest: string] => {
+	if (text.startsWith("function "))
+		return [0, normalizeDeclText(text, declared)]
+	const eq = text.indexOf(" = ")
+	if (eq === -1) return [6, name]
+	let rhs = text.slice(eq + 3)
+	if (rhs.startsWith(pureMarker)) rhs = rhs.slice(pureMarker.length)
+	if (name.startsWith("create"))
+		return [0, `${name}\0${normalizeDeclText(rhs, declared)}`]
+	if (
+		rhs[0] === "/" ||
+		rhs[0] === '"' ||
+		rhs[0] === "[" ||
+		rhs[0] === "{" ||
+		/^(?:\d|true\b|false\b|null\b|void 0\b)/.test(rhs)
+	)
+		return [1, rhs]
+	const rtCall = /^runtime\.([\w$]+)\(/.exec(rhs)
+	if (rtCall) {
+		const callee = rtCall[1]
+		const group = containerRuntimeCallees.has(callee) ? 3 : 2
+		return [group, `${callee}\0${normalizeDeclText(rhs, declared)}`]
+	}
+	if (
+		rhs.startsWith("function ") ||
+		rhs.startsWith("d =>") ||
+		rhs.startsWith("(")
+	)
+		return [4, normalizeDeclText(rhs, declared)]
+	const createCall = /^(create[\w$]*)\(([\S\s]*)\)$/.exec(rhs)
+	if (createCall) {
+		const [, callee, rawInner] = createCall
+		const inner =
+			rawInner.startsWith(pureMarker) ?
+				rawInner.slice(pureMarker.length)
+			:	rawInner
+		const innerKind =
+			/^[\w$]+$/.test(inner) ? "0"
+			: /^runtime\.dT\(/.test(inner) ? "3"
+			: /^runtime\./.test(inner) ? "1"
+			: openProbeHeaderRe.test(inner) || openArrowHeaderRe.test(inner) ? "2"
+			: inner.startsWith("function _$d(") ? "4"
+			: "5"
+		return [5, `${callee}\0${innerKind}\0${normalizeDeclText(inner, declared)}`]
+	}
+	return [6, normalizeDeclText(rhs, declared)]
+}
+
+// Kahn's topological sort over eager dependencies only, breaking ties by LZ77
+// cluster key so similar declarations stay adjacent within gzip's 32 KB window
+const clusteredOrderOf = (
+	declared: ReadonlyMap<string, Declared>,
+	reachable: ReadonlySet<string>
+): string[] | undefined => {
+	const inDegree = new Map<string, number>()
+	const dependents = new Map<string, string[]>()
+	const baseGroups = new Map<string, number>()
+	const restKeys = new Map<string, string>()
+	const effGroup = new Map<string, number>()
+	for (const name of reachable) {
+		const decl = declared.get(name)!
+		const [group, rest] = clusterKeyOf(name, decl.text, declared)
+		baseGroups.set(name, group)
+		restKeys.set(name, rest)
+		effGroup.set(name, group)
+		const seen = new Set<string>()
+		for (const [read, isEager] of decl.reads) {
+			if (!isEager || !reachable.has(read) || seen.has(read)) continue
+			seen.add(read)
+			let list = dependents.get(read)
+			if (!list) dependents.set(read, (list = []))
+			list.push(name)
+		}
+		inDegree.set(name, seen.size)
+	}
+	const heap: string[] = []
+	const less = (l: string, r: string): boolean => {
+		const lg = effGroup.get(l)!
+		const rg = effGroup.get(r)!
+		if (lg !== rg) return lg < rg
+		const lk = restKeys.get(l)!
+		const rk = restKeys.get(r)!
+		return lk < rk || (lk === rk && l < r)
+	}
+	const push = (name: string): void => {
+		let i = heap.length
+		heap.push(name)
+		while (i > 0) {
+			const parent = (i - 1) >> 1
+			if (!less(heap[i], heap[parent])) break
+			const tmp = heap[parent]
+			heap[parent] = heap[i]
+			heap[i] = tmp
+			i = parent
+		}
+	}
+	const pop = (): string => {
+		const top = heap[0]
+		const last = heap.pop()!
+		if (heap.length) {
+			heap[0] = last
+			let i = 0
+			for (;;) {
+				const left = (i << 1) + 1
+				const right = left + 1
+				let smallest = i
+				if (left < heap.length && less(heap[left], heap[smallest]))
+					smallest = left
+				if (right < heap.length && less(heap[right], heap[smallest]))
+					smallest = right
+				if (smallest === i) break
+				const tmp = heap[smallest]
+				heap[smallest] = heap[i]
+				heap[i] = tmp
+				i = smallest
+			}
+		}
+		return top
+	}
+	for (const [name, deg] of inDegree) if (deg === 0) push(name)
+	const order: string[] = []
+	while (heap.length) {
+		const name = pop()
+		const emittedGroup = effGroup.get(name)!
+		order.push(name)
+		const deps = dependents.get(name)
+		if (!deps) continue
+		for (const dep of deps) {
+			// keep lower-group wrappers of higher-group declarations (e.g. dNu(validator))
+			// in a clean block after the group they depend on instead of interleaving
+			const depBase = baseGroups.get(dep)!
+			const minGroup = depBase < emittedGroup ? emittedGroup + 1 : depBase
+			if (minGroup > effGroup.get(dep)!) effGroup.set(dep, minGroup)
+			const next = inDegree.get(dep)! - 1
+			inDegree.set(dep, next)
+			if (next === 0) push(dep)
+		}
+	}
+	return order.length === reachable.size ? order : undefined
 }
 
 const transparentProbeWrappers = new Set([
@@ -247,14 +618,9 @@ interface BaseCreatorInfo {
 	rtName: string
 }
 
+// factory helpers whose argument is unwrapped once by un() at construction time;
+// per-call helpers (dOpt, dDef, dAr, dNa, ...) call their check directly and must keep ._ / .allows
 const directUnwrapArg: Record<string, number> = {
-	dOpt: 2,
-	dDef: 2,
-	dDefF: 2,
-	dHas: 2,
-	dReq: 1,
-	dAr: 1,
-	dOptA: 2,
 	dArr: 0,
 	dArrT: 0,
 	dArrF: 0,
@@ -267,17 +633,9 @@ const directUnwrapArg: Record<string, number> = {
 	dRec: 0,
 	dNu: 0,
 	dSay: 0,
-	dNa: 1,
-	dOptNa: 2,
 	dNaFR: 0,
-	dNaP: 1,
-	dOptNaP: 2,
-	dNaBy: 1,
-	dOptNaBy: 2,
 	dNaFP: 0,
 	dNaF: 0,
-	dNaRej: 1,
-	dOptNaRej: 2,
 	dNaRejF: 0,
 	dObjKOr: 0
 }
@@ -567,7 +925,7 @@ const stripUnusedProbes = (
 		}
 		if (p.type === "ArrayExpression" && p.parent?.type === "CallExpression") {
 			const fn = rtMember(p.parent.callee)
-			return fn === "dUnion" && p.parent.arguments[0] === p
+			return (fn === "dUnion" || fn === "dAlike") && p.parent.arguments[0] === p
 		}
 		return false
 	}
@@ -1323,20 +1681,35 @@ const minOnceCall = 64
 // what the module declares or imports, or what the call itself binds, and one
 // in a function not called as its statement runs must hold data alone: what
 // else it names may not be set until the function's called
-const withCallsOnce = (code: string): string => {
+const withCallsOnce = (code: string, minLen = minOnceCall): string => {
 	for (let pass = 0; pass < maxPasses; pass++) {
 		const module = new SourceModule("once.js", code, "once.js")
 		if (module.parseErrors.length) return code
 		const { scopes } = module
-		const readsOnlyModule = (start: number, end: number) =>
-			scopes.references.every(
-				({ id, binding }) =>
-					id.start < start ||
-					id.end > end ||
-					!binding ||
-					binding.scope === scopes.root ||
-					(start <= binding.id.start && binding.id.end <= end)
-			)
+		const sortedRefs = [...scopes.references].sort(
+			(l, r) => l.id.start - r.id.start
+		)
+		const readsOnlyModule = (start: number, end: number) => {
+			let lo = 0
+			let hi = sortedRefs.length
+			while (lo < hi) {
+				const mid = (lo + hi) >> 1
+				if (sortedRefs[mid].id.start < start) lo = mid + 1
+				else hi = mid
+			}
+			for (let i = lo; i < sortedRefs.length; i++) {
+				const { id, binding } = sortedRefs[i]
+				if (id.start >= end) break
+				if (
+					id.end <= end &&
+					binding &&
+					binding.scope !== scopes.root &&
+					(binding.id.start < start || binding.id.end > end)
+				)
+					return false
+			}
+			return true
+		}
 		const found = new Map<string, [start: number, end: number, at: number][]>()
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") continue
@@ -1345,7 +1718,7 @@ const withCallsOnce = (code: string): string => {
 				if (
 					node.type === "CallExpression" &&
 					code.startsWith(pureRuntimeCall, start) &&
-					node.end - node.start >= minOnceCall
+					node.end - node.start >= minLen
 				) {
 					const call = code.slice(start, node.end)
 					if (
@@ -1426,6 +1799,16 @@ const declarationsOf = (
 		const module = new SourceModule(`${key}.js`, codes[key], key)
 		if (module.parseErrors.length) return
 		const { source, scopes } = module
+		// pre-bucket root-scope references by top-level statement so each
+		// declaration scans only its own references instead of the whole module
+		const refsByStmt = new Map<Node, Reference[]>()
+		for (const ref of scopes.references) {
+			if (ref.binding?.scope !== scopes.root) continue
+			const stmt = statementOf(ref.id)
+			let list = refsByStmt.get(stmt)
+			if (!list) refsByStmt.set(stmt, (list = []))
+			list.push(ref)
+		}
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") {
 				const from = statement.source.value
@@ -1470,14 +1853,13 @@ const declarationsOf = (
 				if (allowFunctions && declaration?.type === "FunctionDeclaration") {
 					if (!declaration.id || declared.has(declaration.id.name)) return
 					const reads: Declared["reads"] = []
-					for (const { id, binding } of scopes.references) {
+					for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 						if (
-							binding?.scope === scopes.root &&
 							declaration.start <= id.start &&
 							id.end <= declaration.end &&
-							binding.name !== declaration.id.name
+							binding!.name !== declaration.id.name
 						)
-							reads.push([binding.name, false])
+							reads.push([binding!.name, false])
 					}
 					if (statement.type === "ExportNamedDeclaration")
 						exported.add(declaration.id.name)
@@ -1496,14 +1878,13 @@ const declarationsOf = (
 				)
 					return
 				const reads: Declared["reads"] = []
-				for (const { id, binding } of scopes.references) {
+				for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 					if (
-						binding?.scope === scopes.root &&
 						declaration.start <= id.start &&
 						id.end <= declaration.end &&
-						binding.name !== declarator.id.name
+						binding!.name !== declarator.id.name
 					)
-						reads.push([binding.name, !isDeferred(id, declaration)])
+						reads.push([binding!.name, !isDeferred(id, declaration)])
 				}
 				if (statement.type === "ExportNamedDeclaration")
 					exported.add(declarator.id.name)
@@ -1855,6 +2236,23 @@ interface Unit {
 	importsByLocal: Map<string, string>
 	// each import of a unit a link wrote every read of into it, now removed
 	unread: Node[]
+	sortedRefs?: Reference[] | undefined
+}
+
+const sortedRefsOf = (unit: Unit): Reference[] =>
+	(unit.sortedRefs ??= [...unit.module.scopes.references].sort(
+		(l, r) => l.id.start - r.id.start
+	))
+
+const lowerBoundRef = (refs: readonly Reference[], pos: number): number => {
+	let lo = 0
+	let hi = refs.length
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1
+		if (refs[mid].id.start < pos) lo = mid + 1
+		else hi = mid
+	}
+	return lo
 }
 
 interface Read {
@@ -2377,12 +2775,11 @@ class Linker {
 		this.ownerByBinding.set(declaration, owner)
 		// what a declaration reads is live once it is
 		const { declaration: node } = declaration
-		for (const inner of owner.module.scopes.references) {
-			if (
-				inner.id !== declaration.id &&
-				node.start <= inner.id.start &&
-				inner.id.end <= node.end
-			)
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, node.start); i < refs.length; i++) {
+			const inner = refs[i]
+			if (inner.id.start >= node.end) break
+			if (inner.id !== declaration.id && inner.id.end <= node.end)
 				this.read(owner, inner)
 		}
 	}
@@ -2419,9 +2816,12 @@ class Linker {
 		deferred = false
 	): string | undefined {
 		const text = new MagicString(owner.module.source)
-		for (const reference of owner.module.scopes.references) {
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, span.start); i < refs.length; i++) {
+			const reference = refs[i]
 			const { id } = reference
-			if (id.start < span.start || span.end < id.end) continue
+			if (id.start >= span.end) break
+			if (span.end < id.end) continue
 			const outer = reference.binding
 			// a global, which a binding of the reader's may shadow
 			if (!outer) {
@@ -2564,17 +2964,19 @@ class Linker {
 				)
 				return commit()
 			}
-			if (
-				(helper === "dDef" || helper === "dDefF") &&
-				(parent.arguments.length === 4 || parent.arguments.length === 5)
-			) {
-				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
-				read.unit.edits.appendLeft(
-					parent.arguments[parent.arguments.length - 1].end,
-					parent.arguments.length === 4 ?
-						`, void 0, ${copiedMsg}`
-					:	`, ${copiedMsg}`
+			// msg is dDef's fifth argument, before the rarer defaultsUndefined
+			if (helper === "dDef" || helper === "dDefF") {
+				const [, , , def, msg] = parent.arguments
+				if (
+					!def ||
+					(msg &&
+						(msg.type !== "UnaryExpression" || msg.operator !== "void")) ||
+					parent.arguments.length > 6
 				)
+					return false
+				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
+				if (msg) read.unit.edits.overwrite(msg.start, msg.end, copiedMsg)
+				else read.unit.edits.appendLeft(def.end, `, ${copiedMsg}`)
 				return commit()
 			}
 		}
@@ -2663,6 +3065,7 @@ const directMsgFactories = new Set([
 	"dNR",
 	"dNRX",
 	"dSPt",
+	"dRep",
 	"dSPtP",
 	"dPt",
 	"dCheck",
@@ -2681,6 +3084,7 @@ const directMsgFactories = new Set([
 	"dObjK",
 	"dObjKOr",
 	"dUnion",
+	"dAlike",
 	"dInt",
 	"dArr",
 	"dArrT",

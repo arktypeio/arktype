@@ -668,9 +668,9 @@ const writeDirectProp = (
 			const valRef = readDirectHot(js, prop.value)
 			const undefArg = prop.defaultsUndefined ? "1" : undefined
 			if (isLiteralDefault(prop))
-				return `runtime.dDef(${formatInlineArgs("d", keyLit, valRef, writeLiteral(js, prop.default), undefArg)})`
+				return `runtime.dDef(${formatInlineArgs("d", keyLit, valRef, writeLiteral(js, prop.default), undefined, undefArg)})`
 
-			return `runtime.dDefF(${formatInlineArgs("d", keyLit, valRef, writeDefaultWrite(js, prop), undefArg)})`
+			return `runtime.dDefF(${formatInlineArgs("d", keyLit, valRef, writeDefaultWrite(js, prop), undefined, undefArg)})`
 		}
 		if (!deletes) {
 			const narrow =
@@ -683,6 +683,12 @@ const writeDirectProp = (
 				return `runtime.dOptA(${formatInlineArgs("d", keyLit, elRef, ...arr.rules)})`
 			}
 		}
+		// inline where a delete's transform writes the object anew: the probe
+		// reads the key as optional from !("k" in d), and the check is the
+		// value's own call, which TurboFan inlines where dOpt's call it reads
+		// at every key stays megamorphic (parse defaults 27ns, 9ns inlined)
+		if (deletes && read.startsWith("d."))
+			return `(!(${keyLit} in d) || ${readDirectHot(js, prop.value)}(${read}))`
 		return `runtime.dOpt(d, ${keyLit}, ${readDirectHot(js, prop.value)})`
 	}
 	const missing = missingOf(prop)!
@@ -1118,10 +1124,13 @@ const writeDirectShape = (
 			)
 		}
 		const instance = js.ref(pat.instance)
-		if (pat.jsCond!(js, "data") === `${instance}.test(data)`) {
+		if (
+			pat.isRepeated ||
+			pat.jsCond!(js, "data") === `${instance}.test(data)`
+		) {
 			const defDesc = `matched by ${pat.instance.source}`
 			return writeCall(
-				"dSPt",
+				pat.isRepeated ? "dRep" : "dSPt",
 				instance,
 				patSite.description === defDesc ?
 					basisArg || missArg ?
@@ -1143,7 +1152,7 @@ const writeDirectShape = (
 		const elRef = readDirectHot(js, element)
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		if (rules[0] === undefined && rules[1] === undefined) {
-			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return false; return true }`
+			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
 			if (!directTransformFlags(element) && !deletes)
 				return writeCall("dArrLT", loop, elRef)
@@ -1326,13 +1335,29 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 					areBooleans ? "1" : undefined
 				)
 	}
+	const branches = `[${node.branches.map(branch => readDirectInit(js, branch)).join(", ")}]`
+	const issueOf = listsBranches(node) ? listedIssueOf(node) : undefined
+	// branches failing alike that transform nothing and say no message of
+	// their own, which dAlike reports
+	if (
+		issueOf === "runtime.alikeIssue" &&
+		!fails &&
+		!node.tfs &&
+		!node.branches.some(branch => saidByNode.has(branch))
+	) {
+		return writeCall(
+			"dAlike",
+			branches,
+			JSON.stringify(checkerDescriptionOf(node))
+		)
+	}
 	return writeCall(
 		"dUnion",
-		`[${node.branches.map(branch => readDirectInit(js, branch)).join(", ")}]`,
+		branches,
 		JSON.stringify(checkerDescriptionOf(node)),
-		listsBranches(node) ?
-			listedIssueOf(node)
-		:	`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`,
+		issueOf !== undefined ? issueOf : (
+			`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`
+		),
 		fails
 	)
 }

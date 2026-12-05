@@ -325,7 +325,7 @@ contextualize(() => {
 					type: "string",
 					format: "email",
 					pattern:
-						"^[\\w%'+-]+(?:\\.[\\w%'+-]+)*@[\\dA-Za-z](?:[\\dA-Za-z-]*[\\dA-Za-z])?(?:\\.[\\dA-Za-z](?:[\\dA-Za-z-]*[\\dA-Za-z])?)*\\.[A-Za-z]{2,}$"
+						"^[\\w%'+-]+(?:\\.[\\w%'+-]+)*@(?:[\\dA-Za-z]+(?:-+[\\dA-Za-z]+)*\\.)+?[A-Za-z]{2,}$"
 				},
 				age: { type: "number", minimum: 18 }
 			},

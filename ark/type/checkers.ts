@@ -579,7 +579,7 @@ export const arrayOf = ((
 	return checker
 }) satisfies Fn
 
-const printValue = (value: unknown): string =>
+export const printValue = (value: unknown): string =>
 	typeof value === "string" ? JSON.stringify(value) : `${value}`
 
 const listed = (printed: string[]): string => {
