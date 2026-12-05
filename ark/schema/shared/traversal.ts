@@ -839,22 +839,31 @@ export const withContextOf = (
 	context: ArkEnv.context
 ): ContextualTarget => {
 	const standard = t["~standard"]
-	return Object.assign((data: unknown) => inContext(context, () => t(data)), {
-		assert: (data: unknown) => inContext(context, () => t.assert(data)),
-		allows: (data: unknown) => inContext(context, () => t.allows(data)),
+	const bound = Object.assign(
+		(data: unknown) => inContext(context, () => t(data)),
+		{
+			assert: (data: unknown) => inContext(context, () => t.assert(data)),
+			allows: (data: unknown) => inContext(context, () => t.allows(data))
+		}
+	)
+	if (standard) {
 		// as the Type's, with its vendor's own members like _c, but validating in context
-		"~standard": Object.defineProperties(
-			{},
-			{
-				...Object.getOwnPropertyDescriptors(standard),
-				validate: {
-					value: (value: unknown, options?: StandardSchemaV1.Options) =>
-						inContext(context, () => standard.validate(value, options)),
-					enumerable: true
+		Object.defineProperty(bound, "~standard", {
+			value: Object.defineProperties(
+				{},
+				{
+					...Object.getOwnPropertyDescriptors(standard),
+					validate: {
+						value: (value: unknown, options?: StandardSchemaV1.Options) =>
+							inContext(context, () => standard.validate(value, options)),
+						enumerable: true
+					}
 				}
-			}
-		) as StandardSchemaV1.Props
-	})
+			),
+			enumerable: true
+		})
+	}
+	return bound as never
 }
 
 // takes Allows, since a precompiled validator has no node
