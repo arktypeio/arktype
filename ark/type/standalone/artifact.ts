@@ -3187,6 +3187,9 @@ return namespace`
 			}
 			if (asValidator) {
 				if (direct) {
+					// dCallErrors' errors wait to be read, at any optimization
+					if (reportsIssues && !runsNarrow)
+						this.baking.issues.findsOnRead = true
 					const directCtx =
 						this.baking.firstIssue && !this.baking.stopsAtFirst ?
 							`, ${Ctx}`

@@ -36,7 +36,7 @@ import {
 } from "arktype/schema/runtime"
 import type { Fn } from "@ark/util"
 import { describeValues, printValue, type Checker } from "./checkers.ts"
-import { failsBranches, stops } from "./runtime.ts"
+import { failsBranches, stops, unreadCallErrors } from "./runtime.ts"
 
 export { hasOwn }
 
@@ -379,22 +379,23 @@ export const dErrors = (
 	return onFail ? onFail(errors) : errors
 }
 
+// a check calling no user code reports only into its errors, so its issues
+// wait until they're read, as a speed build's do: a call leaving them unread
+// walks nothing, and firstIssue walks only to the first
 export const dCallErrors = (
 	check: DirectCheck,
 	data: unknown,
 	args: readonly [pipedFromCtx?: any, onFail?: any],
 	onFail?: ((errors: any) => unknown) | null,
 	Ctx: new () => any = ArkErrors as never
-): unknown => {
-	const errors = new Ctx()
-	engine.d(check, data, errors)
-	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
-	if (args.length) {
-		if (args[0]) return args[0].piped(errors)
-		if (args[1] !== undefined) onFail = args[1]
-	}
-	return onFail ? onFail(errors) : errors
-}
+): unknown =>
+	unreadCallErrors(
+		(d: unknown, ctx: any) => engine.d(check, d, ctx),
+		data,
+		args as never,
+		onFail,
+		Ctx as never
+	)
 
 export const dApply = (
 	check: DirectCheck,

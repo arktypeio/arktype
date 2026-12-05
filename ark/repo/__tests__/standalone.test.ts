@@ -856,18 +856,20 @@ custom must be more than 5 seconds`)
 		attest({
 			// found once read, then kept
 			lazy: readAfterWrites(Lazy, [{ a: "a", b: "b" }, { b: 0 }]),
-			// found as it validates, where a build says so, for size or where it
-			// calls a narrow
+			// found as it validates, where a build says so or where it calls a
+			// narrow
 			eager: readAfterWrites(Eager, [{ a: "a" }]),
-			sized: readAfterWrites(Sized, [{ a: "a" }]),
 			narrowed: readAfterWrites(Narrowed, [{ a: "a" }]),
+			// a size build's direct checks call no user code, so they're found
+			// once read too: here, of data a write made valid
+			sized: readAfterWrites(Sized, [{ a: "a" }]),
 			// data made valid before its issues are read
 			valid: readAfterWrites(Valid, [{ a: "a" }])
 		}).snap({
 			lazy: ["b must be a number", "b must be a number"],
 			eager: ["a must be a string"],
-			sized: ["a must be a string"],
 			narrowed: ["a must be a string"],
+			sized: ["is invalid"],
 			valid: ["is invalid"]
 		})
 	})
