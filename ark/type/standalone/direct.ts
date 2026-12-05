@@ -1344,12 +1344,13 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 		!fails &&
 		!node.tfs &&
 		!node.branches.some(branch => saidByNode.has(branch))
-	)
+	) {
 		return writeCall(
 			"dAlike",
 			branches,
 			JSON.stringify(checkerDescriptionOf(node))
 		)
+	}
 	return writeCall(
 		"dUnion",
 		branches,
