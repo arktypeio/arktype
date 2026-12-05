@@ -289,6 +289,16 @@
 			"types": "./out/checkers.d.ts",
 			"default": "./out/runtime.js"
 		},
+		"./internal/direct.ts": {
+			"ark-ts": "./direct.ts",
+			"types": "./out/direct.d.ts",
+			"default": "./out/runtime.js"
+		},
+		"./internal/direct.js": {
+			"ark-ts": "./direct.ts",
+			"types": "./out/direct.d.ts",
+			"default": "./out/runtime.js"
+		},
 		"./internal/regex.ts": {
 			"ark-ts": "./regex.ts",
 			"default": "./out/regex.js"

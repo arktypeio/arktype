@@ -208,6 +208,7 @@ export const regex: typeof arkregex = /* @__PURE__ */ Object.assign(
 	}
 ) as never
 export * from "./checkers.ts"
+export * from "./direct.ts"
 export * from "./keywords/functions.ts"
 
 export interface ValidatorAttributes {

@@ -275,14 +275,11 @@ contextualize(() => {
 				{ T: type({ name: "1 <= string <= 100", "tags?": "string[]" }) },
 				{ optimize: "size" }
 			)
-			attest(
-				code.match(/runtime\.(props|intersection|maxLength|minLength)\(/g)
-			).equals([
-				"runtime.props(",
-				"runtime.intersection(",
-				"runtime.maxLength(",
-				"runtime.minLength(",
-				"runtime.intersection("
+			attest(code.match(/(?:runtime\.|_)(dSR|dNO|dF|dOptA)\(/g)).equals([
+				"runtime.dSR(",
+				"_dNO(",
+				"_dF(",
+				"_dOptA("
 			])
 		})
 
@@ -364,11 +361,12 @@ c must be a number`)
 			)
 			// a case is written without the key, even beside its branch's own
 			// checker, as gzip shrinks what they share
+			const unionBlock =
+				code.match(/const union\w+ = [\S\s]*?runtime\.dObjK\([^\n]+/)?.[0] ?? ""
 			attest([
-				code
-					.match(/runtime\.discriminate\(.*/)?.[0]
-					.match(/runtime\.props\({[^}]*}/g)
-					?.some(call => call.includes("type: ")),
+				unionBlock
+					.match(/function _\$d\(d\) {[^}]*}/g)
+					?.some(fn => fn.includes("d.type")),
 				code.match(/\/\^\(\?:\[\\dA-Fa-f]/g)?.length
 			]).equals([false, 1])
 		})
@@ -386,15 +384,8 @@ c must be a number`)
 			)
 			// each written as a shape, not an intersection or a domains call
 			attest(
-				code.match(
-					/runtime\.(stringRange|integerRange|arrayOf|nullable|intersection|domains)\(/g
-				)
-			).equals([
-				"runtime.stringRange(",
-				"runtime.integerRange(",
-				"runtime.arrayOf(",
-				"runtime.nullable("
-			])
+				code.match(/(?:runtime\.|_)(dSR|dNR|dAr|dNu|dInt|dDom)\(/g)
+			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dAr("])
 			const { T: Shaped } = await load(
 				{ T },
 				{ optimize: "size", shapes: true }
@@ -477,7 +468,7 @@ custom must be more than 5 seconds`)
 				.or({ kind: "'b'", b: "number" })
 				.or({ c: "string" })
 			const { code } = precompileStandalone({ T }, { optimize: "size" })
-			attest(code.includes("runtime.discriminateOr(")).equals(true)
+			attest(code.includes("runtime.dObjKOr(")).equals(true)
 			const { T: Precompiled } = await load({ T }, { optimize: "size" })
 			const outcomes = [
 				{ kind: "a", a: "" },
@@ -3880,6 +3871,7 @@ export default shared`).js
 			"schema/shared/utils.ts",
 			"schema/structure/shared.ts",
 			"type/checkers.ts",
+			"type/direct.ts",
 			"type/entry.ts",
 			"type/fn.ts",
 			"type/keywords/functions.ts",

@@ -1,11 +1,11 @@
 // writes the validators @ark/aot checks its settings with, and ark.json's
 // JSON Schema: pnpm writePrecompileSettings
 import { fromHere } from "@ark/fs"
+import { format, type FormatConfig } from "@ark/oxfmt"
 import { precompileStandalone } from "arktype/internal/standalone.ts"
 import { build } from "esbuild"
-import { writeFileSync } from "node:fs"
+import { readFileSync, writeFileSync } from "node:fs"
 import { dirname } from "node:path"
-import { format, resolveConfig } from "prettier"
 import {
 	ArkJson,
 	ArkJsonSchema,
@@ -64,8 +64,12 @@ const cliOptionsOf = () =>
 		])
 	)
 
+const formatConfig = JSON.parse(
+	readFileSync(fromHere("..", "..", "..", ".oxfmtrc.json"), "utf8")
+) as FormatConfig
+
 const formatted = async (code: string, path: string) =>
-	format(code, { ...(await resolveConfig(path)), filepath: path })
+	(await format(path, code, formatConfig)).code
 
 // precompiled, since a Type created where the build runs would fix arktype's
 // configuration before the program's configure() could set it, and bundled,

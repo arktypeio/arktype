@@ -58,13 +58,17 @@ export const combines = (node: BaseNode): boolean => {
 	return combinable
 }
 
+// whether a combinable node uses the Direct+Proxy fails-convention emitter
+export const isDirect = (node: BaseNode): boolean =>
+	combines(node) && !node.allowsCtx && !node.checksCtx && !node.hasAlias
+
 // a root's message, and the root without it
-interface Said {
+export interface Said {
 	message: string
 	plain: BaseRoot
 }
 
-const saidByNode = new WeakMap<BaseNode, Said>()
+export const saidByNode = new WeakMap<BaseNode, Said>()
 
 // whether a root is written as the checker of what it is without the message
 // configured for it, which that says at each of its sites. So a form's fields
@@ -150,7 +154,12 @@ const calleesOf = (node: BaseNode): BaseRoot[] | undefined => {
 			(node.basis && !checkOf(node.basis))
 		)
 			return
-		return node.structure ? structureCalleesOf(node.structure) : []
+		return node.structure ?
+				structureCalleesOf(
+					node.structure,
+					!node.allowsCtx && !node.checksCtx && !node.hasAlias
+				)
+			:	[]
 	}
 	if (node.is("union")) {
 		// a checker transforms by one branch, so one transformed by each
@@ -189,21 +198,21 @@ const morphCalleesOf = (node: MorphNode): BaseRoot[] | undefined => {
 	return callees
 }
 
-const plainContextOf = (context: object): IssueContext | undefined =>
+export const plainContextOf = (context: object): IssueContext | undefined =>
 	isInlineSite(context) && isDescribed(context) ? context : undefined
 
 const plainSiteOf = (node: BaseNode): IssueContext | undefined =>
 	plainContextOf(issueSiteOf(node.failSite))
 
-const unionSiteOf = (node: UnionNode): IssueContext | undefined =>
+export const unionSiteOf = (node: UnionNode): IssueContext | undefined =>
 	plainContextOf(issueContextOf({ ...node.failSite, code: "union" }))
 
-const discriminantSiteOf = (node: UnionNode): IssueContext | undefined =>
+export const discriminantSiteOf = (node: UnionNode): IssueContext | undefined =>
 	plainContextOf(discriminantContextOf(node))
 
 // a check's site: plain, or saying a message configured for its Type, which
 // its check is wrapped to say where its root's checker can't say it for each
-const checkOf = (node: BaseNode): IssueContext | undefined => {
+export const checkOf = (node: BaseNode): IssueContext | undefined => {
 	if (!node.jsCond) return
 	const site = issueSiteOf(node.failSite)
 	return isInlineSite(site) && (isDescribed(site) || site.c === 1) ?
@@ -213,7 +222,7 @@ const checkOf = (node: BaseNode): IssueContext | undefined => {
 
 // a described predicate's site, keeping the description written for it unless
 // it names the function, which a callback's only has once it's called
-const predicateSiteOf = (node: BaseNode): IssueContext | undefined => {
+export const predicateSiteOf = (node: BaseNode): IssueContext | undefined => {
 	// only compiled code passes a keyword what its error says in place of its text
 	if (!node.is("predicate") || node.says) return
 	const site = issueSiteOf(node.failSite) as IssueContext
@@ -224,7 +233,7 @@ const predicateSiteOf = (node: BaseNode): IssueContext | undefined => {
 	)
 }
 
-const isNamedByItsFunction = (node: nodeOfKind<"predicate">): boolean =>
+export const isNamedByItsFunction = (node: nodeOfKind<"predicate">): boolean =>
 	!isKeyword(node.predicate) &&
 	(issueSiteOf(node.failSite) as IssueContext).description ===
 		runtime.describePredicate(node)
@@ -247,16 +256,16 @@ const isPrinted = (value: unknown): boolean =>
 	value === undefined ||
 	(typeof value === "number" && !Object.is(value, -0) && value === value)
 
-const unitSiteOf = (node: BaseNode): IssueContext | undefined =>
+export const unitSiteOf = (node: BaseNode): IssueContext | undefined =>
 	node.is("unit") && isPrinted(node.unit) ? plainSiteOf(node) : undefined
 
-interface Units {
+export interface Units {
 	values: unknown[]
 	site: IssueContext
 }
 
 // a union of values, listed as their description lists them
-const unitListOf = (node: UnionNode): Units | undefined => {
+export const unitListOf = (node: UnionNode): Units | undefined => {
 	if (!node.branches.every(unitSiteOf)) return
 	const values = node.branches.map(branch => (branch as UnitNode).unit)
 	const discriminant = node.discriminant
@@ -300,7 +309,7 @@ interface Cases {
 
 const isBooleanCase = (k: string): boolean => k === "true" || k === "false"
 
-const discriminatedOf = (node: UnionNode): Cases | undefined => {
+export const discriminatedOf = (node: UnionNode): Cases | undefined => {
 	const discriminant = node.discriminant
 	if (
 		!discriminant ||
@@ -369,7 +378,7 @@ const discriminatedOf = (node: UnionNode): Cases | undefined => {
 }
 
 // a union told apart by data's domain, as JSON keys each case
-const domainCasesOf = (
+export const domainCasesOf = (
 	node: UnionNode
 ): Record<string, BaseRoot | true> | undefined => {
 	const discriminant = node.discriminant
@@ -424,18 +433,20 @@ const isLiteralKey = (key: PropertyKey): key is string =>
 	!(key in Object.prototype)
 
 // a primitive default, written where its key is absent
-const isLiteralDefault = (prop: Optional.Node): boolean =>
+export const isLiteralDefault = (prop: Optional.Node): boolean =>
 	!prop.value.tfs && isPrinted(prop.default)
 
 // a default written by what checks its key, as a function's or one replacing
 // undefined is, rather than by what writes the literals of the keys beside it
-const writesByValues = (prop: Prop.Node): boolean =>
+export const writesByValues = (prop: Prop.Node): boolean =>
 	prop.is("optional") &&
 	prop.hasDef() &&
 	(prop.defaultsUndefined || !isLiteralDefault(prop))
 
 // what a key it rejects fails, as compiled code writes it
-const removedSiteOf = (structure: StructureNode): IssueContext | undefined =>
+export const removedSiteOf = (
+	structure: StructureNode
+): IssueContext | undefined =>
 	plainContextOf(
 		issueContextOf({
 			code: "undeclared",
@@ -445,7 +456,8 @@ const removedSiteOf = (structure: StructureNode): IssueContext | undefined =>
 	)
 
 const structureCalleesOf = (
-	structure: StructureNode
+	structure: StructureNode,
+	direct: boolean
 ): BaseRoot[] | undefined => {
 	// its structural morph, if any, writes its defaults
 	if (
@@ -461,7 +473,8 @@ const structureCalleesOf = (
 	const { sequence } = structure
 	if (sequence) {
 		if (
-			structure.handlesUndeclared ||
+			(structure.handlesUndeclared &&
+				!(direct && structure.handlesUndeclared === "delete")) ||
 			structure.props.length ||
 			sequence.prefix ||
 			sequence.optionals ||
@@ -490,7 +503,7 @@ const structureCalleesOf = (
 
 // what a missing key fails where props reports it: required's alone, as
 // described, or saying a message configured as a sentence
-const missingOf = (prop: Prop.Node): IssueContext | undefined => {
+export const missingOf = (prop: Prop.Node): IssueContext | undefined => {
 	const { m: missing } = issueSiteOf(prop.failSite) as { m?: IssueContext }
 	return (
 			missing &&
@@ -506,7 +519,7 @@ const missesAsRequired = (prop: Prop.Node): boolean =>
 	missingOf(prop) !== undefined
 
 // what props reports where a checked value's key is missing; undefined where compiled
-const checkerDescriptionOf = (node: BaseNode): string | undefined => {
+export const checkerDescriptionOf = (node: BaseNode): string | undefined => {
 	if (!combines(node)) return
 	const said = saidByNode.get(node)
 	if (said) return checkerDescriptionOf(said.plain)
@@ -539,21 +552,22 @@ export interface CombinatorCompiler extends NodeCompiler {
 	// whether it writes intersections a shape checks as that shape
 	readonly shapes: boolean
 	refToId(id: NodeId, opts?: { kind: "Allows" | "Apply" }): string
+	rawRefToId(id: NodeId, opts?: { kind: "Allows" | "Apply" }): string
 }
 
-const writeArgs = (...args: (string | undefined)[]): string => {
+export const writeArgs = (...args: (string | undefined)[]): string => {
 	while (args.length && args[args.length - 1] === undefined) args.pop()
 	return args.map(arg => arg ?? "void 0").join(", ")
 }
 
 // pure, so a bundler drops a checker nothing reads
-const writeCall = (
+export const writeCall = (
 	factory: keyof typeof runtime,
 	...args: (string | undefined)[]
 ): string => `/* @__PURE__ */ runtime.${factory}(${writeArgs(...args)})`
 
 // a description its factory writes itself is omitted
-const unlessDerived = (
+export const unlessDerived = (
 	derived: string | undefined,
 	site: IssueContext
 ): string | undefined =>
@@ -568,7 +582,7 @@ const constantChecks: Record<string, keyof typeof runtime> = {
 	"Array.isArray(data)": "arrayCheck"
 }
 
-const ruleFactories = [
+export const ruleFactories = [
 	"min",
 	"max",
 	"minLength",
@@ -578,7 +592,7 @@ const ruleFactories = [
 ] as const
 
 // a basis props check as they would
-const isObjectCheck = (node: BaseNode): boolean => {
+export const isObjectCheck = (node: BaseNode): boolean => {
 	const site = checkOf(node)!
 	return (
 		node.is("domain") &&
@@ -658,13 +672,14 @@ const writeDescribedCheck = (
 	)
 }
 
-const writeLiteral = (js: CombinatorCompiler, value: unknown): string =>
+export const writeLiteral = (js: CombinatorCompiler, value: unknown): string =>
 	value === undefined ? "void 0" : js.serialize(value)
 
-const writeKey = (key: string): string =>
+export const writeKey = (key: string): string =>
 	/^[$A-Z_a-z][\w$]*$/.test(key) ? key : JSON.stringify(key)
 
-const writeObject = (entries: string[]): string => `{ ${entries.join(", ")} }`
+export const writeObject = (entries: string[]): string =>
+	`{ ${entries.join(", ")} }`
 
 // a shape with this many keys that may be absent reads each at a site of its own,
 // as a walker's one site costs it far more than it does a compiled shape. So does
@@ -673,7 +688,7 @@ const writeObject = (entries: string[]): string => `{ ${entries.join(", ")} }`
 const minSitedKeys = 8
 
 // whether a node's checker fails undefined, calling nothing to find out
-const failsUndefined = (node: BaseRoot): boolean =>
+export const failsUndefined = (node: BaseRoot): boolean =>
 	node.is("domain") || node.is("proto") ? true
 	: node.is("unit") ? node.unit !== undefined
 	: node.is("intersection") ? !!node.basis && failsUndefined(node.basis)
@@ -681,7 +696,7 @@ const failsUndefined = (node: BaseRoot): boolean =>
 	: node.is("morph") ? !!node.head && failsUndefined(node.head)
 	: false
 
-const writeAccess = (key: string): string => {
+export const writeAccess = (key: string): string => {
 	const written = writeKey(key)
 	return written === key ? `.${key}` : `[${written}]`
 }
@@ -969,7 +984,7 @@ const maxInlinedObjectNodes = 24
 const inlinedByNode = new WeakMap<BaseNode, boolean>()
 
 // a small checker declaring nothing is inlined, as gzip shrinks its repeats below a name
-const isInlined = (node: BaseNode): boolean => {
+export const isInlined = (node: BaseNode): boolean => {
 	let inlined = inlinedByNode.get(node)
 	if (inlined === undefined) {
 		inlinedByNode.set(node, false)
@@ -991,20 +1006,23 @@ const isInlined = (node: BaseNode): boolean => {
 	return inlined
 }
 
-type RuleKind = (typeof ruleFactories)[number]
+export type RuleKind = (typeof ruleFactories)[number]
 
-const ruleCheckOf = (kind: RuleKind, rule: number): runtime.Check =>
+export const ruleCheckOf = (kind: RuleKind, rule: number): runtime.Check =>
 	kind === "divisor" && rule === 1 ?
 		runtime.integerCheck
 	:	(runtime[kind] as (rule: number) => runtime.Check)(rule)
 
-const arrayLengthDescriptionOf = (kind: RuleKind, rule: number): string =>
+export const arrayLengthDescriptionOf = (
+	kind: RuleKind,
+	rule: number
+): string =>
 	kind === "maxLength" ? `at most ${rule} item${rule === 1 ? "" : "s"}`
 	: rule === 1 ? "non-empty"
 	: `at least ${rule} items`
 
 // each refinement's rule in kinds order, if each is an inclusive bound or divisor
-const rulesOf = (
+export const rulesOf = (
 	refinements: readonly BaseNode[],
 	kinds: readonly RuleKind[],
 	describe: (kind: RuleKind, rule: number) => string | undefined = (
@@ -1036,7 +1054,9 @@ const rulesOf = (
 	return rules
 }
 
-const writeRules = (rules: (number | undefined)[]) =>
+export const writeRules = (
+	rules: (number | undefined)[]
+): (string | undefined)[] =>
 	rules.map(rule => (rule === undefined ? undefined : `${rule}`))
 
 // an intersection one of the runtime's shapes checks, as one call
@@ -1079,7 +1099,13 @@ const readChecker = (js: CombinatorCompiler, node: BaseRoot): string =>
 	isInlined(node) ? writeCombinator(js, node)!
 	: node.hasAlias && !combines(node) ?
 		writeCall("compiled", js.ref(node), node.tfs ? "1" : undefined)
-	:	js.refToId(node.id, { kind: node.allowsCtx ? "Apply" : "Allows" })
+	: isDirect(node) ?
+		writeCall(
+			"dAsChecker",
+			js.rawRefToId(node.id, { kind: "Allows" }),
+			JSON.stringify(checkerDescriptionOf(node))
+		)
+	:	js.rawRefToId(node.id, { kind: node.allowsCtx ? "Apply" : "Allows" })
 
 const readValue = (js: CombinatorCompiler, node: BaseRoot): string =>
 	node.hasAlias ?
@@ -1109,7 +1135,7 @@ const readCase = (
 // the message configured for it, is no node of the root being written, nor
 // are the roots it reads, so each is reached where it's read, as a morph's
 // steps are
-const reachRootsOf = (js: CombinatorCompiler, root: BaseRoot): void => {
+export const reachRootsOf = (js: CombinatorCompiler, root: BaseRoot): void => {
 	for (const reference of root.references)
 		if (reference.isRoot()) js.link.byId[reference.id] ??= reference
 }
@@ -1121,7 +1147,7 @@ const unnarrowedByNode = new WeakMap<BaseNode, BaseRoot | null>()
 // shares, and where each of its checks says a message, that's said once over
 // it. Undefined where it checks a structure, or nothing, or would expect
 // something else of a missing key
-const unnarrowedOf = (node: IntersectionNode): BaseRoot | undefined => {
+export const unnarrowedOf = (node: IntersectionNode): BaseRoot | undefined => {
 	let unnarrowed = unnarrowedByNode.get(node)
 	if (unnarrowed === undefined) {
 		unnarrowed = null

@@ -1,0 +1,2197 @@
+import {
+	addErrors,
+	addMorphErrs,
+	appliesValues,
+	ArkErrors,
+	arrayIndexMatcher,
+	arrayPathKeyOf,
+	copyOf,
+	describePredicate,
+	discriminatesBooleans,
+	failsInBranches,
+	hasOwn,
+	holdsOnlyIndices,
+	listedIssue,
+	pipeApplied,
+	pipeChecked,
+	pipeTransformed,
+	runtimeConfig,
+	setOwnValue,
+	silentCtx,
+	stopsAtFirst,
+	TransformErrors,
+	transformedInApply,
+	transformsBranches,
+	transformsValid,
+	type ArkErrorCode,
+	type SiteContext
+} from "arktype/schema/runtime"
+import type { Fn } from "@ark/util"
+import { describeValues, type Checker } from "./checkers.ts"
+import { failsBranches, stops } from "./runtime.ts"
+
+export { hasOwn }
+
+type DirectErrorApply = (data: any, ctx: any, msg?: string) => boolean
+
+/** a Direct allows-convention check; c is either a failure ctx (error mode) or msg (allows/probe mode) */
+export interface DirectCheck {
+	(data: any, ctxOrMsg?: any, msg?: string): boolean
+	/** explicit error-reporting apply (used by dArrL, dClosed) */
+	e?: DirectErrorApply | undefined
+	/** transform for data that passed validation (defaults, delete, morph) */
+	t?: DirectTransform | undefined
+	/** domain-union description where it differs from its domain's default (e.g. "an array") */
+	d?: string | undefined
+	/** required-missing description (presence also marks non-object DirectChecks) */
+	m?: string | undefined
+	/** configured message carried by dSay for missing required keys */
+	s?: string | undefined
+	/** 1 when pure (no narrows/side effects) so error walk skips valid values */
+	p?: 1 | undefined
+}
+
+type DirectDefaultWrite = (data: any, ctx?: any) => unknown
+
+export interface DirectTransform {
+	(data: any, ctx?: any): unknown
+	/** where it reports to a ctx, rather than returning what fails */
+	c?: 1 | undefined
+	/** marks a morph or failing-default transform so parents apply it on error paths */
+	m?: 1 | undefined
+	/** runs this morph transform on a valid child during an error traversal */
+	a?: ((ctx: any, data: unknown) => boolean) | undefined
+}
+
+type DirectWrittenValues = {
+	transformed(t: DirectTransform, value: unknown, k: PropertyKey): unknown
+	failed(): unknown
+	defaulted(write: DirectDefaultWrite, out: any): void
+}
+
+type DirectSpecEntry = readonly [
+	key: string,
+	kind: number,
+	first?: any,
+	second?: any
+]
+
+type DirectMorphStep = {
+	(data: any, ctx?: any): unknown
+	p?: 1
+}
+
+type DirectFailWrite = (
+	d: any,
+	values: DirectWrittenValues,
+	copy: typeof copyOf
+) => any
+
+type DirectIndexSignature = readonly [key: DirectCheck, value: DirectCheck]
+
+// flags in ObjOp:
+// 1: optional (skip when !(k in data))
+// 2: defaultsUndefined
+// 4: literal default (op[3] = default value, op[4] = optional msg)
+// 8: write default fn (op[3] = DirectDefaultWrite, op[4] = optional msg)
+// 16: inline dReq/dHas op whose op[3] is a child DirectCheck (may have .t)
+// 32: inline dAr/dOptA op whose op[3] is an element DirectCheck (may have .t)
+// 64: inline op whose op[1] is InlineOpErr(v, ctx, msg, isMissing, op)
+type InlineOpErr = (
+	v: unknown,
+	ctx: any,
+	msg: string | undefined,
+	isMissing: boolean,
+	op: ObjOp
+) => boolean
+
+type ObjOp = readonly [
+	key: string,
+	target: DirectCheck | InlineOpErr,
+	flags: number,
+	...extra: any[]
+]
+
+type ProbeState = readonly [box: any, ops: ObjOp[], map: Map<symbol, string>]
+
+// constant array (never reassigned) so V8 keeps its module cell kConst
+const pr: ProbeState[] = []
+
+export const dNO = (v: unknown): boolean =>
+	!(v instanceof Object || Object(v) === v)
+
+const isCtx = (c: unknown): c is any => !!(c as any)?._e
+
+const isTok = (v: unknown): boolean =>
+	pr.length > 0 && pr[0][2].has(v as symbol)
+
+const un = (f: any): DirectCheck => f._ ?? f.allows ?? f
+
+const errCount = (ctx: any): number => ctx.errN ?? ctx._.length
+
+const isStop = (ctx: any): boolean => !!(stopsAtFirst || ctx.failFast)
+
+const probe = (
+	v: unknown,
+	target: DirectCheck | InlineOpErr,
+	flags = 0,
+	...extra: any[]
+): boolean => {
+	const k = pr[0][2].get(v as symbol)
+	return k !== undefined && !!pr[0][1].push([k, target, flags, ...extra])
+}
+
+const probeK = (
+	d: unknown,
+	k: string,
+	target: DirectCheck | InlineOpErr,
+	flags: number,
+	...extra: any[]
+): boolean => d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
+
+export const dF = (v: unknown, fn: DirectCheck): boolean =>
+	pr.length > 0 && probe(v, fn)
+
+const dFail = (
+	v: unknown,
+	fn: DirectCheck,
+	c: any,
+	code: ArkErrorCode,
+	msg?: string,
+	desc: string = fn.m ?? fn.d!
+): boolean =>
+	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
+
+// indirect ref keeps cold dFail out-of-line in TurboFan so primitive checks stay within inlining budget
+const coldFail: readonly [typeof dFail] = [dFail]
+
+const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
+	(f.m = m),
+	(f.p = 1),
+	d && (f.d = d),
+	f
+)
+
+const lenMax = (n: number, u: string) =>
+	`at most ${n} ${u}${n === 1 ? "" : "s"}`
+
+const lenMin = (n: number, u: string) =>
+	n === 1 ? "non-empty" : `at least ${n} ${u}s`
+
+const withCtxMsg = <t>(ctx: any, msg: string | undefined, fn: () => t): t => {
+	if (msg === undefined) return fn()
+	const prev = ctx._e
+	ctx._e = (d: unknown, code: unknown, exp: unknown) =>
+		prev.call(ctx, d, code, exp, msg)
+	try {
+		return fn()
+	} finally {
+		ctx._e = prev
+	}
+}
+
+// single self-contained engine factory so runtimeCyclesOf sees zero top-level cycles
+const engine = /* @__PURE__ */ (() => {
+	const plans = new WeakMap<DirectCheck, readonly ObjOp[]>()
+	const pure = new WeakSet<DirectCheck>()
+	const isPure = (fn: DirectCheck): boolean => !!(fn.p || pure.has(fn))
+	const markPure = (fn: DirectCheck): void => {
+		if (Object.isExtensible(fn)) fn.p = 1
+		else pure.add(fn)
+	}
+
+	const o = (fn: DirectCheck): readonly ObjOp[] => {
+		const ops = plans.get(fn)
+		if (ops) return ops
+		const src = "" + fn
+		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
+		const box: any = {}
+		const map = new Map<symbol, string>()
+		const out: ObjOp[] = []
+		if (p) {
+			for (const m of src.matchAll(
+				new RegExp(`(?<![\\w$.])${p === "$" ? "\\$" : p}\\.([\\w$]+)`, "g")
+			)) {
+				const k = m[1]
+				if (!hasOwn(box, k)) {
+					const sym = Symbol()
+					map.set(sym, k)
+					setOwnValue(box, k, sym)
+				}
+			}
+		}
+		pr.unshift([box, out, map])
+		try {
+			fn(box)
+		} finally {
+			pr.shift()
+		}
+		plans.set(fn, out)
+		if (
+			out.every(
+				op =>
+					!(op[2] & 8) &&
+					(op[2] & 64 ?
+						op[2] & 48 && isPure(op[3])
+					:	isPure(op[1] as DirectCheck))
+			)
+		)
+			markPure(fn)
+		return out
+	}
+
+	const d = (
+		fn: DirectCheck,
+		data: unknown,
+		ctx: any,
+		msg?: string,
+		br?: 1 | 2
+	): boolean => {
+		if (br && fn.t) {
+			if (appliesValues && fn.t.a) {
+				if (fn(data)) {
+					const n = errCount(ctx)
+					return !(fn.t.a(ctx, data) && isStop(ctx) && errCount(ctx) > n)
+				}
+			} else if (
+				br === 1 &&
+				(appliesValues && (fn as any).a ?
+					!(ctx as any).chkOnly && (fn as any).a(data, ctx)
+				:	fn(data))
+			)
+				return true
+		}
+		return (
+			fn.e ? fn.e(data, ctx, msg)
+			: (fn.m ?? fn.d) !== undefined ? fn(data, ctx, msg)
+			: a(fn, data, ctx, msg)
+		)
+	}
+
+	const a = (fn: DirectCheck, data: any, ctx: any, msg?: string): boolean => {
+		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
+		for (const op of o(fn)) {
+			const [k, t, f] = op as any
+			const miss = !(k in data)
+			if (miss && f & 1) continue
+			if (
+				!miss &&
+				!(f & 64) &&
+				isPure(t) &&
+				!(appliesValues && t.t?.a) &&
+				t(data[k])
+			)
+				continue
+			if (
+				ctx._k(
+					(v: any) =>
+						f & 64 ? t(miss ? data : v, ctx, undefined, miss, op)
+						: miss ?
+							!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+						:	d(t, v, ctx, f & 12 ? op[4] : op[3], 1),
+					data,
+					k
+				)
+			)
+				return false
+		}
+		return true
+	}
+
+	return { o, a, d, p: isPure, s: markPure }
+})()
+
+// sub-object wrapper for object validators whose top-level creator hoists !dNO(data)
+export const dSub = ((fn: DirectCheck): DirectCheck => {
+	const s: DirectCheck = (d, c, m) =>
+		dNO(d) ? dFail(d, s, c, "domain", m) : fn(d)
+	s.m = "an object"
+	s.t = fn.t
+	s.e = (d, c, m) => {
+		const ok = engine.d(fn, d, c, m)
+		if (engine.p(fn)) engine.s(s)
+		return ok
+	}
+	return s
+}) satisfies Fn
+
+export const dClosed = ((
+	fn: DirectCheck,
+	desc: string | 1 = 1
+): DirectCheck => {
+	const removed = desc === 1 ? "removed" : desc
+	let keySet: Set<string> | undefined
+	fn.e = (data, ctx, msg) => {
+		if (!engine.a(fn, data, ctx, msg)) return false
+		if (dNO(data)) return true
+		keySet ??= new Set(engine.o(fn).map(op => op[0]))
+		for (const k in data) {
+			if (keySet.has(k) || !hasOwn(data, k)) continue
+			if (ctx._k((v: any) => !ctx._e(v, "undeclared", removed), data, k))
+				return false
+		}
+		return true
+	}
+	return fn
+}) satisfies Fn
+
+// entry points: validator error path, dApply, dAsChecker, dSubOf
+
+export const dErrors = (
+	check: DirectCheck,
+	data: unknown,
+	onFail?: ((errors: any) => unknown) | null,
+	Ctx: new () => any = ArkErrors as never
+): unknown => {
+	const errors = new Ctx()
+	engine.d(check, data, errors)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
+	return onFail ? onFail(errors) : errors
+}
+
+export const dCallErrors = (
+	check: DirectCheck,
+	data: unknown,
+	args: readonly [pipedFromCtx?: any, onFail?: any],
+	onFail?: ((errors: any) => unknown) | null,
+	Ctx: new () => any = ArkErrors as never
+): unknown => {
+	const errors = new Ctx()
+	engine.d(check, data, errors)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
+	if (args.length) {
+		if (args[0]) return args[0].piped(errors)
+		if (args[1] !== undefined) onFail = args[1]
+	}
+	return onFail ? onFail(errors) : errors
+}
+
+export const dApply = (
+	check: DirectCheck,
+	data: unknown,
+	onFail?: ((errors: any) => unknown) | null,
+	Ctx: new () => any = ArkErrors as never
+): unknown => {
+	const errors = new Ctx()
+	engine.d(check, data, errors)
+	return (
+		errors._.length ?
+			onFail ? onFail(errors)
+			:	errors
+		: check.t ? check.t(data)
+		: data
+	)
+}
+
+export const dCallApply = (
+	check: DirectCheck,
+	data: unknown,
+	args: readonly [pipedFromCtx?: any, onFail?: any],
+	onFail?: ((errors: any) => unknown) | null,
+	Ctx: new (
+		data: unknown,
+		config: typeof runtimeConfig
+	) => any = ArkErrors as never
+): unknown => {
+	const ctx = new Ctx(data, runtimeConfig)
+	engine.d(check, data, ctx)
+	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
+	if (!errors?.count) return check.t ? check.t(data) : data
+	if (args.length) {
+		if (args[0]) return args[0].piped(errors)
+		if (args[1] !== undefined) onFail = args[1]
+	}
+	return onFail ? onFail(errors) : errors
+}
+
+export const dThrow = (check: DirectCheck, data: unknown): never =>
+	(dErrors(check, data) as ArkErrors).throw()
+
+type DirectHolder = { _: DirectCheck }
+
+export const dSubOf = (validator: DirectHolder): DirectCheck => validator._
+
+export const dAsChecker = ((
+	check: DirectCheck,
+	description?: string
+): Checker => {
+	const checker: Checker = (data, ctx) =>
+		ctx ? engine.d(check, data, ctx) : check(data)
+	if (check.t) {
+		checker.t = check.t
+		if (check.t.a) {
+			const applyM = check.t.a
+			checker.t.e = (ctx, _, value, k) => {
+				ctx.path.push(k)
+				const passes =
+					(check(value) && applyM(ctx, value)) || engine.d(check, value, ctx)
+				ctx.path.pop()
+				return !passes
+			}
+		}
+	}
+	if (description !== undefined) checker.description = description
+	return checker
+}) satisfies Fn
+
+export const dCheckerNode = ((check: DirectCheck, reportsPred?: true) =>
+	Object.freeze({
+		tfs: true,
+		reportsPred,
+		tApply: dAsChecker(check),
+		tTransform: check.t,
+		allows: check
+	})) satisfies Fn
+
+export const dBridge = ((
+	checker: Checker,
+	missDesc = checker.description
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) =>
+		isCtx(c) ? withCtxMsg(c, m, () => checker(v, c))
+		: isTok(v) ? probe(v, f, 0, c)
+		: checker(v)
+	f.m = missDesc ?? "present"
+	f.t = checker.t as DirectTransform | undefined
+	if (checker.a) (f as any).a = checker.a
+	return f
+}) satisfies Fn
+
+export const dSay = ((check: DirectCheck, msg: string): DirectCheck => {
+	const ch = un(check)
+	const f: DirectCheck = (v, c, m) =>
+		isCtx(c) ? engine.d(ch, v, c, m ?? msg)
+		: isTok(v) ? probe(v, f, 0, c)
+		: ch(v)
+	f.t = ch.t
+	f.m = ch.m ?? ch.d ?? "an object"
+	f.s = msg
+	f.d = ch.d
+	f.p = ch.p
+	return f
+}) satisfies Fn
+
+// leaf primitive checks (each keeps its own function identity and uses coldFail so TurboFan inlines monomorphically)
+
+export const dS: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) => typeof v === "string" || coldFail[0](v, dS, c, "domain", m),
+	"a string"
+)
+
+export const dN: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) => Number.isFinite(v) || coldFail[0](v, dN, c, "domain", m),
+	"a number"
+)
+
+export const dB: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) =>
+		typeof v === "boolean" || coldFail[0](v, dB, c, "discriminant", m),
+	"boolean"
+)
+
+export const dO: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) => !dNO(v) || dFail(v, dO, c, "domain", m),
+	"an object"
+)
+
+export const dA: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) => Array.isArray(v) || dFail(v, dA, c, "proto", m),
+	"an array",
+	"an array"
+)
+
+export const dIntCheck: DirectCheck = /* @__PURE__ */ dPure(
+	(v, c, m) =>
+		!isCtx(c) && isTok(v) ?
+			probe(v, dIntCheck, 0, c)
+		:	(v as number) % 1 === 0 || dFail(v, dIntCheck, c, "divisor", m),
+	"an integer"
+)
+
+// refinement checks
+
+export const dCheck = ((
+	code: ArkErrorCode,
+	description: string,
+	test: (data: any) => boolean,
+	missDesc?: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) =>
+		!isCtx(c) && isTok(v) ?
+			probe(v, f, 0, c)
+		:	test(v) || dFail(v, f, c, code, m, description)
+	return dPure(f, missDesc ?? description)
+}) satisfies Fn
+
+export const dMin = ((
+	r: number,
+	d = r === 0 ? "non-negative" : `at least ${r}`
+): DirectCheck => dCheck("min", d, v => v >= r)) satisfies Fn
+
+export const dGt = ((
+	r: number,
+	d = r === 0 ? "positive" : `more than ${r}`
+): DirectCheck => dCheck("min", d, v => v > r)) satisfies Fn
+
+export const dMax = ((
+	r: number,
+	d = r === 0 ? "non-positive" : `at most ${r}`
+): DirectCheck => dCheck("max", d, v => v <= r)) satisfies Fn
+
+export const dLt = ((
+	r: number,
+	d = r === 0 ? "negative" : `less than ${r}`
+): DirectCheck => dCheck("max", d, v => v < r)) satisfies Fn
+
+export const dMinL = ((
+	r: number,
+	d = r === 1 ? "non-empty" : `at least ${r} characters`
+): DirectCheck => dCheck("minLength", d, v => v.length >= r)) satisfies Fn
+
+export const dMaxL = ((
+	r: number,
+	d = `at most ${r} character${r === 1 ? "" : "s"}`
+): DirectCheck => dCheck("maxLength", d, v => v.length <= r)) satisfies Fn
+
+export const dEqL = ((
+	r: number,
+	d = r === 0 ? "empty" : `exactly ${r} character${r === 1 ? "" : "s"}`
+): DirectCheck => dCheck("exactLength", d, v => v.length === r)) satisfies Fn
+
+export const dDiv = ((
+	r: number,
+	d = r === 2 ? "even" : `a multiple of ${r}`
+): DirectCheck => dCheck("divisor", d, v => v % r === 0)) satisfies Fn
+
+export const dPt = ((re: RegExp, d = `matched by ${re.source}`): DirectCheck =>
+	dCheck("pattern", d, v => re.test(v))) satisfies Fn
+
+const dStr = (
+	max?: number,
+	min?: number,
+	test?: RegExp | ((s: string) => boolean),
+	description?: string,
+	basisDesc?: string | 1,
+	missDesc?: string | 1,
+	isPred?: 1
+): DirectCheck => {
+	const desc = description ?? (test && `matched by ${(test as RegExp).source}`)
+	const bDesc = basisDesc === 1 ? desc! : (basisDesc ?? "a string")
+	const isFn = typeof test === "function"
+	const f: DirectCheck = (v, c, m) => {
+		if (typeof v !== "string") return dFail(v, f, c, "domain", m, bDesc)
+		if (!isCtx(c)) {
+			return (
+				!(v.length > max! || v.length < min!) &&
+				(!test ||
+					(isFn ?
+						(test as (s: string) => boolean)(v)
+					:	(test as RegExp).test(v)))
+			)
+		}
+		let ok = true
+		if (
+			test &&
+			!(isFn ? (test as (s: string) => boolean)(v) : (test as RegExp).test(v))
+		)
+			ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
+		if (ok && v.length > max!)
+			ok = !c._e(v, "maxLength", lenMax(max!, "character"), m)
+		if (ok && v.length < min!)
+			ok = !c._e(v, "minLength", lenMin(min!, "character"), m)
+		return ok
+	}
+	return dPure(f, missDesc === 1 ? desc! : (missDesc ?? "a string"))
+}
+
+export const dSPt = ((
+	test: RegExp | ((s: string) => boolean),
+	description?: string,
+	basisDesc?: string | 1,
+	missDesc?: string | 1,
+	isPred?: 1
+): DirectCheck =>
+	dStr(
+		undefined,
+		undefined,
+		test,
+		description,
+		basisDesc,
+		missDesc,
+		isPred
+	)) satisfies Fn
+
+// flat string + pattern + keyword predicate (e.g. string.numeric)
+export const dSPtP = ((
+	re: RegExp,
+	patDesc: string,
+	pred: (s: string) => boolean,
+	predDesc: string,
+	missDesc = "a string"
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) => {
+		const e: [ArkErrorCode, string] | 0 =
+			typeof v !== "string" ? ["domain", "a string"]
+			: !re.test(v) ? ["pattern", patDesc]
+			: !pred(v) ? ["predicate", predDesc]
+			: 0
+		return !e || dFail(v, f, c, e[0], m, e[1])
+	}
+	return dPure(f, missDesc)
+}) satisfies Fn
+
+export const dSR = ((
+	max?: number,
+	min?: number,
+	re?: RegExp,
+	patDesc?: string
+): DirectCheck => dStr(max, min, re, patDesc)) satisfies Fn
+
+// inclusive numeric range (optional integer bit), tree-shaking exclusive bound strings
+export const dNR = ((
+	least?: number,
+	most?: number,
+	int?: 1,
+	missDesc = "a number"
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) => {
+		if (!Number.isFinite(v)) return dFail(v, f, c, "domain", m, "a number")
+		const badDiv = int && (v as number) % 1
+		if (!isCtx(c))
+			return !(badDiv || (v as number) > most! || (v as number) < least!)
+		let ok = true
+		if (badDiv) ok = !c._e(v, "divisor", "an integer", m)
+		if (ok && (v as number) > most!)
+			ok = !c._e(v, "max", most ? `at most ${most}` : "non-positive", m)
+		if (ok && (v as number) < least!)
+			ok = !c._e(v, "min", least ? `at least ${least}` : "non-negative", m)
+		return ok
+	}
+	return dPure(f, missDesc)
+}) satisfies Fn
+
+const numBound = (n: number, ex: number, lo: 0 | 1) =>
+	n ?
+		`${
+			lo ?
+				ex ? "more than"
+				:	"at least"
+			: ex ? "less than"
+			: "at most"
+		} ${n}`
+	: lo ?
+		ex ? "positive"
+		:	"non-negative"
+	: ex ? "negative"
+	: "non-positive"
+
+// flags: 1 = integer, 2 = exclusive min, 4 = exclusive max
+export const dNRX = ((
+	least?: number,
+	most?: number,
+	flags = 0,
+	missDesc = "a number"
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) => {
+		if (!Number.isFinite(v)) return dFail(v, f, c, "domain", m, "a number")
+		const badDiv = flags & 1 && (v as number) % 1
+		const badMax = flags & 4 ? (v as number) >= most! : (v as number) > most!
+		const badMin = flags & 2 ? (v as number) <= least! : (v as number) < least!
+		if (!isCtx(c)) return !(badDiv || badMax || badMin)
+		let ok = true
+		if (badDiv) ok = !c._e(v, "divisor", "an integer", m)
+		if (ok && badMax) ok = !c._e(v, "max", numBound(most!, flags & 4, 0), m)
+		if (ok && badMin) ok = !c._e(v, "min", numBound(least!, flags & 2, 1), m)
+		return ok
+	}
+	return dPure(f, missDesc)
+}) satisfies Fn
+
+export const dU = ((
+	value: unknown,
+	description = typeof value === "string" ? JSON.stringify(value) : `${value}`
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) => v === value || dFail(v, f, c, "unit", m)
+	return dPure(f, description)
+}) satisfies Fn
+
+export const dUs = ((
+	values: readonly unknown[],
+	code: ArkErrorCode = "discriminant",
+	description = describeValues(values)
+): DirectCheck => {
+	const f: DirectCheck = (v, c, m) =>
+		values.includes(v) || dFail(v, f, c, code, m)
+	return dPure(f, description)
+}) satisfies Fn
+
+// structural and property helpers
+
+const reqOpErr: InlineOpErr = (v, ctx, _msg, miss, op) => {
+	const fn = op[3] as DirectCheck
+	if (miss) {
+		const d = op[4]
+		return !ctx._e(
+			v,
+			"required",
+			typeof d === "function" ? (d.d ?? d.m ?? "an object") : d,
+			op[5],
+			op[6]
+		)
+	}
+	return engine.d(fn, v, ctx, undefined, 1)
+}
+
+export const dReq = (
+	v: unknown,
+	fn: DirectCheck,
+	desc?: string,
+	msg?: string,
+	text?: SiteContext["text"]
+): boolean => {
+	const ch = un(fn)
+	return isTok(v) ? probe(v, reqOpErr, 80, ch, desc, msg, text) : ch(v)
+}
+
+export const dHas = (
+	d: any,
+	k: string,
+	fn: DirectCheck,
+	desc?: string | DirectCheck,
+	msg?: string,
+	text?: SiteContext["text"]
+): boolean => {
+	const ch = un(fn)
+	return pr.length && probeK(d, k, reqOpErr, 80, ch, desc, msg, text) ?
+			true
+		:	k in d && ch(d[k])
+}
+
+export const dOpt = (
+	d: any,
+	k: string,
+	fn: DirectCheck,
+	m?: string
+): boolean => {
+	const ch = un(fn)
+	return pr.length && probeK(d, k, ch, 1, m) ? true : !(k in d) || ch(d[k])
+}
+
+export const dDef = (
+	d: any,
+	k: string,
+	fn: DirectCheck,
+	def: unknown,
+	defsUndef?: 1,
+	msg?: string
+): boolean => {
+	const ch = un(fn)
+	return pr.length && probeK(d, k, ch, 5 | (defsUndef ? 2 : 0), def, msg) ?
+			true
+		:	!(k in d) || ch(d[k])
+}
+
+export const dDefF = (
+	d: any,
+	k: string,
+	fn: DirectCheck,
+	write: DirectDefaultWrite,
+	defsUndef?: 1,
+	msg?: string
+): boolean => {
+	const ch = un(fn)
+	return pr.length && probeK(d, k, ch, 9 | (defsUndef ? 2 : 0), write, msg) ?
+			true
+		:	!(k in d) || ch(d[k])
+}
+
+// array checks
+
+const arrCheck = (
+	d: any,
+	c: DirectCheck,
+	ctx: any,
+	max?: number,
+	min?: number,
+	msg?: string
+): boolean => {
+	const e: [ArkErrorCode, string] | 0 =
+		!Array.isArray(d) ? ["proto", "an array"]
+		: d.length > max! ? ["maxLength", lenMax(max!, "item")]
+		: d.length < min! ? ["minLength", lenMin(min!, "item")]
+		: 0
+	if (e) return !!ctx && !ctx._e(d, e[0], e[1], msg)
+	const len = d.length
+	if (!ctx) {
+		for (let i = 0; i < len; i++) if (!c(d[i])) return false
+		return true
+	}
+	const canSkip = !(appliesValues && c.t?.a)
+	for (let i = 0; i < len; i++) {
+		if (canSkip && engine.p(c) && c(d[i])) continue
+		if (ctx._k((v: any) => engine.d(c, v, ctx, undefined, 1), d, i))
+			return false
+	}
+	return true
+}
+
+const arrOpErr: InlineOpErr = (v, ctx, msg, miss, op) =>
+	miss ?
+		!ctx._e(v, "required", "an array", msg)
+	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
+
+export const dAr = (
+	v: any,
+	el: DirectCheck,
+	max?: number,
+	min?: number
+): boolean => {
+	const c = un(el)
+	return pr.length && probe(v, arrOpErr, 96, c, max, min) ?
+			true
+		:	arrCheck(v, c, undefined, max, min)
+}
+
+export const dOptA = (
+	d: any,
+	k: string,
+	el: DirectCheck,
+	max?: number,
+	min?: number
+): boolean => {
+	const c = un(el)
+	return pr.length && probeK(d, k, arrOpErr, 97, c, max, min) ?
+			true
+		:	!(k in d) || arrCheck(d[k], c, undefined, max, min)
+}
+
+// zero-wrapper array loop attachment (returns loop itself)
+export const dArrL = ((loop: DirectCheck, el: DirectCheck): DirectCheck => {
+	const c = un(el)
+	loop.e = (d, ctx, msg) => arrCheck(d, c, ctx, undefined, undefined, msg)
+	loop.d = "an array"
+	if (c.p) loop.p = 1
+	return loop
+}) satisfies Fn
+
+export const dArr = ((
+	el: DirectCheck,
+	max?: number,
+	min?: number
+): DirectCheck => {
+	const c = un(el)
+	const f: DirectCheck = (d, ctx, msg) =>
+		isCtx(ctx) ? arrCheck(d, c, ctx, max, min, msg)
+		: Array.isArray(d) ? arrCheck(d, c, undefined, max, min)
+		: pr.length > 0 && probe(d, f, 0, ctx)
+	f.d = "an array"
+	if (c.p) f.p = 1
+	return f
+}) satisfies Fn
+
+export const dEls = ((el: DirectCheck): DirectCheck => {
+	const c = un(el)
+	const f: DirectCheck = (d, ctx, msg) => {
+		if (isCtx(ctx)) return arrCheck(d, c, ctx, undefined, undefined, msg)
+		if (isTok(d)) return probe(d, f, 0, ctx)
+		for (let i = 0; i < d.length; i++) if (!c(d[i])) return false
+		return true
+	}
+	f.d = "an array"
+	return f
+}) satisfies Fn
+
+const arrTransform = (data: any, et: DirectTransform): any => {
+	let out = data
+	for (let i = 0; i < data.length; i++) {
+		const v = et(data[i])
+		if (v === data[i]) continue
+		if (out === data) out = copyOf(data)
+		out[i] = v
+	}
+	return out
+}
+
+const dStripArr = (data: any, copied?: 1): any => {
+	if (holdsOnlyIndices(data)) return data
+	let out: any = data
+	for (const k of [
+		...Object.keys(data),
+		...Object.getOwnPropertySymbols(data)
+	]) {
+		if (typeof k === "string" && arrayIndexMatcher.test(k) && +k < 4294967295)
+			continue
+		if (!copied && out === data) out = copyOf(data)
+		delete out[k]
+	}
+	return out
+}
+
+const arrDelTransform = (
+	data: any,
+	et: DirectTransform,
+	deletes?: number
+): any => {
+	const len = data.length
+	let out = data
+	for (let i = 0; i < len; i++) {
+		const cur = data[i]
+		const value = et(cur)
+		if (value === cur) continue
+		if (out === data) {
+			out = copyOf(data)
+			if (deletes) dStripArr(out, 1)
+		}
+		out[i] = value
+	}
+	return deletes && out === data ? dStripArr(data) : out
+}
+
+export const dArrLT = ((loop: DirectCheck, el: DirectCheck): DirectCheck => {
+	const c = un(el)
+	dArrL(loop, c)
+	if (c.t) loop.t = data => arrTransform(data, c.t!)
+	return loop
+}) satisfies Fn
+
+export const dArrT = ((
+	el: DirectCheck,
+	max?: number,
+	min?: number
+): DirectCheck => {
+	const c = un(el)
+	const check = dArr(c, max, min)
+	if (c.t) check.t = data => arrTransform(data, c.t!)
+	return check
+}) satisfies Fn
+
+export const dElsT = ((el: DirectCheck): DirectCheck => {
+	const c = un(el)
+	const check = dEls(c)
+	if (c.t) check.t = data => arrTransform(data, c.t!)
+	return check
+}) satisfies Fn
+
+const dTransformedBy = (
+	t: DirectTransform | undefined,
+	data: unknown,
+	ctx: unknown
+) =>
+	!t ? data
+	: t.c ? t(data, ctx)
+	: t(data)
+
+const setMorphApply = (t: DirectTransform): DirectTransform => {
+	t.m = 1
+	t.a = (ctx, data) =>
+		transformsValid(ctx) &&
+		(transformedInApply(ctx, dTransformedBy(t, data, ctx)), true)
+	return t
+}
+
+const dHoldingMorphs = (
+	t: DirectTransform,
+	held: readonly (DirectCheck | 1 | undefined)[]
+): DirectTransform => {
+	for (let i = 0; i < held.length; i++) {
+		const h = held[i]
+		if (typeof h === "function" && h.t) {
+			t.c ??= h.t.c
+			if (h.t.m) setMorphApply(t)
+		}
+	}
+	return t
+}
+
+const attachArrFail = (
+	check: DirectCheck,
+	el: DirectCheck,
+	deletes?: number
+): DirectCheck => {
+	el = un(el)
+	const et = el.t
+	if (et) {
+		if (et.m) {
+			const t: DirectTransform =
+				!et.c ?
+					(data, ctx) => {
+						const len = data.length
+						if (!len) return deletes ? dStripArr(data) : data
+						let out = data
+						let gathered: TransformErrors | undefined
+						for (let i = 0; i < len; i++) {
+							const cur = data[i]
+							const val = et(cur)
+							if (
+								val !== cur &&
+								typeof val === "function" &&
+								val instanceof TransformErrors
+							) {
+								if (ctx) addMorphErrs(ctx, val, i)
+								else gathered = val.addTo(gathered, i)
+								continue
+							}
+							if (Object.is(val, cur)) continue
+							if (out === data) {
+								out = copyOf(data)
+								if (deletes) dStripArr(out, 1)
+							}
+							out[i] = val
+						}
+						if (gathered) return gathered
+						return deletes && out === data ? dStripArr(data) : out
+					}
+				:	(data, ctx) => {
+						if (!data.length) return deletes ? dStripArr(data) : data
+						const values = dWrittenFor(ctx)
+						try {
+							let out = data
+							for (let i = 0; i < data.length; i++) {
+								const value = values.transformed(et, data[i], i)
+								if (Object.is(value, data[i])) continue
+								if (out === data) {
+									out = copyOf(data)
+									if (deletes) dStripArr(out, 1)
+								}
+								out[i] = value
+							}
+							return values.resolved(
+								data,
+								deletes && out === data ? dStripArr(data) : out
+							)
+						} finally {
+							dFreed(values)
+						}
+					}
+			dHoldingMorphs(t, [el])
+			check.t = t
+		} else check.t = data => arrDelTransform(data, et, deletes)
+	} else if (deletes) check.t = dStripArr
+	return check
+}
+
+export const dArrLF = ((
+	loop: DirectCheck,
+	el: DirectCheck,
+	deletes?: 1
+): DirectCheck => attachArrFail(dArrL(loop, el), el, deletes)) satisfies Fn
+
+export const dArrF = ((
+	el: DirectCheck,
+	max?: number,
+	min?: number,
+	deletes?: 1
+): DirectCheck => attachArrFail(dArr(el, max, min), el, deletes)) satisfies Fn
+
+export const dElsF = ((el: DirectCheck, deletes?: 1): DirectCheck =>
+	attachArrFail(dEls(el), el, deletes)) satisfies Fn
+
+export const dRec = ((val: DirectCheck): DirectCheck => {
+	const c = un(val)
+	const f: DirectCheck = (d, ctx, msg) => {
+		if (dNO(d)) return dFail(d, f, ctx, "domain", msg)
+		const err = isCtx(ctx)
+		const isArr = err && Array.isArray(d)
+		for (const k of Object.keys(d)) {
+			if (
+				err ?
+					ctx._k(
+						(v: any) => engine.d(c, v, ctx, undefined, 1),
+						d,
+						isArr ? arrayPathKeyOf(k) : k
+					)
+				:	!c(d[k])
+			)
+				return false
+		}
+		return true
+	}
+	f.m = "an object"
+	if (c.p) f.p = 1
+	return f
+}) satisfies Fn
+
+export const dIdx = ((
+	signatures: readonly DirectIndexSignature[],
+	body?: DirectCheck,
+	isDeclared?: (k: string) => unknown,
+	removed?: string
+): DirectCheck => {
+	const f: DirectCheck = (d, c, msg) => {
+		if (dNO(d)) return dFail(d, f, c, "domain", msg)
+		const err = isCtx(c)
+		if (body && !(err ? engine.d(body, d, c) : body(d))) return false
+		const keys: PropertyKey[] = [
+			...Object.keys(d),
+			...Object.getOwnPropertySymbols(d)
+		]
+		const isArr = err && Array.isArray(d)
+		for (let i = 0; i < keys.length; i++) {
+			const k = keys[i]
+			const pk = isArr ? arrayPathKeyOf(k) : k
+			for (let j = 0; j < signatures.length; j++) {
+				const [key, val] = signatures[j]
+				if (!key(k)) continue
+				if (!err) {
+					if (!val(d[k])) return false
+				} else if (c._k((v: any) => engine.d(val, v, c, undefined, 1), d, pk))
+					return false
+			}
+			if (
+				removed !== undefined &&
+				typeof k === "string" &&
+				!(isDeclared && isDeclared(k)) &&
+				!signatures.some(([key]) => key(k))
+			) {
+				if (!err || c._k((v: any) => !c._e(v, "undeclared", removed), d, k))
+					return false
+			}
+		}
+		return true
+	}
+	f.m = "an object"
+	return f
+}) satisfies Fn
+
+// narrows and staged intersections
+
+// static-message narrow helper (no describePredicate dependency so forms/narrows tree-shake it)
+const naMsgOp: InlineOpErr = (v, ctx, msg, miss, op) => {
+	const b = op[3] as DirectCheck
+	if (miss) return !ctx._e(v, "required", b.m ?? b.d ?? "an object", msg)
+	const bm = op[6] ?? msg
+	if (b.t) {
+		if (!b(v)) return engine.d(b, v, ctx, bm)
+	} else {
+		const n = errCount(ctx)
+		if (!engine.d(b, v, ctx, bm)) return false
+		if (errCount(ctx) > n) return true
+	}
+	return (
+		!!op[4](v) ||
+		!ctx._e(v, "predicate", "valid according to an anonymous predicate", op[5])
+	)
+}
+
+export const dNa = (
+	v: unknown,
+	base: DirectCheck,
+	passes: (data: any) => unknown,
+	message: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return isTok(v) ?
+			probe(v, naMsgOp, 64, b, passes, message, baseMsg)
+		:	b(v) && !!passes(v)
+}
+
+export const dOptNa = (
+	d: any,
+	k: string,
+	base: DirectCheck,
+	passes: (data: any) => unknown,
+	message: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return pr.length && probeK(d, k, naMsgOp, 65, b, passes, message, baseMsg) ?
+			true
+		:	!(k in d) || (b(d[k]) && !!passes(d[k]))
+}
+
+export const dNaFR = ((
+	base: DirectCheck,
+	passes: (data: any) => unknown,
+	message: string,
+	baseMsg?: string
+): DirectCheck => {
+	const b = un(base)
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ?
+			naMsgOp(v, c, msg, false, [0, 0, 0, b, passes, message, baseMsg] as never)
+		: isTok(v) ? probe(v, f, 0, c)
+		: b(v) && !!passes(v)
+	f.m = b.m ?? b.d ?? "an object"
+	f.t = b.t
+	return f
+}) satisfies Fn
+
+const runPureNarrow = (
+	raw: unknown,
+	ctx: any,
+	fn: (data: any) => unknown,
+	msg?: string,
+	desc?: string
+): boolean =>
+	fn(raw) ? true
+	: msg !== undefined ?
+		!ctx._e(raw, "predicate", "valid according to an anonymous predicate", msg)
+	:	!ctx._e(
+			raw,
+			"predicate",
+			desc ?? describePredicate({ predicate: fn as never })
+		)
+
+const naErr = (
+	v: unknown,
+	ctx: any,
+	msg: string | undefined,
+	base: DirectCheck,
+	fn: (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): boolean => {
+	const before = errCount(ctx)
+	if (base.t) {
+		if (!base(v)) return engine.d(base, v, ctx, baseMsg ?? msg)
+		return runPureNarrow(v, ctx, fn, msg, desc)
+	}
+	if (!engine.d(base, v, ctx, baseMsg ?? msg)) return false
+	return errCount(ctx) > before || runPureNarrow(v, ctx, fn, msg, desc)
+}
+
+const naOpErr: InlineOpErr = (v, ctx, msg, miss, op) => {
+	const base = op[3] as DirectCheck
+	if (miss) return !ctx._e(v, "required", base.m ?? base.d ?? "an object", msg)
+	const fn = op[2] & 256 ? (op[4] as () => (d: any) => unknown)() : op[4]
+	return naErr(v, ctx, msg, base, fn, op[5], op[6])
+}
+
+export const dNaP = (
+	v: unknown,
+	base: DirectCheck,
+	fn: (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return isTok(v) ?
+			probe(v, naOpErr, 64, b, fn, desc, baseMsg)
+		:	b(v) && !!fn(v)
+}
+
+export const dOptNaP = (
+	d: any,
+	k: string,
+	base: DirectCheck,
+	fn: (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return pr.length && probeK(d, k, naOpErr, 65, b, fn, desc, baseMsg) ?
+			true
+		:	!(k in d) || (b(d[k]) && !!fn(d[k]))
+}
+
+export const dNaBy = (
+	v: unknown,
+	base: DirectCheck,
+	readFn: () => (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return isTok(v) ?
+			probe(v, naOpErr, 320, b, readFn, desc, baseMsg)
+		:	b(v) && !!readFn()(v)
+}
+
+export const dOptNaBy = (
+	d: any,
+	k: string,
+	base: DirectCheck,
+	readFn: () => (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): boolean => {
+	const b = un(base)
+	return pr.length && probeK(d, k, naOpErr, 321, b, readFn, desc, baseMsg) ?
+			true
+		:	!(k in d) || (b(d[k]) && !!readFn()(d[k]))
+}
+
+export const dNaFP = ((
+	base: DirectCheck,
+	fn: (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): DirectCheck => {
+	const b = un(base)
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ? naErr(v, c, msg, b, fn, desc, baseMsg)
+		: isTok(v) ? probe(v, f, 0, c)
+		: b(v) && !!fn(v)
+	f.m = b.m ?? b.d ?? "an object"
+	f.t = b.t
+	return f
+}) satisfies Fn
+
+export const dNaF = ((
+	base: DirectCheck,
+	readFn: () => (data: any) => unknown,
+	desc?: string,
+	baseMsg?: string
+): DirectCheck => {
+	const b = un(base)
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ? naErr(v, c, msg, b, readFn(), desc, baseMsg)
+		: isTok(v) ? probe(v, f, 0, c)
+		: b(v) && !!readFn()(v)
+	f.m = b.m ?? b.d ?? "an object"
+	f.t = b.t
+	return f
+}) satisfies Fn
+
+const runRejectingNarrow = (
+	raw: unknown,
+	ctx: any,
+	readFn: () => (data: any, ctx: any) => unknown,
+	desc?: string,
+	msg?: string
+): boolean => {
+	let rejectedMsg: string | undefined
+	let didReject = false
+	const ok = readFn()(raw, {
+		reject: (input: { message: string }) => {
+			rejectedMsg = input.message
+			didReject = true
+			return false
+		}
+	})
+	if (ok) return true
+	const message = didReject ? rejectedMsg : msg
+	return message !== undefined ?
+			!ctx._e(
+				raw,
+				"predicate",
+				"valid according to an anonymous predicate",
+				message
+			)
+		:	!ctx._e(
+				raw,
+				"predicate",
+				desc ?? describePredicate({ predicate: readFn() as never })
+			)
+}
+
+const naRejOpErr: InlineOpErr = (v, ctx, msg, miss, op) => {
+	const base = op[3] as DirectCheck
+	if (miss) return !ctx._e(v, "required", base.m ?? base.d ?? "an object", msg)
+	const before = errCount(ctx)
+	if (base.t) {
+		if (!base(v)) return engine.d(base, v, ctx, op[5] ?? msg)
+		return runRejectingNarrow(v, ctx, op[4], op[6], msg)
+	}
+	if (!engine.d(base, v, ctx, op[5] ?? msg)) return false
+	return errCount(ctx) > before || runRejectingNarrow(v, ctx, op[4], op[6], msg)
+}
+
+export const dNaRej = (
+	v: unknown,
+	base: DirectCheck,
+	readFn: () => (data: any, ctx: any) => unknown,
+	baseMsg?: string,
+	desc?: string
+): boolean => {
+	const b = un(base)
+	return isTok(v) ?
+			probe(v, naRejOpErr, 64, b, readFn, baseMsg, desc)
+		:	b(v) && !!readFn()(v, { reject: () => false })
+}
+
+export const dOptNaRej = (
+	d: any,
+	k: string,
+	base: DirectCheck,
+	readFn: () => (data: any, ctx: any) => unknown,
+	baseMsg?: string,
+	desc?: string
+): boolean => {
+	const b = un(base)
+	return pr.length && probeK(d, k, naRejOpErr, 65, b, readFn, baseMsg, desc) ?
+			true
+		:	!(k in d) || (b(d[k]) && !!readFn()(d[k], { reject: () => false }))
+}
+
+export const dNaRejF = ((
+	base: DirectCheck,
+	readFn: () => (data: any, ctx: any) => unknown,
+	baseMsg?: string,
+	desc?: string
+): DirectCheck => {
+	const b = un(base)
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ?
+			naRejOpErr(v, c, msg, false, [0, 0, 0, b, readFn, baseMsg, desc] as never)
+		: isTok(v) ? probe(v, f, 0, c)
+		: b(v) && !!readFn()(v, { reject: () => false })
+	f.m = b.m ?? b.d ?? "an object"
+	f.t = b.t
+	return f
+}) satisfies Fn
+
+export const dPred = ((
+	fn: (data: any) => unknown,
+	description = "valid according to an anonymous predicate"
+): DirectCheck => {
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ? runPureNarrow(v, c, fn, msg, description)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!fn(v)
+	f.m = description
+	return f
+}) satisfies Fn
+
+export const dPredBy = ((
+	read: () => (data: any) => unknown,
+	description?: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ? runPureNarrow(v, c, read(), msg, description)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!read()(v)
+	f.m = description ?? "present"
+	return f
+}) satisfies Fn
+
+export const dPredRej = ((
+	passes: (data: any) => unknown,
+	message: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ?
+			!!passes(v) ||
+			!c._e(
+				v,
+				"predicate",
+				"valid according to an anonymous predicate",
+				msg ?? message
+			)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!passes(v)
+	f.m = "valid according to an anonymous predicate"
+	return f
+}) satisfies Fn
+
+export const dPredDyn = ((
+	read: () => (data: any, ctx: any) => unknown,
+	description?: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c, msg) =>
+		isCtx(c) ? runRejectingNarrow(v, c, read, description, msg)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!read()(v, { reject: () => false })
+	f.m = description ?? "present"
+	return f
+}) satisfies Fn
+
+const runCtxNarrow = (
+	raw: unknown,
+	ctx: any,
+	read: () => (data: any, ctx: any) => unknown,
+	description?: string
+): boolean => {
+	const errN = ctx.errN
+	const ok = read()(raw, ctx)
+	if (!ok && ctx.errN === errN) {
+		return !ctx._e(
+			raw,
+			"predicate",
+			description ?? describePredicate({ predicate: read() as never })
+		)
+	}
+	return !(isStop(ctx) && ctx.errN > errN)
+}
+
+export const dPredCtx = ((
+	read: () => (data: any, ctx: any) => unknown,
+	description?: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c) =>
+		isCtx(c) ?
+			c._e === stops ?
+				!!read()(v, silentCtx)
+			:	runCtxNarrow(v, c, read, description)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!read()(v, silentCtx)
+	f.m = description ?? "present"
+	return f
+}) satisfies Fn
+
+export const dPredInCtx = ((
+	read: () => (data: any, ctx: any) => unknown,
+	description?: string
+): DirectCheck => {
+	const f: DirectCheck = (v, c) =>
+		isCtx(c) ? runCtxNarrow(v, c, read, description)
+		: isTok(v) ? probe(v, f, 0, c)
+		: !!read()(v, undefined)
+	f.m = description ?? "present"
+	return f
+}) satisfies Fn
+
+export const dInt = ((
+	basis: DirectCheck | 0,
+	refinements: readonly DirectCheck[],
+	within?: DirectCheck | 0,
+	predicates?: readonly DirectCheck[],
+	missDesc?: string
+): DirectCheck => {
+	const run = (
+		list: readonly DirectCheck[],
+		v: unknown,
+		c: any,
+		msg?: string
+	) => {
+		const n = errCount(c)
+		for (const ch of list) if (!engine.d(ch, v, c, msg)) return -1
+		return errCount(c) - n
+	}
+	const f: DirectCheck = (v, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			return (
+				(!basis || basis(v)) &&
+				refinements.every(r => r(v)) &&
+				(!within || within(v)) &&
+				(!predicates || predicates.every(p => p(v)))
+			)
+		}
+		let r: number
+		if (basis && (r = run([basis], v, c, msg))) return r > 0
+		if (refinements.length && (r = run(refinements, v, c, msg))) return r > 0
+		if (within) {
+			if (predicates?.length && within.t) {
+				if (!within(v)) return engine.d(within, v, c, msg)
+			} else if ((r = run([within], v, c, msg))) return r > 0
+		}
+		if (predicates)
+			for (const p of predicates) if ((r = run([p], v, c, msg))) return r > 0
+
+		return true
+	}
+	if (within && within.t) f.t = within.t
+	if (basis && basis.d) f.d = basis.d
+	f.m = missDesc ?? (basis ? (basis.m ?? basis.d ?? "an object") : "present")
+	return f
+}) satisfies Fn
+
+// unions: nullable, domain, discriminated, undiscriminated
+
+export const dFailBr = ((
+	branchOf: (data: any) => DirectCheck | 1,
+	branches: readonly (DirectCheck | 1)[]
+): DirectTransform =>
+	dHoldingMorphs(
+		(data, ctx) => dTransformedBy((branchOf(data) as DirectCheck).t, data, ctx),
+		branches
+	)) satisfies Fn
+
+type DirectFailBranches = typeof dFailBr
+
+const dDescribeDomains = (cases: Record<string, DirectCheck | 1>): string => {
+	const parts = Object.keys(cases).map(domain => {
+		const branch = cases[domain]
+		return (
+			branch !== 1 && branch.d !== undefined ? branch.d
+			: domain === "undefined" || domain === "null" ? domain
+			: `${domain === "object" ? "an" : "a"} ${domain}`
+		)
+	})
+	return parts.length > 1 ?
+			`${parts.slice(0, -1).join(", ")} or ${parts[parts.length - 1]}`
+		:	(parts[0] ?? "")
+}
+
+export const dNu = ((
+	check: DirectCheck | 1,
+	d = "string",
+	desc?: string
+): DirectCheck => {
+	const ch = check === 1 ? 1 : un(check)
+	const f: DirectCheck = (v, c, m) =>
+		v === null ? true
+		: (
+			d === "object" ? dNO(v) : typeof v !== d
+		) ?
+			dFail(v, f, c, "discriminant", m)
+		:	ch === 1 || (isCtx(c) ? engine.d(ch, v, c, m, 2) : ch(v))
+	if (transformsBranches && ch !== 1 && ch.t) {
+		const t = ch.t
+		f.t = (x, ctx) =>
+			x === null ? x
+			: failsInBranches && t.c ? t(x, ctx)
+			: t(x)
+		if (failsInBranches) {
+			f.t.c = t.c
+			f.t.m = t.m
+			if (t.a) f.t.a = (ctx, x) => x !== null && t.a!(ctx, x)
+		}
+	}
+	f.d =
+		desc ??
+		`${ch !== 1 && ch.d ? ch.d : `${d === "object" ? "an" : "a"} ${d}`} or null`
+	if (ch === 1 || ch.p) f.p = 1
+	return f
+}) satisfies Fn
+
+const unwrapCases = (cases: Record<string, DirectCheck | 1>) => {
+	Object.setPrototypeOf(cases, null)
+	for (const k in cases) cases[k] = un(cases[k])
+}
+
+export const dDom = ((
+	cases: Record<string, DirectCheck | 1>,
+	description?: string,
+	fails?: DirectFailBranches
+): DirectCheck => {
+	unwrapCases(cases)
+	const desc = description ?? dDescribeDomains(cases)
+	const caseOf = (data: unknown) =>
+		cases[
+			data === null ? "null"
+			: typeof data === "function" ? "object"
+			: typeof data
+		]
+	const f: DirectCheck = (v, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			const branch = caseOf(v)
+			return branch ? branch === 1 || branch(v) : false
+		}
+		const branch = caseOf(v)
+		return !branch ?
+				!c._e(v, "discriminant", desc, msg)
+			:	branch === 1 || engine.d(branch, v, c, msg, 2)
+	}
+	if (transformsBranches) {
+		const vals = Object.values(cases)
+		if (vals.some(b => (b as any).t)) {
+			f.t =
+				failsInBranches && fails ?
+					fails(caseOf as never, vals)
+				:	data => (caseOf(data) as DirectCheck).t?.(data) ?? data
+		}
+	}
+	f.d = desc
+	return f
+}) satisfies Fn
+
+export const dObjK = ((
+	key: string,
+	cases: Record<string, DirectCheck | 1>,
+	description?: string,
+	missedDesc = "an object",
+	isOwn?: 1,
+	fails?: DirectFailBranches,
+	areBooleans?: 1
+): DirectCheck => {
+	unwrapCases(cases)
+	const pick = (v: unknown) =>
+		discriminatesBooleans && areBooleans ?
+			v === true ? cases.true
+			: v === false ? cases.false
+			: undefined
+		: typeof v === "string" ? cases[v]
+		: undefined
+	const f: DirectCheck = (d, c, msg) => {
+		if (dNO(d)) return dFail(d, f, c, "union", msg)
+		const b = pick(d[key])
+		if (!isCtx(c)) return !!b && (b === 1 || b(d))
+		if (!b) {
+			const err = (v: unknown) =>
+				!c._e(
+					v,
+					"discriminant",
+					description ??
+						describeValues(
+							discriminatesBooleans && areBooleans ?
+								Object.keys(cases).map(k => k === "true")
+							:	Object.keys(cases)
+						),
+					msg
+				)
+			return isOwn ? err(d) : !c._k(err, d, key)
+		}
+		return b === 1 || engine.d(b, d, c, msg, 2)
+	}
+	f.m = missedDesc
+	if (transformsBranches) {
+		const vs = Object.values(cases)
+		if (vs.some(b => (b as any).t)) {
+			f.t =
+				failsInBranches && fails ?
+					fails(data => pick(data[key])!, vs)
+				:	data => (pick(data[key]) as DirectCheck).t?.(data) ?? data
+		}
+	}
+	return f
+}) satisfies Fn
+
+export const dObjKOr = ((
+	otherwise: DirectCheck,
+	key: string,
+	cases: Record<string, DirectCheck | 1>,
+	description: string,
+	missedDesc = "an object",
+	fails?: DirectFailBranches
+): DirectCheck => {
+	const other = un(otherwise)
+	unwrapCases(cases)
+	const pick = (v: unknown) => (typeof v === "string" ? cases[v] : undefined)
+	const otherChecker: Checker = (data, ctx) =>
+		ctx ? engine.d(other, data, ctx) : other(data)
+	const missChecker: Checker = (data, ctx: any) =>
+		!ctx._k((v: unknown) => !ctx._e(v, "discriminant", description), data, key)
+	const f: DirectCheck = (d, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(d)) return probe(d, f, 0, c)
+			if (dNO(d)) return other(d)
+			const b = pick(d[key])
+			return b === undefined ? other(d) : b === 1 || b(d)
+		}
+		if (dNO(d)) return other(d) || !c._e(d, "union", missedDesc, msg)
+		const b = pick(d[key])
+		if (b === undefined) {
+			if (other(d))
+				return !appliesValues || !other.t?.a || engine.d(other, d, c, msg, 2)
+
+			return !withCtxMsg(c, msg, () =>
+				failsBranches(c, [missChecker, otherChecker], d, listedIssue)
+			)
+		}
+		return b === 1 || engine.d(b, d, c, msg, 2)
+	}
+	f.m = missedDesc
+	if (transformsBranches) {
+		const allBranches = [...Object.values(cases), other]
+		if (allBranches.some(b => (b as any).t)) {
+			f.t =
+				failsInBranches && fails ?
+					fails(data => pick(data[key]) ?? other, allBranches)
+				:	data => ((pick(data[key]) ?? other) as DirectCheck).t?.(data) ?? data
+		}
+	}
+	return f
+}) satisfies Fn
+
+export const dUnion = ((
+	branches: readonly DirectCheck[],
+	description: string,
+	issueOf: Parameters<typeof failsBranches>[3],
+	fails?: DirectFailBranches
+): DirectCheck => {
+	const bs = branches.map(un)
+	let checkers: Checker[] | undefined
+	const f: DirectCheck = (v, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
+			return false
+		}
+		for (let i = 0; i < bs.length; i++) {
+			if (bs[i](v)) {
+				if (appliesValues && f.t?.a) {
+					const n = errCount(c)
+					return !(f.t.a(c, v) && isStop(c) && errCount(c) > n)
+				}
+				return true
+			}
+		}
+		checkers ??= bs.map(
+			b => (data, ctx) => (ctx ? engine.d(b, data, ctx) : b(data))
+		)
+		return !withCtxMsg(c, msg, () => failsBranches(c, checkers!, v, issueOf))
+	}
+	f.m = description
+	if (transformsBranches && bs.some(b => b.t)) {
+		f.t =
+			failsInBranches && fails ?
+				fails(data => bs.find(b => b(data))!, bs)
+			:	data => bs.find(b => b(data))!.t?.(data) ?? data
+	}
+	return f
+}) satisfies Fn
+
+// transforms: record-once keep, delete, morphs
+
+class DirectWritten implements DirectWrittenValues {
+	declare gathered: TransformErrors | undefined
+	declare ctx: any
+	declare issues: number | undefined
+
+	constructor(ctx?: any) {
+		this.ctx = ctx
+		this.issues = ctx?.errN
+		this.gathered = undefined
+	}
+
+	gather(errors: TransformErrors, k?: PropertyKey) {
+		if (this.ctx) addMorphErrs(this.ctx, errors, k)
+		else this.gathered = errors.addTo(this.gathered, k)
+	}
+
+	failed() {
+		return this.gathered ?? this.ctx?.errN > this.issues!
+	}
+
+	resolved(data: unknown, out: unknown) {
+		return this.gathered ?? (this.ctx?.errN > this.issues! ? data : out)
+	}
+
+	transformed(t: DirectTransform, value: unknown, k: PropertyKey) {
+		let result
+		if (t.c) {
+			this.ctx.path.push(k)
+			result = t(value, this.ctx)
+			this.ctx.path.pop()
+		} else result = t(value)
+		if (
+			result === value ||
+			typeof result !== "function" ||
+			!(result instanceof TransformErrors)
+		)
+			return result
+		this.gather(result, k)
+		return value
+	}
+
+	defaulted(write: DirectDefaultWrite, out: any) {
+		const written = write(out, this.ctx)
+		if (written !== out) this.gather(written as TransformErrors)
+	}
+}
+
+const dWrittenAtDepth: DirectWritten[] = []
+let dWrittenDepth = 0
+
+const dWrittenFor = (ctx: any): DirectWritten => {
+	if (ctx) return new DirectWritten(ctx)
+	const values = (dWrittenAtDepth[dWrittenDepth] ??= new DirectWritten())
+	dWrittenDepth++
+	return values
+}
+
+const dFreed = (values: DirectWritten) => {
+	if (values.ctx) return
+	dWrittenDepth--
+	values.gathered = undefined
+}
+
+const dKeepDeclared = (keys: readonly string[], data: any, out: any): any => {
+	for (let i = 0; i < keys.length; i++) {
+		const k = keys[i]
+		if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
+	}
+	return out
+}
+
+const dDeletes = (keys: readonly string[], data: any, out: any): any => {
+	const declared = new Set<PropertyKey>(keys)
+	for (const k of [
+		...Object.keys(data),
+		...Object.getOwnPropertySymbols(data)
+	]) {
+		if (declared.has(k)) continue
+		if (out === data) out = copyOf(data)
+		delete out[k]
+	}
+	return out === data ? data : dKeepDeclared(keys, data, out)
+}
+
+const runKeepOps = (ops: readonly ObjOp[], data: any): any => {
+	let out = data
+	for (const [k, t, f, a] of ops) {
+		let value: any
+		if (!(f & 2 ? data[k] !== undefined : k in data)) {
+			if (!(f & 4)) continue
+			value = a
+		} else {
+			const ct =
+				f & 48 ? a.t
+				: !(f & 64) ? (t as DirectCheck).t
+				: undefined
+			if (!ct) continue
+			const cur = data[k]
+			value = f & 32 ? arrTransform(cur, ct) : ct(cur)
+			if (value === cur) continue
+		}
+		if (out === data) out = copyOf(data)
+		setOwnValue(out, k, value)
+	}
+	if (out !== data) {
+		for (const [k] of ops)
+			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
+	}
+	return out
+}
+
+const runKeepSpec = (
+	keys: readonly string[],
+	spec: readonly DirectSpecEntry[],
+	data: any
+): any => {
+	let out = data
+	for (let i = 0; i < spec.length; i++) {
+		const [k, kind, ch, def] = spec[i]
+		let value: any
+		if (!(kind & 2 ? data[k] !== undefined : k in data)) {
+			if (!(kind & 4)) continue
+			value = def
+		} else {
+			if (!(kind & 1)) continue
+			const cur = data[k]
+			value = ch.t!(cur)
+			if (value === cur) continue
+		}
+		if (out === data) out = copyOf(data)
+		setOwnValue(out, k, value)
+	}
+	return out === data ? data : dKeepDeclared(keys, data, out)
+}
+
+const runFailOps = (
+	ops: readonly ObjOp[],
+	data: any,
+	values: DirectWrittenValues
+): any => {
+	let out = data
+	let defaults = false
+	for (let i = 0; i < ops.length; i++) {
+		const [k, t, f, a] = ops[i]
+		if (!(f & 2 ? data[k] !== undefined : k in data)) {
+			defaults ||= !!(f & 12)
+			continue
+		}
+		const ct =
+			f & 48 ? a.t
+			: !(f & 64) ? (t as DirectCheck).t
+			: undefined
+		if (!ct) continue
+		const cur = data[k]
+		const value =
+			f & 32 ? arrTransform(cur, ct) : values.transformed(ct, cur, k)
+		if (Object.is(value, cur)) continue
+		if (out === data) out = copyOf(data)
+		setOwnValue(out, k, value)
+	}
+	if (defaults && !values.failed()) {
+		for (let i = 0; i < ops.length; i++) {
+			const [k, , f, a] = ops[i]
+			if ((f & 2 ? data[k] !== undefined : k in data) || !(f & 12)) continue
+			if (out === data) out = copyOf(data)
+			if (f & 8) values.defaulted(a, out)
+			else setOwnValue(out, k, a)
+		}
+	}
+	if (out !== data) {
+		for (let i = 0; i < ops.length; i++) {
+			const k = ops[i][0]
+			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
+		}
+	}
+	return out
+}
+
+const runFailSpec = (
+	keys: readonly string[],
+	spec: readonly DirectSpecEntry[],
+	data: any,
+	values: DirectWrittenValues
+): any => {
+	let out = data
+	let defaults = false
+	for (let i = 0; i < spec.length; i++) {
+		const [k, kind, ch] = spec[i]
+		if (!(kind & 2 ? data[k] !== undefined : k in data)) {
+			defaults ||= !!(kind & 12)
+			continue
+		}
+		if (!(kind & 1) || !ch.t) continue
+		const cur = data[k]
+		const value = values.transformed(ch.t, cur, k)
+		if (Object.is(value, cur)) continue
+		if (out === data) out = copyOf(data)
+		setOwnValue(out, k, value)
+	}
+	if (defaults && !values.failed()) {
+		for (let i = 0; i < spec.length; i++) {
+			const [k, kind, , def] = spec[i]
+			if ((kind & 2 ? data[k] !== undefined : k in data) || !(kind & 12))
+				continue
+			if (out === data) out = copyOf(data)
+			if (kind & 8) values.defaulted(def, out)
+			else setOwnValue(out, k, def)
+		}
+	}
+	return out === data ? data : dKeepDeclared(keys, data, out)
+}
+
+export const dT = ((check: DirectCheck): DirectCheck => {
+	let ops: readonly ObjOp[] | undefined
+	check.t = data => runKeepOps((ops ??= engine.o(check)), data)
+	return check
+}) satisfies Fn
+
+// flags: 1 = t.m (morph or failing default), 2 = t.c (reads ctx)
+export const dTF = ((check: DirectCheck, flags = 0): DirectCheck => {
+	let ops: readonly ObjOp[] | undefined
+	const t: DirectTransform = (data, ctx) => {
+		const values = dWrittenFor(ctx)
+		try {
+			return values.resolved(
+				data,
+				runFailOps((ops ??= engine.o(check)), data, values)
+			)
+		} finally {
+			dFreed(values)
+		}
+	}
+	if (flags & 2) t.c = 1
+	if (flags & 1) setMorphApply(t)
+	check.t = t
+	return check
+}) satisfies Fn
+
+export const dDelNP = (
+	data: any,
+	keys: readonly string[],
+	spec: readonly DirectSpecEntry[]
+): any => dDeletes(keys, data, runKeepSpec(keys, spec, data))
+
+export const dDel = ((check: DirectCheck, t: DirectTransform): DirectCheck => {
+	check.t = t
+	return check
+}) satisfies Fn
+
+export const dDelFail = ((
+	check: DirectCheck,
+	write: DirectFailWrite,
+	keys: readonly string[],
+	spec: readonly DirectSpecEntry[],
+	held: readonly (DirectCheck | undefined)[],
+	writes?: readonly DirectDefaultWrite[]
+): DirectCheck => {
+	const t: DirectTransform = (data, ctx) => {
+		const values = dWrittenFor(ctx)
+		try {
+			const out =
+				Object.getPrototypeOf(data) === Object.prototype ?
+					write(data, values, copyOf)
+				:	dDeletes(keys, data, runFailSpec(keys, spec, data, values))
+			return values.resolved(data, out)
+		} finally {
+			dFreed(values)
+		}
+	}
+	if (writes?.some(w => w.length === 2)) t.c = 1
+	if (writes?.length) setMorphApply(t)
+	dHoldingMorphs(t, held)
+	check.t = t
+	return check
+}) satisfies Fn
+
+export const dPiped = ((check: DirectCheck, reports?: 1): DirectMorphStep => {
+	const checker = dAsChecker(check)
+	const node = {
+		allows: check,
+		allowsCtx: !!reports,
+		tApply: checker,
+		tTransform: (data: unknown, ctx: unknown) =>
+			dTransformedBy(check.t, data, ctx)
+	} as never
+	const pipe =
+		check.t ? pipeTransformed
+		: reports ? pipeChecked
+		: pipeApplied
+	const step: DirectMorphStep = (data, ctx) => pipe(ctx, node, data)
+	step.p = 1
+	return step
+}) satisfies Fn
+
+// pure single-step stateless keyword morph (e.g. string.numeric.parse -> parseNumeric)
+export const dMorphP = ((
+	head: DirectCheck | 0,
+	step: DirectTransform
+): DirectCheck => {
+	const f: DirectCheck = (v, c, msg) =>
+		!isCtx(c) ?
+			isTok(v) ? probe(v, f, 0, c)
+			:	!head || head(v)
+		:	!head || engine.d(head, v, c, msg)
+	f.m = head ? (head.m ?? head.d ?? "an object") : "present"
+	f.t = step
+	return f
+}) satisfies Fn
+
+export const dMorph = ((
+	head: DirectCheck | 0,
+	steps: readonly DirectMorphStep[]
+): DirectCheck => {
+	const headT = head ? head.t : undefined
+	const headReadsCtx = headT?.c
+	const pipes = steps.map(step => step.p)
+	const t: DirectTransform =
+		!headT && steps.length === 1 && !pipes[0] ?
+			(() => {
+				const step0 = steps[0]
+				return (data, ctx) => {
+					const morphed: any = step0(data, ctx)
+					if (
+						typeof morphed === "object" &&
+						morphed !== null &&
+						morphed instanceof ArkErrors
+					) {
+						if (!ctx) return new TransformErrors(morphed, data)
+						addErrors(ctx, morphed)
+						return data
+					}
+					return morphed
+				}
+			})()
+		:	(data, ctx) => {
+				let result = data
+				if (headT) {
+					const issues = ctx?.errN
+					result = headReadsCtx ? headT(data, ctx) : headT(data)
+					if (
+						typeof result === "function" &&
+						result instanceof TransformErrors
+					) {
+						if (!ctx) return result
+						addMorphErrs(ctx, result)
+						return data
+					}
+					if (ctx?.errN > issues) return data
+				}
+				for (let i = 0; i < steps.length; i++) {
+					const step = steps[i]
+					const morphed: any = step(result, ctx)
+					if (
+						pipes[i] ?
+							ctx._errors !== undefined && morphed === ctx._errors
+						:	typeof morphed === "object" &&
+							morphed !== null &&
+							morphed instanceof ArkErrors
+					) {
+						if (!ctx) return new TransformErrors(morphed, result)
+						addErrors(ctx, morphed)
+						return data
+					}
+					result = morphed
+				}
+				return result
+			}
+	setMorphApply(t)
+	if (pipes.includes(1) || headReadsCtx) t.c = 1
+	const f: DirectCheck = (v, c, msg) =>
+		!isCtx(c) ?
+			isTok(v) ? probe(v, f, 0, c)
+			:	!head || head(v)
+		:	!head || engine.d(head, v, c, msg)
+	f.m = head ? (head.m ?? head.d ?? "an object") : "present"
+	f.t = t
+	return f
+}) satisfies Fn

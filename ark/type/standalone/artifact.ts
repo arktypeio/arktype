@@ -100,11 +100,14 @@ import {
 	shapedForSize,
 	isChecker,
 	isCheckerIn,
+	isDirectChecker,
+	isDirectIn,
 	jsonVariantOf,
 	refNameOf,
 	rootUnitsOf,
 	unitOf
 } from "./compilers.ts"
+import { directTransformFlags } from "./direct.ts"
 import {
 	bindingsOf,
 	contentKeyOf,
@@ -187,6 +190,9 @@ import {
 	type BakedLengths,
 	type HoleCell
 } from "./values.ts"
+const hotDirectRuntime =
+	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dOpt|dDef|dDefF|dAr|dOptA|hasOwn)\b/g
+
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
 }
@@ -1245,7 +1251,7 @@ export class StandaloneArtifact {
 	private internKeyOf(root: BaseRoot, form: ValidatorForm): string | undefined {
 		const named = this.internNameOf(root)
 		if (named === undefined) return
-		const { called, readsAllows, piped } = form.reads
+		const { called, readsAllows, exposesCheck, piped } = form.reads
 		return hashOf(
 			JSON.stringify([
 				named,
@@ -1265,6 +1271,7 @@ export class StandaloneArtifact {
 				form.isTemplate,
 				called,
 				readsAllows,
+				!!exposesCheck,
 				piped
 			])
 		)
@@ -1634,13 +1641,41 @@ return namespace`
 			dependencies,
 			this.baking.shortest
 		)
-		const params = [...dependencyParams, ...writing.params]
 		const prologue = [...this.declarations.statements, ...refs]
 		const statements = [
 			...prologue,
 			...this.declareMembers(unit, [...prologue, ...links, ...returned]),
 			...links
 		]
+		// bind hot Direct runtime helpers as closure locals in unbundled standalone units
+		// to avoid ESM namespace property lookups on every field check
+		if (
+			this.baking.shortest &&
+			statements.some(
+				line => line.includes("function _$d(") || line.includes("runtime.dNO(")
+			)
+		) {
+			const lifted = new Set<string>()
+			for (const line of statements)
+				for (const [, name] of line.matchAll(hotDirectRuntime)) lifted.add(name)
+
+			if (lifted.size) {
+				for (const name of lifted) {
+					const param = `_${name}`
+					if (!writing.params.includes(param)) {
+						writing.params.push(param)
+						writing.args.push(`runtime.${name}`)
+					}
+				}
+				for (let i = 0; i < statements.length; i++) {
+					statements[i] = statements[i].replace(
+						hotDirectRuntime,
+						(_, name: string) => `_${name}`
+					)
+				}
+			}
+		}
+		const params = [...dependencyParams, ...writing.params]
 		const array =
 			params.length || prologue.length || links.length ?
 				undefined
@@ -1699,7 +1734,7 @@ return namespace`
 				`${name}Node`,
 				shape ? `${this.readValue(unit.name)}[${returned.indexOf(shape)}]`
 				: isChecker ?
-					`runtime.checkerNode(${this.traversalsOf(root, unit)[0]}${root.reportsPred ? ", true" : ""})`
+					`runtime.${isDirectIn(unit, root) ? "dCheckerNode" : "checkerNode"}(${this.traversalsOf(root, unit)[0]}${root.reportsPred ? ", true" : ""})`
 				: readsCtx ? this.writeCtxNode(root, unit)
 				: `runtime.freeze(${this.writeShape(
 						root,
@@ -1881,19 +1916,51 @@ return namespace`
 		return refs.length ?
 				fn.replace(
 					new RegExp(
-						`(runtime\\.narrowed(By|WithCtx|Rejecting)\\(\\(\\) => )?\\b(${refs.join("|")})\\b`,
+						`(runtime\\.(?:narrowed(By|WithCtx|Rejecting)|dPred(By|Dyn|Ctx))\\(\\(\\) => |runtime\\.(dNaBy|dNaRej|dOptNaBy|dOptNaRej|dNaF|dNaRejF)\\(((?:[^()"']|"(?:[^"\\\\]|\\\\.)*")*,\\s*)\\(\\) => )?\\b(${refs.join("|")})\\b`,
 						"g"
 					),
 					(
 						_,
 						narrows: string | undefined,
 						kind: "By" | "WithCtx" | "Rejecting" | undefined,
+						dPredKind: "By" | "Dyn" | "Ctx" | undefined,
+						dNaKind:
+							| "dNaBy"
+							| "dNaRej"
+							| "dOptNaBy"
+							| "dOptNaRej"
+							| "dNaF"
+							| "dNaRejF"
+							| undefined,
+						dNaArgs: string | undefined,
 						ref: string
 					) => {
 						const cell = narrowedBy[ref]
 						if (!cell) return `${narrows ?? ""}${cellReads[ref]}`
 						const held =
-							kind === "By" ?
+							dNaKind === "dNaBy" ?
+								cell.rejects === undefined &&
+								`runtime.dNaP(${dNaArgs}${cell.text}`
+							: dNaKind === "dNaRej" ?
+								cell.rejects !== undefined &&
+								`runtime.dNa(${dNaArgs}${cell.rejects}`
+							: dNaKind === "dOptNaBy" ?
+								cell.rejects === undefined &&
+								`runtime.dOptNaP(${dNaArgs}${cell.text}`
+							: dNaKind === "dOptNaRej" ?
+								cell.rejects !== undefined &&
+								`runtime.dOptNa(${dNaArgs}${cell.rejects}`
+							: dNaKind === "dNaF" ?
+								cell.rejects === undefined &&
+								`runtime.dNaFP(${dNaArgs}${cell.text}`
+							: dNaKind === "dNaRejF" ?
+								cell.rejects !== undefined &&
+								`runtime.dNaFR(${dNaArgs}${cell.rejects}`
+							: dPredKind === "By" ?
+								cell.rejects === undefined && `runtime.dPred(${cell.text}`
+							: dPredKind === "Dyn" || dPredKind === "Ctx" ?
+								cell.rejects !== undefined && `runtime.dPredRej(${cell.rejects}`
+							: kind === "By" ?
 								cell.rejects === undefined && `runtime.narrowed(${cell.text}`
 							:	kind &&
 								cell.rejects !== undefined &&
@@ -2138,9 +2205,10 @@ return namespace`
 	writeValidator(root: BaseRoot): WrittenValidator {
 		const form = this.validatorFormOf(root)
 		const { members, reads, isTemplate, ownsValidator, unconfigured } = form
+		const exposes = reads.readsAllows || !!reads.exposesCheck
 		const [applied, allows, isCompact] = this.emitRootApply(root, {
 			asValidator: ownsValidator,
-			readsAllows: reads.readsAllows,
+			readsAllows: exposes,
 			unconfigured,
 			pipes: form.pipes,
 			// a validator nothing calls fails only by its assert
@@ -2152,8 +2220,7 @@ return namespace`
 		const { id, held, meta, attributes, onFail } = this.attributesOf(root, form)
 		const { defers } = this.baking
 		const fusing = fusedApplierOf(this.baking, form, applied)
-		const fused =
-			defers && fusing ? boundApplierOf(fusing, reads.readsAllows) : fusing
+		const fused = defers && fusing ? boundApplierOf(fusing, exposes) : fusing
 		const making = fused ? undefined : madeApplierOf(form, applied, allows)
 		// a node a creator is passed has to exist as it's called, where parts don't
 		const made =
@@ -2189,7 +2256,7 @@ return namespace`
 			:	undefined
 		const make =
 			fused ? undefined
-			: made ? this.emitApplier({ ...made, readsAllows: reads.readsAllows })
+			: made ? this.emitApplier({ ...made, readsAllows: exposes })
 			: fromNode ?
 				this.emitApplier({
 					...fromNode,
@@ -2321,8 +2388,11 @@ return namespace`
 				[...members].filter(member => !bakedAfter.has(member as never))
 			)
 		}
+		const byRuntime = isCreatedByRuntime(members, this.baking)
 		const ownsValidator =
-			!isTemplate && !this.baking.shortest && members.has("methods")
+			!isTemplate &&
+			(!this.baking.shortest || byRuntime) &&
+			members.has("methods")
 		const unconfigured = !this.baking.readsConfig && !root.meta.onFail
 		return {
 			members,
@@ -2331,7 +2401,7 @@ return namespace`
 			ownsValidator,
 			unconfigured,
 			pipes: canPipe(this.baking, members, unconfigured),
-			byRuntime: isCreatedByRuntime(members, this.baking),
+			byRuntime,
 			bakedAfter: bakedAfter?.size ? bakedAfter : undefined
 		}
 	}
@@ -2969,21 +3039,26 @@ return namespace`
 	): [rootApply: string | RootApplier, allows: string, isCompact: boolean] {
 		const { asValidator, readsAllows, unconfigured, throws } = opts
 		// a checker transforms by its t, so each is created alike
-		const checks = isChecker(root, this.variantOf(root))
+		const variant = this.variantOf(root)
+		const checks = isChecker(root, variant)
+		const direct = isDirectChecker(root, variant)
 		// a narrow that only tests its data or rejects with a message is passed a
 		// ctx of its checker's, which fails at a site as a check does. Each a
 		// checker reaches is written as one, but through an alias, whose compiled
 		// code passes it the root's ctx
 		const sitesRejections =
 			checks && this.baking.detailsErrors && !root.hasAlias
-		const callbacks = declares(
-			root,
-			node =>
-				node.is("morph") ||
-				(node.is("predicate") &&
+		const hasFailingMorph =
+			root.hasMorph && (!direct || directTransformFlags(root) !== 0)
+		const callbacks =
+			hasFailingMorph ||
+			declares(
+				root,
+				node =>
+					node.is("predicate") &&
 					!raisesNothing(node.predicate) &&
-					!(sitesRejections && testsOrRejects.has(node.predicate)))
-		)
+					!(sitesRejections && testsOrRejects.has(node.predicate))
+			)
 		if (!this.baking.detailsErrors) {
 			return this.emitUndetailedApply(
 				root,
@@ -2994,7 +3069,7 @@ return namespace`
 		// callbacks only into runtime keywords report into ArkErrors
 		const reportsIssues =
 			!root.hasAlias &&
-			!root.hasMorph &&
+			!hasFailingMorph &&
 			!callbacks &&
 			!declares(
 				root,
@@ -3049,7 +3124,7 @@ return namespace`
 			!root.hasAlias &&
 			(strategy === "allows" ||
 				(strategy === "transform" &&
-					!root.hasMorph &&
+					!hasFailingMorph &&
 					(checks || !(root.is("union") && !root.discriminant))))
 		const tfs = strategy === "transform" && !checks
 		const [flat, traversals] =
@@ -3071,7 +3146,7 @@ return namespace`
 					[
 						...new Set(flat.map((_, i) => ["allows", apply, "transform"][i]))
 					].join(", ")
-				: this.baking.shortest ?
+				: !asValidator && this.baking.shortest ?
 					`[allows${
 						apply === "apply" ? ", apply"
 						: tfs ? ","
@@ -3079,11 +3154,16 @@ return namespace`
 					}${tfs ? ", transform" : ""}]`
 				:	`{ 0: allows${apply === "apply" ? ", 1: apply" : ""}${tfs ? ", 2: transform" : ""} }`
 			const valid =
-				checks ? "allows.t?.(data) ?? data"
+				direct ?
+					root.tfs ?
+						"allows.t(data)"
+					:	"data"
+				: checks ? "allows.t?.(data) ?? data"
 				: tfs ? "transform(data)"
 				: "data"
 			const parts = flat ? [...new Set(flat)].join(", ") : traversals
-			const elements = asValidator && !tfs && this.elementTraversalsOf(root)
+			const elements =
+				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
 				return [
@@ -3106,6 +3186,32 @@ return namespace`
 				]
 			}
 			if (asValidator) {
+				if (direct) {
+					const directCtx =
+						this.baking.firstIssue && !this.baking.stopsAtFirst ?
+							`, ${Ctx}`
+						:	""
+					const failExpr =
+						!reportsIssues ?
+							`runtime.dCallApply(${apply}, data, args, ${unconfigured ? "null" : "onFail"}, ${Ctx})`
+						:	`runtime.${runsNarrow ? "dCallApply" : "dCallErrors"}(${apply}, data, args${
+								unconfigured ?
+									directCtx && `, null${directCtx}`
+								:	`, onFail${directCtx}`
+							})`
+					return [
+						this.emitApplier({
+							readsAllows,
+							params: `${pattern}${unconfigured ? "" : ", onFail"}`,
+							apply: `(data, ...args) => allows(data) ? ${valid} : ${failExpr}`,
+							args: parts,
+							local,
+							ownsCalls: true
+						}),
+						parts,
+						true
+					]
+				}
 				return [
 					this.emitApplier({
 						readsAllows,
@@ -3118,6 +3224,24 @@ return namespace`
 					}),
 					parts,
 					true
+				]
+			}
+			if (direct) {
+				return [
+					{
+						params: pattern,
+						apply: `(data, onFail) => allows(data) ? ${valid} : ${
+							!reportsIssues ?
+								`runtime.applyErrors(runtime.dAsChecker(${apply}), data, ${refOf("config")}, onFail, ${Ctx})`
+							: throws && !runsNarrow && Ctx === "runtime.ArkErrors" ?
+								`runtime.dThrow(${apply}, data)`
+							:	`runtime.${runsNarrow ? "dApply" : "dErrors"}(${apply}, data, onFail${this.baking.firstIssue && !this.baking.stopsAtFirst ? `, ${Ctx}` : ""})`
+						}`,
+						args: parts,
+						local
+					},
+					flat ? flat[0] : `${traversals}[0]`,
+					false
 				]
 			}
 			return [
@@ -3302,7 +3426,7 @@ return namespace`
 		const body = `${bound ? `${bound}\n` : ""}\treturn ${this.validatorOnLoad(apply)}`
 		if (local) return `((${params}) => {\n${body}\n})`
 		const name = `apply${hashOf(
-			`${params}\n${body}${this.baking.shortest || args === undefined ? "" : `\n${args}`}`
+			`${params}\n${body}${(!applier.ownsCalls && this.baking.shortest) || args === undefined ? "" : `\n${args}`}`
 		)}`
 		return this.read(
 			this.share(
@@ -3642,22 +3766,26 @@ return namespace`
 		// read past allows only by a cycle or a ctx-reading predicate
 		const traverses = node.hasAlias || node.allowsCtx || node.checksCtx
 		const transform = traversals[2] ? `\n\ttTransform: ${traversals[2]},` : ""
+		const directShape = isDirectIn(unit, node)
 		const apply =
-			this.baking.detailsErrors ? traversals[1]
+			this.baking.detailsErrors ?
+				directShape ? `runtime.dAsChecker(${traversals[1]})`
+				:	traversals[1]
 			: node.allowsCtx && !node.hasAlias ?
 				`${this.readFailure("applyBy")}(${traversals[0]})`
 			:	this.readFailure("applyInvalid")
 		return `{${ids}${flags.join("")}${traverses ? `\n\ttAllows: ${traversals[0]},` : ""}
 	tApply: ${apply},${transform}
-	allows: ${node.allowsCtx ? `data => runtime.allowsUntracked(${shape}, data) ?? runtime.allowsInContext(${shape}, data, runtime.runtimeConfig)` : traversals[0]}${traverses ? ",\n\t$: runtime.runtimeScope" : ""}
+	allows: ${
+		node.allowsCtx ?
+			`data => runtime.allowsUntracked(${shape}, data) ?? runtime.allowsInContext(${shape}, data, runtime.runtimeConfig)`
+		:	traversals[0]
+	}${traverses ? ",\n\t$: runtime.runtimeScope" : ""}
 }`
 	}
 
-	// what a traversal reads, where size checks a URL by the parser alone
 	emitRef(value: unknown): string {
-		return this.baking.shortest && value === runtime.isParsableUrl ?
-				"runtime.canParseUrl"
-			:	this.emit(value)
+		return this.emit(value)
 	}
 
 	emitAll(values: readonly unknown[]): string {

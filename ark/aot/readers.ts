@@ -29,11 +29,14 @@ import {
 	isDead,
 	isSpan,
 	mayReadThrough,
+	readCallArguments,
+	readCallResult,
 	thisReadsOf,
 	type ReachedModules,
 	type ThisReads,
 	type RuntimeModule,
-	type UsageProgram
+	type UsageProgram,
+	type UsedMember
 } from "./usage.ts"
 
 // a key the build can't name, like an array's index
@@ -102,6 +105,8 @@ export interface Reading {
 	members: IntrospectionMember[]
 	// each it may read, or every one where code the build can't see may
 	pruned: PrunedMember[]
+	// calls, allows, and error reads seen while following the validator
+	used: UsedMember[]
 	step: ReadStep
 	// e.g. "node_modules/x/index.js:3:5 reads ~standard.jsonSchema"
 	reads: string[]
@@ -117,6 +122,8 @@ export interface Reading {
 export interface ReaderProgram extends UsageProgram {
 	// false where the build doesn't read the whole program, so no field read is followed
 	whole: boolean
+	// e.g. `type.errors` in `out instanceof type.errors`, from usage analysis
+	errorsTests?: ReadonlySet<Node>
 	// where the build doesn't, whether each module importing a module's export
 	// bakes what it reads of it, as where the export is the validator itself
 	importersBake?:
@@ -192,10 +199,13 @@ const shapeKeyOf = (held: Held): string =>
 const heldKeyOf = (held: Held): string =>
 	`${held.quiet ? "?" : ""}${held.unflattened ? "^" : ""}${shapeKeyOf(held)}`
 
+const emptyErrorsTests: ReadonlySet<Node> = new Set()
+
 // the program's modules, read once for every validator
 class Readers {
 	program: ReaderProgram
 	graph: ModuleGraph
+	errorsTests: ReadonlySet<Node>
 	private read: Map<string, SourceModule | null>
 	private modulesById = new Map<string, SourceModule>()
 	private runtimesByModule = new Map<SourceModule, RuntimeModule>()
@@ -216,6 +226,7 @@ class Readers {
 	) {
 		this.program = program
 		this.graph = graph
+		this.errorsTests = program.errorsTests ?? emptyErrorsTests
 		this.read = read
 		for (const runtime of program.modules.values()) {
 			this.runtimesByModule.set(runtime.module, runtime)
@@ -481,6 +492,7 @@ class Follow {
 	private value: unknown
 	private read = new Map<IntrospectionMember, string>()
 	private pruned = new Set<PrunedMember>()
+	private used = new Set<UsedMember>()
 	private lost: Lost[] = []
 	// where it lost track only past a quiet held
 	private quietlyLost = false
@@ -834,6 +846,10 @@ class Follow {
 				isLost || this.unseen.length || this.unfollowed.length ?
 					[...prunedMembers]
 				:	prunedMembers.filter(member => this.pruned.has(member)),
+			used:
+				isLost || this.unseen.length || this.unfollowed.length ?
+					[...prunedMembers, "call", "allows", "piped", "errors"]
+				:	[...this.used],
 			step,
 			reads: [...this.read].map(([member, at]) => `${at} reads ${member}`),
 			lost: this.lost.map(lost => `${lost.at} ${lost.why}`),
@@ -860,6 +876,7 @@ class Follow {
 			return
 		this.record("expression", at, module)
 		this.pruned.add("methods")
+		this.used.add("methods")
 	}
 
 	private lose(node: Node, module: SourceModule, why: string): void {
@@ -988,11 +1005,38 @@ class Follow {
 				}
 				return this.member(parent, module, held)
 			case "CallExpression":
+				if (parent.callee === operand) {
+					if (isValue && held.of === "type") {
+						this.used.add("call")
+						readCallArguments(parent, this.used)
+						readCallResult(
+							parent,
+							module,
+							this.readers.runtimeOf(module),
+							this.readers.errorsTests,
+							this.used
+						)
+					}
+					return
+				}
+				return this.pass(parent, operand, module, held)
 			case "NewExpression":
-				if (parent.callee === operand) return
+				if (parent.callee === operand) {
+					if (isValue && held.of === "type") {
+						this.used.add("call")
+						this.used.add("piped")
+						this.used.add("errors")
+					}
+					return
+				}
 				return this.pass(parent, operand, module, held)
 			case "TaggedTemplateExpression":
 				if (parent.tag !== operand) return
+				if (isValue && held.of === "type") {
+					this.used.add("call")
+					this.used.add("piped")
+					this.used.add("errors")
+				}
 				return
 			case "TemplateLiteral":
 				// a tag is passed each expression as it is, not as a string, except String.raw
@@ -1604,7 +1648,26 @@ class Follow {
 			if (key === "jsonSchema") this.record("~standard.jsonSchema", at, module)
 			return
 		}
-		for (const read of prunedMembersByName[key] ?? []) this.pruned.add(read)
+		for (const read of prunedMembersByName[key] ?? []) {
+			this.pruned.add(read)
+			this.used.add(read)
+		}
+		if (key === "allows") this.used.add("allows")
+		else if (key === "assert") this.readMethodCall(at, module, false)
+		else if (key === "traverse") {
+			this.used.add("call")
+			this.readMethodCall(at, module, true)
+		} else if (key === "withContext") {
+			this.used.add("call")
+			this.used.add("allows")
+		} else if (
+			(key === "call" || key === "apply" || key === "bind") &&
+			at.type !== "BinaryExpression"
+		) {
+			this.used.add("call")
+			this.used.add("piped")
+			this.used.add("errors")
+		}
 		if (key === "~standard") return { ...held, path: [], of: "standard" }
 		// e.g. `T.assert === U.assert`, each a value of the validator's own,
 		// which code holding one may compare
@@ -1618,6 +1681,32 @@ class Follow {
 		// a target other than the default is baked with ~standard.jsonSchema's
 		if (key === "toJsonSchema" && !isCalledBare(at))
 			this.record("~standard.jsonSchema", at, module)
+	}
+
+	private readMethodCall(
+		at: Node,
+		module: SourceModule,
+		readsResult: boolean
+	): void {
+		if (at.type === "BinaryExpression") return
+		if (at.type === "MemberExpression") {
+			const [method, call] = operatorOf(at)
+			if (call?.type === "CallExpression" && call.callee === method) {
+				readCallArguments(call, this.used)
+				if (readsResult) {
+					readCallResult(
+						call,
+						module,
+						this.readers.runtimeOf(module),
+						this.readers.errorsTests,
+						this.used
+					)
+				}
+				return
+			}
+		}
+		this.used.add("piped")
+		if (readsResult) this.used.add("errors")
 	}
 
 	private bindLeft(left: Node, module: SourceModule, held: Held): void {
@@ -1831,7 +1920,14 @@ class Follow {
 						.some(arg => arg.type === "SpreadElement")
 				)
 					return false
-				if (index === 1) return isValue
+				if (index === 1) {
+					if (isValue && held.of === "type") {
+						this.used.add("call")
+						this.used.add("piped")
+						this.used.add("errors")
+					}
+					return isValue
+				}
 				if (index !== 0) return false
 				if (call.type !== "CallExpression") return true
 				const arrayHeld: Held =
