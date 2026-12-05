@@ -25,6 +25,7 @@ import { failsAtPath, FirstIssues } from "../runtime.ts"
 import { combines, isDirect, writeCombinator } from "./combinators.ts"
 import { writeDirect } from "./direct.ts"
 import {
+	inlineMissingOf,
 	isDescribed,
 	isInlineSite,
 	isKeyword,
@@ -88,9 +89,14 @@ class StandaloneCompiler extends TraversalCompiler {
 	// A site held as an object, as one whose text a function writes is, fails
 	// through the runtime
 	override failsSite(site: string, data: string, key?: string): string {
-		const keyed = key === undefined ? undefined : this.keyFailureOf(site)
-		if (keyed !== undefined)
-			return `runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
+		if (key !== undefined) {
+			const keyedMsg = this.keyMsgFailureOf(site)
+			if (keyedMsg !== undefined)
+				return `runtime.failsKeyMsg(ctx, ${data}, ${key}, ${keyedMsg})`
+			const keyed = this.keyFailureOf(site)
+			if (keyed !== undefined)
+				return `runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
+		}
 		const failure = this.failureOf(site)
 		if (failure === undefined) {
 			return key === undefined ?
@@ -129,6 +135,16 @@ class StandaloneCompiler extends TraversalCompiler {
 		)
 	}
 
+	protected keyMsgFailureOf(site: string): string | undefined {
+		const inline = inlineSites.get(site)
+		if (inline?.[0] === "keyMsgSiteOf") return inline[1]
+		if (inline?.[0] === "requiredMsgSiteOf") {
+			const match = /^(void 0|"(?:[^"\\]|\\.)*"), ([\s\S]*)$/.exec(inline[1])
+			if (match) return `"required", ${match[1]}, void 0, ${match[2]}`
+		}
+		return undefined
+	}
+
 	// a validator's ctx enters a key by a name of its own
 	override failsIn(args: string): string {
 		return `ctx._k(${args})`
@@ -149,7 +165,9 @@ class StandaloneCompiler extends TraversalCompiler {
 	override applied(key: string, value: string, missing?: string): string {
 		if (missing === undefined) return key
 		const inline = inlineSites.get(missing)
-		return inline?.[0] === "requiredSiteOf" ?
+		return (
+				inline?.[0] === "requiredSiteOf" || inline?.[0] === "requiredMsgSiteOf"
+			) ?
 				`${key}, ${inline[1]}`
 			:	`${key}, ...runtime.missingTextOf(${missing}.m)`
 	}
@@ -182,18 +200,33 @@ class StandaloneCompiler extends TraversalCompiler {
 		fails: string,
 		missing: string
 	): string {
-		const expected =
-			!this.shortest &&
-			missing.startsWith(`runtime.failsKey(ctx, data, ${key}, "required", `) &&
-			missing.slice(
-				`runtime.failsKey(ctx, data, ${key}, "required", `.length,
-				-1
-			)
-		const applied = expected && appliedAt(fails, key)
-		if (expected && /^"(?:[^"\\]|\\.)*"$/.test(expected) && applied) {
-			return applied[0] ?
-					`!runtime.reqKeyBy(ctx, ${applied[0]}, ${applied[1]}, data, ${key}, ${expected})`
-				:	`!ctx._k(${applied[1]}, data, ${key}, ${expected})`
+		if (!this.shortest) {
+			const applied = appliedAt(fails, key)
+			if (applied) {
+				const plainPrefix = `runtime.failsKey(ctx, data, ${key}, "required", `
+				if (missing.startsWith(plainPrefix)) {
+					const expected = missing.slice(plainPrefix.length, -1)
+					if (/^"(?:[^"\\]|\\.)*"$/.test(expected)) {
+						return applied[0] ?
+								`!runtime.reqKeyBy(ctx, ${applied[0]}, ${applied[1]}, data, ${key}, ${expected})`
+							:	`!ctx._k(${applied[1]}, data, ${key}, ${expected})`
+					}
+				}
+				const msgPrefix = `runtime.failsKeyMsg(ctx, data, ${key}, "required", `
+				if (missing.startsWith(msgPrefix)) {
+					const rest = missing.slice(msgPrefix.length, -1)
+					const msgMatch =
+						/^("(?:[^"\\]|\\.)*"|void 0), void 0, ("(?:[^"\\]|\\.)*")$/.exec(
+							rest
+						)
+					if (msgMatch) {
+						const [, expected, message] = msgMatch
+						return applied[0] ?
+								`!runtime.reqKeyByM(ctx, ${applied[0]}, ${applied[1]}, data, ${key}, ${message}, ${expected})`
+							:	`!ctx._k(${applied[1]}, data, ${key}, ${expected}, ${message})`
+					}
+				}
+			}
 		}
 		return super.requiredKeyHolds(key, fails, missing)
 	}
@@ -267,14 +300,46 @@ class StandaloneCompiler extends TraversalCompiler {
 	siteRef(site: object): string {
 		const ref = this.ref(site)
 		if (isInlineSite(site)) return inlined(writeSiteOf(site, JSON.stringify))
-		const { v: value } = site as { v?: object }
+		const { v: value } = site as { v?: IssueContext }
 		const missing = missingDescriptionOf(site)
-		if (missing === undefined) return ref
-		if (!value)
-			return inlined(`runtime.requiredSiteOf(${JSON.stringify(missing)})`)
-		return isInlineSite(value) && isDescribed(value) ?
-				inlined(writeSiteOf(value, JSON.stringify, "keySiteOf", missing))
-			:	ref
+		if (missing !== undefined) {
+			if (!value)
+				return inlined(`runtime.requiredSiteOf(${JSON.stringify(missing)})`)
+			return isInlineSite(value) && isDescribed(value) ?
+					inlined(writeSiteOf(value, JSON.stringify, "keySiteOf", missing))
+				:	ref
+		}
+		if (!this.shortest) {
+			const inlineMissing = inlineMissingOf(site)
+			if (inlineMissing) {
+				if (!value) {
+					const desc =
+						inlineMissing.description === undefined ?
+							"void 0"
+						:	JSON.stringify(inlineMissing.description)
+					return inlined(
+						`runtime.requiredMsgSiteOf(${desc}, ${JSON.stringify(inlineMissing.message)})`
+					)
+				}
+				if (
+					inlineMissing.description !== undefined &&
+					isInlineSite(value) &&
+					value.c !== 2 &&
+					value.label === undefined &&
+					value.message === inlineMissing.message
+				) {
+					return inlined(
+						writeSiteOf(
+							value,
+							JSON.stringify,
+							"keyMsgSiteOf",
+							inlineMissing.description
+						)
+					)
+				}
+			}
+		}
+		return ref
 	}
 
 	// a keyword check adds no issues itself, so its Apply needn't count them

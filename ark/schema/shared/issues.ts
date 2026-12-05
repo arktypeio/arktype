@@ -83,7 +83,11 @@ export interface UnionSite {
 }
 
 // returns false only once traversal stops
-export type CompactApply = (data: unknown, ctx: FailureContext) => boolean
+export type CompactApply = (
+	data: unknown,
+	ctx: FailureContext,
+	message?: string
+) => boolean
 
 /**
  * what a missing key fails with, after its code, which is always required's:

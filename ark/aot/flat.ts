@@ -1588,6 +1588,7 @@ const writtenUnitsOf = (
 		parse,
 		writesArrows ? functionsAsArrows : shareObjectChecks
 	)
+	written = untilUnchanged(written, parse, shareMessagedApplies(writesArrows))
 	written = untilUnchanged(written, parse, shareFailuresAs(writesArrows))
 	written = untilUnchanged(written, parse, mergeEqualFunctions)
 	written = untilUnchanged(written, parse, dropUnread)
@@ -2147,6 +2148,359 @@ const isConstantFailureArg = (arg: Node): boolean =>
 		arg.object.name === "runtime" &&
 		arg.property.type === "Identifier")
 
+interface MessagedApply {
+	id: Node & { type: "Identifier"; name: string }
+	binding: Binding
+	init: FunctionExpressionNode
+	p0: string
+	p1: string
+	msgParam: string
+	msg: string | undefined
+	msgRaw: string | undefined
+	calls: (Node & { type: "CallExpression" })[]
+	templateBody: string
+}
+
+const isSafeUnmessagedRef = (ref: Reference, bodyLength: number): boolean => {
+	const id = ref.id
+	const parent = id.parent
+	if (!parent) return false
+	if (parent.type === "ArrayExpression" && id.start > bodyLength) return true
+	if (parent.type !== "CallExpression") return false
+	if (parent.arguments.some(arg => arg.type === "SpreadElement")) return false
+	if (parent.callee === id) return parent.arguments.length === 2
+	if (
+		parent.callee.type === "MemberExpression" &&
+		!parent.callee.computed &&
+		parent.callee.property.type === "Identifier"
+	) {
+		const prop = parent.callee.property.name
+		if (prop === "_k" && parent.arguments[0] === id)
+			return parent.arguments.length <= 4
+		if (
+			parent.callee.object.type === "Identifier" &&
+			parent.callee.object.name === "runtime"
+		) {
+			if (prop === "optKey" && parent.arguments[1] === id)
+				return parent.arguments.length === 4
+			if (prop === "optKeyBy" && parent.arguments[2] === id)
+				return parent.arguments.length === 5
+			if (prop === "reqKeyBy" && parent.arguments[2] === id)
+				return parent.arguments.length === 6
+		}
+	}
+	return false
+}
+
+// deduplicates leaf Apply functions that differ only by a single custom message
+// string literal, passing that message as a third parameter through _k / optKey
+// / optKeyBy / reqKeyBy, and hoists repeated message literals in singletons
+const shareMessagedApplies =
+	(writesArrows: boolean): UnitsPass =>
+	({ code, program, scopes }, s, body) => {
+		const messagedByKey = new Map<string, MessagedApply[]>()
+		const unmessagedByKey = new Map<string, MessagedApply>()
+		for (const statement of program.body as Node[]) {
+			if (
+				statement.type !== "VariableDeclaration" ||
+				statement.kind !== "const"
+			)
+				continue
+			for (const { id, init } of statement.declarations) {
+				if (
+					id.type !== "Identifier" ||
+					!applyName.test(id.name) ||
+					!init ||
+					!isFunctionExpression(init) ||
+					init.async ||
+					init.params.length !== 2 ||
+					init.params[0].type !== "Identifier" ||
+					init.params[1].type !== "Identifier" ||
+					init.body.type !== "BlockStatement"
+				)
+					continue
+				const binding = scopes.bindingsById.get(id)
+				if (!binding || !binding.references.length) continue
+				const p0 = init.params[0].name
+				const p1 = init.params[1].name
+				const fourArgs: (Node & { type: "CallExpression" })[] = []
+				const threeArgs: (Node & { type: "CallExpression" })[] = []
+				let disqualified = false
+				walk(init.body, node => {
+					if (disqualified) return false
+					if (
+						node !== init &&
+						(isFunctionExpression(node) || node.type === "FunctionDeclaration")
+					)
+						return false
+					if (node.type !== "CallExpression") return true
+					if (
+						node.callee.type === "MemberExpression" &&
+						!node.callee.computed &&
+						node.callee.property.type === "Identifier"
+					) {
+						const prop = node.callee.property.name
+						if (
+							prop === "_k" ||
+							prop === "optKey" ||
+							prop === "optKeyBy" ||
+							prop === "reqKeyBy" ||
+							prop === "failsSite" ||
+							prop === "failsKeySite"
+						) {
+							disqualified = true
+							return false
+						}
+						if (
+							prop === "_e" &&
+							node.callee.object.type === "Identifier" &&
+							node.callee.object.name === p1
+						) {
+							if (node.arguments.some(arg => arg.type === "SpreadElement")) {
+								disqualified = true
+								return false
+							}
+							if (node.arguments.length === 4) {
+								const arg3 = node.arguments[3]
+								if (arg3.type === "Literal" && typeof arg3.value === "string")
+									fourArgs.push(node)
+								else {
+									disqualified = true
+									return false
+								}
+							} else if (node.arguments.length === 3) threeArgs.push(node)
+							else {
+								disqualified = true
+								return false
+							}
+						}
+					}
+					return true
+				})
+				if (disqualified) continue
+				const fnTextNoStrings = code
+					.slice(init.start, init.end)
+					.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+				const bodyText = code.slice(init.body.start, init.body.end)
+				const base = init.body.start
+				const pickParam = () => {
+					let candidate = "m"
+					let n = 0
+					while (new RegExp(`\\b${candidate}\\b`).test(fnTextNoStrings))
+						candidate = `_m${n++}`
+					return candidate
+				}
+				if (fourArgs.length > 0) {
+					const msg = (fourArgs[0].arguments[3] as { value: string }).value
+					if (
+						msg.length < 4 ||
+						!fourArgs.every(
+							call => (call.arguments[3] as { value: string }).value === msg
+						)
+					)
+						continue
+					const msgParam = pickParam()
+					let templateBody = ""
+					let cursor = 0
+					for (const call of fourArgs) {
+						const arg3 = call.arguments[3]
+						templateBody += bodyText.slice(cursor, arg3.start - base) + msgParam
+						cursor = arg3.end - base
+					}
+					templateBody += bodyText.slice(cursor)
+					const key = `(${p0}, ${p1}, ${msgParam}) ${templateBody}`
+					pushTo(messagedByKey, key, {
+						id,
+						binding,
+						init,
+						p0,
+						p1,
+						msgParam,
+						msg,
+						msgRaw: JSON.stringify(msg),
+						calls: fourArgs,
+						templateBody
+					})
+				} else if (threeArgs.length > 0) {
+					if (
+						!binding.references.every(ref =>
+							isSafeUnmessagedRef(ref, body.length)
+						)
+					)
+						continue
+					const msgParam = pickParam()
+					let templateBody = ""
+					let cursor = 0
+					for (const call of threeArgs) {
+						const arg2 = call.arguments[2]
+						templateBody +=
+							bodyText.slice(cursor, arg2.end - base) + `, ${msgParam}`
+						cursor = arg2.end - base
+					}
+					templateBody += bodyText.slice(cursor)
+					const key = `(${p0}, ${p1}, ${msgParam}) ${templateBody}`
+					if (!unmessagedByKey.has(key)) {
+						unmessagedByKey.set(key, {
+							id,
+							binding,
+							init,
+							p0,
+							p1,
+							msgParam,
+							msg: undefined,
+							msgRaw: undefined,
+							calls: threeArgs,
+							templateBody
+						})
+					}
+				}
+			}
+		}
+
+		const declarations: string[] = []
+		for (const [key, entries] of messagedByKey) {
+			const unmessaged = unmessagedByKey.get(key)
+			if (entries.length >= 2 || (entries.length === 1 && unmessaged)) {
+				const sample = entries[0]
+				let sharedName: string
+				if (unmessaged) {
+					sharedName = unmessaged.id.name
+					s.appendRight(
+						unmessaged.init.params[1].end,
+						`, ${unmessaged.msgParam}`
+					)
+					for (const call of unmessaged.calls)
+						s.appendRight(call.arguments[2].end, `, ${unmessaged.msgParam}`)
+				} else {
+					sharedName = nameFreeIn(code, `applyM${declarations.length}`)
+					declarations.push(
+						writesArrows ?
+							`const ${sharedName} = (${sample.p0}, ${sample.p1}, ${sample.msgParam}) => ${sample.templateBody}\n`
+						:	`const ${sharedName} = function (${sample.p0}, ${sample.p1}, ${sample.msgParam}) ${sample.templateBody}\n`
+					)
+				}
+				for (const entry of entries) {
+					let needsWrapper = false
+					for (const ref of entry.binding.references) {
+						const id = ref.id
+						const parent = id.parent
+						if (
+							parent?.type === "CallExpression" &&
+							parent.callee.type === "MemberExpression" &&
+							!parent.callee.computed &&
+							parent.callee.property.type === "Identifier" &&
+							!parent.arguments.some(arg => arg.type === "SpreadElement")
+						) {
+							const prop = parent.callee.property.name
+							const onRuntime =
+								parent.callee.object.type === "Identifier" &&
+								parent.callee.object.name === "runtime"
+							if (
+								prop === "_k" &&
+								parent.arguments[0] === id &&
+								parent.arguments.length === 5 &&
+								parent.arguments[4].type === "Literal" &&
+								parent.arguments[4].value === entry.msg
+							) {
+								const ctxName = code.slice(
+									parent.callee.object.start,
+									parent.callee.object.end
+								)
+								const expectedText = code.slice(
+									parent.arguments[3].start,
+									parent.arguments[3].end
+								)
+								s.overwrite(
+									parent.callee.start,
+									parent.callee.end,
+									"runtime.reqKeyM"
+								)
+								s.overwrite(id.start, id.end, `${ctxName}, ${sharedName}`)
+								s.overwrite(
+									parent.arguments[3].start,
+									parent.arguments[4].end,
+									`${entry.msgRaw}, ${expectedText}`
+								)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "optKey" &&
+								parent.arguments[1] === id &&
+								parent.arguments.length === 4
+							) {
+								s.overwrite(
+									parent.callee.property.start,
+									parent.callee.property.end,
+									"optKeyM"
+								)
+								s.overwrite(id.start, id.end, sharedName)
+								s.appendRight(parent.arguments[3].end, `, ${entry.msgRaw}`)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "optKeyBy" &&
+								parent.arguments[2] === id &&
+								parent.arguments.length === 5
+							) {
+								s.overwrite(
+									parent.callee.property.start,
+									parent.callee.property.end,
+									"optKeyByM"
+								)
+								s.overwrite(id.start, id.end, sharedName)
+								s.appendRight(parent.arguments[4].end, `, ${entry.msgRaw}`)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "reqKeyByM" &&
+								parent.arguments[2] === id &&
+								parent.arguments.length === 7 &&
+								parent.arguments[5].type === "Literal" &&
+								parent.arguments[5].value === entry.msg
+							) {
+								s.overwrite(id.start, id.end, sharedName)
+								continue
+							}
+						}
+						needsWrapper = true
+					}
+					if (needsWrapper) {
+						s.overwrite(
+							entry.init.start,
+							entry.init.end,
+							writesArrows ?
+								`(${entry.p0}, ${entry.p1}) => ${sharedName}(${entry.p0}, ${entry.p1}, ${entry.msgRaw})`
+							:	`function (${entry.p0}, ${entry.p1}) { return ${sharedName}(${entry.p0}, ${entry.p1}, ${entry.msgRaw}) }`
+						)
+					}
+				}
+			} else {
+				const entry = entries[0]
+				if (
+					entry.calls.length >= 2 &&
+					(entry.calls.length - 1) * entry.msgRaw!.length > 14
+				) {
+					s.appendRight(
+						entry.init.body.start + 1,
+						` const ${entry.msgParam} = ${entry.msgRaw};`
+					)
+					for (const call of entry.calls) {
+						s.overwrite(
+							call.arguments[3].start,
+							call.arguments[3].end,
+							entry.msgParam
+						)
+					}
+				}
+			}
+		}
+		if (declarations.length) s.prependRight(0, declarations.join(""))
+		return true
+	}
+
 // what fails is written as literals where it fails, as gzip writes its text's
 // repeats in fewer bytes than a name. Literals whose repeats are bytes enough
 // are written once, in a function each failure calls, so the text a load parses
@@ -2270,6 +2624,8 @@ const passedToFailing = new Map([
 	["failsKeyWith", ["ctx", "data", "key"]],
 	["failsIn", ["ctx", "apply", "data", "key"]],
 	["reqKeyBy", ["ctx", "allows", "apply", "data", "key"]],
+	["reqKeyM", ["ctx", "apply", "data", "key", "message"]],
+	["reqKeyByM", ["ctx", "allows", "apply", "data", "key", "message"]],
 	["applyPred", ["ctx", "predicate", "data"]]
 ])
 

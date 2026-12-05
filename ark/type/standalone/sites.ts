@@ -317,8 +317,13 @@ export const writeSiteOf = (
 		else if (c === 2) writer = "codeSiteOf"
 	}
 	const args =
-		writer === "keySiteOf" ?
-			[code, description, missing === description ? undefined : missing]
+		writer === "keySiteOf" || writer === "keyMsgSiteOf" ?
+			[
+				code,
+				description,
+				missing === description ? undefined : missing,
+				message
+			]
 		: writer === "labelSiteOf" ? [code, description, message, label]
 		: [code, description, message]
 	while (args[args.length - 1] === undefined) args.pop()
@@ -335,6 +340,22 @@ export const missingDescriptionOf = (site: object): string | undefined => {
 				isDescribed(missing)
 		) ?
 			missing.description
+		:	undefined
+}
+
+// a required key's inline missing context (plain description and optional
+// authored string message, no code-configured text or label)
+export const inlineMissingOf = (site: object): IssueContext | undefined => {
+	const { m: missing } = site as { m?: IssueContext }
+	return (
+			missing &&
+				missing.code === "required" &&
+				isInlineSite(missing) &&
+				missing.c !== 2 &&
+				missing.label === undefined &&
+				(missing.description !== undefined || missing.message !== undefined)
+		) ?
+			missing
 		:	undefined
 }
 

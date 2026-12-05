@@ -965,6 +965,108 @@ export const reqKeyBy = ((
 		!allows(data[key as never], ctx) && ctx._k(apply, data, key)
 	:	failsKey(ctx, data, key, "required", expected)) satisfies Fn
 
+type ContextPath = {
+	_p?: PropertyKey[]
+	path?: PropertyKey[]
+}
+
+// custom-message keyed failure helpers, tree-shaken when a bundle has none
+export const failsKeyMsg = ((
+	ctx: FailureContext,
+	data: object,
+	key: PropertyKey,
+	code: ArkErrorCode,
+	expected: string | undefined,
+	missing: string | undefined,
+	message: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const value = data[key as never]
+	const stops =
+		value === undefined && !(key in data) ?
+			ctx._e(data, "required", missing ?? expected, message)
+		:	ctx._e(value, code, expected, message)
+	path.pop()
+	return stops
+}) satisfies Fn
+
+const applyKeyMsg = (
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const stops = !apply(data[key as never], ctx, message)
+	path.pop()
+	return stops
+}
+
+export const optKeyM = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined =>
+	key in data && applyKeyMsg(ctx, apply, data, key, message)) satisfies Fn
+
+export const optKeyByM = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string
+): boolean | undefined =>
+	key in data &&
+	!allows(data[key as never], ctx) &&
+	applyKeyMsg(ctx, apply, data, key, message)) satisfies Fn
+
+export const reqKeyM = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string,
+	expected?: string
+): boolean | undefined => {
+	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	path.push(key)
+	const value = data[key as never]
+	const stops =
+		value === undefined && !(key in data) ?
+			ctx._e(data, "required", expected, message)
+		:	!apply(value, ctx, message)
+	path.pop()
+	return stops
+}) satisfies Fn
+
+export const reqKeyByM = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	message: string,
+	expected?: string
+): boolean | undefined =>
+	key in data ?
+		!allows(data[key as never], ctx) &&
+		applyKeyMsg(ctx, apply, data, key, message)
+	:	failsKeyMsg(
+			ctx,
+			data,
+			key,
+			"required",
+			expected,
+			undefined,
+			message
+		)) satisfies Fn
+
 // applies a narrow predicate that may report issues on ctx itself, adding the
 // default predicate issue only if it returned falsy without reporting one
 export const applyPred = ((
