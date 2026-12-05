@@ -1589,6 +1589,8 @@ const writtenUnitsOf = (
 		writesArrows ? functionsAsArrows : shareObjectChecks
 	)
 	written = untilUnchanged(written, parse, shareFailuresAs(writesArrows))
+	written = untilUnchanged(written, parse, mergeEqualFunctions)
+	written = untilUnchanged(written, parse, dropUnread)
 	const pureReturned = pureReturnedOf(written, parse, read, created)
 	written = untilUnchanged(written, parse, writtenWhereRead)
 	written = inGzipOrder(written, read, pureReturned)
@@ -2087,9 +2089,27 @@ interface FailingCall {
 	/** what the call is on, passed first where it's the errors */
 	on: string | undefined
 	first: Span
-	/** from the last argument a call of its own passes to the last literal */
+	/** span of constant arguments to remove from each call site */
 	literals: Span
+	/** minimum byte savings required for this group */
+	minSaved: number
+	/** effective per-call saved bytes */
+	savedPerCall: number
 }
+
+const isConstantFailureArg = (arg: Node): boolean =>
+	arg.type === "Literal" ||
+	(arg.type === "Identifier" && arg.name === "undefined") ||
+	(arg.type === "UnaryExpression" &&
+		((arg.operator === "void" && arg.argument.type === "Literal") ||
+			(arg.operator === "-" &&
+				arg.argument.type === "Literal" &&
+				typeof arg.argument.value === "number"))) ||
+	(arg.type === "MemberExpression" &&
+		!arg.computed &&
+		arg.object.type === "Identifier" &&
+		arg.object.name === "runtime" &&
+		arg.property.type === "Identifier")
 
 // what fails is written as literals where it fails, as gzip writes its text's
 // repeats in fewer bytes than a name. Literals whose repeats are bytes enough
@@ -2098,7 +2118,7 @@ interface FailingCall {
 // the frame
 const shareFailuresAs =
 	(writesArrows: boolean): UnitsPass =>
-	({ code, program }, s) => {
+	({ code, program, scopes }, s) => {
 		// by the call each would share, then its parameters
 		const callsByShared = new Map<string, FailingCall[]>()
 		const paramsByShared = new Map<string, string>()
@@ -2112,15 +2132,50 @@ const shareFailuresAs =
 				return true
 			const fails = node.callee.property.name
 			const onRuntime = node.callee.object.name === "runtime"
-			const passed = (onRuntime ? passedToFailing : passedToErrors).get(fails)
 			const args = node.arguments
+			if (onRuntime && (fails === "failsSite" || fails === "failsKeySite")) {
+				const expectedLen = fails === "failsSite" ? 3 : 4
+				if (
+					args.length === expectedLen &&
+					!args.some(arg => arg.type === "SpreadElement")
+				) {
+					const siteArg = args[1]
+					const isConstSite =
+						(siteArg.type === "Identifier" &&
+							scopes.byId.get(siteArg)?.binding?.scope === scopes.root &&
+							scopes.byId.get(siteArg)?.binding?.kind === "const") ||
+						isClosedConstant(siteArg)
+					if (isConstSite) {
+						const siteText = code.slice(siteArg.start, siteArg.end)
+						const params =
+							fails === "failsSite" ? "ctx, data" : "ctx, data, key"
+						const shared =
+							fails === "failsSite" ?
+								`runtime.failsSite(ctx, ${siteText}, data)`
+							:	`runtime.failsKeySite(ctx, ${siteText}, data, key)`
+						paramsByShared.set(shared, params)
+						const isIdent = siteArg.type === "Identifier"
+						const literals = { start: args[0].end, end: siteArg.end }
+						pushTo(callsByShared, shared, {
+							callee: node.callee,
+							on: undefined,
+							first: args[0],
+							literals,
+							minSaved: isIdent ? 64 : minSavedByShared,
+							savedPerCall: isIdent ? 3 : literals.end - literals.start
+						})
+					}
+				}
+				return true
+			}
+			const passed = (onRuntime ? passedToFailing : passedToErrors).get(fails)
 			if (
 				!passed ||
 				args.length <= passed.length ||
 				args.some(
 					(arg, i) =>
 						arg.type === "SpreadElement" ||
-						(i >= passed.length && arg.type !== "Literal")
+						(i >= passed.length && !isConstantFailureArg(arg))
 				)
 			)
 				return true
@@ -2137,15 +2192,17 @@ const shareFailuresAs =
 				callee: node.callee,
 				on: onRuntime ? undefined : node.callee.object.name,
 				first: args[0],
-				literals
+				literals,
+				minSaved: minSavedByShared,
+				savedPerCall: literals.end - literals.start
 			})
 			// an Apply a key is entered by may be written where it's passed
 			return true
 		})
 		const declarations: string[] = []
 		for (const [shared, calls] of callsByShared) {
-			const { start, end } = calls[0].literals
-			if ((calls.length - 1) * (end - start) < minSavedByShared) continue
+			const { minSaved, savedPerCall } = calls[0]
+			if ((calls.length - 1) * savedPerCall < minSaved) continue
 			const name = nameFreeIn(code, `fails${declarations.length}`)
 			const params = paramsByShared.get(shared)!
 			declarations.push(
