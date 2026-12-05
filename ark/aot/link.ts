@@ -160,25 +160,18 @@ const oneModuleOf = (
 	const declarations = declarationsOf(codes, true)
 	if (!declarations) return
 	const { declared, imported, statements } = declarations
-	const order: string[] = []
-	const states = new Map<string, "visiting" | "done">()
-	// each declaration after what it reads eagerly
-	const visit = (name: string): "done" | "cycle" | undefined => {
-		const declaration = declared.get(name)
-		if (!declaration) return imported.has(name) ? "done" : undefined
-		const state = states.get(name)
-		if (state) return state === "done" ? "done" : "cycle"
-		states.set(name, "visiting")
-		for (const [read, isEager] of declaration.reads) {
-			const visited = visit(read)
-			if (!visited || (visited === "cycle" && isEager)) return
-		}
-		states.set(name, "done")
-		order.push(name)
-		return "done"
+	const reachable = new Set<string>()
+	const queue: string[] = []
+	const reach = (name: string): boolean => {
+		if (reachable.has(name)) return true
+		if (!declared.has(name)) return imported.has(name)
+		reachable.add(name)
+		queue.push(name)
+		return true
 	}
 	const renamed: Record<string, string> = {}
 	const exported: string[] = []
+	const exportedSet = new Set<string>()
 	for (const text of siteTexts) {
 		for (const match of text.matchAll(siteImport)) {
 			const [, names, specifier] = match
@@ -186,16 +179,24 @@ const oneModuleOf = (
 			renamed[specifier] = ""
 			for (const name of names.split(",")) {
 				const [read] = name.trim().split(/\s+as\s+/)
-				if (!declared.has(read) || visit(read) !== "done") return
-				if (!exported.includes(read)) exported.push(read)
+				if (!declared.has(read) || !reach(read)) return
+				if (!exportedSet.has(read)) {
+					exportedSet.add(read)
+					exported.push(read)
+				}
 			}
 		}
+	}
+	for (let i = 0; i < queue.length; i++) {
+		for (const [read] of declared.get(queue[i])!.reads) if (!reach(read)) return
 	}
 	// a site reading a unit other than by a named import would read nothing
 	for (const text of siteTexts) {
 		for (const [, specifier] of text.matchAll(virtualSource))
 			if (specifier in codes && !(specifier in renamed)) return
 	}
+	const order = clusteredOrderOf(declared, reachable)
+	if (!order) return
 	const code = stripUnusedProbes(
 		[
 			...imported.values(),
@@ -209,6 +210,202 @@ const oneModuleOf = (
 	const specifier = `~arktype/${hashOf(code)}`
 	for (const imported in renamed) renamed[imported] = specifier
 	return { specifier, code, renamed }
+}
+
+const containerRuntimeCallees = new Set([
+	"dArr",
+	"dArrT",
+	"dArrF",
+	"dArrL",
+	"dArrLT",
+	"dArrLF",
+	"dEls",
+	"dElsT",
+	"dElsF",
+	"dRec",
+	"dIdx",
+	"dUnion",
+	"dDom",
+	"dObjK",
+	"dObjKOr",
+	"dClosed",
+	"dT",
+	"dTF",
+	"dDel",
+	"dDelFail",
+	"dBridge"
+])
+
+const pureCommentRe = /\/\* @__PURE__ \*\/ /g
+
+const openProbeHeaderRe =
+	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*dF\(d, _\$d\) : ([\S\s]+) }$/
+
+const openArrowHeaderRe = /^d => ![\w$.]*dNO\(d\) && ([\S\s]+)$/
+
+const declTokenRe = /"(?:[^"\\]|\\.)*"|(?<!\.)\b[\w$]+\b/g
+
+const normalizeDeclText = (
+	src: string,
+	declared: ReadonlyMap<string, Declared>
+): string => {
+	let s = src.replace(pureCommentRe, "")
+	const openProbe = openProbeHeaderRe.exec(s)
+	if (openProbe) s = `d => ${openProbe[1]}`
+	else {
+		const openArrow = openArrowHeaderRe.exec(s)
+		if (openArrow) s = `d => ${openArrow[1]}`
+	}
+	return s.replace(declTokenRe, token =>
+		token[0] === '"' || !declared.has(token) || token.startsWith("create") ?
+			token
+		:	"_"
+	)
+}
+
+const clusterKeyOf = (
+	name: string,
+	text: string,
+	declared: ReadonlyMap<string, Declared>
+): [group: number, rest: string] => {
+	if (text.startsWith("function "))
+		return [0, normalizeDeclText(text, declared)]
+	const eq = text.indexOf(" = ")
+	if (eq === -1) return [6, name]
+	let rhs = text.slice(eq + 3)
+	if (rhs.startsWith(pureMarker)) rhs = rhs.slice(pureMarker.length)
+	if (name.startsWith("create"))
+		return [0, `${name}\0${normalizeDeclText(rhs, declared)}`]
+	if (
+		rhs[0] === "/" ||
+		rhs[0] === '"' ||
+		rhs[0] === "[" ||
+		rhs[0] === "{" ||
+		/^(?:\d|true\b|false\b|null\b|void 0\b)/.test(rhs)
+	)
+		return [1, rhs]
+	const rtCall = /^runtime\.([\w$]+)\(/.exec(rhs)
+	if (rtCall) {
+		const callee = rtCall[1]
+		const group = containerRuntimeCallees.has(callee) ? 3 : 2
+		return [group, `${callee}\0${normalizeDeclText(rhs, declared)}`]
+	}
+	if (
+		rhs.startsWith("function ") ||
+		rhs.startsWith("d =>") ||
+		rhs.startsWith("(")
+	)
+		return [4, normalizeDeclText(rhs, declared)]
+	const createCall = /^(create[\w$]*)\(([\S\s]*)\)$/.exec(rhs)
+	if (createCall) {
+		const [, callee, rawInner] = createCall
+		const inner =
+			rawInner.startsWith(pureMarker) ?
+				rawInner.slice(pureMarker.length)
+			:	rawInner
+		const innerKind =
+			/^[\w$]+$/.test(inner) ? "0"
+			: /^runtime\.dT\(/.test(inner) ? "3"
+			: /^runtime\./.test(inner) ? "1"
+			: openProbeHeaderRe.test(inner) || openArrowHeaderRe.test(inner) ? "2"
+			: inner.startsWith("function _$d(") ? "4"
+			: "5"
+		return [5, `${callee}\0${innerKind}\0${normalizeDeclText(inner, declared)}`]
+	}
+	return [6, normalizeDeclText(rhs, declared)]
+}
+
+// Kahn's topological sort over eager dependencies only, breaking ties by LZ77
+// cluster key so similar declarations stay adjacent within gzip's 32 KB window
+const clusteredOrderOf = (
+	declared: ReadonlyMap<string, Declared>,
+	reachable: ReadonlySet<string>
+): string[] | undefined => {
+	const inDegree = new Map<string, number>()
+	const dependents = new Map<string, string[]>()
+	const baseGroups = new Map<string, number>()
+	const restKeys = new Map<string, string>()
+	const effGroup = new Map<string, number>()
+	for (const name of reachable) {
+		const decl = declared.get(name)!
+		const [group, rest] = clusterKeyOf(name, decl.text, declared)
+		baseGroups.set(name, group)
+		restKeys.set(name, rest)
+		effGroup.set(name, group)
+		const seen = new Set<string>()
+		for (const [read, isEager] of decl.reads) {
+			if (!isEager || !reachable.has(read) || seen.has(read)) continue
+			seen.add(read)
+			let list = dependents.get(read)
+			if (!list) dependents.set(read, (list = []))
+			list.push(name)
+		}
+		inDegree.set(name, seen.size)
+	}
+	const heap: string[] = []
+	const less = (l: string, r: string): boolean => {
+		const lg = effGroup.get(l)!
+		const rg = effGroup.get(r)!
+		if (lg !== rg) return lg < rg
+		const lk = restKeys.get(l)!
+		const rk = restKeys.get(r)!
+		return lk < rk || (lk === rk && l < r)
+	}
+	const push = (name: string): void => {
+		let i = heap.length
+		heap.push(name)
+		while (i > 0) {
+			const parent = (i - 1) >> 1
+			if (!less(heap[i], heap[parent])) break
+			const tmp = heap[parent]
+			heap[parent] = heap[i]
+			heap[i] = tmp
+			i = parent
+		}
+	}
+	const pop = (): string => {
+		const top = heap[0]
+		const last = heap.pop()!
+		if (heap.length) {
+			heap[0] = last
+			let i = 0
+			for (;;) {
+				const left = (i << 1) + 1
+				const right = left + 1
+				let smallest = i
+				if (left < heap.length && less(heap[left], heap[smallest]))
+					smallest = left
+				if (right < heap.length && less(heap[right], heap[smallest]))
+					smallest = right
+				if (smallest === i) break
+				const tmp = heap[smallest]
+				heap[smallest] = heap[i]
+				heap[i] = tmp
+				i = smallest
+			}
+		}
+		return top
+	}
+	for (const [name, deg] of inDegree) if (deg === 0) push(name)
+	const order: string[] = []
+	while (heap.length) {
+		const name = pop()
+		const emittedGroup = effGroup.get(name)!
+		order.push(name)
+		const deps = dependents.get(name)
+		if (!deps) continue
+		for (const dep of deps) {
+			// keep lower-group wrappers of higher-group declarations (e.g. dNu(validator))
+			// in a clean block after the group they depend on instead of interleaving
+			const depBase = baseGroups.get(dep)!
+			const minGroup = depBase < emittedGroup ? emittedGroup + 1 : depBase
+			if (minGroup > effGroup.get(dep)!) effGroup.set(dep, minGroup)
+			const next = inDegree.get(dep)! - 1
+			inDegree.set(dep, next)
+			if (next === 0) push(dep)
+		}
+	}
+	return order.length === reachable.size ? order : undefined
 }
 
 const transparentProbeWrappers = new Set([
