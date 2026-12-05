@@ -197,11 +197,13 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		...missing: MissingText
 	): boolean | undefined {
 		this._p.push(key)
-		// a missing key fails with the object missing it
+		// a missing key fails with the object missing it. Its value is read
+		// first, as only a value that's undefined can be a missing key's
+		const value = (data as Keyed)[key]
 		const stops =
-			missing.length && !(key in (data as object)) ?
+			value === undefined && missing.length && !(key in (data as object)) ?
 				this._e(data, "required", ...missing)
-			:	!apply((data as Keyed)[key], this)
+			:	!apply(value, this)
 		this._p.pop()
 		return stops
 	}
@@ -270,10 +272,12 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		...missing: MissingText
 	): boolean | undefined {
 		this._p.push(key)
+		// read first, as only a value that's undefined can be a missing key's
+		const value = (data as Keyed)[key]
 		const stops =
-			missing.length && !(key in (data as object)) ?
+			value === undefined && missing.length && !(key in (data as object)) ?
 				this._e(data, "required", ...missing)
-			:	!apply((data as Keyed)[key], this)
+			:	!apply(value, this)
 		this._p.pop()
 		return stops
 	}
@@ -390,10 +394,16 @@ const Issues: IssuesClass = (
 					...missing: MissingText
 				): boolean | undefined {
 					this._p.push(key)
+					// read first, as only a value that's undefined can be a missing key's
+					const value = (data as Keyed)[key]
 					const stops =
-						missing.length && !(key in (data as object)) ?
+						(
+							value === undefined &&
+							missing.length &&
+							!(key in (data as object))
+						) ?
 							this._e(data, "required", ...missing)
-						:	!apply((data as Keyed)[key], this)
+						:	!apply(value, this)
 					this._p.pop()
 					return stops
 				}
@@ -475,10 +485,16 @@ const Issues: IssuesClass = (
 					...missing: MissingText
 				): boolean | undefined {
 					this._p.push(key)
+					// read first, as only a value that's undefined can be a missing key's
+					const value = (data as Keyed)[key]
 					const stops =
-						missing.length && !(key in (data as object)) ?
+						(
+							value === undefined &&
+							missing.length &&
+							!(key in (data as object))
+						) ?
 							this._e(data, "required", ...missing)
-						:	!apply((data as Keyed)[key], this)
+						:	!apply(value, this)
 					this._p.pop()
 					return stops
 				}
@@ -798,12 +814,15 @@ export const pathOf = (issue: {
 	for (const k of issue.path) {
 		path +=
 			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !/^[$_a-z][\w$]*$/i.test(String(k)) ?
+			: bracketsKeys && !identifierMatcher.test(String(k)) ?
 				`[${JSON.stringify(k) ?? String(k)}]`
 			:	(path && ".") + String(k)
 	}
 	return path
 }
+
+// one RegExp, as a literal in the loop creates one for each key
+const identifierMatcher = /^[$_a-z][\w$]*$/i
 
 /** an issue `lineOf` can format: an `ArkError`, standalone `ArkIssue`, or `PathedIssue` */
 export interface ReadableIssue {
