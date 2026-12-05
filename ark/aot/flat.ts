@@ -1433,14 +1433,16 @@ const writeFlat = (
 			// one value is returned as itself
 			const returned =
 				values.length === 1 ? values[0] : `[${values.join(", ")}]`
-			let written = writtenByReturned.get(returned)
+			const key = `${returned}\0${read.join(",")}`
+			let written = writtenByReturned.get(key)
 			if (written === undefined) {
-				written = writtenUnitsOf(body, returned)
-				writtenByReturned.set(returned, written)
+				written = writtenUnitsOf(body, returned, read, created)
+				writtenByReturned.set(key, written)
 			}
+			const names = written.read ?? read
 			// swc would inline the IIFE, making its constants module variables
 			// V8 doesn't inline calls through
-			return `const ${read.length === 1 ? read[0] : `[${read.join(", ")}]`} = /* @__NOINLINE__ */ (() => {
+			return `const ${names.length === 1 ? names[0] : `[${names.join(", ")}]`} = /* @__NOINLINE__ */ (() => {
 ${written.body}
 return ${written.returned}
 })()`
@@ -1519,9 +1521,57 @@ const unitsParser = (): UnitsParser => {
 interface WrittenUnits {
 	body: string
 	returned: string
+	read?: string[] | undefined
 }
 
-const writtenUnitsOf = (body: string, returned: string): WrittenUnits => {
+const pureReturnedOf = (
+	{ body, returned }: WrittenUnits,
+	parse: UnitsParser,
+	read?: string[],
+	created?: ReadonlySet<string>
+): boolean[] | undefined => {
+	if (!read || read.length <= 1) return
+	const code = `${body}\n;${returned}`
+	const { program, scopes } = parse(code)
+	const last = program.body[program.body.length - 1] as Node | undefined
+	const array =
+		(
+			last?.type === "ExpressionStatement" &&
+			last.expression.type === "ArrayExpression"
+		) ?
+			last.expression
+		:	undefined
+	if (!array || array.elements.length !== read.length) return
+	const isPureRef = (node: Node): boolean => {
+		node = unwrapExpression(node)
+		if (node.type === "Identifier") {
+			if (created?.has(node.name)) return true
+			const binding = scopes.byId.get(node)?.binding
+			if (!binding || binding.scope !== scopes.root) return true
+			if (binding.declaration.type === "VariableDeclarator") {
+				const init = binding.declaration.init
+				return !init || isPureExpression(init, code)
+			}
+			return binding.declaration.type === "FunctionDeclaration"
+		}
+		if (node.type === "ArrayExpression") {
+			return node.elements.every(
+				e => !e || (e.type !== "SpreadElement" && isPureRef(e))
+			)
+		}
+		return isPureExpression(node, code)
+	}
+	return array.elements.map(
+		el => !!el && el.type !== "SpreadElement" && isPureRef(el)
+	)
+}
+
+const writtenUnitsOf = (
+	body: string,
+	returned: string,
+	read?: string[],
+	created?: ReadonlySet<string>
+): WrittenUnits => {
 	const parse = unitsParser()
 	let written: WrittenUnits = { body, returned }
 	for (const pass of [
@@ -1539,8 +1589,10 @@ const writtenUnitsOf = (body: string, returned: string): WrittenUnits => {
 		writesArrows ? functionsAsArrows : shareObjectChecks
 	)
 	written = untilUnchanged(written, parse, shareFailuresAs(writesArrows))
+	const pureReturned = pureReturnedOf(written, parse, read, created)
 	written = untilUnchanged(written, parse, writtenWhereRead)
-	written.body = functionsDeclared(inGzipOrder(written.body))
+	written = inGzipOrder(written, read, pureReturned)
+	written.body = functionsDeclared(written.body)
 	return written
 }
 
@@ -2259,26 +2311,82 @@ const dropUnread: UnitsPass = ({ code, program, scopes }, s, body) => {
 
 const pureAnnotation = /^\s*[#@]__PURE__\s*$/
 
+const stripPureAnnotations = (source: string, annotations: readonly Span[]) => {
+	let next = 0
+	return (start: number, end: number): string => {
+		while (next < annotations.length && annotations[next].start < start) next++
+		let text = ""
+		for (; next < annotations.length && annotations[next].end <= end; next++) {
+			text += source.slice(start, annotations[next].start)
+			start = annotations[next].end
+		}
+		return text + source.slice(start, end)
+	}
+}
+
+const gzipSortKeyOf = (text: string): string =>
+	text
+		.replace(noInlineAnnotation, "")
+		.replace(pureCommentRe, "")
+		.replace(identTokenRe, token => (unitNameTest.test(token) ? "_" : token))
+
+const isClosedConstant = (node: Node): boolean => {
+	node = unwrapExpression(node)
+	switch (node.type) {
+		case "Literal":
+			return true
+		case "Identifier":
+			return node.name === "undefined"
+		case "UnaryExpression":
+			return (
+				(node.operator === "void" ||
+					node.operator === "-" ||
+					node.operator === "+") &&
+				isClosedConstant(node.argument)
+			)
+		case "ArrayExpression":
+			return node.elements.every(
+				e => !e || (e.type !== "SpreadElement" && isClosedConstant(e))
+			)
+		case "ObjectExpression":
+			return node.properties.every(
+				p =>
+					p.type === "Property" &&
+					(!p.computed || p.key.type === "Literal") &&
+					isClosedConstant(p.value)
+			)
+	}
+	return false
+}
+
+const restKindOf = (node: Node): string => {
+	node = unwrapExpression(node)
+	if (node.type === "Literal") {
+		if ("regex" in node && node.regex) return "0"
+		return typeof node.value === "string" ? "1" : "2"
+	}
+	if (node.type === "ArrayExpression") return "3"
+	if (node.type === "ObjectExpression") return "4"
+	return "5"
+}
+
 // functions first and beside those like them, so gzip finds their repeats,
-// where there are enough to pay; without annotations, as a bundler keeps the
-// call anyway, and oxc's minifier keeps their bytes
-const inGzipOrder = (body: string): string => {
+// where there are enough to pay; co-sorts pure elements of written.returned
+// with their destructured names, and strips pure annotations as a bundler keeps
+// the calls anyway and oxc's minifier keeps their bytes
+const inGzipOrder = (
+	written: WrittenUnits,
+	read?: string[],
+	pureReturned?: boolean[]
+): WrittenUnits => {
+	const { body, returned } = written
 	const { program, comments } = parseUnits(body)
 	const annotations = comments.filter(comment =>
 		pureAnnotation.test(comment.value)
 	)
-	let next = 0
-	// read in order, each span after the last
-	const textOf = (start: number, end: number) => {
-		while (next < annotations.length && annotations[next].start < start) next++
-		let text = ""
-		for (; next < annotations.length && annotations[next].end <= end; next++) {
-			text += body.slice(start, annotations[next].start)
-			start = annotations[next].end
-		}
-		return text + body.slice(start, end)
-	}
+	const textOf = stripPureAnnotations(body, annotations)
 	const functions: [key: string, text: string][] = []
+	const closedRest: [key: string, text: string][] = []
 	const rest: string[] = []
 	for (const statement of program.body as Node[]) {
 		if (statement.type !== "VariableDeclaration") {
@@ -2289,33 +2397,126 @@ const inGzipOrder = (body: string): string => {
 			const text = `${statement.kind} ${textOf(declarator.start, declarator.end)}`
 			const { init } = declarator
 			if (init && isFunctionExpression(init)) {
-				functions.push([
-					body.slice(init.start, init.end).replace(unitName, "_"),
+				functions.push([gzipSortKeyOf(body.slice(init.start, init.end)), text])
+			} else if (statement.kind === "const" && init && isClosedConstant(init)) {
+				closedRest.push([
+					`${restKindOf(init)}\0${gzipSortKeyOf(body.slice(init.start, init.end))}`,
 					text
 				])
 			} else rest.push(text)
 		}
 	}
-	if (functions.length < minSortedFunctions) {
-		next = 0
-		return textOf(0, body.length)
+	// parse returned expression to count functions inside single-use validators
+	// inlined by writtenWhereRead and co-sort pure returned array elements
+	const wrapped = `(${returned})`
+	const parsedReturned = parseUnits(wrapped)
+	const returnedAnnotations = parsedReturned.comments.filter(comment =>
+		pureAnnotation.test(comment.value)
+	)
+	const returnedTextOf = stripPureAnnotations(wrapped, returnedAnnotations)
+	let returnedFunctions = 0
+	walk(parsedReturned.program, node => {
+		if (isFunctionExpression(node)) returnedFunctions++
+		return true
+	})
+	const totalFunctions = functions.length + returnedFunctions
+	if (totalFunctions < minSortedFunctions) {
+		return {
+			body: stripPureAnnotations(body, annotations)(0, body.length),
+			returned: stripPureAnnotations(wrapped, returnedAnnotations)(
+				1,
+				wrapped.length - 1
+			),
+			read
+		}
 	}
-	functions.sort(([l], [r]) =>
+	const cmpKey = ([l]: [string, unknown], [r]: [string, unknown]) =>
 		l < r ? -1
 		: l > r ? 1
 		: 0
+	functions.sort(cmpKey)
+	closedRest.sort(cmpKey)
+	const sortedBody = [
+		...functions.map(([, text]) => text),
+		...closedRest.map(([, text]) => text),
+		...rest
+	].join("\n")
+	// co-sort (read[i], element[i]) pairs across contiguous runs of pure elements
+	const stmt = parsedReturned.program.body[0] as Node | undefined
+	const array =
+		(
+			stmt?.type === "ExpressionStatement" &&
+			stmt.expression.type === "ArrayExpression"
+		) ?
+			stmt.expression
+		:	undefined
+	if (!read || !array || array.elements.length !== read.length) {
+		return {
+			body: sortedBody,
+			returned: stripPureAnnotations(wrapped, returnedAnnotations)(
+				1,
+				wrapped.length - 1
+			),
+			read
+		}
+	}
+	const elements = array.elements as (Node | null)[]
+	const pureFlags =
+		pureReturned && pureReturned.length === elements.length ?
+			pureReturned
+		:	elements.map(
+				el =>
+					!!el && el.type !== "SpreadElement" && isPureExpression(el, wrapped)
+			)
+	const elementTexts = elements.map(el =>
+		el ? returnedTextOf(el.start, el.end) : ""
 	)
-	return [...functions.map(([, text]) => text), ...rest].join("\n")
+	const sortedRead = [...read]
+	const sortedElements = [...elementTexts]
+	for (let i = 0; i < elements.length;) {
+		if (!pureFlags[i]) {
+			i++
+			continue
+		}
+		let j = i
+		while (j < elements.length && pureFlags[j]) j++
+		if (j - i > 1) {
+			const slice: [key: string, idx: number][] = []
+			for (let k = i; k < j; k++)
+				slice.push([gzipSortKeyOf(elementTexts[k]), k])
+			slice.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: l[1] - r[1]
+			)
+			for (let k = 0; k < slice.length; k++) {
+				const srcIdx = slice[k][1]
+				sortedRead[i + k] = read[srcIdx]
+				sortedElements[i + k] = elementTexts[srcIdx]
+			}
+		}
+		i = j
+	}
+	return {
+		body: sortedBody,
+		returned: `[${sortedElements.join(", ")}]`,
+		read: sortedRead
+	}
 }
 
-const minSortedFunctions = 64
+const minSortedFunctions = 32
+
+const pureCommentRe = /\/\* @__PURE__ \*\/ /g
 
 const runtimeMember = /^runtime\.\w+$/
 
 const primitive =
 	/^(?:\d[\d+.e]*|"(?:[^\n"\\]|\\.)*"|true|false|null|undefined)$/
 
-const unitName = /\b\w+?(?:R\d+|Allows|Apply|Transform)\b/g
+const identTokenRe = /\b[\w$]+\b/g
+
+const unitNameTest =
+	/(?:R\d+|Allows|Apply|Transform)(?:\$\d+)?$|^(?:fails\d+|(?:literal|site|regex|hole)[0-9a-z]+)(?:\$\d+)?$/
 
 const declarationOf = (
 	statement: Node,
