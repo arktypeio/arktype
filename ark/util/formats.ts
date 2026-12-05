@@ -23,7 +23,7 @@ export const ipv4Matcher: RegExp =
 
 // the index after the segment at i, or -1
 const ipv4SegmentEnd = (s: string, i: number, length: number) => {
-	const first = i < length ? s.charCodeAt(i++) - 48 : -1
+	const first = s.charCodeAt(i++) - 48
 	if (!(first >= 0 && first <= 9)) return -1
 	// a segment starting with 0 is 0
 	if (first === 0 || i === length) return i
@@ -38,7 +38,7 @@ const ipv4SegmentEnd = (s: string, i: number, length: number) => {
 const ipv4AddressEnd = (s: string, i: number, length: number) => {
 	i = ipv4SegmentEnd(s, i, length)
 	for (let dots = 0; dots < 3; dots++) {
-		if (i === -1 || i === length || s.charCodeAt(i) !== 46) return -1
+		if (s.charCodeAt(i) !== 46) return -1
 		i = ipv4SegmentEnd(s, i + 1, length)
 	}
 	return i
@@ -135,34 +135,25 @@ export const isIso8601Compact = (s: string): boolean => {
 	const m = iso8601Structure.exec(s)
 	if (!m) return false
 	const y = +m[2]
-	const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)
-	if (m[3] || m[5]) {
-		const mo = +(m[3] || m[5])
-		if (mo < 1 || mo > 12) return false
-		const d = m[4] || m[6]
-		if (d) {
-			const day = +d
-			if (
-				day < 1 ||
-				day > (mo === 2 ? 28 + +leap : 30 + ((mo + +(mo > 7)) & 1))
-			)
-				return false
-		}
-	} else if (m[7]) {
-		const w = +m[7]
-		if (
-			w < 1 ||
-			w > 53 ||
-			(w === 53 &&
-				(m[1] === "-" ||
-					(isoYearEndDay(y) !== 4 && (y === 0 || isoYearEndDay(y - 1) !== 3))))
-		)
-			return false
-	} else if (m[8]) {
-		const ord = +m[8]
-		if (ord < 1 || ord > 365 + +leap) return false
-	}
-	return true
+	const leap = +(!(y & 3) && (y % 100 > 0 || !(y % 400)))
+	// absent capture groups coerce to NaN, for which `<` and `>` are false
+	const mo = +(m[3] || m[5])
+	const d = +(m[4] || m[6])
+	const w = +m[7]
+	const ord = +m[8]
+	return !(
+		mo < 1 ||
+		mo > 12 ||
+		d < 1 ||
+		d > (mo === 2 ? 28 + leap : 30 + ((mo ^ (mo >> 3)) & 1)) ||
+		w < 1 ||
+		w > 53 ||
+		(w === 53 &&
+			(m[1] === "-" ||
+				(isoYearEndDay(y) !== 4 && (!y || isoYearEndDay(y - 1) !== 3)))) ||
+		ord < 1 ||
+		ord > 365 + leap
+	)
 }
 
 // iso8601Matcher's YYYY-MM-DD and YYYY-MM-DDTHH:mm:ss with a fraction and Z or an
