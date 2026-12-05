@@ -640,12 +640,13 @@ export const dSPtP = ((
 	return dPure(f, missDesc)
 }) satisfies Fn
 
-export const dSR = ((
+// dStr itself, whose leading parameters are these, rather than a wrapper every app ships
+export const dSR: (
 	max?: number,
 	min?: number,
 	re?: RegExp,
 	patDesc?: string
-): DirectCheck => dStr(max, min, re, patDesc)) satisfies Fn
+) => DirectCheck = dStr
 
 // inclusive numeric range (optional integer bit), tree-shaking exclusive bound strings
 export const dNR = ((
