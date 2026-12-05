@@ -961,7 +961,7 @@ const unitsOf = (
 	for (const specifier of units.keys())
 		if (!read.has(specifier)) units.delete(specifier)
 	// a unit reading a module other than a unit's can't read it in the function
-	for (let dropped = true; dropped; ) {
+	for (let dropped = true; dropped;) {
 		dropped = false
 		for (const unit of units.values()) {
 			if (

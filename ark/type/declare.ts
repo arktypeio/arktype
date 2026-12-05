@@ -354,10 +354,9 @@ type validateIndexedDeclaredKeys<
 	literalKey extends keyof declared = literalKeyOf<declared>
 > = ([literalKey] extends [never] ? unknown
 :	validateObjectKeys<def, Pick<declared, literalKey>, $, args, ctx>) & {
-	[k in Exclude<
-		keyof def,
-		literalKey | `${literalKey & string}?` | MetaKey
-	>]: validateInference<def[k], declared[string & keyof declared], $, args, ctx>
+	[
+		k in Exclude<keyof def, literalKey | `${literalKey & string}?` | MetaKey>
+	]: validateInference<def[k], declared[string & keyof declared], $, args, ctx>
 	// an index signature whose values are narrower than unknown has to be
 	// written, or the Type would allow keys the declaration constrains
 } & (unknown extends declared[string & keyof declared] ? unknown
@@ -369,10 +368,12 @@ type validateIndexedDeclaredKeys<
 	:	{ "[string]": declared[string & keyof declared] })
 
 type literalKeyOf<o> = keyof {
-	[k in keyof o as string extends k ? never
-	: number extends k ? never
-	: symbol extends k ? never
-	: k]: 0
+	[
+		k in keyof o as string extends k ? never
+		: number extends k ? never
+		: symbol extends k ? never
+		: k
+	]: 0
 }
 
 type validateDeclaredKeys<
@@ -397,16 +398,14 @@ type validateDeclaredKeys<
 			validateAssignableOptionalKeys<def, declared, optionalKey, $, args, ctx>
 		: ctx["side"] extends "in" ?
 			{
-				[k in optionalKey as declaredInputOptionalKeySuggestion<
-					k,
-					def
-				>]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+				[
+					k in optionalKey as declaredInputOptionalKeySuggestion<k, def>
+				]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
 			}
 		:	{
-				[k in optionalKey as declaredOptionalKeySuggestion<
-					k,
-					def
-				>]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
+				[
+					k in optionalKey as declaredOptionalKeySuggestion<k, def>
+				]-?: declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
 			}) &
 			validateRequiredKeyValues<
 				def,
@@ -432,14 +431,16 @@ type validateRequiredKeyValues<
 > =
 	[Extract<def[keyof def], PossibleOptionalValue>] extends [never] ? unknown
 	:	{
-			[k in requiredKey & keyof def as isOptionalValue<
-				def[k],
-				$,
-				args,
-				ctx
-			> extends true ?
-				k
-			:	never]: optionalValueMismatch<def[k], k, declared, $, args, ctx>
+			[
+				k in requiredKey & keyof def as isOptionalValue<
+					def[k],
+					$,
+					args,
+					ctx
+				> extends true ?
+					k
+				:	never
+			]: optionalValueMismatch<def[k], k, declared, $, args, ctx>
 		}
 
 // a key declared optional may be left out, or written required or optional,
@@ -452,12 +453,14 @@ type validateAssignableOptionalKeys<
 	args,
 	ctx extends DeclareContext
 > = {
-	[k in optionalKey as k extends keyof def ? k
-	: k extends string | number ?
-		`${k}?` extends keyof def ?
-			`${k}?`
-		:	k | `${k}?`
-	:	k]?: (
+	[
+		k in optionalKey as k extends keyof def ? k
+		: k extends string | number ?
+			`${k}?` extends keyof def ?
+				`${k}?`
+			:	k | `${k}?`
+		:	k
+	]?: (
 		k extends keyof def ? k
 		: k extends string | number ?
 			`${k}?` extends keyof def ?
@@ -499,9 +502,11 @@ type validateEscapedDeclaredKeys<
 	:	declared[k]
 } & {
 	// an escaped key can only be optional through its value
-	[k in optionalKeyOf<declared> as k extends MetaKey ? declaredKey<k>
-	: ctx["side"] extends "in" ? declaredInputOptionalKeySuggestion<k, def>
-	: declaredOptionalKeySuggestion<k, def>]: k extends MetaKey ?
+	[
+		k in optionalKeyOf<declared> as k extends MetaKey ? declaredKey<k>
+		: ctx["side"] extends "in" ? declaredInputOptionalKeySuggestion<k, def>
+		: declaredOptionalKeySuggestion<k, def>
+	]: k extends MetaKey ?
 		declaredEscapedOptionalValueSuggestion<def, k, declared, $, args, ctx>
 	:	declaredOptionalValueSuggestion<def, k, declared, $, args, ctx>
 }

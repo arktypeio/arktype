@@ -1,3 +1,4 @@
+// oxlint-disable-next-line typescript/consistent-type-imports -- `inferred` keys a declared field, a value position
 import {
 	arkKind,
 	arrayEquals,
@@ -105,9 +106,9 @@ export interface InternalRootDeclaration extends BaseNodeDeclaration {
 }
 
 export abstract class BaseRoot<
-		/** @ts-ignore cast variance */
-		out d extends InternalRootDeclaration = InternalRootDeclaration
-	>
+	/** @ts-ignore cast variance */
+	out d extends InternalRootDeclaration = InternalRootDeclaration
+>
 	extends BaseNode<d>
 	implements StandardSchemaV1, StandardJSONSchemaV1
 {

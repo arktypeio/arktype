@@ -81,8 +81,7 @@ bench("shallow delete", () => tShallowDelete(validData)).median()
 export const primitiveData = "foo"
 
 bench("shallow primitive allows", () =>
-	type.string.allows(primitiveData)
-).median()
+	type.string.allows(primitiveData)).median()
 
 bench("shallow primitive apply", () => type.string(primitiveData)).median()
 

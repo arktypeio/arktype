@@ -246,10 +246,7 @@ const holds = (f: Facts) =>
 type Holding = Pick<Facts, "narrowedWithin" | "unitsWithin" | "ends">
 
 // each once, however many of what it holds end there
-const joinEnds = (
-	l: Ends | undefined,
-	r: Ends | undefined
-): Ends | undefined =>
+const joinEnds = (l: Ends | undefined, r: Ends | undefined): Ends | undefined =>
 	l && r ?
 		{
 			lows: [...new Set([...l.lows, ...r.lows])],

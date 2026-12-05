@@ -15,8 +15,7 @@ bench("object literal", () =>
 		a: "string[]",
 		b: "number[]",
 		c: { nested: "boolean[]" }
-	})
-).types([1093, "instantiations"])
+	})).types([1093, "instantiations"])
 
 bench("declared object literal", () => {
 	type
@@ -39,8 +38,7 @@ bench("object literal with optional keys", () =>
 		"a?": "string[]",
 		"b?": "number[]",
 		"c?": { "nested?": "boolean[]" }
-	})
-).types([1612, "instantiations"])
+	})).types([1612, "instantiations"])
 
 bench("tuple", () => type(["string[]", "number[]", ["boolean[]"]])).types([
 	1551,
@@ -50,8 +48,7 @@ bench("tuple", () => type(["string[]", "number[]", ["boolean[]"]])).types([
 bench("inline definition", () =>
 	type({
 		a: "string"
-	})
-).types([327, "instantiations"])
+	})).types([327, "instantiations"])
 
 bench("referenced type", () => {
 	const A = type("string")
@@ -64,8 +61,7 @@ bench("referenced type", () => {
 bench("inline reference", () =>
 	type({
 		a: type("string")
-	})
-).types([413, "instantiations"])
+	})).types([413, "instantiations"])
 
 bench("nested type invocations", () =>
 	type({
@@ -86,5 +82,4 @@ bench("nested type invocations", () =>
 				quux: "1 | 2 | 3"
 			})
 			.array()
-	})
-).types([4946, "instantiations"])
+	})).types([4946, "instantiations"])

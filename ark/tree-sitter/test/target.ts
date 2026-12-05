@@ -32,9 +32,8 @@ export const treeSitterCli = modules("tree-sitter-cli/cli.js")
 const categories: string[] = JSON.parse(
 	readFileSync(
 		new URL(
-			import.meta.resolve(
-				"@ark/editor-conformance/highlighting/categories.json"
-			)
+			import.meta
+				.resolve("@ark/editor-conformance/highlighting/categories.json")
 		),
 		"utf8"
 	)

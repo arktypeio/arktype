@@ -47,8 +47,7 @@ import { isPrecompilerWorker } from "./worker.ts"
 export type Checker = "tsjs" | "tsgo" | "tsrs"
 
 export interface PrecompilePluginOptions
-	extends PrecompileOptions,
-		NodeHostOptions {}
+	extends PrecompileOptions, NodeHostOptions {}
 
 export const createPrecompiler = (
 	opts?: PrecompilePluginOptions

@@ -41,8 +41,10 @@ type validatePatternSchema<schema> =
 	:	Pattern.Schema
 
 /** @ts-ignore cast variance */
-interface Type<out t extends string = string, in out $ = {}>
-	extends BaseType<t, $> {
+interface Type<out t extends string = string, in out $ = {}> extends BaseType<
+	t,
+	$
+> {
 	matching<const schema>(
 		schema: validatePatternSchema<schema>,
 		message?: MessageConfig<"pattern">

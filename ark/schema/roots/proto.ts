@@ -31,12 +31,11 @@ export declare namespace Proto {
 
 	export interface ErrorContext extends BaseErrorContext<"proto">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "proto"
-			inner: Inner
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "proto"
+		inner: Inner
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = ProtoNode
 }

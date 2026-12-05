@@ -56,11 +56,10 @@ export declare namespace Alias {
 		readonly operands?: readonly BaseRoot[]
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "alias"
-			inner: Inner
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "alias"
+		inner: Inner
+	}> {}
 
 	export type Node = AliasNode
 }

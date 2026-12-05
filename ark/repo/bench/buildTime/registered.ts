@@ -187,33 +187,32 @@ const measureCell = async (
 
 const phases: Record<Metric, Cell[]> = {
 	build: sizeNames.flatMap(size =>
-		(["esbuild", "vite", "next"] as const).map(
-			(bundler): Cell => ({ metric: "build", bundler, size, runs: 7 })
-		)
+		(["esbuild", "vite", "next"] as const).map((bundler): Cell => ({
+			metric: "build",
+			bundler,
+			size,
+			runs: 7
+		}))
 	),
 	dev: sizeNames.flatMap(size =>
-		(["vite", "next"] as const).map(
-			(bundler): Cell => ({
-				metric: "dev",
-				bundler,
-				size,
-				runs: 5,
-				edits: 10,
-				editRuns: 3
-			})
-		)
+		(["vite", "next"] as const).map((bundler): Cell => ({
+			metric: "dev",
+			bundler,
+			size,
+			runs: 5,
+			edits: 10,
+			editRuns: 3
+		}))
 	),
 	edit: sizeNames.flatMap(size =>
-		(["development", "production"] as const).map(
-			(mode): Cell => ({
-				metric: "edit",
-				bundler: "esbuild",
-				size,
-				mode,
-				runs: 3,
-				edits: 10
-			})
-		)
+		(["development", "production"] as const).map((mode): Cell => ({
+			metric: "edit",
+			bundler: "esbuild",
+			size,
+			mode,
+			runs: 3,
+			edits: 10
+		}))
 	)
 }
 

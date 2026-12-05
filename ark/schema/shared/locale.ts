@@ -93,10 +93,9 @@ export type Locale<keywordAlias extends string = KeywordPhraseAlias> = {
 	/** BCP 47 tag */
 	readonly tag: string
 } & {
-	readonly [k in Exclude<
-		keyof Locale.Data<keywordAlias>,
-		"tag" | "nouns"
-	>]?: Locale.Data<keywordAlias>[k]
+	readonly [
+		k in Exclude<keyof Locale.Data<keywordAlias>, "tag" | "nouns">
+	]?: Locale.Data<keywordAlias>[k]
 } & {
 	readonly nouns?: { readonly [id in NounId]?: string }
 } & { readonly [code in ArkErrorCode]?: codeWritersOf<code> }
@@ -114,8 +113,9 @@ export declare namespace Locale {
 		readonly verbatim: (text: string) => string
 	}
 
-	export interface Data<keywordAlias extends string = KeywordPhraseAlias>
-		extends Info {
+	export interface Data<
+		keywordAlias extends string = KeywordPhraseAlias
+	> extends Info {
 		/** names expected text written without the locale, like a description */
 		readonly cite: (text: string) => string
 		/** names one alternative of a missing value */

@@ -2072,7 +2072,7 @@ console.log(User({ name: "Ada" }).name)
 			// once the build has written or failed as many times, writing again
 			// what a watcher may not yet have watched
 			const settled = async (count: number, write?: () => void) => {
-				for (let waited = 0; bundles.length + errors.length < count; ) {
+				for (let waited = 0; bundles.length + errors.length < count;) {
 					if ((waited += 50) > 20_000)
 						throw new Error(`waited for build ${count} in vain`)
 					if (write && waited % 1000 === 0) write()

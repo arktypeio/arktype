@@ -374,14 +374,12 @@ const postCard = (title: string, description: string) => {
 	const spans = description
 		.split(/(pick 3\.|one prompt away\.)/i)
 		.filter(Boolean)
-		.map(
-			(text): Span => [
-				text,
-				/^(?:pick 3\.|one prompt away\.)$/i.test(text) ?
-					{ ...sub, weight: 750, fill: colors.gold }
-				:	sub
-			]
-		)
+		.map((text): Span => [
+			text,
+			/^(?:pick 3\.|one prompt away\.)$/i.test(text) ?
+				{ ...sub, weight: 750, fill: colors.gold }
+			:	sub
+		])
 	const body = block(spans, padX, h1.bottom + 26, {
 		maxWidth: 980,
 		lineHeight: 36 * 1.3

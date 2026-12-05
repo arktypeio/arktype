@@ -155,9 +155,9 @@ type parseExpression<def extends string, $, args> =
 type parseDefaultExpression<def extends string, $, args> =
 	def extends `${infer base} = ${infer value}` ?
 		parseString<base, $, args> extends (
-			| ErrorMessage
-			| readonly [unknown, "?" | "="]
-			| readonly [unknown, "=", unknown]
+				| ErrorMessage
+				| readonly [unknown, "?" | "="]
+				| readonly [unknown, "=", unknown]
 		) ?
 			fullStringParse<s.initialize<def>, $, args>
 		:	parseDefault<parseString<base, $, args>, ` ${value}`>

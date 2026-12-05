@@ -16,8 +16,7 @@ bench("case(3, define)", () =>
 		.case("-1", n => `${n}` as const)
 		.case("-2", n => `${n}` as const)
 		.case("-3", n => `${n}` as const)
-		.default("assert")
-).types([1497, "instantiations"])
+		.default("assert")).types([1497, "instantiations"])
 
 bench("case(10, define)", () =>
 	match
@@ -31,8 +30,7 @@ bench("case(10, define)", () =>
 		.case("7", n => `${n}` as const)
 		.case("8", n => `${n}` as const)
 		.case("9", n => `${n}` as const)
-		.default("assert")
-).types([5585, "instantiations"])
+		.default("assert")).types([5585, "instantiations"])
 
 bench("match.in<t> cases define and invoke", () => {
 	const matcher = match
@@ -54,8 +52,7 @@ bench("record(3, define)", () =>
 		"21": n => `${n}` as const,
 		"22": n => `${n}` as const,
 		default: "assert"
-	})
-).types([2001, "instantiations"])
+	})).types([2001, "instantiations"])
 
 bench("record(10, define)", () =>
 	match({
@@ -70,8 +67,7 @@ bench("record(10, define)", () =>
 		"-8n": n => `${n}` as const,
 		"-9n": n => `${n}` as const,
 		default: "assert"
-	})
-).types([5284, "instantiations"])
+	})).types([5284, "instantiations"])
 
 bench("record.in<t> define and invoke", () => {
 	const matcher = match.in<string | number | boolean>().match({

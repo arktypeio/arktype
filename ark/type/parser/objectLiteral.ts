@@ -258,12 +258,14 @@ type inferUnparsedKeys<def, optionalKey, $, args> =
 
 // keeps definition order through show
 type inferUnparsedProps<def, optionalKey, $, args> = {
-	-readonly [k in keyof def as k extends optionalKey ? never
-	:	k]: inferDefinition<def[k], $, args>
+	-readonly [
+		k in keyof def as k extends optionalKey ? never : k
+	]: inferDefinition<def[k], $, args>
 } & {
-	-readonly [k in keyof def as k extends optionalKey ?
-		optionalKeyFromEntry<k, def[k]>
-	:	never]?: def[k] extends OptionalPropertyDefinition<infer baseDef> ?
+	-readonly [
+		k in keyof def as k extends optionalKey ? optionalKeyFromEntry<k, def[k]>
+		:	never
+	]?: def[k] extends OptionalPropertyDefinition<infer baseDef> ?
 		inferDefinition<baseDef, $, args>
 	:	inferDefinition<def[k], $, args>
 }
@@ -272,17 +274,13 @@ type inferKeyedObjectLiteral<def extends object, $, args> = {
 	// since def is a const parameter, we remove the readonly modifier here
 	// support for built-in readonly tracked here:
 	// https://github.com/arktypeio/arktype/issues/808
-	-readonly [k in keyof def as nonOptionalKeyFromEntry<
-		k,
-		def[k],
-		$,
-		args
-	>]: inferDefinition<def[k], $, args>
+	-readonly [
+		k in keyof def as nonOptionalKeyFromEntry<k, def[k], $, args>
+	]: inferDefinition<def[k], $, args>
 } & {
-	-readonly [k in keyof def as optionalKeyFromEntry<
-		k,
-		def[k]
-	>]?: def[k] extends OptionalPropertyDefinition<infer baseDef> ?
+	-readonly [
+		k in keyof def as optionalKeyFromEntry<k, def[k]>
+	]?: def[k] extends OptionalPropertyDefinition<infer baseDef> ?
 		inferDefinition<baseDef, $, args>
 	:	inferDefinition<def[k], $, args>
 }

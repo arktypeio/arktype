@@ -238,9 +238,8 @@ export const rowChangesOf = (
 	before: string | undefined,
 	after: string | undefined
 ): RowChange[] => {
-	const boards = [before, after].map(
-		(text): Leaderboard =>
-			text === undefined ? { suites: [] } : JSON.parse(text)
+	const boards = [before, after].map((text): Leaderboard =>
+		text === undefined ? { suites: [] } : JSON.parse(text)
 	)
 	const cells = boards.map(board => {
 		const byKey = new Map<string, RowChange>()
@@ -275,9 +274,8 @@ export const versionRowsOf = (
 	before: string | undefined,
 	after: string | undefined
 ): VersionRow[] => {
-	const [was, is] = [before, after].map(
-		(text): Record<string, RunRecord> =>
-			text === undefined ? {} : JSON.parse(text)
+	const [was, is] = [before, after].map((text): Record<string, RunRecord> =>
+		text === undefined ? {} : JSON.parse(text)
 	)
 	return [...new Set([...Object.keys(is), ...Object.keys(was)])].flatMap(
 		suite => {

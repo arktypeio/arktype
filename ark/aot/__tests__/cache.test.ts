@@ -448,9 +448,8 @@ contextualize(function (this: Mocha.Suite) {
 			const fingerprinted = inFreshProcess(
 				async (dir: string) => {
 					const fs = (await import("node:fs")).default
-					const { registerHooks, syncBuiltinESMExports } = await import(
-						"node:module"
-					)
+					const { registerHooks, syncBuiltinESMExports } =
+						await import("node:module")
 					const { basename, dirname, join, sep } = await import("node:path")
 					const { fileURLToPath } = await import("node:url")
 					const loaded = new Set<string>()
@@ -460,9 +459,8 @@ contextualize(function (this: Mocha.Suite) {
 							return next(url, context)
 						}
 					})
-					const { createPrecompiler } = await import(
-						"@ark/aot/internal/driver.ts"
-					)
+					const { createPrecompiler } =
+						await import("@ark/aot/internal/driver.ts")
 					createPrecompiler({ cwd: dir, conditions: ["ark-ts"] }).precompile(
 						'import { type } from "arktype"\n\nexport const T = type({ a: "string" }).and({ b: "number" })\n',
 						join(dir, "main.ts")
@@ -857,9 +855,8 @@ contextualize(function (this: Mocha.Suite) {
 				async (dir: string, files: string[]) => {
 					const { join } = await import("node:path")
 					const { readFileSync } = await import("node:fs")
-					const { createKeyedPrecompiler } = await import(
-						"@ark/aot/internal/driver.ts"
-					)
+					const { createKeyedPrecompiler } =
+						await import("@ark/aot/internal/driver.ts")
 					const precompiler = createKeyedPrecompiler({
 						cwd: dir,
 						conditions: ["ark-ts"]

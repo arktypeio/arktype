@@ -136,12 +136,14 @@ type isLiteral<value, whole = value> =
  * each can read its siblings: the required ones, and an optional one whose
  * value is a literal, checked as an optional keyword of any other schema is */
 type CheckedIndexKeys<schema> = keyof {
-	[k in keyof schema as string extends k ? never
-	: undefined extends schema[k] ?
-		isLiteral<Exclude<schema[k], undefined>> extends true ?
-			k
-		:	never
-	:	k]: 1
+	[
+		k in keyof schema as string extends k ? never
+		: undefined extends schema[k] ?
+			isLiteral<Exclude<schema[k], undefined>> extends true ?
+				k
+			:	never
+		:	k
+	]: 1
 }
 
 type validateIndexKeywords<
@@ -728,8 +730,10 @@ export interface DependentRequired {
 
 /** a schema object whose keywords are checked in a single pass, falling back
  * to validateKeywords for errors if any check fails */
-export interface ValidSchemaObject<schema extends KeywordObject, root>
-	extends ContextFreeKeywords {
+export interface ValidSchemaObject<
+	schema extends KeywordObject,
+	root
+> extends ContextFreeKeywords {
 	exclusiveMinimum?: checkExclusiveBound<
 		schema["exclusiveMinimum"],
 		schema["minimum"],
@@ -991,18 +995,24 @@ export interface KeywordCompletions extends SubschemaCompletions {
 	[k: string]: any
 }
 
-export interface Draft07KeywordCompletions
-	extends Omit<SubschemaCompletions, "prefixItems" | "dependentSchemas"> {
+export interface Draft07KeywordCompletions extends Omit<
+	SubschemaCompletions,
+	"prefixItems" | "dependentSchemas"
+> {
 	[k: string]: any
 }
 
-export interface Draft2019KeywordCompletions
-	extends Omit<SubschemaCompletions, "prefixItems"> {
+export interface Draft2019KeywordCompletions extends Omit<
+	SubschemaCompletions,
+	"prefixItems"
+> {
 	[k: string]: any
 }
 
-export interface Draft2020KeywordCompletions
-	extends Omit<SubschemaCompletions, "dependencies"> {
+export interface Draft2020KeywordCompletions extends Omit<
+	SubschemaCompletions,
+	"dependencies"
+> {
 	[k: string]: any
 }
 
@@ -1049,8 +1059,7 @@ export type StaticallyValidSchemaCompletions =
 	| boolean
 	| StaticallyValidSchemaObjectCompletions
 
-export interface StaticallyValidSchemaObjectCompletions
-	extends StaticallyValidSchemaObject {
+export interface StaticallyValidSchemaObjectCompletions extends StaticallyValidSchemaObject {
 	[k: string]: any
 }
 

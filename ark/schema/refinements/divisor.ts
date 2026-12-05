@@ -29,13 +29,12 @@ export declare namespace Divisor {
 
 	export interface ErrorContext extends BaseErrorContext<"divisor">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "divisor"
-			inner: Inner
-			prerequisite: number
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "divisor"
+		inner: Inner
+		prerequisite: number
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = DivisorNode
 }

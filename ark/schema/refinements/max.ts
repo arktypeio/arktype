@@ -31,13 +31,12 @@ export declare namespace Max {
 
 	export interface ErrorContext extends BaseErrorContext<"max">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "max"
-			inner: Inner
-			prerequisite: number
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "max"
+		inner: Inner
+		prerequisite: number
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = MaxNode
 }

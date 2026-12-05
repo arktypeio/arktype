@@ -38,5 +38,4 @@ bench("union", () =>
 		})
 		.or({
 			kind: "'pleb'"
-		})
-).types([2514, "instantiations"])
+		})).types([2514, "instantiations"])

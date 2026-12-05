@@ -37,12 +37,11 @@ export declare namespace Morph {
 		readonly inverse?: Morph
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "morph"
-			inner: Inner
-			childKind: RootKind
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "morph"
+		inner: Inner
+		childKind: RootKind
+	}> {}
 
 	export type Node = MorphNode
 

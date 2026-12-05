@@ -212,9 +212,10 @@ const seriesOf = <build extends SizeBuild>(
 	sizesOf: (row: Row) => Record<build, Bytes>
 ): SizeSeries => {
 	const seeds = runs.map(run =>
-		run.rows.map(
-			(row): SizePoint => ({ schemas: row.schemas, ...sizesOf(row)[build] })
-		)
+		run.rows.map((row): SizePoint => ({
+			schemas: row.schemas,
+			...sizesOf(row)[build]
+		}))
 	)
 	const points = seeds[0].map(({ schemas }, i) => ({
 		schemas,

@@ -59,8 +59,7 @@ bench("intersection-chain", () => type("number").and("0")).types([
 bench("intersection-10-ary", () =>
 	type(
 		"unknown&unknown&unknown&unknown&unknown&unknown&unknown&unknown&unknown&unknown"
-	)
-).types([3724, "instantiations"])
+	)).types([3724, "instantiations"])
 
 bench("group-shallow", () => type("string|(number[])")).types([
 	1099,
@@ -137,16 +136,22 @@ bench("to-string", () => type("string.numeric.parse |> number.integer")).types([
 ])
 
 bench("to-chain", () =>
-	type("string.numeric.parse").to("number.integer")
-).types([1086, "instantiations"])
+	type("string.numeric.parse").to("number.integer")).types([
+	1086,
+	"instantiations"
+])
 
 bench("to-tuple", () =>
-	type(["string.numeric.parse", "|>", "number.integer"])
-).types([841, "instantiations"])
+	type(["string.numeric.parse", "|>", "number.integer"])).types([
+	841,
+	"instantiations"
+])
 
 bench("to-args", () =>
-	type("string.numeric.parse", "|>", "number.integer")
-).types([2196, "instantiations"])
+	type("string.numeric.parse", "|>", "number.integer")).types([
+	2196,
+	"instantiations"
+])
 
 bench("base object", () =>
 	type({
@@ -172,8 +177,7 @@ bench("base object", () =>
 		array: "'array'",
 		filter: "'filter'",
 		narrow: "'narrow'"
-	})
-).types([3948, "instantiations"])
+	})).types([3948, "instantiations"])
 
 type Expected = {
 	readonly: "readonly"
@@ -224,5 +228,4 @@ bench("base object", () =>
 		array: "'array'",
 		filter: "'filter'",
 		narrow: "'narrow'"
-	})
-).types([8045, "instantiations"])
+	})).types([8045, "instantiations"])

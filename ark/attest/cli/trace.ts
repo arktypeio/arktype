@@ -180,8 +180,8 @@ const formatSeconds = (totalSeconds: number): string => {
 const canRewriteStdoutLine = (): boolean =>
 	Boolean(
 		process.stdout?.isTTY &&
-			typeof process.stdout.clearLine === "function" &&
-			typeof process.stdout.cursorTo === "function"
+		typeof process.stdout.clearLine === "function" &&
+		typeof process.stdout.cursorTo === "function"
 	)
 
 export class ProgressDisplay {

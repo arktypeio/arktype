@@ -1341,12 +1341,10 @@ const reductions = (e: Expr): Expr[] => {
 	}
 	if (e.k === "object") {
 		return [
-			...e.entries.map(
-				(_, i): Expr => ({
-					k: "object",
-					entries: e.entries.filter((_, j) => i !== j)
-				})
-			),
+			...e.entries.map((_, i): Expr => ({
+				k: "object",
+				entries: e.entries.filter((_, j) => i !== j)
+			})),
 			...within(
 				e.entries.map(([, v]) => v),
 				values => ({
@@ -1365,9 +1363,10 @@ const reductions = (e: Expr): Expr[] => {
 		return [
 			...(e.on ? [e.on, ...reductions(e.on).map(on => ({ ...e, on }))] : []),
 			...(e.fn === "type.or" || e.fn === "type.enumerated" ?
-				e.args.map(
-					(_, i): Expr => ({ ...e, args: e.args.filter((_, j) => i !== j) })
-				)
+				e.args.map((_, i): Expr => ({
+					...e,
+					args: e.args.filter((_, j) => i !== j)
+				}))
 			:	[]),
 			...within(e.args, args => ({ ...e, args }))
 		]

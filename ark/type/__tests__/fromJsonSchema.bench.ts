@@ -39,8 +39,7 @@ bench("object literal", () =>
 			}
 		},
 		required: ["a", "b", "c"]
-	})
-).types([503, "instantiations"])
+	})).types([503, "instantiations"])
 
 bench("if/then/else", () =>
 	fromJsonSchema({
@@ -50,8 +49,7 @@ bench("if/then/else", () =>
 		if: { properties: { kind: { const: "a" } } },
 		then: { properties: { a: { type: "string" } }, required: ["a"] },
 		else: { properties: { b: { type: "number" } }, required: ["b"] }
-	})
-).types([874, "instantiations"])
+	})).types([874, "instantiations"])
 
 bench("$ref cyclic", () =>
 	fromJsonSchema({
@@ -61,8 +59,7 @@ bench("$ref cyclic", () =>
 			children: { type: "array", items: { $ref: "#" } }
 		},
 		required: ["value"]
-	})
-).types([443, "instantiations"])
+	})).types([443, "instantiations"])
 
 const Zod = z.object({ a: z.string(), b: z.number().optional() })
 

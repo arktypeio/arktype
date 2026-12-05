@@ -225,13 +225,11 @@ const startupChart: BenchmarkChart = {
 	// the leaderboard's login row, net of the baseline, in millions
 	bars: Object.entries(resultsOf("startup", "login"))
 		.sort(([, l], [, r]) => l - r)
-		.map(
-			([library, instructions]): BenchmarkBar => ({
-				name: library === "ArkType" ? "ArkType (precompiled)" : library,
-				kind: library === "ArkType" ? "precompiled" : "other",
-				value: Math.round(instructions / 10_000) / 100
-			})
-		)
+		.map(([library, instructions]): BenchmarkBar => ({
+			name: library === "ArkType" ? "ArkType (precompiled)" : library,
+			kind: library === "ArkType" ? "precompiled" : "other",
+			value: Math.round(instructions / 10_000) / 100
+		}))
 }
 
 // the homepage's benchmark (lib/bench/benchData.json), so a rerun rewrites

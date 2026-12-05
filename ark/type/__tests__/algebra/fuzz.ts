@@ -850,7 +850,7 @@ const valueShrinksOf = (value: unknown): unknown[] => {
 
 const shrink = (name: PropertyName, a: Def, b: Def, value: unknown) => {
 	let current = { a, b, value }
-	for (let shrunk = true; shrunk; ) {
+	for (let shrunk = true; shrunk;) {
 		shrunk = false
 		const candidates = [
 			...shrinksOf(current.a).map(a =>

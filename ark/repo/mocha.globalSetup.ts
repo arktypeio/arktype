@@ -12,6 +12,7 @@ delete process.env.FORCE_COLOR
 
 export const mochaGlobalSetup = (): typeof cleanup =>
 	setup({
+		formatCmd: "npm exec --no -- oxfmt",
 		typeToStringFormat: {
 			useTabs: true
 		}

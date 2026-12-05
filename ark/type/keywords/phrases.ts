@@ -69,8 +69,9 @@ export const keywordPhrases = {
 	"string.uuid.v7": "a UUIDv7",
 	"string.uuid.v8": "a UUIDv8"
 } as const satisfies {
-	readonly [alias in keyof KeywordConfig &
-		KeywordPhraseAlias]: Locale.KeywordPhrase
+	readonly [
+		alias in keyof KeywordConfig & KeywordPhraseAlias
+	]: Locale.KeywordPhrase
 }
 
 // every resolved config shares schema's en, so it gains the phrases in place

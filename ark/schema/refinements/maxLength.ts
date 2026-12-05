@@ -30,14 +30,13 @@ export declare namespace MaxLength {
 
 	export interface ErrorContext extends BaseErrorContext<"maxLength">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "maxLength"
-			reducibleTo: "exactLength"
-			inner: Inner
-			prerequisite: LengthBoundableData
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "maxLength"
+		reducibleTo: "exactLength"
+		inner: Inner
+		prerequisite: LengthBoundableData
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = MaxLengthNode
 }

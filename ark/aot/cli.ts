@@ -66,9 +66,8 @@ try {
 
 // after the check, since they import arktype
 const { check, countOf } = await import("./check.ts")
-const { checkers, emitDeclarations, sharedDeclarationFile } = await import(
-	"./declare.ts"
-)
+const { checkers, emitDeclarations, sharedDeclarationFile } =
+	await import("./declare.ts")
 
 // a host's options and a test's aside, and the CLI's own --declare
 const options = Object.entries(cliOptions).filter(

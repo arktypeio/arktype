@@ -560,16 +560,14 @@ const validators: fc.Arbitrary<Validator[]> = fc
 		fc.boolean().map(hasDefault => {
 			let i = 0
 			return modules.flatMap((module, m) =>
-				module.map(
-					({ node, wrap }, k): Validator => ({
-						name: `V${i++}`,
-						module: m,
-						node,
-						wrap,
-						isDefault: hasDefault && k === 0,
-						specifier: `./types${m}.ts`
-					})
-				)
+				module.map(({ node, wrap }, k): Validator => ({
+					name: `V${i++}`,
+					module: m,
+					node,
+					wrap,
+					isDefault: hasDefault && k === 0,
+					specifier: `./types${m}.ts`
+				}))
 			)
 		})
 	)

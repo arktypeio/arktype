@@ -69,29 +69,23 @@ const noAliases = (name: string) =>
 const definable = nodeOf([]).filter(isDefinable)
 
 const definitions: fc.Arbitrary<FragmentOf> = nodeOf([]).chain(node =>
-	inputsOf(dataOf(node, noAliases)).map(
-		(inputs): FragmentOf =>
-			id => ({
-				containers: [],
-				exports: [],
-				main: [observed(id, `type(${sourceOf(defOf(node))})`, inputs)]
-			})
-	)
+	inputsOf(dataOf(node, noAliases)).map((inputs): FragmentOf => id => ({
+		containers: [],
+		exports: [],
+		main: [observed(id, `type(${sourceOf(defOf(node))})`, inputs)]
+	}))
 )
 
 // a Type two modules each define, which arktype returns as one
 const twins: fc.Arbitrary<FragmentOf> = definable.chain(node =>
-	inputsOf(dataOf(node, noAliases)).map(
-		(inputs): FragmentOf =>
-			id => ({
-				containers: [`export const Twin${id} = type(${sourceOf(defOf(node))})`],
-				exports: [`Twin${id}`],
-				main: [
-					observed(`${id}.other`, `Twin${id}`, inputs),
-					observed(id, `type(${sourceOf(defOf(node))})`, inputs)
-				]
-			})
-	)
+	inputsOf(dataOf(node, noAliases)).map((inputs): FragmentOf => id => ({
+		containers: [`export const Twin${id} = type(${sourceOf(defOf(node))})`],
+		exports: [`Twin${id}`],
+		main: [
+			observed(`${id}.other`, `Twin${id}`, inputs),
+			observed(id, `type(${sourceOf(defOf(node))})`, inputs)
+		]
+	}))
 )
 
 // unions discriminated but for a branch holding a node, which data matching
@@ -143,20 +137,13 @@ const defaultCases: fc.Arbitrary<FragmentOf> = fc
 						{ k: "c", a: "" }
 					)
 				)
-		).map(
-			(inputs): FragmentOf =>
-				id => ({
-					containers: [],
-					exports: [],
-					main: [
-						observed(
-							id,
-							partlyDiscriminated[holder](sourceOf(defOf(node))),
-							inputs
-						)
-					]
-				})
-		)
+		).map((inputs): FragmentOf => id => ({
+			containers: [],
+			exports: [],
+			main: [
+				observed(id, partlyDiscriminated[holder](sourceOf(defOf(node))), inputs)
+			]
+		}))
 	})
 
 // each level of a DAG references the one below twice, so written out in full
@@ -228,35 +215,32 @@ const dags: fc.Arbitrary<FragmentOf> = fc
 					levelDataOf(other, shape, depth)
 				)
 			:	levelDataOf(bottom, shape, depth)
-		).map(
-			(inputs): FragmentOf =>
-				id => {
-					const declare = (name: string, node: Node) =>
-						Array.from({ length: depth + 1 }, (_, i) =>
-							i === 0 ?
-								`const ${name}0 = type(${sourceOf(defOf(node))})`
-							:	`const ${name}${i} = ${levels[shape].def(`${name}${i - 1}`)}`
-						)
-					return {
-						containers: [],
-						exports: [],
-						main: [
-							...declare(`D${id}_`, bottom),
-							observed(id, `D${id}_${depth}`, inputs),
-							...(other ?
-								[
-									...declare(`E${id}_`, other),
-									observed(
-										`${id}.or`,
-										`D${id}_${depth}.or(E${id}_${depth})`,
-										inputs
-									)
-								]
-							:	[])
+		).map((inputs): FragmentOf => id => {
+			const declare = (name: string, node: Node) =>
+				Array.from({ length: depth + 1 }, (_, i) =>
+					i === 0 ?
+						`const ${name}0 = type(${sourceOf(defOf(node))})`
+					:	`const ${name}${i} = ${levels[shape].def(`${name}${i - 1}`)}`
+				)
+			return {
+				containers: [],
+				exports: [],
+				main: [
+					...declare(`D${id}_`, bottom),
+					observed(id, `D${id}_${depth}`, inputs),
+					...(other ?
+						[
+							...declare(`E${id}_`, other),
+							observed(
+								`${id}.or`,
+								`D${id}_${depth}.or(E${id}_${depth})`,
+								inputs
+							)
 						]
-					}
-				}
-		)
+					:	[])
+				]
+			}
+		})
 	)
 
 // Types read only for .allows, by a site or a function calling it
@@ -276,31 +260,28 @@ const allowsOnly: fc.Arbitrary<FragmentOf> = fc
 	})
 	.filter(({ node, read }) => read === "inline" || isDefinable(node))
 	.chain(({ node, read, isImported }) =>
-		inputsOf(dataOf(node, noAliases)).map(
-			(inputs): FragmentOf =>
-				id => {
-					const def = sourceOf(defOf(node))
-					const declarations =
-						read === "inline" ?
-							[]
-						:	[
-								`const A${id} = type(${def})`,
-								`const check${id} = data => A${id}.allows(data)`
-							]
-					return {
-						containers:
-							isImported ?
-								declarations.map(declaration => `export ${declaration}`)
-							:	[],
-						exports:
-							isImported && declarations.length ? [`A${id}`, `check${id}`] : [],
-						main: [
-							...(isImported ? [] : declarations),
-							observed(id, allowsReads[read](def, id), inputs)
-						]
-					}
-				}
-		)
+		inputsOf(dataOf(node, noAliases)).map((inputs): FragmentOf => id => {
+			const def = sourceOf(defOf(node))
+			const declarations =
+				read === "inline" ?
+					[]
+				:	[
+						`const A${id} = type(${def})`,
+						`const check${id} = data => A${id}.allows(data)`
+					]
+			return {
+				containers:
+					isImported ?
+						declarations.map(declaration => `export ${declaration}`)
+					:	[],
+				exports:
+					isImported && declarations.length ? [`A${id}`, `check${id}`] : [],
+				main: [
+					...(isImported ? [] : declarations),
+					observed(id, allowsReads[read](def, id), inputs)
+				]
+			}
+		})
 	)
 
 const holders = {
@@ -323,28 +304,21 @@ const narrowedState: fc.Arbitrary<FragmentOf> = fc
 		{ minLength: 2, maxLength: 3 }
 	)
 	.chain(sites =>
-		fc.integer({ min: 0, max: 10 }).map(
-			(defaultValue): FragmentOf =>
-				id => {
-					const element = `[["number", ":", atMost${id}], "=", ${defaultValue}]`
-					return {
-						containers: [],
-						exports: [],
-						main: [
-							`let max${id} = 10`,
-							`const atMost${id} = n => { const limit = max${id}; return n <= limit }`,
-							...sites.flatMap((site, i) => [
-								observed(
-									`${id}.${i}`,
-									holders[site.holder](element),
-									site.inputs
-								),
-								`max${id} = ${site.limit}`
-							])
-						]
-					}
-				}
-		)
+		fc.integer({ min: 0, max: 10 }).map((defaultValue): FragmentOf => id => {
+			const element = `[["number", ":", atMost${id}], "=", ${defaultValue}]`
+			return {
+				containers: [],
+				exports: [],
+				main: [
+					`let max${id} = 10`,
+					`const atMost${id} = n => { const limit = max${id}; return n <= limit }`,
+					...sites.flatMap((site, i) => [
+						observed(`${id}.${i}`, holders[site.holder](element), site.inputs),
+						`max${id} = ${site.limit}`
+					])
+				]
+			}
+		})
 	)
 
 const defaultedReads = {
@@ -512,36 +486,35 @@ const containers: fc.Arbitrary<FragmentOf> = fc
 							inputs: inputsOf(dataByAlias[alias])
 						})
 					)
-		return fc.array(sites, { minLength: 1, maxLength: 3 }).map(
-			(observedSites): FragmentOf =>
-				id => {
-					const declare = (name: string, isChanged: boolean) => {
-						const defs = Object.entries(nodes).map(([alias, node]) => {
-							const def = sourceOf(
-								defOf(isChanged && changed === alias ? replacement : node)
-							)
-							return `${alias}: ${alias === "t" ? `() => ${name}.type(${def})` : def}`
-						})
-						return form === "module" ?
-								[`export const ${name} = type.module({ ${defs.join(", ")} })`]
-							:	[
-									`export const ${name} = scope({ ${defs.join(", ")} })`,
-									...(form === "export" ?
-										[`export const ${name}M = ${name}.export()`]
-									:	[])
-								]
-					}
-					const name = form === "module" ? `M${id}` : `$${id}`
-					const read = form === "export" ? `${name}M` : name
-					return {
-						containers: [...declare(name, false), ...declare(`${name}b`, true)],
-						exports: [read, `${read}b`],
-						main: observedSites.map(({ site, inputs }, i) =>
-							observed(`${id}.${i}`, site(read), inputs)
+		return fc
+			.array(sites, { minLength: 1, maxLength: 3 })
+			.map((observedSites): FragmentOf => id => {
+				const declare = (name: string, isChanged: boolean) => {
+					const defs = Object.entries(nodes).map(([alias, node]) => {
+						const def = sourceOf(
+							defOf(isChanged && changed === alias ? replacement : node)
 						)
-					}
+						return `${alias}: ${alias === "t" ? `() => ${name}.type(${def})` : def}`
+					})
+					return form === "module" ?
+							[`export const ${name} = type.module({ ${defs.join(", ")} })`]
+						:	[
+								`export const ${name} = scope({ ${defs.join(", ")} })`,
+								...(form === "export" ?
+									[`export const ${name}M = ${name}.export()`]
+								:	[])
+							]
 				}
-		)
+				const name = form === "module" ? `M${id}` : `$${id}`
+				const read = form === "export" ? `${name}M` : name
+				return {
+					containers: [...declare(name, false), ...declare(`${name}b`, true)],
+					exports: [read, `${read}b`],
+					main: observedSites.map(({ site, inputs }, i) =>
+						observed(`${id}.${i}`, site(read), inputs)
+					)
+				}
+			})
 	})
 
 // Generics differing in body, or in what their bound argument means
@@ -617,22 +590,19 @@ const throughCalls: fc.Arbitrary<FragmentOf> = fc
 			through === "generic" ?
 				dataOf(node, noAliases).map(box => ({ box }))
 			:	dataOf(node, noAliases)
-		).map(
-			(inputs): FragmentOf =>
-				id => ({
-					containers: [],
-					exports: [],
-					main: [
-						observed(
-							id,
-							validatorReads[read](
-								typesThroughCalls[through](sourceOf(defOf(node)))
-							),
-							inputs
-						)
-					]
-				})
-		)
+		).map((inputs): FragmentOf => id => ({
+			containers: [],
+			exports: [],
+			main: [
+				observed(
+					id,
+					validatorReads[read](
+						typesThroughCalls[through](sourceOf(defOf(node)))
+					),
+					inputs
+				)
+			]
+		}))
 	)
 
 // a Type folded by a function an import cycle calls before it's declared
@@ -640,26 +610,23 @@ const throughCycle: fc.Arbitrary<FragmentOf> = nodeOf([])
 	// a Type the module declares must be definable for the module to load
 	.filter(isDefinable)
 	.chain(node =>
-		inputsOf(dataOf(node, noAliases)).map(
-			(inputs): FragmentOf =>
-				id => ({
-					containers: [
-						`import { first${id} } from "./main.ts"`,
-						`export function cycled${id}() {`,
-						`\treturn Cycled${id}.or("null")`,
-						"}",
-						`first${id}()`,
-						`const Cycled${id} = type(${sourceOf(defOf(node))})`
-					],
-					exports: [`cycled${id}`],
-					main: [
-						`export function first${id}() {`,
-						observed(`${id}.first`, `cycled${id}()`, inputs),
-						"}",
-						observed(id, `cycled${id}()`, inputs)
-					]
-				})
-		)
+		inputsOf(dataOf(node, noAliases)).map((inputs): FragmentOf => id => ({
+			containers: [
+				`import { first${id} } from "./main.ts"`,
+				`export function cycled${id}() {`,
+				`\treturn Cycled${id}.or("null")`,
+				"}",
+				`first${id}()`,
+				`const Cycled${id} = type(${sourceOf(defOf(node))})`
+			],
+			exports: [`cycled${id}`],
+			main: [
+				`export function first${id}() {`,
+				observed(`${id}.first`, `cycled${id}()`, inputs),
+				"}",
+				observed(id, `cycled${id}()`, inputs)
+			]
+		}))
 	)
 
 const derivations = {
@@ -782,36 +749,29 @@ const bindings: fc.Arbitrary<FragmentOf> = fc
 			)
 		)
 	})
-	.map(
-		({ limit, key, element, isImported, inputs }): FragmentOf =>
-			id => {
-				const declarations = [
-					`const limits${id} = { max: ${limit}, key: "${key}" }`,
-					`const arrayOf${id} = def => \`\${def}[]\``
-				]
-				return {
-					containers:
-						isImported ?
-							declarations.map(declaration => `export ${declaration}`)
-						:	[],
-					exports: isImported ? [`limits${id}`, `arrayOf${id}`] : [],
-					main: [
-						...(isImported ? [] : declarations),
-						observed(
-							`${id}.0`,
-							`type(\`string <= \${limits${id}.max}\`)`,
-							inputs
-						),
-						observed(
-							`${id}.1`,
-							`type({ [limits${id}.key]: arrayOf${id}("${element}") })`,
-							inputs
-						),
-						observed(`${id}.2`, `type(arrayOf${id}("${element}"))`, inputs)
-					]
-				}
-			}
-	)
+	.map(({ limit, key, element, isImported, inputs }): FragmentOf => id => {
+		const declarations = [
+			`const limits${id} = { max: ${limit}, key: "${key}" }`,
+			`const arrayOf${id} = def => \`\${def}[]\``
+		]
+		return {
+			containers:
+				isImported ?
+					declarations.map(declaration => `export ${declaration}`)
+				:	[],
+			exports: isImported ? [`limits${id}`, `arrayOf${id}`] : [],
+			main: [
+				...(isImported ? [] : declarations),
+				observed(`${id}.0`, `type(\`string <= \${limits${id}.max}\`)`, inputs),
+				observed(
+					`${id}.1`,
+					`type({ [limits${id}.key]: arrayOf${id}("${element}") })`,
+					inputs
+				),
+				observed(`${id}.2`, `type(arrayOf${id}("${element}"))`, inputs)
+			]
+		}
+	})
 
 // helpers whose definitions read their parameters, called with literals
 const helpers: fc.Arbitrary<FragmentOf> = fc
@@ -828,51 +788,40 @@ const helpers: fc.Arbitrary<FragmentOf> = fc
 			)
 		)
 	})
-	.map(
-		({ limit, element, isImported, inputs }): FragmentOf =>
-			id => {
-				const declarations = [
-					`const bounded${id} = max => type(\`${element} <= \${max}\`)`,
-					`function boxed${id}(max) { return type({ value: \`${element} >= \${max}\` }) }`,
-					`const below${id} = max => bounded${id}(max - 1)`,
-					`const described${id} = max => {\n\tconst T = bounded${id}(max)\n\treturn T.describe(\`at most \${max}\`)\n}`
-				]
-				return {
-					containers:
-						isImported ?
-							declarations.map(declaration => `export ${declaration}`)
-						:	[],
-					exports:
-						isImported ?
-							[`bounded${id}`, `boxed${id}`, `below${id}`, `described${id}`]
-						:	[],
-					main: [
-						...(isImported ? [] : declarations),
-						// local, as the build trusts an arktype package's exports, which
-						// these are, to read members off their parameters
-						`const nullable${id} = T => T.or("null")`,
-						observed(`${id}.0`, `bounded${id}(${limit})`, inputs),
-						observed(`${id}.1`, `boxed${id}(${limit})`, inputs),
-						observed(
-							`${id}.2`,
-							`type({ value: below${id}(${limit}) }).or(boxed${id}(${limit}))`,
-							inputs
-						),
-						observed(
-							`${id}.3`,
-							`nullable${id}(bounded${id}(${limit}))`,
-							inputs
-						),
-						observed(`${id}.4`, `described${id}(${limit})`, inputs),
-						observed(
-							`${id}.5`,
-							`type({ value: described${id}(${limit}) })`,
-							inputs
-						)
-					]
-				}
-			}
-	)
+	.map(({ limit, element, isImported, inputs }): FragmentOf => id => {
+		const declarations = [
+			`const bounded${id} = max => type(\`${element} <= \${max}\`)`,
+			`function boxed${id}(max) { return type({ value: \`${element} >= \${max}\` }) }`,
+			`const below${id} = max => bounded${id}(max - 1)`,
+			`const described${id} = max => {\n\tconst T = bounded${id}(max)\n\treturn T.describe(\`at most \${max}\`)\n}`
+		]
+		return {
+			containers:
+				isImported ?
+					declarations.map(declaration => `export ${declaration}`)
+				:	[],
+			exports:
+				isImported ?
+					[`bounded${id}`, `boxed${id}`, `below${id}`, `described${id}`]
+				:	[],
+			main: [
+				...(isImported ? [] : declarations),
+				// local, as the build trusts an arktype package's exports, which
+				// these are, to read members off their parameters
+				`const nullable${id} = T => T.or("null")`,
+				observed(`${id}.0`, `bounded${id}(${limit})`, inputs),
+				observed(`${id}.1`, `boxed${id}(${limit})`, inputs),
+				observed(
+					`${id}.2`,
+					`type({ value: below${id}(${limit}) }).or(boxed${id}(${limit}))`,
+					inputs
+				),
+				observed(`${id}.3`, `nullable${id}(bounded${id}(${limit}))`, inputs),
+				observed(`${id}.4`, `described${id}(${limit})`, inputs),
+				observed(`${id}.5`, `type({ value: described${id}(${limit}) })`, inputs)
+			]
+		}
+	})
 
 const keywordCases = ["string", "number", "boolean", "bigint", "object"]
 
@@ -967,21 +916,18 @@ const codecs: fc.Arbitrary<FragmentOf> = fc
 				inputsOf(codecData[codec].map(wrappedBy[holder])),
 				inputsOf(fc.constant(wrappedBy[holder](encoded)))
 			)
-			.map(
-				([decodedInputs, encodedInputs]): FragmentOf =>
-					id => {
-						const held = holders[holder](codecDefs[codec](id))
-						return {
-							containers: [],
-							exports: [],
-							main: [
-								`const ms${id} = codec("number.integer", "Date", { decode: n => new Date(n), encode: d => d.getTime() })`,
-								observed(`${id}.decode`, held, decodedInputs),
-								observed(`${id}.encode`, `${held}.encode`, encodedInputs)
-							]
-						}
-					}
-			)
+			.map(([decodedInputs, encodedInputs]): FragmentOf => id => {
+				const held = holders[holder](codecDefs[codec](id))
+				return {
+					containers: [],
+					exports: [],
+					main: [
+						`const ms${id} = codec("number.integer", "Date", { decode: n => new Date(n), encode: d => d.getTime() })`,
+						observed(`${id}.decode`, held, decodedInputs),
+						observed(`${id}.encode`, `${held}.encode`, encodedInputs)
+					]
+				}
+			})
 	)
 
 // where a write to a held object runs
@@ -1120,96 +1066,89 @@ const heldTypes: fc.Arbitrary<FragmentOf> = fc
 				fc.string({ maxLength: 4 }),
 				fc.record({ a: noise, b: noise, x: noise }, { requiredKeys: [] })
 			)
-		).map(
-			(inputs): FragmentOf =>
-				id => {
-					const h = `H${id}`
-					const ta = `Ta${id}`
-					const tb = `Tb${id}`
-					const members = (first: string, second: string) =>
-						`a: ${first}, b: ${second}, nested: { c: ${first} }, list: [${first}, ${second}], max: ${max}, key: "a", cfg: { description: "held" }`
-					const containers = [
-						`export const ${ta} = type(${sourceOf(defOf(a))})`,
-						`export const ${tb} = type(${sourceOf(defOf(b))})`
+		).map((inputs): FragmentOf => id => {
+			const h = `H${id}`
+			const ta = `Ta${id}`
+			const tb = `Tb${id}`
+			const members = (first: string, second: string) =>
+				`a: ${first}, b: ${second}, nested: { c: ${first} }, list: [${first}, ${second}], max: ${max}, key: "a", cfg: { description: "held" }`
+			const containers = [
+				`export const ${ta} = type(${sourceOf(defOf(a))})`,
+				`export const ${tb} = type(${sourceOf(defOf(b))})`
+			]
+			if (shape === "spread" || shape === "assign")
+				containers.push(`const base${id} = { ${members(ta, tb)} }`)
+			if (shape === "ternary") containers.push(`const flag${id} = ${flag}`)
+			if (shape === "cached")
+				containers.push(`const cache${id}: { h?: any } = {}`)
+			if (shape === "made") {
+				containers.push(
+					`export const make${id} = () => ({ ${members(ta, tb)} })`
+				)
+			}
+			if (shape === "instance") {
+				containers.push(
+					`class C${id} {\n\ta = ${ta}\n\tb = ${tb}\n\tnested = { c: ${ta} }\n\tlist = [${ta}, ${tb}]\n\tmax = ${max}\n\tkey = "a"\n\tcfg = { description: "held" }\n\tget() {\n\t\treturn this.a\n\t}\n}`
+				)
+			}
+			containers.push(
+				`export const ${h} = ${heldShapes[shape](members(ta, tb), id, members(tb, ta))}`
+			)
+			if (writesBack) containers.push(`;(globalThis as any).__held${id} = ${h}`)
+			// a frozen object throws on write, in both worlds alike
+			const written =
+				shape === "frozen" || shape === "asConst" || place === "none" ?
+					undefined
+				:	writes[write](h, tb)
+			const fn = `bump${id}`
+			if (written && place === "containers") containers.push(written)
+			if (written && place.startsWith("fn"))
+				containers.push(`export const ${fn} = () => {\n${indented(written)}\n}`)
+			const call =
+				place === "fnCalledBefore" || place === "fnCalledMid" ?
+					`${fn}()`
+				:	undefined
+			const main: string[] = []
+			if (written && place === "mainBefore") main.push(written)
+			if (call && place === "fnCalledBefore") main.push(call)
+			const usable = reads.filter(
+				read =>
+					(read !== "method" || shape === "instance") &&
+					(read !== "made" || shape === "made")
+			)
+			const sites = (usable.length ? usable : ["or" as const]).map(
+				(read, i) => {
+					const declaration = heldDeclarations[read]?.(h, id)
+					return [
+						...(declaration ? [declaration] : []),
+						observed(`${id}.${i}`, heldReads[read](h, id), inputs)
 					]
-					if (shape === "spread" || shape === "assign")
-						containers.push(`const base${id} = { ${members(ta, tb)} }`)
-					if (shape === "ternary") containers.push(`const flag${id} = ${flag}`)
-					if (shape === "cached")
-						containers.push(`const cache${id}: { h?: any } = {}`)
-					if (shape === "made") {
-						containers.push(
-							`export const make${id} = () => ({ ${members(ta, tb)} })`
-						)
-					}
-					if (shape === "instance") {
-						containers.push(
-							`class C${id} {\n\ta = ${ta}\n\tb = ${tb}\n\tnested = { c: ${ta} }\n\tlist = [${ta}, ${tb}]\n\tmax = ${max}\n\tkey = "a"\n\tcfg = { description: "held" }\n\tget() {\n\t\treturn this.a\n\t}\n}`
-						)
-					}
-					containers.push(
-						`export const ${h} = ${heldShapes[shape](members(ta, tb), id, members(tb, ta))}`
-					)
-					if (writesBack)
-						containers.push(`;(globalThis as any).__held${id} = ${h}`)
-					// a frozen object throws on write, in both worlds alike
-					const written =
-						shape === "frozen" || shape === "asConst" || place === "none" ?
-							undefined
-						:	writes[write](h, tb)
-					const fn = `bump${id}`
-					if (written && place === "containers") containers.push(written)
-					if (written && place.startsWith("fn")) {
-						containers.push(
-							`export const ${fn} = () => {\n${indented(written)}\n}`
-						)
-					}
-					const call =
-						place === "fnCalledBefore" || place === "fnCalledMid" ?
-							`${fn}()`
-						:	undefined
-					const main: string[] = []
-					if (written && place === "mainBefore") main.push(written)
-					if (call && place === "fnCalledBefore") main.push(call)
-					const usable = reads.filter(
-						read =>
-							(read !== "method" || shape === "instance") &&
-							(read !== "made" || shape === "made")
-					)
-					const sites = (usable.length ? usable : ["or" as const]).map(
-						(read, i) => {
-							const declaration = heldDeclarations[read]?.(h, id)
-							return [
-								...(declaration ? [declaration] : []),
-								observed(`${id}.${i}`, heldReads[read](h, id), inputs)
-							]
-						}
-					)
-					const mid = Math.floor(sites.length / 2)
-					for (const [i, lines] of sites.entries()) {
-						if (i === mid) {
-							if (written && place === "mainMid") main.push(written)
-							if (call && place === "fnCalledMid") main.push(call)
-						}
-						main.push(...lines)
-					}
-					return {
-						containers,
-						exports: [
-							h,
-							ta,
-							tb,
-							...(shape === "made" ? [`make${id}`] : []),
-							...(written && place.startsWith("fn") ? [fn] : [])
-						],
-						main,
-						mutate: written && place === "mutate" ? [written] : [],
-						reexport: [`export { ${h} as R${id} } from "./containers.ts"`],
-						reexports: [`R${id}`],
-						readsNamespace: usable.includes("namespaced")
-					}
 				}
-		)
+			)
+			const mid = Math.floor(sites.length / 2)
+			for (const [i, lines] of sites.entries()) {
+				if (i === mid) {
+					if (written && place === "mainMid") main.push(written)
+					if (call && place === "fnCalledMid") main.push(call)
+				}
+				main.push(...lines)
+			}
+			return {
+				containers,
+				exports: [
+					h,
+					ta,
+					tb,
+					...(shape === "made" ? [`make${id}`] : []),
+					...(written && place.startsWith("fn") ? [fn] : [])
+				],
+				main,
+				mutate: written && place === "mutate" ? [written] : [],
+				reexport: [`export { ${h} as R${id} } from "./containers.ts"`],
+				reexports: [`R${id}`],
+				readsNamespace: usable.includes("namespaced")
+			}
+		})
 	)
 
 // Scopes, Modules and Generics held in an object, read where the build
@@ -1249,32 +1188,29 @@ const heldScopes: fc.Arbitrary<FragmentOf> = fc
 				fc.record({ a: dataOf(a, noAliases) }),
 				fc.constantFrom("a", "b", "c")
 			)
-		).map(
-			(inputs): FragmentOf =>
-				id => {
-					const h = `S${id}`
-					const defA = sourceOf(defOf(a))
-					const defB = sourceOf(defOf(b))
-					const read = viaReexport ? `R${id}` : h
-					return {
-						containers: [
-							`export const makeScope${id} = () => scope({ a: ${defA} })`,
-							`export const G${id} = type("<t>", { box: "t" })`,
-							`export const getG${id} = () => G${id}`,
-							`export const ${h} = { $: scope({ a: ${defA}, b: ${defB} }), m: scope({ a: ${defA} }).export(), g: G${id} }`
-						],
-						exports: [h, `makeScope${id}`, `getG${id}`],
-						main: [
-							`const s${id} = ${read}.$`,
-							...reads.map((kind, i) =>
-								observed(`${id}.${i}`, heldScopeReads[kind](read, id), inputs)
-							)
-						],
-						reexport: [`export { ${h} as R${id} } from "./containers.ts"`],
-						reexports: [`R${id}`]
-					}
-				}
-		)
+		).map((inputs): FragmentOf => id => {
+			const h = `S${id}`
+			const defA = sourceOf(defOf(a))
+			const defB = sourceOf(defOf(b))
+			const read = viaReexport ? `R${id}` : h
+			return {
+				containers: [
+					`export const makeScope${id} = () => scope({ a: ${defA} })`,
+					`export const G${id} = type("<t>", { box: "t" })`,
+					`export const getG${id} = () => G${id}`,
+					`export const ${h} = { $: scope({ a: ${defA}, b: ${defB} }), m: scope({ a: ${defA} }).export(), g: G${id} }`
+				],
+				exports: [h, `makeScope${id}`, `getG${id}`],
+				main: [
+					`const s${id} = ${read}.$`,
+					...reads.map((kind, i) =>
+						observed(`${id}.${i}`, heldScopeReads[kind](read, id), inputs)
+					)
+				],
+				reexport: [`export { ${h} as R${id} } from "./containers.ts"`],
+				reexports: [`R${id}`]
+			}
+		})
 	)
 
 // Types reached through what the build may not follow: builtins over the

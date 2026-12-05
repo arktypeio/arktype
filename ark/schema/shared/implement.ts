@@ -316,8 +316,7 @@ interface CommonNodeImplementationInput<d extends BaseNodeDeclaration> {
 	coversExpr?: d["kind"] extends RefinementKind ? true : never
 }
 
-export interface UnknownNodeImplementation
-	extends CommonNodeImplementationInput<BaseNodeDeclaration> {
+export interface UnknownNodeImplementation extends CommonNodeImplementationInput<BaseNodeDeclaration> {
 	defaults: ResolvedUnknownNodeConfig
 	/** whether one intersection can hold several of its kind, as narrows and `!=` can */
 	stacks: boolean
@@ -367,14 +366,17 @@ export interface UnknownAttachments {
 }
 
 // what createNode passes; the rest is computed when read
-export interface UnknownAttachmentsInput
-	extends Omit<UnknownAttachments, "kv" | "metaJson"> {
+export interface UnknownAttachmentsInput extends Omit<
+	UnknownAttachments,
+	"kv" | "metaJson"
+> {
 	readonly metaJson: object | undefined
 	readonly shell?: { fn: Function; c: object } | undefined
 }
 
-export interface NarrowedAttachments<d extends BaseNodeDeclaration>
-	extends UnknownAttachments {
+export interface NarrowedAttachments<
+	d extends BaseNodeDeclaration
+> extends UnknownAttachments {
 	kind: d["kind"]
 	inner: d["inner"]
 	children: nodeOfKind<d["childKind"]>[]

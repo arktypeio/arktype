@@ -212,9 +212,8 @@ const bundle = async (
 		watchFolders: [repo],
 		resolver: { nodeModulesPaths: [join(repo, "ark/repo/node_modules")] },
 		transformer: {
-			babelTransformerPath: require.resolve(
-				"@react-native/metro-babel-transformer"
-			)
+			babelTransformerPath:
+				require.resolve("@react-native/metro-babel-transformer")
 		},
 		reporter: { update: () => {} },
 		cacheStores: ({ FileStore }: { FileStore: new (o: object) => object }) => [

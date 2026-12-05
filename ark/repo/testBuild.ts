@@ -19,6 +19,7 @@ registerHooks({
 })
 
 // imported first as documented, making any second registry install as $ark2
+// oxlint-disable-next-line no-restricted-imports -- the built package, not ark/type/config.ts
 await import("arktype/config")
 const { scope, type } = await import("arktype")
 

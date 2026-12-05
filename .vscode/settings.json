@@ -1,19 +1,31 @@
 {
-	"editor.defaultFormatter": "esbenp.prettier-vscode",
-	"prettier.prettierPath": "./node_modules/prettier",
+	"editor.defaultFormatter": "oxc.oxc-vscode",
+	"oxc.fmt.experimental": true,
+	"oxc.path.oxfmt": "./node_modules/.bin/oxfmt",
 	"biome.enabled": false,
 	"editor.codeActionsOnSave": [
 		"editor.formatOnSave",
-		"source.fixAll.eslint",
+		"source.fixAll.oxc",
 		"source.sortImports"
 	],
-	"eslint.codeActionsOnSave.rules": [
-		"object-shorthand",
-		"@typescript-eslint/consistent-type-imports",
-		"import/no-duplicates",
-		"@typescript-eslint/no-import-type-side-effects",
-		"curly"
-	],
+	// fix only object-shorthand, curly, consistent-type-imports,
+	// no-import-type-side-effects and import/no-duplicates on save
+	"oxc.lint.customization": {
+		"arrow-body-style": { "autofix": false },
+		"no-compare-neg-zero": { "autofix": false },
+		"no-extra-boolean-cast": { "autofix": false },
+		"no-unused-labels": { "autofix": false },
+		"no-var": { "autofix": false },
+		"prefer-const": { "autofix": false },
+		"use-isnan": { "autofix": false },
+		"typescript/no-extra-non-null-assertion": { "autofix": false },
+		"typescript/prefer-as-const": { "autofix": false },
+		"typescript/prefer-namespace-keyword": { "autofix": false },
+		"unicorn/no-typeof-undefined": { "autofix": false },
+		"unicorn/prefer-node-protocol": { "autofix": false },
+		"unicorn/prefer-regexp-test": { "autofix": false },
+		"prefer-arrow-functions/prefer-arrow-functions": { "autofix": false }
+	},
 	"typescript.preferences.preferTypeOnlyAutoImports": true,
 	"typescript.preferences.autoImportFileExcludePatterns": [
 		"out",

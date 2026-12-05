@@ -69,7 +69,7 @@ contextualize(() => {
 
 	it("can access attached properties and prototype methods", () => {
 		class GetAttached<attach extends object> extends Callable<
-			<k extends keyof attach>(k: k) => attach[k],
+			(<k extends keyof attach>(k: k) => attach[k]),
 			attach
 		> {
 			constructor(attach: attach) {

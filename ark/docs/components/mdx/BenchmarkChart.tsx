@@ -79,9 +79,8 @@ const Panel = ({ panel, index, entry }: PanelProps) => (
 						:	<span
 								className={
 									row.faster ? "b-bar to-left"
-									: row.clipped ?
-										"b-bar is-clipped"
-									:	"b-bar"
+									: row.clipped ? "b-bar is-clipped"
+									: "b-bar"
 								}
 								style={{ left: pct(row.left), width: pct(row.width) }}
 							/>
@@ -107,11 +106,9 @@ const Panel = ({ panel, index, entry }: PanelProps) => (
 						key={tick.label}
 						className={
 							tick.one ? "b-tick is-one"
-							: tick.end ?
-								"b-tick is-end"
-							: tick.minor ?
-								"b-tick is-minor"
-							:	"b-tick"
+							: tick.end ? "b-tick is-end"
+							: tick.minor ? "b-tick is-minor"
+							: "b-tick"
 						}
 						style={{ left: pct(tick.left) }}
 					>

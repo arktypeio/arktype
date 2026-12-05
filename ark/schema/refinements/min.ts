@@ -31,13 +31,12 @@ export declare namespace Min {
 
 	export interface ErrorContext extends BaseErrorContext<"min">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "min"
-			inner: Inner
-			prerequisite: number
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "min"
+		inner: Inner
+		prerequisite: number
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = MinNode
 }

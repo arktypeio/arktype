@@ -448,26 +448,22 @@ b: Unknown key b`)
 			attest((): Locale.Complete => minless).type.errors(
 				"Property 'min' is missing"
 			)
-			attest(
-				(): Locale => ({
-					...en,
-					// @ts-expect-error
-					required: {
-						expected: (e, locale) => describeMissing(e.missing, locale),
-						message: xxMessage
-					}
-				})
-			).type.errors("Property 'actual' is missing")
+			attest((): Locale => ({
+				...en,
+				// @ts-expect-error
+				required: {
+					expected: (e, locale) => describeMissing(e.missing, locale),
+					message: xxMessage
+				}
+			})).type.errors("Property 'actual' is missing")
 		})
 
 		it("a locale has no problem", () => {
-			attest(
-				(): Locale => ({
-					...en,
-					// @ts-expect-error
-					min: { problem: xxMessage, message: xxMessage }
-				})
-			).type.errors("'problem' does not exist")
+			attest((): Locale => ({
+				...en,
+				// @ts-expect-error
+				min: { problem: xxMessage, message: xxMessage }
+			})).type.errors("'problem' does not exist")
 		})
 
 		it("a locale's line follows a path with its message, marked custom or not", () => {

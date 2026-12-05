@@ -26,13 +26,12 @@ export declare namespace Before {
 
 	export interface ErrorContext extends BaseErrorContext<"before">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "before"
-			inner: Inner
-			prerequisite: Date
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "before"
+		inner: Inner
+		prerequisite: Date
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = BeforeNode
 }

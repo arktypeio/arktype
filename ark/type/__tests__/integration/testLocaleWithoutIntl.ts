@@ -30,6 +30,7 @@ for (const [proto, name] of localized) {
 process.env.TZ = "Asia/Tokyo"
 
 const { de } = await import("arktype/locales/de")
+// oxlint-disable-next-line no-restricted-imports -- a sibling test helper, not package source
 const { matrixOf } = await import("../locales/matrix.ts")
 const { cases } = await import("./util.ts")
 

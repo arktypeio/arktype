@@ -43,9 +43,8 @@ const arktypeCases = (build: string): Cases => {
 }
 
 const valibotCases = async (): Promise<Cases> => {
-	const { boolean, number, object, parse, strictObject, string } = await import(
-		"valibot"
-	)
+	const { boolean, number, object, parse, strictObject, string } =
+		await import("valibot")
 	const entries = {
 		number: number(),
 		negNumber: number(),

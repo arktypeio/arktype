@@ -31,12 +31,11 @@ export declare namespace Domain {
 
 	export interface ErrorContext extends BaseErrorContext<"domain">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "domain"
-			inner: Inner
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "domain"
+		inner: Inner
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = DomainNode
 }

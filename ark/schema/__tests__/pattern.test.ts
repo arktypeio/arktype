@@ -602,7 +602,6 @@ contextualize(() => {
 				[/^[\u{1f600}]+$/u, "\u{1f600}", "\ud83d"],
 				// eslint-disable-next-line no-misleading-character-class
 				[/^[\ud83d\ude00]+$/, "\u{1f600}", "a"],
-				// eslint-disable-next-line unicorn/better-regex
 				[/^a+$/d, "a", "b"]
 			]
 			attest(

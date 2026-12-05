@@ -31,9 +31,8 @@ const Gap = ({ bar }: GapProps) => {
 		<li
 			className={
 				bar.wide ? "graph-gap is-wide"
-				: wide ?
-					"graph-gap"
-				:	"graph-gap is-narrow"
+				: wide ? "graph-gap"
+				: "graph-gap is-narrow"
 			}
 		>
 			<span className="gap-wide">{wide}</span>

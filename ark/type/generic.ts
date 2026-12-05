@@ -100,9 +100,11 @@ type ConstraintTransformKind = "default" | "morph"
 type ConstraintArrayKey = keyof unknown[] | `${number}`
 
 type indexedConstraintKinds<t> = {
-	[k in keyof t as string extends k ? ""
-	: symbol extends k ? ""
-	: k]-?: constraintKindsOf<t[k]>
+	[
+		k in keyof t as string extends k ? ""
+		: symbol extends k ? ""
+		: k
+	]-?: constraintKindsOf<t[k]>
 }
 
 // mirrors distilledSidesOf so cyclic types short-circuit without TS2589
@@ -169,11 +171,13 @@ type _stripConstraint<t, unwrapMorph extends boolean> =
 	: isSafelyMappable<t> extends true ?
 		show<
 			{
-				[k in keyof t as isInferredDefault<t[k]> extends true ? never
-				:	k]: _stripConstraint<t[k], unwrapMorph>
+				[
+					k in keyof t as isInferredDefault<t[k]> extends true ? never : k
+				]: _stripConstraint<t[k], unwrapMorph>
 			} & {
-				[k in keyof t as isInferredDefault<t[k]> extends true ? k
-				:	never]?: _stripConstraint<t[k], unwrapMorph>
+				[
+					k in keyof t as isInferredDefault<t[k]> extends true ? k : never
+				]?: _stripConstraint<t[k], unwrapMorph>
 			}
 		>
 	:	t

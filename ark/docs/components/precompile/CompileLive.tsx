@@ -66,9 +66,8 @@ const paint = (code: string): ReactNode[] => {
 				key={match.index}
 				className={
 					match[1] ? "js-str"
-					: match[2] ?
-						"js-kw"
-					:	"js-num"
+					: match[2] ? "js-kw"
+					: "js-num"
 				}
 			>
 				{match[0]}

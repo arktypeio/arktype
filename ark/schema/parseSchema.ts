@@ -60,8 +60,9 @@ export interface BaseNormalizedSchema extends withMetaPrefixedKeys<TypeMeta> {
 	readonly meta?: ArkEnv.meta | string
 }
 
-interface AliasSchema<alias extends string = string>
-	extends BaseNormalizedSchema {
+interface AliasSchema<
+	alias extends string = string
+> extends BaseNormalizedSchema {
 	readonly reference: alias
 	readonly resolve?: () => BaseRoot
 	readonly operator?: string
@@ -69,11 +70,11 @@ interface AliasSchema<alias extends string = string>
 }
 
 interface DomainSchema<domain extends Domain.NonEnumerable>
-	extends BaseNormalizedSchema,
-		Domain.Inner<domain> {}
+	extends BaseNormalizedSchema, Domain.Inner<domain> {}
 
-interface ProtoSchema<proto extends Constructor | BuiltinObjectKind>
-	extends BaseNormalizedSchema {
+interface ProtoSchema<
+	proto extends Constructor | BuiltinObjectKind
+> extends BaseNormalizedSchema {
 	readonly proto: proto
 	readonly dateAllowsInvalid?: boolean
 }

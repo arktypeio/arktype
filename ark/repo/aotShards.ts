@@ -78,13 +78,11 @@ const median = (values: number[]) => {
 const slicesOf = (file: string, timings: Timings): ShardUnit[] => {
 	const slices = Object.entries(timings)
 		.filter(([key]) => key.startsWith(file + sliceSeparator))
-		.map(
-			([key, weight]): ShardUnit => ({
-				file,
-				weight,
-				titles: key.slice(file.length + sliceSeparator.length)
-			})
-		)
+		.map(([key, weight]): ShardUnit => ({
+			file,
+			weight,
+			titles: key.slice(file.length + sliceSeparator.length)
+		}))
 	// nothing to divide
 	if (slices.length < 2) return []
 	// without an entry for them, the lightest takes what the timings don't list
@@ -118,13 +116,10 @@ export const planShards = ({
 				[{ file, weight: timings[file] ?? fallback }]
 			)
 	})
-	const shards = Array.from(
-		{ length: count },
-		(): Shard => ({
-			units: [],
-			weight: 0
-		})
-	)
+	const shards = Array.from({ length: count }, (): Shard => ({
+		units: [],
+		weight: 0
+	}))
 	const heaviestFirst = [...units].sort(
 		(l, r) => r.weight - l.weight || (unitKey(l) < unitKey(r) ? -1 : 1)
 	)

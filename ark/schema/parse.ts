@@ -89,13 +89,13 @@ export interface AttachedParseContext {
 }
 
 export interface BaseParseContext
-	extends BaseParseContextInput,
-		AttachedParseContext {
+	extends BaseParseContextInput, AttachedParseContext {
 	id: NodeId
 }
 
-export interface NodeParseContextInput<kind extends NodeKind = NodeKind>
-	extends BaseParseContextInput {
+export interface NodeParseContextInput<
+	kind extends NodeKind = NodeKind
+> extends BaseParseContextInput {
 	kind: kind
 	def: NodeInput<kind>
 }

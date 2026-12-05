@@ -93,14 +93,13 @@ export declare namespace Union {
 		errors: readonly ArkError[]
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "union"
-			inner: Inner
-			errorCtx: ErrorContext
-			reducibleTo: RootKind
-			childKind: UnionChildKind
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "union"
+		inner: Inner
+		errorCtx: ErrorContext
+		reducibleTo: RootKind
+		childKind: UnionChildKind
+	}> {}
 
 	export type Node = UnionNode
 }
@@ -109,8 +108,9 @@ export type DiscriminantErrorContext = {
 	[kind in DiscriminantKind]: DiscriminantErrorContextOf<kind>
 }[DiscriminantKind]
 
-interface DiscriminantErrorContextOf<kind extends DiscriminantKind>
-	extends BaseErrorContext<"discriminant"> {
+interface DiscriminantErrorContextOf<
+	kind extends DiscriminantKind
+> extends BaseErrorContext<"discriminant"> {
 	readonly discriminantKind: kind
 	/**
 	 * the domains or unit values the discriminant expected, with Array for
@@ -935,8 +935,9 @@ export type DiscriminantLocation<
 	kind: kind
 }
 
-export interface Discriminant<kind extends DiscriminantKind = DiscriminantKind>
-	extends DiscriminantLocation<kind> {
+export interface Discriminant<
+	kind extends DiscriminantKind = DiscriminantKind
+> extends DiscriminantLocation<kind> {
 	cases: DiscriminatedCases<kind>
 	// the cyclic branch a case was pruned from, entered in its place
 	members?: { [caseKey in CaseKey<kind>]?: BaseRoot }

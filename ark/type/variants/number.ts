@@ -7,8 +7,10 @@ import type {
 import type { BaseType } from "./base.ts"
 
 /** @ts-ignore cast variance */
-interface Type<out t extends number = number, in out $ = {}>
-	extends BaseType<t, $> {
+interface Type<out t extends number = number, in out $ = {}> extends BaseType<
+	t,
+	$
+> {
 	divisibleBy(schema: Divisor.Schema, message?: MessageConfig<"divisor">): this
 
 	atLeast(

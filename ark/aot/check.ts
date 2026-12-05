@@ -217,7 +217,7 @@ export const check = (
 	}
 	const reached = new Set<string>()
 	try {
-		for (let batch = files; batch.length; ) {
+		for (let batch = files; batch.length;) {
 			for (const file of batch) {
 				const result = request(
 					"check",

@@ -166,6 +166,7 @@
 		"drizzle-orm": "0.45.4",
 		"elysia": "1.4.30",
 		"esbuild": "0.25.10",
+		"eslint": "9.37.0",
 		"fast-check": "4.10.2",
 		"hono": "4.13.13",
 		"react": "19.2.9",

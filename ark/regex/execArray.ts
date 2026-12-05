@@ -29,8 +29,8 @@ interface RegexIndicesArray<
 	patternAndCaptures extends IndexedCaptures,
 	namedCaptures extends NamedCaptures
 > extends DynamicBase<{
-		[i in keyof patternAndCaptures]: indexRangeOf<patternAndCaptures[i]>
-	}> {
+	[i in keyof patternAndCaptures]: indexRangeOf<patternAndCaptures[i]>
+}> {
 	groups: keyof namedCaptures extends never ? undefined
 	:	{ [k in keyof namedCaptures]: indexRangeOf<namedCaptures[k]> }
 }

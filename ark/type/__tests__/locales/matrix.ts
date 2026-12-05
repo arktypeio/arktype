@@ -285,9 +285,11 @@ export const fixturesOf = (jitless: boolean): [string, type.Any, unknown][] => {
 	)
 	add("union boolean | null", $.type("boolean | null"), 1)
 	add("union of lengths", $.type("(string >= 3) | (string <= 0)"), "a")
-	add("union of array lengths", $.type("(unknown[] >= 3) | (unknown[] <= 0)"), [
-		0
-	])
+	add(
+		"union of array lengths",
+		$.type("(unknown[] >= 3) | (unknown[] <= 0)"),
+		[0]
+	)
 	add("union of signs", $.type("(number < -10) | (number >= 0)"), -1)
 	add("union of decimals", $.type("1.5 | 2.5 | 3.5"), 4)
 	add(
@@ -381,9 +383,11 @@ export const fixturesOf = (jitless: boolean): [string, type.Any, unknown][] => {
 		$.type("string >= 3").describe("ein Benutzername"),
 		"a"
 	)
-	add("described array length", $.type("unknown[] >= 2").describe("ein Paar"), [
-		0
-	])
+	add(
+		"described array length",
+		$.type("unknown[] >= 2").describe("ein Paar"),
+		[0]
+	)
 	add(
 		"actual suppressed",
 		$.type("string >= 8").configure({ actual: () => "" }),

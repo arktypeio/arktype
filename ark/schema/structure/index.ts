@@ -40,14 +40,13 @@ export declare namespace Index {
 		readonly value: BaseRoot
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "index"
-			inner: Inner
-			prerequisite: object
-			stacks: true
-			childKind: RootKind
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "index"
+		inner: Inner
+		prerequisite: object
+		stacks: true
+		childKind: RootKind
+	}> {}
 
 	export type Node = IndexNode
 }

@@ -54,9 +54,11 @@ export type isGenericExport<v> =
 	: false
 
 type inferModule<m, side extends "in" | "out"> = {
-	[k in Exclude<keyof m, noSuggest> as isGenericExport<m[k]> extends true ?
-		never
-	:	k]: [m[k]] extends [anyOrNever] ? m[k]
+	[
+		k in Exclude<keyof m, noSuggest> as isGenericExport<m[k]> extends true ?
+			never
+		:	k
+	]: [m[k]] extends [anyOrNever] ? m[k]
 	: [m[k]] extends [{ [arkKind]: "module" }] ? inferModule<m[k], side>
 	: [m[k]] extends [{ [inferred]: unknown; infer: unknown; inferIn: unknown }] ?
 		m[k][side extends "out" ? "infer" : "inferIn"]
@@ -70,8 +72,9 @@ export const BoundModule: new <exports extends {}, $ extends {}>(
 	$: $
 ) => BoundModule<exports, $> = RootModule as never
 
-export interface BoundModule<exports extends {}, $>
-	extends RootModule<bindExportsToScope<exports, $>> {}
+export interface BoundModule<exports extends {}, $> extends RootModule<
+	bindExportsToScope<exports, $>
+> {}
 
 export type bindExportsToScope<exports, $> = {
 	[k in keyof exports]: instantiateExport<exports[k], $>

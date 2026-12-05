@@ -31,14 +31,13 @@ export declare namespace MinLength {
 
 	export interface ErrorContext extends BaseErrorContext<"minLength">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "minLength"
-			inner: Inner
-			prerequisite: LengthBoundableData
-			reducibleTo: "intersection"
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "minLength"
+		inner: Inner
+		prerequisite: LengthBoundableData
+		reducibleTo: "intersection"
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = MinLengthNode
 }

@@ -65,14 +65,13 @@ export declare namespace Sequence {
 		readonly postfix?: array<BaseRoot>
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "sequence"
-			inner: Inner
-			prerequisite: array
-			reducibleTo: "sequence"
-			childKind: RootKind
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "sequence"
+		inner: Inner
+		prerequisite: array
+		reducibleTo: "sequence"
+		childKind: RootKind
+	}> {}
 
 	export type Node = SequenceNode
 }

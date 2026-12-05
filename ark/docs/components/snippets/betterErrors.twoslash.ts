@@ -12,6 +12,7 @@ versions[2] must be a number or a string*/
 	summary: string
 }
 
+// oxlint-disable-next-line no-unused-vars -- `e` is read by its type predicate
 const narrowMessage = (e: ArkErrors): e is RuntimeErrors => true
 
 // ---cut---

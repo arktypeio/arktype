@@ -28,8 +28,7 @@ export type setImplementationOf<d extends BaseNodeDeclaration> =
 		// there must be a reduce implementation
 		(d["reducibleTo"] extends d["kind"] ? {} : { reduce: {} })
 
-export interface UnknownSetImplementation
-	extends CommonSetImplementationInput<BaseNodeDeclaration> {
+export interface UnknownSetImplementation extends CommonSetImplementationInput<BaseNodeDeclaration> {
 	intersections: UnknownIntersectionMap
 }
 

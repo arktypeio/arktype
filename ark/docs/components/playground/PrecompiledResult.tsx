@@ -122,12 +122,10 @@ export const PrecompiledResult = ({
 				source,
 				js,
 				optimize
-			).catch(
-				(e: unknown): Awaited<ReturnType<typeof writePrecompiled>> => ({
-					written: [],
-					refusals: { Thing: e instanceof Error ? e.message : String(e) }
-				})
-			)
+			).catch((e: unknown): Awaited<ReturnType<typeof writePrecompiled>> => ({
+				written: [],
+				refusals: { Thing: e instanceof Error ? e.message : String(e) }
+			}))
 			if (!written.length) {
 				return show({
 					code: "",

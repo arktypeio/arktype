@@ -35,14 +35,13 @@ export declare namespace NotEqual {
 
 	export interface ErrorContext extends BaseErrorContext<"notEqual">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "notEqual"
-			inner: Inner
-			stacks: true
-			prerequisite: number | Date
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "notEqual"
+		inner: Inner
+		stacks: true
+		prerequisite: number | Date
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = NotEqualNode
 }

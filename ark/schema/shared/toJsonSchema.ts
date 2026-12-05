@@ -221,18 +221,24 @@ export declare namespace ToJsonSchema {
 		value: Unjsonifiable
 	}
 
-	export interface ArrayObjectContext
-		extends BaseContext<"arrayObject", JsonSchema.Array> {
+	export interface ArrayObjectContext extends BaseContext<
+		"arrayObject",
+		JsonSchema.Array
+	> {
 		object: JsonSchema.Object
 	}
 
-	export interface ArrayPostfixContext
-		extends BaseContext<"arrayPostfix", VariadicArraySchema> {
+	export interface ArrayPostfixContext extends BaseContext<
+		"arrayPostfix",
+		VariadicArraySchema
+	> {
 		elements: readonly JsonSchema[]
 	}
 
-	export interface ArrayPrefixContext
-		extends BaseContext<"arrayPrefix", JsonSchema.Array> {
+	export interface ArrayPrefixContext extends BaseContext<
+		"arrayPrefix",
+		JsonSchema.Array
+	> {
 		elements: readonly JsonSchema[]
 		/** the elements after the prefix, if any */
 		items?: JsonSchema
@@ -246,8 +252,10 @@ export declare namespace ToJsonSchema {
 		domain: satisfy<Domain, "symbol" | "bigint" | "undefined">
 	}
 
-	export interface IndexKeyContext
-		extends BaseContext<"indexKey", JsonSchema.Object> {
+	export interface IndexKeyContext extends BaseContext<
+		"indexKey",
+		JsonSchema.Object
+	> {
 		key: JsonSchema.String
 		value: JsonSchema
 	}
@@ -256,19 +264,25 @@ export declare namespace ToJsonSchema {
 		out: JsonSchema | null
 	}
 
-	export interface PatternFlagsContext
-		extends BaseContext<"patternFlags", JsonSchema.String> {
+	export interface PatternFlagsContext extends BaseContext<
+		"patternFlags",
+		JsonSchema.String
+	> {
 		pattern: string
 		flags: string
 	}
 
-	export interface PatternIntersectionContext
-		extends BaseContext<"patternIntersection", StringSchemaWithPattern> {
+	export interface PatternIntersectionContext extends BaseContext<
+		"patternIntersection",
+		StringSchemaWithPattern
+	> {
 		pattern: string
 	}
 
-	export interface PredicateContext
-		extends BaseContext<"predicate", JsonSchema> {
+	export interface PredicateContext extends BaseContext<
+		"predicate",
+		JsonSchema
+	> {
 		predicate: Predicate
 	}
 
@@ -281,22 +295,28 @@ export declare namespace ToJsonSchema {
 		| RequiredSymbolKeyContext
 		| OptionalSymbolKeyContext
 
-	interface IndexSymbolKeyContext
-		extends BaseContext<"symbolKey", JsonSchema.Object> {
+	interface IndexSymbolKeyContext extends BaseContext<
+		"symbolKey",
+		JsonSchema.Object
+	> {
 		key: null
 		value: JsonSchema
 		optional: false
 	}
 
-	interface RequiredSymbolKeyContext
-		extends BaseContext<"symbolKey", JsonSchema.Object> {
+	interface RequiredSymbolKeyContext extends BaseContext<
+		"symbolKey",
+		JsonSchema.Object
+	> {
 		key: symbol
 		value: JsonSchema
 		optional: false
 	}
 
-	interface OptionalSymbolKeyContext
-		extends BaseContext<"symbolKey", JsonSchema.Object> {
+	interface OptionalSymbolKeyContext extends BaseContext<
+		"symbolKey",
+		JsonSchema.Object
+	> {
 		key: symbol
 		value: JsonSchema
 		optional: true
@@ -453,7 +473,8 @@ export declare namespace ToJsonSchema {
 	}
 
 	export interface Context
-		extends Required<Omit<Options, "discriminator" | "io">>,
+		extends
+			Required<Omit<Options, "discriminator" | "io">>,
 			Pick<Options, "discriminator" | "io"> {
 		fallback: HandlerByCode
 	}

@@ -90,8 +90,9 @@ type ArkErrorsByCode = {
 		WrittenErrorContext<code>
 }
 
-export interface WrittenErrorContext<code extends ArkErrorCode>
-	extends DerivableErrorContext<code> {
+export interface WrittenErrorContext<
+	code extends ArkErrorCode
+> extends DerivableErrorContext<code> {
 	data: getAssociatedDataForError<code>
 	path: PropertyKey[]
 	meta?: ArkEnv.meta
@@ -127,11 +128,11 @@ const hasInstance = Function.prototype[Symbol.hasInstance]
  * check in the order each failed, as a standalone validator returns them.
  */
 export class ArkErrors extends BaseArkErrors {
-	declare _: ArkError[];
+	declare _: ArkError[]
 	// how many of the errors added have been written
-	declare [writtenKey]: number;
+	declare [writtenKey]: number
 	// the locale they're written in, selected when they're first read
-	declare [localeKey]: Locale.Resolved | undefined;
+	declare [localeKey]: Locale.Resolved | undefined
 	declare [configKey]: ResolvedConfig
 
 	constructor(config: ResolvedConfig) {
@@ -307,8 +308,8 @@ type UnreadErrors = new (
 // with the errors' own keys, and each is released once they're found
 const UnreadErrors: UnreadErrors = /* @__PURE__ */ (() => {
 	class Unread {
-		declare [configKey]: ResolvedConfig;
-		declare [writtenKey]: number;
+		declare [configKey]: ResolvedConfig
+		declare [writtenKey]: number
 		declare [localeKey]: Locale.Resolved | undefined
 		#node: BaseNode | undefined
 		#data: unknown

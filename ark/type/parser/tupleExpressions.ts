@@ -394,8 +394,9 @@ type isCyclicMorphKey<k, $> =
 type detachScopeFor<def, $> =
 	[$] extends [anyOrNever] ? $
 	: [keyof $] extends [never] ? $
-	: | collectReachableKeys<matchingKeysInDef<def, keyof $>, $>
-	| (AmbientKey & keyof $) extends infer keys ?
+	:
+		| collectReachableKeys<matchingKeysInDef<def, keyof $>, $>
+		| (AmbientKey & keyof $) extends infer keys ?
 		[keys] extends [never] ? {}
 		: true extends isCyclicMorphKey<keys, $> ? $
 		: intersectUnion<

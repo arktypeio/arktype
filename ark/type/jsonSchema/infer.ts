@@ -570,16 +570,16 @@ export type mayBeAny<t> =
  * whole domain. Non-array objects have no clean display, so keeping them
  * without arrays keeps everything */
 export type jsonValuesWithout<rejected> =
-	| (string extends rejected ? never : string)
-	| (number extends rejected ? never : number)
-	| (boolean extends rejected ? never : boolean)
-	| (null extends rejected ? never : null)
-	| (array extends rejected ?
-			JsonObject extends rejected ?
-				never
-			:	unknown
-	  : JsonObject extends rejected ? unknown[]
-	  : object | unknown[]) extends infer kept ?
+		| (string extends rejected ? never : string)
+		| (number extends rejected ? never : number)
+		| (boolean extends rejected ? never : boolean)
+		| (null extends rejected ? never : null)
+		| (array extends rejected ?
+				JsonObject extends rejected ?
+					never
+				:	unknown
+		  : JsonObject extends rejected ? unknown[]
+		  : object | unknown[]) extends infer kept ?
 		[string | number | boolean | null | object] extends [kept] ?
 			unknown
 		:	kept

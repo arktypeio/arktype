@@ -107,9 +107,10 @@ const normalizedSequence = (
 	const prefix = raw.prefix?.slice() ?? []
 	const defaultables =
 		(loose$ ?
-			raw.defaultables?.map(
-				([node, value]): Sequence.DefaultableElement => [widen(node), value]
-			)
+			raw.defaultables?.map(([node, value]): Sequence.DefaultableElement => [
+				widen(node),
+				value
+			])
 		:	raw.defaultables?.slice()) ?? []
 	const optionals =
 		(loose$ ? raw.optionals?.map(widen) : raw.optionals?.slice()) ?? []

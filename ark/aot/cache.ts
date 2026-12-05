@@ -279,7 +279,7 @@ export const createSnapshotCheck = (
 		const asked: Snapshot["asked"] = []
 		// read from the cache, so no record's module is a key every object has
 		const given: Record<string, string> = Object.create(null)
-		for (let next: string | undefined = id; next !== undefined; ) {
+		for (let next: string | undefined = id; next !== undefined;) {
 			const snapshot = cache.snapshot(next)
 			if (!snapshot) return false
 			for (const [file, hash] of snapshot.reads)

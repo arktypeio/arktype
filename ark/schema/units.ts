@@ -242,12 +242,11 @@ export const precompileInPlace = (
 		names
 	).compile()
 	const traversals = unitFn(
-		Object.values(link.dependencies).map(
-			([node, kind]): Fn =>
-				kind === "Allows" || !node.tfs ?
-					(unbound?.get(node)?.[kind === "Allows" ? 0 : 1] ?? node[`t${kind}`]!)
-				: kind === "Apply" ? node.c.applyInPlace!
-				: node.c.transformInPlace!
+		Object.values(link.dependencies).map(([node, kind]): Fn =>
+			kind === "Allows" || !node.tfs ?
+				(unbound?.get(node)?.[kind === "Allows" ? 0 : 1] ?? node[`t${kind}`]!)
+			: kind === "Apply" ? node.c.applyInPlace!
+			: node.c.transformInPlace!
 		),
 		[...link.refs.keys()]
 	)

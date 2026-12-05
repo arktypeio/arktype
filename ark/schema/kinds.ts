@@ -308,6 +308,8 @@ export type mutableInnerOfKind<kind extends NodeKind> =
 export type errorCtx<code extends ArkErrorCode> = ErrorContextsByCode[code]
 
 export type NodeErrorContextsByKind = {
-	[kind in NodeKind as Declaration<kind>["errorCtx"] extends null ? never
-	:	kind]: Declaration<kind>["errorCtx"]
+	[
+		kind in NodeKind as Declaration<kind>["errorCtx"] extends null ? never
+		:	kind
+	]: Declaration<kind>["errorCtx"]
 }

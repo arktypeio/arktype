@@ -174,8 +174,8 @@ export type optionalKeyOf<o> = Exclude<keyof o, requiredKeyOf<o>>
 export type merge<base, props> =
 	base extends unknown ?
 		props extends unknown ?
-			| (keyof base & keyof props)
-			| (typeof brand & (keyof base | keyof props)) extends never ?
+				| (keyof base & keyof props)
+				| (typeof brand & (keyof base | keyof props)) extends never ?
 				show<base & props>
 			: typeof brand extends keyof props ?
 				show<

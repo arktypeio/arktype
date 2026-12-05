@@ -33,18 +33,16 @@ export declare namespace NotEqualLength {
 	export type Schema = ExpandedSchema | number
 
 	export interface ErrorContext
-		extends BaseErrorContext<"notEqualLength">,
-			Inner {}
+		extends BaseErrorContext<"notEqualLength">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "notEqualLength"
-			inner: Inner
-			stacks: true
-			reducibleTo: "intersection"
-			prerequisite: LengthBoundableData
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "notEqualLength"
+		inner: Inner
+		stacks: true
+		reducibleTo: "intersection"
+		prerequisite: LengthBoundableData
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = NotEqualLengthNode
 }

@@ -1040,11 +1040,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				scanChoosing(bundlerResolveOf(context, isTransformedId), scanned),
 			realCwd()
 		)
-			.catch(
-				(e: unknown): ProgramScan<BundleScan> => ({
-					warnings: [unreadMessageOf(e)]
-				})
-			)
+			.catch((e: unknown): ProgramScan<BundleScan> => ({
+				warnings: [unreadMessageOf(e)]
+			}))
 			.then(scan => {
 				pending.warnings = scan.warnings
 				if (scan.read) scansByBuild.set(build, scan.read)
@@ -1202,11 +1200,9 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 					!transformedFilter.exclude.test(path),
 				scanned => scanChoosing(esbuildResolve, scanned),
 				realCwd()
-			).catch(
-				(e: unknown): ProgramScan<[ScannedProgram, ScannedUsage]> => ({
-					warnings: [unreadMessageOf(e)]
-				})
-			)
+			).catch((e: unknown): ProgramScan<[ScannedProgram, ScannedUsage]> => ({
+				warnings: [unreadMessageOf(e)]
+			}))
 			const warnings = (result.warnings ?? []).map(text => ({ text }))
 			if (!result.read) return { warnings }
 			const [scanned, usage] = result.read

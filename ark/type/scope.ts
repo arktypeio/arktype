@@ -187,10 +187,9 @@ type normalizeAmbientEntry<v> =
 // a `#private` key is never what a reference resolves, so it's not one
 // a definition can be checked or completed against either
 type normalizeAmbientRecord<ambient> = {
-	[k in Exclude<
-		keyof ambient,
-		arkKind | PrivateDeclaration
-	>]: normalizeAmbientEntry<ambient[k]>
+	[
+		k in Exclude<keyof ambient, arkKind | PrivateDeclaration>
+	]: normalizeAmbientEntry<ambient[k]>
 } & unknown
 
 type normalizeAmbient<ambient> =
@@ -231,8 +230,10 @@ type importedModuleOf<$> =
 	:	Module<importsOf<$>>
 
 type importsOf<$> = {
-	[k in keyof $ as k extends unexportedKey ? never
-	:	PrivateDeclaration<k & string>]: $[k]
+	[
+		k in keyof $ as k extends unexportedKey ? never
+		:	PrivateDeclaration<k & string>
+	]: $[k]
 } & unknown
 
 interface AmbientArgument<in out ambient> {
@@ -244,8 +245,10 @@ type validateAmbientArgument<ambient> =
 		AmbientArgument<ambient>[ambient extends unknown ? "validated" : never]
 	:	ambient
 
-export interface ArkScopeConfig<ambient = AmbientInput>
-	extends Omit<ArkSchemaScopeConfig, "ambient"> {
+export interface ArkScopeConfig<ambient = AmbientInput> extends Omit<
+	ArkSchemaScopeConfig,
+	"ambient"
+> {
 	ambient?: validateAmbientArgument<ambient> | undefined
 }
 
@@ -455,8 +458,9 @@ type PreparsedResolution = PreparsedNodeResolution
 type bootstrapAliases<def, ambient = unknown> = withAmbient<
 	[keyof def & GenericDeclaration] extends [never] ? bootstrapNonGenerics<def>
 	:	bootstrapNonGenerics<def> & {
-			[k in keyof def &
-				GenericDeclaration as extractGenericName<k>]: GenericAst<
+			[
+				k in keyof def & GenericDeclaration as extractGenericName<k>
+			]: GenericAst<
 				parseValidGenericParams<
 					extractGenericParameters<k>,
 					bootstrapAliases<def, ambient>

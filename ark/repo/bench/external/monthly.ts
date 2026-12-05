@@ -215,13 +215,11 @@ const report = () => {
 	const claimsBefore: ClaimsCheck = JSON.parse(kept("claimsBefore.json"))
 	const claimsAfter = checkClaims()
 	const data = changedIn(dataPaths)
-	const files = data.map(
-		(path): FileChange => ({
-			path,
-			before: atHead(path),
-			after: inTree(path)
-		})
-	)
+	const files = data.map((path): FileChange => ({
+		path,
+		before: atHead(path),
+		after: inTree(path)
+	}))
 	const changed = isMeaningful(files)
 	const derived = changed ? derive(claimsAfter) : { regenerated: [] }
 

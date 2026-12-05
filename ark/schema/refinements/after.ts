@@ -26,13 +26,12 @@ export declare namespace After {
 
 	export interface ErrorContext extends BaseErrorContext<"after">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "after"
-			inner: Inner
-			prerequisite: Date
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "after"
+		inner: Inner
+		prerequisite: Date
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = AfterNode
 }

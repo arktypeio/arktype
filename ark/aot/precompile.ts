@@ -4552,7 +4552,7 @@ export class Precompiler {
 		}
 		if (new Set(optimizeBySite.values()).size < 2) return optimizeBySite
 		const compiled = new Set<unknown>()
-		for (let found = true; found; ) {
+		for (let found = true; found;) {
 			found = false
 			for (const [site, optimize] of optimizeBySite) {
 				const roots = rootsIn(site.value)
@@ -6388,7 +6388,7 @@ export class Precompiler {
 			if (this.calledParamOf(fn, module)) quiet.push(fn)
 			else if (!binding.exportNames.length) unread.push([fn, binding])
 		}
-		for (let grew = true; grew; ) {
+		for (let grew = true; grew;) {
 			grew = false
 			for (const [fn, binding] of unread) {
 				if (
@@ -7316,7 +7316,7 @@ export class Precompiler {
 				// a Scope parses an alias only once a definition resolves it
 				(
 					hasArkKind(candidate.state.value, "scope") &&
-					this.interpreter.holesIn(candidate.state.value).has(value)
+						this.interpreter.holesIn(candidate.state.value).has(value)
 				) ?
 					`the build can't tell how a Scope holds \`${origin.snippetOf(node)}\` before arktype resolves its aliases`
 				:	`\`${origin.snippetOf(node)}\` is passed as a value rather than a definition, so it must be static`,

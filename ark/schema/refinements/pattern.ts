@@ -46,14 +46,13 @@ export declare namespace Pattern {
 
 	export interface ErrorContext extends BaseErrorContext<"pattern">, Inner {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "pattern"
-			inner: Inner
-			stacks: true
-			prerequisite: string
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "pattern"
+		inner: Inner
+		stacks: true
+		prerequisite: string
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = PatternNode
 }

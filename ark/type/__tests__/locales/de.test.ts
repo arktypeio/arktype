@@ -28,13 +28,11 @@ contextualize(() => {
 			Object.keys(en.keywordPhrases)
 		)
 		attest(Object.keys(de.nouns).sort()).equals(Object.keys(en.nouns).sort())
-		attest(
-			(): Locale.Complete => ({
-				...de,
-				// @ts-expect-error
-				keywordPhrases: {}
-			})
-		).type.errors("is missing")
+		attest((): Locale.Complete => ({
+			...de,
+			// @ts-expect-error
+			keywordPhrases: {}
+		})).type.errors("is missing")
 	})
 
 	it("renders every code and variant", () => {

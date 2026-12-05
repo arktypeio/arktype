@@ -23,8 +23,9 @@ export declare namespace Predicate {
 		| ExpandedSchema<predicate>
 		| predicate
 
-	export interface ExpandedSchema<predicate extends Predicate = Predicate>
-		extends BaseNodeInput {
+	export interface ExpandedSchema<
+		predicate extends Predicate = Predicate
+	> extends BaseNodeInput {
 		readonly predicate: predicate
 	}
 
@@ -39,13 +40,12 @@ export declare namespace Predicate {
 		readonly cause?: unknown
 	}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "predicate"
-			inner: Inner
-			stacks: true
-			errorCtx: ErrorContext
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "predicate"
+		inner: Inner
+		stacks: true
+		errorCtx: ErrorContext
+	}> {}
 
 	export type Node = PredicateNode
 }

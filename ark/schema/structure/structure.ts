@@ -114,13 +114,12 @@ export declare namespace Structure {
 
 	export interface Input extends Inner, BaseNodeInput {}
 
-	export interface Declaration
-		extends declareNode<{
-			kind: "structure"
-			inner: Inner
-			prerequisite: object
-			childKind: StructuralKind
-		}> {}
+	export interface Declaration extends declareNode<{
+		kind: "structure"
+		inner: Inner
+		prerequisite: object
+		childKind: StructuralKind
+	}> {}
 
 	export type Node = StructureNode
 }

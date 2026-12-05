@@ -43,8 +43,9 @@ import type { ArrayType } from "./array.ts"
 import type { instantiateType } from "./instantiate.ts"
 
 /** a Type's validation, each run in the context `withContext` bound */
-export interface BoundType<In = unknown, Out = unknown>
-	extends Callable<(data: unknown) => Out | ArkEnv.onFail> {
+export interface BoundType<In = unknown, Out = unknown> extends Callable<
+	(data: unknown) => Out | ArkEnv.onFail
+> {
 	/** validate and return transformed data or throw */
 	assert: (data: unknown) => Out
 	/** check input without applying morphs */
@@ -552,7 +553,8 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 
 /** @ts-ignore cast variance */
 interface Type<out t = unknown, in out $ = {}>
-	extends Callable<(data: unknown) => distill.Out<t> | ArkEnv.onFail>,
+	extends
+		Callable<(data: unknown) => distill.Out<t> | ArkEnv.onFail>,
 		Inferred<t, $> {
 	/**
 	 * #### cast the way this is inferred

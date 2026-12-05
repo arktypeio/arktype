@@ -48,8 +48,10 @@ import type { BaseType } from "./base.ts"
 import type { instantiateType } from "./instantiate.ts"
 
 /** @ts-ignore cast variance */
-interface Type<out t extends object = object, in out $ = {}>
-	extends BaseType<t, $> {
+interface Type<out t extends object = object, in out $ = {}> extends BaseType<
+	t,
+	$
+> {
 	readonly(): t extends array ? ArrayType<{ readonly [i in keyof t]: t[i] }, $>
 	:	Type<readonlyObjectOf<t>, $>
 
@@ -373,8 +375,9 @@ type partialOf<t> =
 			{
 				[k in keyof t as isInferredDefault<t[k]> extends true ? k : never]: t[k]
 			} & {
-				[k in keyof t as isInferredDefault<t[k]> extends true ? never
-				:	k]?: t[k]
+				[
+					k in keyof t as isInferredDefault<t[k]> extends true ? never : k
+				]?: t[k]
 			}
 		>
 
@@ -396,18 +399,22 @@ type arrayPartialOf<t extends array> =
 			:	{ [k in keyof base]?: base[k] }) &
 				show<
 					{
-						[k in keyof t as k extends typeof brand ? k
-						: k extends pk ?
-							isInferredDefault<t[k]> extends true ?
-								k
+						[
+							k in keyof t as k extends typeof brand ? k
+							: k extends pk ?
+								isInferredDefault<t[k]> extends true ?
+									k
+								:	never
 							:	never
-						:	never]: t[k]
+						]: t[k]
 					} & {
-						[k in keyof t as k extends pk ?
-							isInferredDefault<t[k]> extends true ?
-								never
-							:	k
-						:	never]?: t[k]
+						[
+							k in keyof t as k extends pk ?
+								isInferredDefault<t[k]> extends true ?
+									never
+								:	k
+							:	never
+						]?: t[k]
 					}
 				>
 		:	never
@@ -445,12 +452,16 @@ type selectiveArrayRequired<t extends array, key> =
 			:	arrayBaseOf<t> &
 					show<
 						{
-							[k in keyof t as k extends pk ? Exclude<toArkKey<t, k>, key>
-							: k extends typeof brand ? k
-							: never]: t[k]
+							[
+								k in keyof t as k extends pk ? Exclude<toArkKey<t, k>, key>
+								: k extends typeof brand ? k
+								: never
+							]: t[k]
 						} & {
-							[k in keyof t as k extends pk ? Extract<toArkKey<t, k>, key>
-							:	never]-?: withoutDefault<t[k]>
+							[
+								k in keyof t as k extends pk ? Extract<toArkKey<t, k>, key>
+								:	never
+							]-?: withoutDefault<t[k]>
 						}
 					>
 		:	never
@@ -462,11 +473,16 @@ type selectivePartial<t, key> =
 		t extends unknown ?
 			show<
 				{
-					[k in keyof t as isInferredDefault<t[k]> extends true ? toArkKey<t, k>
-					:	Exclude<toArkKey<t, k>, key>]: t[k]
+					[
+						k in keyof t as isInferredDefault<t[k]> extends true ?
+							toArkKey<t, k>
+						:	Exclude<toArkKey<t, k>, key>
+					]: t[k]
 				} & {
-					[k in keyof t as isInferredDefault<t[k]> extends true ? never
-					:	Extract<toArkKey<t, k>, key>]?: t[k]
+					[
+						k in keyof t as isInferredDefault<t[k]> extends true ? never
+						:	Extract<toArkKey<t, k>, key>
+					]?: t[k]
 				}
 			>
 		:	never
@@ -475,11 +491,16 @@ type selectivePartial<t, key> =
 			selectiveArrayPartial<t, key>
 		:	show<
 				{
-					[k in keyof t as isInferredDefault<t[k]> extends true ? toArkKey<t, k>
-					:	Exclude<toArkKey<t, k>, key>]: t[k]
+					[
+						k in keyof t as isInferredDefault<t[k]> extends true ?
+							toArkKey<t, k>
+						:	Exclude<toArkKey<t, k>, key>
+					]: t[k]
 				} & {
-					[k in keyof t as isInferredDefault<t[k]> extends true ? never
-					:	Extract<toArkKey<t, k>, key>]?: t[k]
+					[
+						k in keyof t as isInferredDefault<t[k]> extends true ? never
+						:	Extract<toArkKey<t, k>, key>
+					]?: t[k]
 				}
 			>
 	:	never
@@ -492,18 +513,22 @@ type selectiveArrayPartial<t extends array, key> =
 			:	arrayBaseOf<t> &
 					show<
 						{
-							[k in keyof t as k extends pk ?
-								isInferredDefault<t[k]> extends true ?
-									toArkKey<t, k>
-								:	Exclude<toArkKey<t, k>, key>
-							: k extends typeof brand ? k
-							: never]: t[k]
+							[
+								k in keyof t as k extends pk ?
+									isInferredDefault<t[k]> extends true ?
+										toArkKey<t, k>
+									:	Exclude<toArkKey<t, k>, key>
+								: k extends typeof brand ? k
+								: never
+							]: t[k]
 						} & {
-							[k in keyof t as k extends pk ?
-								isInferredDefault<t[k]> extends true ?
-									never
-								:	Extract<toArkKey<t, k>, key>
-							:	never]?: t[k]
+							[
+								k in keyof t as k extends pk ?
+									isInferredDefault<t[k]> extends true ?
+										never
+									:	Extract<toArkKey<t, k>, key>
+								:	never
+							]?: t[k]
 						}
 					>
 		:	never
@@ -581,11 +606,13 @@ type extractTuple<
 	:	acc
 
 type intersectedPropKeyOf<o, base, excluded = never> = keyof {
-	[k in Exclude<keyof o, excluded> as k extends keyof base ?
-		isInheritedKey<o, base, k> extends true ?
-			never
+	[
+		k in Exclude<keyof o, excluded> as k extends keyof base ?
+			isInheritedKey<o, base, k> extends true ?
+				never
+			:	k
 		:	k
-	:	k]: 0
+	]: 0
 }
 
 type isInheritedKey<o, base, k extends keyof o & keyof base> =
@@ -695,23 +722,26 @@ type constructMapped<t, transformed extends listable<MappedTypeProp>> = show<
 
 type fromTypeProps<t, props extends array<MappedTypeProp>> = show<
 	{
-		[prop in props[number] as Extract<
-			applyHomomorphicOptionality<t, prop>,
-			{ kind: "required" }
-		>["key"]]: prop["value"][inferred]
+		[
+			prop in props[number] as Extract<
+				applyHomomorphicOptionality<t, prop>,
+				{ kind: "required" }
+			>["key"]
+		]: prop["value"][inferred]
 	} & {
-		[prop in props[number] as Extract<
-			applyHomomorphicOptionality<t, prop>,
-			{ kind: "optional"; default?: never }
-		>["key"]]?: prop["value"][inferred]
+		[
+			prop in props[number] as Extract<
+				applyHomomorphicOptionality<t, prop>,
+				{ kind: "optional"; default?: never }
+			>["key"]
+		]?: prop["value"][inferred]
 	} & {
-		[prop in props[number] as Extract<
-			applyHomomorphicOptionality<t, prop>,
-			{ kind: "optional"; default: unknown }
-		>["key"]]: withDefault<
-			prop["value"][inferred],
-			prop["default" & keyof prop]
-		>
+		[
+			prop in props[number] as Extract<
+				applyHomomorphicOptionality<t, prop>,
+				{ kind: "optional"; default: unknown }
+			>["key"]
+		]: withDefault<prop["value"][inferred], prop["default" & keyof prop]>
 	}
 >
 

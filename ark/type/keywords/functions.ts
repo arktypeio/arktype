@@ -370,9 +370,7 @@ export const emptyCollectionDefaults = {
 }
 
 // returns a thunk producing a fresh array copy on each call
-export const arrayDefault = (
-	elements: readonly unknown[]
-): (() => unknown[]) =>
+export const arrayDefault = (elements: readonly unknown[]): (() => unknown[]) =>
 	elements.some(e => e instanceof Date) ?
 		() => elements.map(e => (e instanceof Date ? new Date(e) : e))
 	:	() => [...elements]

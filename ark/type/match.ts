@@ -433,10 +433,12 @@ type finalizeMatchParser<
 		Match<ctx["input"], ctx["cases"]>
 	:	never
 
-export interface Match<in out In = any, in out cases extends Morph[] = Morph[]>
-	extends Inferred<
-		(In: Morph.In<cases[number]>) => Out<ReturnType<cases[number]>>
-	> {
+export interface Match<
+	in out In = any,
+	in out cases extends Morph[] = Morph[]
+> extends Inferred<
+	(In: Morph.In<cases[number]>) => Out<ReturnType<cases[number]>>
+> {
 	<const data extends In>(
 		data: data
 	): {
