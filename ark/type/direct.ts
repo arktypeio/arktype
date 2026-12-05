@@ -125,8 +125,10 @@ type ProbeState = readonly [box: any, ops: ObjOp[], map: Map<symbol, string>]
 // constant array (never reassigned) so V8 keeps its module cell kConst
 const pr: ProbeState[] = []
 
+// typeof, as instanceof's feedback, shared by every site inlining this,
+// goes megamorphic across the shapes of objects checked
 export const dNO = (v: unknown): boolean =>
-	!(v instanceof Object || Object(v) === v)
+	typeof v === "object" ? v === null : typeof v !== "function"
 
 const isCtx = (c: unknown): c is any => !!(c as any)?._e
 
@@ -157,8 +159,8 @@ const probeK = (
 	...extra: any[]
 ): boolean => d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
 
-export const dF = (v: unknown, fn: DirectCheck): boolean =>
-	pr.length > 0 && probe(v, fn)
+export const dF = (v: unknown, fn: DirectCheck, msg?: string): boolean =>
+	pr.length > 0 && probe(v, fn, 0, msg)
 
 const dFail = (
 	v: unknown,
@@ -170,8 +172,11 @@ const dFail = (
 ): boolean =>
 	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 
-// indirect ref keeps cold dFail out-of-line in TurboFan so primitive checks stay within inlining budget
-const coldFail: readonly [typeof dFail] = [dFail]
+// a leaf's failure calls dF through this, which keeps TurboFan from inlining
+// it once a failing call gives it feedback: inlined, it outgrows the budget
+// for the checks inlined beside it (allows moltar 5.2ns base, 7.7ns calling
+// dF directly, 4.6ns through this)
+const coldF: readonly [typeof dF] = [dF]
 
 const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	(f.m = m),
@@ -179,6 +184,20 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	d && (f.d = d),
 	f
 )
+
+// a leaf: its hot path takes only data (and the message a linked call
+// passes), so TurboFan inlines it whole, and failing calls never reach it
+// with a ctx to widen its feedback. .e reports its failure into a ctx
+const dLeaf = (
+	f: DirectCheck,
+	code: ArkErrorCode,
+	desc: string,
+	m: string = desc,
+	d?: string
+): DirectCheck => {
+	f.e = (v, c, msg) => !!f(v) || !c._e(v, code, desc, msg)
+	return dPure(f, m, d)
+}
 
 const lenMax = (n: number, u: string) =>
 	`at most ${n} ${u}${n === 1 ? "" : "s"}`
@@ -482,40 +501,44 @@ export const dSay = ((check: DirectCheck, msg: string): DirectCheck => {
 	return f
 }) satisfies Fn
 
-// leaf primitive checks (each keeps its own function identity and uses coldFail so TurboFan inlines monomorphically)
+// leaf primitive checks (each keeps its own function identity so TurboFan inlines monomorphically)
 
-export const dS: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) => typeof v === "string" || coldFail[0](v, dS, c, "domain", m),
+export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => typeof v === "string" || coldF[0](v, dS, m),
+	"domain",
 	"a string"
 )
 
-export const dN: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) => Number.isFinite(v) || coldFail[0](v, dN, c, "domain", m),
+export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => Number.isFinite(v) || coldF[0](v, dN, m),
+	"domain",
 	"a number"
 )
 
-export const dB: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) =>
-		typeof v === "boolean" || coldFail[0](v, dB, c, "discriminant", m),
+export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => typeof v === "boolean" || coldF[0](v, dB, m),
+	"discriminant",
 	"boolean"
 )
 
-export const dO: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) => !dNO(v) || dFail(v, dO, c, "domain", m),
+export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => !dNO(v) || coldF[0](v, dO, m),
+	"domain",
 	"an object"
 )
 
-export const dA: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) => Array.isArray(v) || dFail(v, dA, c, "proto", m),
+export const dA: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => Array.isArray(v) || coldF[0](v, dA, m),
+	"proto",
+	"an array",
 	"an array",
 	"an array"
 )
 
-export const dIntCheck: DirectCheck = /* @__PURE__ */ dPure(
-	(v, c, m) =>
-		!isCtx(c) && isTok(v) ?
-			probe(v, dIntCheck, 0, c)
-		:	(v as number) % 1 === 0 || dFail(v, dIntCheck, c, "divisor", m),
+// a probe's token is a symbol, which % throws on
+export const dIntCheck: DirectCheck = /* @__PURE__ */ dLeaf(
+	(v, m) => (isTok(v) ? probe(v, dIntCheck, 0, m) : (v as number) % 1 === 0),
+	"divisor",
 	"an integer"
 )
 
@@ -527,11 +550,9 @@ export const dCheck = ((
 	test: (data: any) => boolean,
 	missDesc?: string
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) =>
-		!isCtx(c) && isTok(v) ?
-			probe(v, f, 0, c)
-		:	test(v) || dFail(v, f, c, code, m, description)
-	return dPure(f, missDesc ?? description)
+	const f: DirectCheck = (v, m) =>
+		isTok(v) ? probe(v, f, 0, m) : !!test(v)
+	return dLeaf(f, code, description, missDesc)
 }) satisfies Fn
 
 export const dMin = ((
@@ -588,27 +609,24 @@ const dStr = (
 ): DirectCheck => {
 	const desc = description ?? (test && `matched by ${(test as RegExp).source}`)
 	const bDesc = basisDesc === 1 ? desc! : (basisDesc ?? "a string")
+	// bounds compared as numbers, never undefined, so each compare stays a float compare
+	const hi = max ?? Infinity
+	const lo = min ?? 0
 	const isFn = typeof test === "function"
-	const f: DirectCheck = (v, c, m) => {
-		if (typeof v !== "string") return dFail(v, f, c, "domain", m, bDesc)
-		if (!isCtx(c)) {
-			return (
-				!(v.length > max! || v.length < min!) &&
-				(!test ||
-					(isFn ?
-						(test as (s: string) => boolean)(v)
-					:	(test as RegExp).test(v)))
-			)
-		}
+	const passes = (s: string): boolean =>
+		!test ||
+		(isFn ? (test as (s: string) => boolean)(s) : (test as RegExp).test(s))
+	const f: DirectCheck = (v, m) =>
+		typeof v === "string" ?
+			v.length <= hi && v.length >= lo && passes(v)
+		:	coldF[0](v, f, m)
+	f.e = (v, c, m) => {
+		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
-		if (
-			test &&
-			!(isFn ? (test as (s: string) => boolean)(v) : (test as RegExp).test(v))
-		)
-			ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
-		if (ok && v.length > max!)
+		if (!passes(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
+		if (ok && v.length > hi)
 			ok = !c._e(v, "maxLength", lenMax(max!, "character"), m)
-		if (ok && v.length < min!)
+		if (ok && v.length < lo)
 			ok = !c._e(v, "minLength", lenMin(min!, "character"), m)
 		return ok
 	}
@@ -640,13 +658,15 @@ export const dSPtP = ((
 	predDesc: string,
 	missDesc = "a string"
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) => {
+	const f: DirectCheck = (v, m) =>
+		typeof v === "string" ? re.test(v) && !!pred(v) : coldF[0](v, f, m)
+	f.e = (v, c, m) => {
 		const e: [ArkErrorCode, string] | 0 =
 			typeof v !== "string" ? ["domain", "a string"]
 			: !re.test(v) ? ["pattern", patDesc]
 			: !pred(v) ? ["predicate", predDesc]
 			: 0
-		return !e || dFail(v, f, c, e[0], m, e[1])
+		return !e || !c._e(v, e[0], e[1], m)
 	}
 	return dPure(f, missDesc)
 }) satisfies Fn
@@ -666,16 +686,19 @@ export const dNR = ((
 	int?: 1,
 	missDesc = "a number"
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) => {
-		if (!Number.isFinite(v)) return dFail(v, f, c, "domain", m, "a number")
-		const badDiv = int && (v as number) % 1
-		if (!isCtx(c))
-			return !(badDiv || (v as number) > most! || (v as number) < least!)
+	const lo = least ?? -Infinity
+	const hi = most ?? Infinity
+	const f: DirectCheck = (v, m) =>
+		Number.isFinite(v) ?
+			!(int && v % 1) && v <= hi && v >= lo
+		:	coldF[0](v, f, m)
+	f.e = (v, c, m) => {
+		if (!Number.isFinite(v)) return !c._e(v, "domain", "a number", m)
 		let ok = true
-		if (badDiv) ok = !c._e(v, "divisor", "an integer", m)
-		if (ok && (v as number) > most!)
+		if (int && v % 1) ok = !c._e(v, "divisor", "an integer", m)
+		if (ok && v > hi)
 			ok = !c._e(v, "max", most ? `at most ${most}` : "non-positive", m)
-		if (ok && (v as number) < least!)
+		if (ok && v < lo)
 			ok = !c._e(v, "min", least ? `at least ${least}` : "non-negative", m)
 		return ok
 	}
@@ -704,16 +727,20 @@ export const dNRX = ((
 	flags = 0,
 	missDesc = "a number"
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) => {
-		if (!Number.isFinite(v)) return dFail(v, f, c, "domain", m, "a number")
-		const badDiv = flags & 1 && (v as number) % 1
-		const badMax = flags & 4 ? (v as number) >= most! : (v as number) > most!
-		const badMin = flags & 2 ? (v as number) <= least! : (v as number) < least!
-		if (!isCtx(c)) return !(badDiv || badMax || badMin)
+	const lo = least ?? -Infinity
+	const hi = most ?? Infinity
+	const badMax = (v: number) => (flags & 4 ? v >= hi : v > hi)
+	const badMin = (v: number) => (flags & 2 ? v <= lo : v < lo)
+	const f: DirectCheck = (v, m) =>
+		Number.isFinite(v) ?
+			!((flags & 1 && v % 1) || badMax(v) || badMin(v))
+		:	coldF[0](v, f, m)
+	f.e = (v, c, m) => {
+		if (!Number.isFinite(v)) return !c._e(v, "domain", "a number", m)
 		let ok = true
-		if (badDiv) ok = !c._e(v, "divisor", "an integer", m)
-		if (ok && badMax) ok = !c._e(v, "max", numBound(most!, flags & 4, 0), m)
-		if (ok && badMin) ok = !c._e(v, "min", numBound(least!, flags & 2, 1), m)
+		if (flags & 1 && v % 1) ok = !c._e(v, "divisor", "an integer", m)
+		if (ok && badMax(v)) ok = !c._e(v, "max", numBound(most!, flags & 4, 0), m)
+		if (ok && badMin(v)) ok = !c._e(v, "min", numBound(least!, flags & 2, 1), m)
 		return ok
 	}
 	return dPure(f, missDesc)
@@ -723,8 +750,8 @@ export const dU = ((
 	value: unknown,
 	description = printValue(value)
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) => v === value || dFail(v, f, c, "unit", m)
-	return dPure(f, description)
+	const f: DirectCheck = (v, m) => v === value || coldF[0](v, f, m)
+	return dLeaf(f, "unit", description)
 }) satisfies Fn
 
 export const dUs = ((
@@ -732,9 +759,8 @@ export const dUs = ((
 	code: ArkErrorCode = "discriminant",
 	description = describeValues(values)
 ): DirectCheck => {
-	const f: DirectCheck = (v, c, m) =>
-		values.includes(v) || dFail(v, f, c, code, m)
-	return dPure(f, description)
+	const f: DirectCheck = (v, m) => values.includes(v) || coldF[0](v, f, m)
+	return dLeaf(f, code, description)
 }) satisfies Fn
 
 // structural and property helpers
@@ -924,7 +950,7 @@ const arrTransform = (data: any, et: DirectTransform): any => {
 	return out
 }
 
-const dStripArr = (data: any, copied?: 1): any => {
+const dStripArr = (data: any): any => {
 	if (holdsOnlyIndices(data)) return data
 	let out: any = data
 	for (const k of [
@@ -933,11 +959,16 @@ const dStripArr = (data: any, copied?: 1): any => {
 	]) {
 		if (typeof k === "string" && arrayIndexMatcher.test(k) && +k < 4294967295)
 			continue
-		if (!copied && out === data) out = copyOf(data)
+		if (out === data) out = copyOf(data)
 		delete out[k]
 	}
 	return out
 }
+
+// a copy to write elements into: slice copies only indices, so a copy that
+// deletes undeclared keys needs no pass over them
+const arrCopy = (data: any, deletes?: number): any =>
+	deletes ? Array.prototype.slice.call(data) : copyOf(data)
 
 const arrDelTransform = (
 	data: any,
@@ -950,10 +981,7 @@ const arrDelTransform = (
 		const cur = data[i]
 		const value = et(cur)
 		if (value === cur) continue
-		if (out === data) {
-			out = copyOf(data)
-			if (deletes) dStripArr(out, 1)
-		}
+		if (out === data) out = arrCopy(data, deletes)
 		out[i] = value
 	}
 	return deletes && out === data ? dStripArr(data) : out
@@ -1044,10 +1072,7 @@ const attachArrFail = (
 								continue
 							}
 							if (Object.is(val, cur)) continue
-							if (out === data) {
-								out = copyOf(data)
-								if (deletes) dStripArr(out, 1)
-							}
+							if (out === data) out = arrCopy(data, deletes)
 							out[i] = val
 						}
 						if (gathered) return gathered
@@ -1061,10 +1086,7 @@ const attachArrFail = (
 							for (let i = 0; i < data.length; i++) {
 								const value = values.transformed(et, data[i], i)
 								if (Object.is(value, data[i])) continue
-								if (out === data) {
-									out = copyOf(data)
-									if (deletes) dStripArr(out, 1)
-								}
+								if (out === data) out = arrCopy(data, deletes)
 								out[i] = value
 							}
 							return values.resolved(
@@ -1564,12 +1586,14 @@ export const dInt = ((
 	const f: DirectCheck = (v, c, msg) => {
 		if (!isCtx(c)) {
 			if (isTok(v)) return probe(v, f, 0, c)
-			return (
-				(!basis || basis(v)) &&
-				refinements.every(r => r(v)) &&
-				(!within || within(v)) &&
-				(!predicates || predicates.every(p => p(v)))
-			)
+			if (basis && !basis(v)) return false
+			for (let i = 0; i < refinements.length; i++)
+				if (!refinements[i](v)) return false
+			if (within && !within(v)) return false
+			if (predicates)
+				for (let i = 0; i < predicates.length; i++)
+					if (!predicates[i](v)) return false
+			return true
 		}
 		let r: number
 		if (basis && (r = run([basis], v, c, msg))) return r > 0
