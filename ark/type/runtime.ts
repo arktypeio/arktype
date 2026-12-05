@@ -927,6 +927,43 @@ export const failsIn = ((
 		ctx._k(apply, data, key, ...missing)
 	:	!(apply as Fn)((data as Record<PropertyKey, unknown>)[key])) satisfies Fn
 
+// A key's check an object's Apply writes as a call, which names the key once
+// where the check it stands for names it at each read. Each returns whether
+// its failure stops the Apply, as _k does, so the Apply writes `!` before it
+
+// applies an optional key's value where data holds it
+export const optKey = ((
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey
+): boolean | undefined => key in data && ctx._k(apply, data, key)) satisfies Fn
+
+// as optKey, applying a value its Allows rejected
+export const optKeyBy = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey
+): boolean | undefined =>
+	key in data &&
+	!allows(data[key as never], ctx) &&
+	ctx._k(apply, data, key)) satisfies Fn
+
+// as optKeyBy, for a required key, which fails as missing what it expects
+export const reqKeyBy = ((
+	ctx: FailureContext,
+	allows: Fn,
+	apply: CompactApply,
+	data: object,
+	key: PropertyKey,
+	expected: string
+): boolean | undefined =>
+	key in data ?
+		!allows(data[key as never], ctx) && ctx._k(apply, data, key)
+	:	failsKey(ctx, data, key, "required", expected)) satisfies Fn
+
 // a union's issue where it's written its own text, expecting what its branches
 // did unless that's what's written
 export const ownIssue = ((site: FailureSite): UnionIssueOf =>

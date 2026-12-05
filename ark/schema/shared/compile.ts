@@ -451,6 +451,16 @@ export abstract class NodeCompiler extends CompiledFunction<
 		)
 	}
 
+	// an optional key's value an Apply fails where data holds it
+	optionalKeyHolds(key: string, fails: string): string {
+		return `!(${key} in data) || !(${fails})`
+	}
+
+	// a required key's value an Apply fails, or its missing key
+	requiredKeyHolds(key: string, fails: string, missing: string): string {
+		return `${key} in data ? !(${fails}) : !${missing}`
+	}
+
 	// a case returning what the next one does falls through to it
 	switch(on: string, cases: readonly SwitchCase[], otherwise: string): this {
 		return this.block(`switch(${on})`, () => {

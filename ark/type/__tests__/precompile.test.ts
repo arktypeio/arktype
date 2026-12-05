@@ -202,8 +202,9 @@ contextualize(() => {
 				`!runtime.failsKey(ctx, data, "kind", "discriminant", "\\"a\\" or \\"b\\"")`
 			)
 		).equals(true)
-		// an optional key's is still applied
-		attest(code.match(/ctx\._k\(/g)?.length).equals(1)
+		// an optional key's is still applied, by a function naming its key once
+		attest(code.match(/ctx\._k\(/g)).equals(null)
+		attest(code.match(/runtime\.optKey\(ctx, /g)?.length).equals(1)
 	})
 
 	it("transforms an array whose items alone transform as its items", () => {

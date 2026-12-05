@@ -2251,7 +2251,8 @@ const passedToFailing = new Map([
 	["failsKey", ["ctx", "data", "key"]],
 	["failsWith", ["ctx", "data"]],
 	["failsKeyWith", ["ctx", "data", "key"]],
-	["failsIn", ["ctx", "apply", "data", "key"]]
+	["failsIn", ["ctx", "apply", "data", "key"]],
+	["reqKeyBy", ["ctx", "allows", "apply", "data", "key"]]
 ])
 
 // the bytes of literals a function must save to be written. esbuild default,

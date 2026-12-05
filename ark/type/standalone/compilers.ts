@@ -158,6 +158,46 @@ class StandaloneCompiler extends TraversalCompiler {
 		return unifies(node)
 	}
 
+	// A speed build's object Apply applies a key's value by a runtime function
+	// that names the key once, where the check it stands for names it at each
+	// read: gzip writes a repeat of a key in fewer bytes than its text, but
+	// not in none. Each runs only where data failed its Allows, and calls what
+	// the check would. A key a keyword checks stays a condition, read by name,
+	// which a function reading the key by its value would slow at every valid
+	// key of invalid data. A size build writes its own forms
+	override optionalKeyHolds(key: string, fails: string): string {
+		if (!this.shortest) {
+			const applied = appliedAt(fails, key)
+			if (applied) {
+				return applied[0] ?
+						`!runtime.optKeyBy(ctx, ${applied[0]}, ${applied[1]}, data, ${key})`
+					:	`!runtime.optKey(ctx, ${applied[1]}, data, ${key})`
+			}
+		}
+		return super.optionalKeyHolds(key, fails)
+	}
+
+	override requiredKeyHolds(
+		key: string,
+		fails: string,
+		missing: string
+	): string {
+		const expected =
+			!this.shortest &&
+			missing.startsWith(`runtime.failsKey(ctx, data, ${key}, "required", `) &&
+			missing.slice(
+				`runtime.failsKey(ctx, data, ${key}, "required", `.length,
+				-1
+			)
+		const applied = expected && appliedAt(fails, key)
+		if (expected && /^"(?:[^"\\]|\\.)*"$/.test(expected) && applied) {
+			return applied[0] ?
+					`!runtime.reqKeyBy(ctx, ${applied[0]}, ${applied[1]}, data, ${key}, ${expected})`
+				:	`!ctx._k(${applied[1]}, data, ${key}, ${expected})`
+		}
+		return super.requiredKeyHolds(key, fails, missing)
+	}
+
 	// a switch over data's domain as its cases' checks: TurboFan lowers each to a
 	// type test, where it compares the strings of a domain it can't fold. A size
 	// build returns them as one expression; a speed build returns each case on
@@ -697,6 +737,24 @@ const unifyMembers = (unit: RootUnit): void => {
 }
 
 const issues = new FirstIssues()
+
+// a read of data's key, as a compiler writes it
+const keyRead = String.raw`data(?:\.[\w$]+|\[[^\]]+\])`
+
+const escapedForRegex = (text: string) =>
+	text.replace(/[$()*+.?[\\\]^{|}]/g, "\\$&")
+
+// what applies a key's value where a key's check fails it: its Allows, where
+// it's checked first, and its Apply
+const appliedAt = (
+	fails: string,
+	key: string
+): [allows: string | undefined, apply: string] | undefined => {
+	const match = new RegExp(
+		String.raw`^(?:!(?:/\* @__NOINLINE__ \*/ )?([\w$]+)\(${keyRead}, ctx\) && )?ctx\._k\(([\w$]+), data, ${escapedForRegex(key)}\)$`
+	).exec(fails)
+	return match ? [match[1], match[2]] : undefined
+}
 
 const unitsReportingIssues = new WeakSet<RootUnit>()
 
