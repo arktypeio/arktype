@@ -920,11 +920,35 @@ const minStickyLength = 16
 
 const stickyCopies = /* @__PURE__ */ new WeakMap<RegExp, RegExp>()
 
+const makeSticky = (pattern: RegExp): RegExp => {
+	const body = pattern.source.slice(1, -1)
+	const flags = `${pattern.flags}y`
+	let atom: string
+	let min: number
+	if (body.endsWith("*")) {
+		atom = body.slice(0, -1)
+		min = 0
+	} else if (body.endsWith("+")) {
+		atom = body.slice(0, -1)
+		min = 1
+	} else {
+		const brace = body.lastIndexOf("{")
+		atom = body.slice(0, brace)
+		min = +body.slice(brace + 1, -2)
+	}
+	// unrolling 16x lets V8 Irregexp check bounds once per 16 chars instead of
+	// every char; fall back when min > minStickyLength, u-flag needs code-point
+	// count > 1, or atom is large
+	if (min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32)
+		return new RegExp(body, flags)
+	return new RegExp(`(?:${atom.repeat(16)})*${atom}*`, flags)
+}
+
 export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
 	if (data.length < minStickyLength) return pattern.test(data)
 	let sticky = stickyCopies.get(pattern)
 	if (!sticky) {
-		sticky = new RegExp(pattern.source.slice(1, -1), `${pattern.flags}y`)
+		sticky = makeSticky(pattern)
 		stickyCopies.set(pattern, sticky)
 	}
 	sticky.lastIndex = 0

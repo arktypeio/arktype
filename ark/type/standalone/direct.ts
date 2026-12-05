@@ -1118,10 +1118,13 @@ const writeDirectShape = (
 			)
 		}
 		const instance = js.ref(pat.instance)
-		if (pat.jsCond!(js, "data") === `${instance}.test(data)`) {
+		if (
+			pat.isRepeated ||
+			pat.jsCond!(js, "data") === `${instance}.test(data)`
+		) {
 			const defDesc = `matched by ${pat.instance.source}`
 			return writeCall(
-				"dSPt",
+				pat.isRepeated ? "dRep" : "dSPt",
 				instance,
 				patSite.description === defDesc ?
 					basisArg || missArg ?

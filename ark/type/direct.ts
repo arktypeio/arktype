@@ -17,10 +17,13 @@ import {
 	issueLineOf,
 	labelsValues,
 	listedIssue,
+	matchesRepeated,
 	messageOf,
 	pipeApplied,
 	pipeChecked,
 	pipeTransformed,
+	rejected,
+	rejects,
 	rewritesUnions,
 	runtimeConfig,
 	setOwnValue,
@@ -647,6 +650,26 @@ export const dSPt = ((
 		missDesc,
 		isPred
 	)) satisfies Fn
+
+// repeated-atom pattern: caches the last rejected string so an array's error pass needn't rescan it
+export const dRep = ((
+	re: RegExp,
+	description?: string,
+	basisDesc?: string | 1,
+	missDesc?: string | 1
+): DirectCheck => {
+	const desc = description ?? `matched by ${re.source}`
+	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
+	const test = (s: unknown) => matchesRepeated(re, s as string)
+	const f: DirectCheck = (v, m) =>
+		typeof v === "string" ? test(v) || rejected(test, v) : coldF[0](v, f, m)
+	f.e = (v, c, m) =>
+		typeof v !== "string" ?
+			!c._e(v, "domain", bDesc, m)
+		:	!rejects(test, v) || !c._e(v, "pattern", desc, m)
+	f.m = missDesc === 1 ? desc : (missDesc ?? "a string")
+	return f
+}) satisfies Fn
 
 // flat string + pattern + keyword predicate (e.g. string.numeric)
 export const dSPtP = ((

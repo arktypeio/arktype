@@ -3078,6 +3078,7 @@ const directMsgFactories = new Set([
 	"dNR",
 	"dNRX",
 	"dSPt",
+	"dRep",
 	"dSPtP",
 	"dPt",
 	"dCheck",
