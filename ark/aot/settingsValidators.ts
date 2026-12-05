@@ -396,22 +396,27 @@ var inContext = (context, run) => {
 }
 var withContextOf = (t, context) => {
 	const standard = t["~standard"]
-	return Object.assign(data => inContext(context, () => t(data)), {
+	const bound = Object.assign(data => inContext(context, () => t(data)), {
 		assert: data => inContext(context, () => t.assert(data)),
-		allows: data => inContext(context, () => t.allows(data)),
-		// as the Type's, with its vendor's own members like _c, but validating in context
-		"~standard": Object.defineProperties(
-			{},
-			{
-				...Object.getOwnPropertyDescriptors(standard),
-				validate: {
-					value: (value, options) =>
-						inContext(context, () => standard.validate(value, options)),
-					enumerable: true
-				}
-			}
-		)
+		allows: data => inContext(context, () => t.allows(data))
 	})
+	if (standard) {
+		Object.defineProperty(bound, "~standard", {
+			value: Object.defineProperties(
+				{},
+				{
+					...Object.getOwnPropertyDescriptors(standard),
+					validate: {
+						value: (value, options) =>
+							inContext(context, () => standard.validate(value, options)),
+						enumerable: true
+					}
+				}
+			),
+			enumerable: true
+		})
+	}
+	return bound
 }
 
 // ark/schema/structure/shared.ts

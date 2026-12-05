@@ -187,9 +187,8 @@ const oneModuleOf = (
 			}
 		}
 	}
-	for (let i = 0; i < queue.length; i++) {
+	for (let i = 0; i < queue.length; i++)
 		for (const [read] of declared.get(queue[i])!.reads) if (!reach(read)) return
-	}
 	// a site reading a unit other than by a named import would read nothing
 	for (const text of siteTexts) {
 		for (const [, specifier] of text.matchAll(virtualSource))
@@ -1813,6 +1812,16 @@ const declarationsOf = (
 		const module = new SourceModule(`${key}.js`, codes[key], key)
 		if (module.parseErrors.length) return
 		const { source, scopes } = module
+		// pre-bucket root-scope references by top-level statement so each
+		// declaration scans only its own references instead of the whole module
+		const refsByStmt = new Map<Node, Reference[]>()
+		for (const ref of scopes.references) {
+			if (ref.binding?.scope !== scopes.root) continue
+			const stmt = statementOf(ref.id)
+			let list = refsByStmt.get(stmt)
+			if (!list) refsByStmt.set(stmt, (list = []))
+			list.push(ref)
+		}
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") {
 				const from = statement.source.value
@@ -1857,14 +1866,13 @@ const declarationsOf = (
 				if (allowFunctions && declaration?.type === "FunctionDeclaration") {
 					if (!declaration.id || declared.has(declaration.id.name)) return
 					const reads: Declared["reads"] = []
-					for (const { id, binding } of scopes.references) {
+					for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 						if (
-							binding?.scope === scopes.root &&
 							declaration.start <= id.start &&
 							id.end <= declaration.end &&
-							binding.name !== declaration.id.name
+							binding!.name !== declaration.id.name
 						)
-							reads.push([binding.name, false])
+							reads.push([binding!.name, false])
 					}
 					if (statement.type === "ExportNamedDeclaration")
 						exported.add(declaration.id.name)
@@ -1883,14 +1891,13 @@ const declarationsOf = (
 				)
 					return
 				const reads: Declared["reads"] = []
-				for (const { id, binding } of scopes.references) {
+				for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 					if (
-						binding?.scope === scopes.root &&
 						declaration.start <= id.start &&
 						id.end <= declaration.end &&
-						binding.name !== declarator.id.name
+						binding!.name !== declarator.id.name
 					)
-						reads.push([binding.name, !isDeferred(id, declaration)])
+						reads.push([binding!.name, !isDeferred(id, declaration)])
 				}
 				if (statement.type === "ExportNamedDeclaration")
 					exported.add(declarator.id.name)
@@ -2242,6 +2249,23 @@ interface Unit {
 	importsByLocal: Map<string, string>
 	// each import of a unit a link wrote every read of into it, now removed
 	unread: Node[]
+	sortedRefs?: Reference[] | undefined
+}
+
+const sortedRefsOf = (unit: Unit): Reference[] =>
+	(unit.sortedRefs ??= [...unit.module.scopes.references].sort(
+		(l, r) => l.id.start - r.id.start
+	))
+
+const lowerBoundRef = (refs: readonly Reference[], pos: number): number => {
+	let lo = 0
+	let hi = refs.length
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1
+		if (refs[mid].id.start < pos) lo = mid + 1
+		else hi = mid
+	}
+	return lo
 }
 
 interface Read {
@@ -2764,12 +2788,11 @@ class Linker {
 		this.ownerByBinding.set(declaration, owner)
 		// what a declaration reads is live once it is
 		const { declaration: node } = declaration
-		for (const inner of owner.module.scopes.references) {
-			if (
-				inner.id !== declaration.id &&
-				node.start <= inner.id.start &&
-				inner.id.end <= node.end
-			)
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, node.start); i < refs.length; i++) {
+			const inner = refs[i]
+			if (inner.id.start >= node.end) break
+			if (inner.id !== declaration.id && inner.id.end <= node.end)
 				this.read(owner, inner)
 		}
 	}
@@ -2806,9 +2829,12 @@ class Linker {
 		deferred = false
 	): string | undefined {
 		const text = new MagicString(owner.module.source)
-		for (const reference of owner.module.scopes.references) {
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, span.start); i < refs.length; i++) {
+			const reference = refs[i]
 			const { id } = reference
-			if (id.start < span.start || span.end < id.end) continue
+			if (id.start >= span.end) break
+			if (span.end < id.end) continue
 			const outer = reference.binding
 			// a global, which a binding of the reader's may shadow
 			if (!outer) {

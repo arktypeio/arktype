@@ -1885,7 +1885,7 @@ export class Precompiler {
 		})
 		if (decides) usage.combines = true
 		const wrote = this.writeProgram(program, plan)
-		if (!wrote || !decides) return wrote
+		if (!wrote || !decides || !mayCompiledBeSmaller(wrote.written)) return wrote
 		usage.combines = false
 		const compiled = this.writeProgram(program, plan)
 		if (
@@ -1938,8 +1938,12 @@ export class Precompiler {
 			}
 		}
 		// checkers write common intersections as shapes where enough do to
-		// repay the runtime they read
-		if (isOneChunk && usage.combines) {
+		// repay the runtime they read (only applies when non-Direct combinators exist)
+		if (
+			isOneChunk &&
+			usage.combines &&
+			hasNonDirectCombinators(wrote.written)
+		) {
 			usage.shapes = true
 			const shaped = this.writeProgram(program, plan)
 			const shapedLink =
@@ -9183,6 +9187,39 @@ const readsNoIdentity: UsedMember[] = [
 	"thrown",
 	"external"
 ]
+
+// compiled nodes can only beat checkers when the bundle is too small to
+// amortize the checker runtime; skip the redundant compiled pass past that
+const mayCompiledBeSmaller = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	let bytes = 0
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			bytes += written[id].modules[specifier].length
+			if (seen.size >= 64 || bytes >= 32_000) return false
+		}
+	}
+	return true
+}
+
+// writeShape only fires on non-Direct combinators (runtime.allOf(...))
+const hasNonDirectCombinators = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			if (written[id].modules[specifier].includes("runtime.allOf(")) return true
+		}
+	}
+	return false
+}
 
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]

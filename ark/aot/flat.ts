@@ -1806,13 +1806,21 @@ const writtenWhereRead: UnitsPass = ({ code, program, scopes }, s, body) => {
 		}
 	}
 	const moving = new Map<Reference, VariableDeclarator>()
+	const hasImpureBetween = (
+		declarator: VariableDeclarator,
+		readStart: number
+	): boolean => {
+		for (const [other, at] of impure) {
+			if (other !== declarator && declarator.end < at && at < readStart)
+				return true
+		}
+		return false
+	}
 	// the last first, so one moving past another sees where it went
 	for (const [declarator, read] of values.reverse()) {
 		const passes =
-			[...impure].some(
-				([other, at]) =>
-					other !== declarator && declarator.end < at && at < read.id.start
-			) || callsBefore(topStatementOf(read.id), read.id, code)
+			(impure.size > 0 && hasImpureBetween(declarator, read.id.start)) ||
+			callsBefore(topStatementOf(read.id), read.id, code)
 		if (passes) continue
 		moving.set(read, declarator)
 		if (impure.has(declarator)) impure.set(declarator, read.id.start)
@@ -1822,10 +1830,22 @@ const writtenWhereRead: UnitsPass = ({ code, program, scopes }, s, body) => {
 	for (const [declarator, read] of functions)
 		if (isInMoved(read.id)) moving.set(read, declarator)
 	const reads = [...moving.keys()].sort((l, r) => l.id.start - r.id.start)
+	const lowerBoundRead = (pos: number): number => {
+		let lo = 0
+		let hi = reads.length
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1
+			if (reads[mid].id.start < pos) lo = mid + 1
+			else hi = mid
+		}
+		return lo
+	}
 	// a span's text with each read within it written as what it reads
 	const textOf = (start: number, end: number): string => {
 		let text = ""
-		for (const read of reads) {
+		for (let i = lowerBoundRead(start); i < reads.length; i++) {
+			const read = reads[i]
+			if (read.id.start >= end) break
 			if (read.id.start < start || read.id.end > end) continue
 			text += code.slice(start, read.id.start) + writtenAt(read)
 			start = read.id.end
@@ -2453,9 +2473,9 @@ const inGzipOrder = (
 		for (const declarator of statement.declarations) {
 			const text = `${statement.kind} ${textOf(declarator.start, declarator.end)}`
 			const { init } = declarator
-			if (init && isFunctionExpression(init)) {
+			if (init && isFunctionExpression(init))
 				functions.push([gzipSortKeyOf(body.slice(init.start, init.end)), text])
-			} else if (statement.kind === "const" && init && isClosedConstant(init)) {
+			else if (statement.kind === "const" && init && isClosedConstant(init)) {
 				closedRest.push([
 					`${restKindOf(init)}\0${gzipSortKeyOf(body.slice(init.start, init.end))}`,
 					text
