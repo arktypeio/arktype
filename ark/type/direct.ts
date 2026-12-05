@@ -60,6 +60,8 @@ export interface DirectCheck {
 	s?: string | undefined
 	/** 1 when pure (no narrows/side effects) so error walk skips valid values */
 	p?: 1 | undefined
+	/** an object check's ops, found by probing it once */
+	_o?: ObjOp[] | undefined
 }
 
 type DirectDefaultWrite = (data: any, ctx?: any) => unknown
@@ -139,6 +141,9 @@ const isTok = (v: unknown): boolean =>
 const un = (f: any): DirectCheck => f._ ?? f.allows ?? f
 
 const errCount = (ctx: any): number => ctx.errN ?? ctx._.length
+
+// the path a ctx is at: issues' _p, or a Traversal's path
+const pathOf = (ctx: any): PropertyKey[] => ctx._p ?? ctx.path
 
 const isStop = (ctx: any): boolean => !!(stopsAtFirst || ctx.failFast)
 
@@ -230,9 +235,11 @@ const engine = /* @__PURE__ */ (() => {
 	// Proxy box would find the keys in about half the bytes (shop -158 B gzip),
 	// but fn's property loads then see a JSProxy and stay slow: the speed
 	// bench's items parsed 2.5-3x slower, and its error paths ran 2x slower,
-	// once an error walk had probed them (measured 2026-12-05).
+	// once an error walk had probed them (measured 2026-12-05). Kept on fn as
+	// _o, as a WeakMap lookup at each object an error walk enters cost more
+	// than the walk's own checks did
 	const o = (fn: DirectCheck): readonly ObjOp[] => {
-		let out = plans.get(fn)
+		let out: (ObjOp[] & { p?: 1 }) | undefined = fn._o ?? plans.get(fn)
 		if (out) return out
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
@@ -257,17 +264,20 @@ const engine = /* @__PURE__ */ (() => {
 		} finally {
 			pr.shift()
 		}
-		plans.set(fn, out)
-		if (
-			out.every(
-				op =>
-					!(op[2] & 8) &&
-					(op[2] & 64 ?
-						op[2] & 48 && isPure(op[3])
-					:	isPure(op[1] as DirectCheck))
-			)
+		const pure = out.every(
+			op =>
+				!(op[2] & 8) &&
+				(op[2] & 64 ?
+					op[2] & 48 && isPure(op[3])
+				:	isPure(op[1] as DirectCheck))
 		)
-			Object.isExtensible(fn) ? (fn.p = 1) : (out.p = 1)
+		if (Object.isExtensible(fn)) {
+			fn._o = out
+			if (pure) fn.p = 1
+		} else {
+			plans.set(fn, out)
+			if (pure) out.p = 1
+		}
 		return out
 	}
 
@@ -299,32 +309,36 @@ const engine = /* @__PURE__ */ (() => {
 		)
 	}
 
+	// each op's key entered on ctx's path in place, as ctx._k would enter it
+	// through a closure allocated for every key that fails
 	const a = (fn: DirectCheck, data: any, ctx: any, msg?: string): boolean => {
 		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
-		for (const op of o(fn)) {
-			const [k, t, f] = op as any
-			const miss = !(k in data)
-			if (miss && f & 1) continue
-			if (
-				!miss &&
+		const ops = o(fn)
+		for (let i = 0; i < ops.length; i++) {
+			const op = ops[i]
+			const k = op[0]
+			const t: any = op[1]
+			const f = op[2]
+			const v = data[k]
+			const miss = v === undefined && !(k in data)
+			if (miss) {
+				if (f & 1) continue
+			} else if (
 				!(f & 64) &&
 				isPure(t) &&
 				!(appliesValues && t.t?.a) &&
-				t(data[k])
+				t(v)
 			)
 				continue
-			if (
-				ctx._k(
-					(v: any) =>
-						f & 64 ? t(miss ? data : v, ctx, undefined, miss, op)
-						: miss ?
-							!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
-						:	d(t, v, ctx, f & 12 ? op[4] : op[3], 1),
-					data,
-					k
-				)
-			)
-				return false
+			const path = pathOf(ctx)
+			path.push(k)
+			const ok =
+				f & 64 ? t(miss ? data : v, ctx, undefined, miss, op)
+				: miss ?
+					!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+				:	d(t, v, ctx, f & 12 ? op[4] : op[3], 1)
+			path.pop()
+			if (!ok) return false
 		}
 		return true
 	}
@@ -358,8 +372,11 @@ export const dClosed = ((
 		keySet ??= new Set(engine.o(fn).map(op => op[0]))
 		for (const k in data) {
 			if (keySet.has(k) || !hasOwn(data, k)) continue
-			if (ctx._k((v: any) => !ctx._e(v, "undeclared", removed), data, k))
-				return false
+			const path = pathOf(ctx)
+			path.push(k)
+			const stops = ctx._e(data[k], "undeclared", removed)
+			path.pop()
+			if (stops) return false
 		}
 		return true
 	}
@@ -870,10 +887,14 @@ const arrCheck = (
 		return true
 	}
 	const canSkip = !(appliesValues && c.t?.a)
+	const path = pathOf(ctx)
 	for (let i = 0; i < len; i++) {
-		if (canSkip && engine.p(c) && c(d[i])) continue
-		if (ctx._k((v: any) => engine.d(c, v, ctx, undefined, 1), d, i))
-			return false
+		const v = d[i]
+		if (canSkip && engine.p(c) && c(v)) continue
+		path.push(i)
+		const ok = engine.d(c, v, ctx, undefined, 1)
+		path.pop()
+		if (!ok) return false
 	}
 	return true
 }
@@ -1658,8 +1679,22 @@ export const dNu = ((
 }) satisfies Fn
 
 const unwrapCases = (cases: Record<string, DirectCheck | 1>) => {
-	Object.setPrototypeOf(cases, null)
 	for (const k in cases) cases[k] = un(cases[k])
+}
+
+// the case a string discriminant picks, compared with each key rather than
+// read from cases, so no key of Object.prototype is a case, and cases stays
+// an object in fast mode, which setPrototypeOf(cases, null) made a dictionary
+// read at every call (parse discriminated 15.5ns, 7.4ns compared)
+const stringCaseOf = (
+	cases: Record<string, DirectCheck | 1>
+): ((v: unknown) => DirectCheck | 1 | undefined) => {
+	unwrapCases(cases)
+	const keys = Object.keys(cases)
+	const branches = keys.map(k => cases[k])
+	return v => {
+		for (let i = 0; i < keys.length; i++) if (keys[i] === v) return branches[i]
+	}
 }
 
 export const dDom = ((
@@ -1708,14 +1743,13 @@ export const dObjK = ((
 	fails?: DirectFailBranches,
 	areBooleans?: 1
 ): DirectCheck => {
-	unwrapCases(cases)
+	const caseOf = stringCaseOf(cases)
 	const pick = (v: unknown) =>
 		discriminatesBooleans && areBooleans ?
 			v === true ? cases.true
 			: v === false ? cases.false
 			: undefined
-		: typeof v === "string" ? cases[v]
-		: undefined
+		:	caseOf(v)
 	const f: DirectCheck = (d, c, msg) => {
 		if (dNO(d)) return dFail(d, f, c, "union", msg)
 		const b = pick(d[key])
@@ -1759,8 +1793,7 @@ export const dObjKOr = ((
 	fails?: DirectFailBranches
 ): DirectCheck => {
 	const other = un(otherwise)
-	unwrapCases(cases)
-	const pick = (v: unknown) => (typeof v === "string" ? cases[v] : undefined)
+	const pick = stringCaseOf(cases)
 	const otherChecker: Checker = (data, ctx) =>
 		ctx ? engine.d(other, data, ctx) : other(data)
 	const missChecker: Checker = (data, ctx: any) =>
