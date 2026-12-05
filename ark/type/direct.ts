@@ -192,22 +192,25 @@ const withCtxMsg = <t>(ctx: any, msg: string | undefined, fn: () => t): t => {
 
 // single self-contained engine factory so runtimeCyclesOf sees zero top-level cycles
 const engine = /* @__PURE__ */ (() => {
-	const plans = new WeakMap<DirectCheck, readonly ObjOp[]>()
-	const pure = new WeakSet<DirectCheck>()
-	const isPure = (fn: DirectCheck): boolean => !!(fn.p || pure.has(fn))
-	const markPure = (fn: DirectCheck): void => {
-		if (Object.isExtensible(fn)) fn.p = 1
-		else pure.add(fn)
-	}
+	// each fn's ops, with p set where every op is pure for a frozen fn, which
+	// can't carry fn.p (what the error walk reads first)
+	const plans = new WeakMap<DirectCheck, ObjOp[] & { p?: 1 }>()
+	const isPure = (fn: DirectCheck): boolean => !!(fn.p || plans.get(fn)?.p)
 
+	// Runs fn on a plain box whose keys, read from fn's source, are tokens, so
+	// each check fn makes of one records its op rather than checking it. A
+	// Proxy box would find the keys in about half the bytes (shop -158 B gzip),
+	// but fn's property loads then see a JSProxy and stay slow: the speed
+	// bench's items parsed 2.5-3x slower, and its error paths ran 2x slower,
+	// once an error walk had probed them (measured 2026-12-05).
 	const o = (fn: DirectCheck): readonly ObjOp[] => {
-		const ops = plans.get(fn)
-		if (ops) return ops
+		let out = plans.get(fn)
+		if (out) return out
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const box: any = {}
 		const map = new Map<symbol, string>()
-		const out: ObjOp[] = []
+		out = []
 		if (p) {
 			for (const m of src.matchAll(
 				new RegExp(`(?<![\\w$.])${p === "$" ? "\\$" : p}\\.([\\w$]+)`, "g")
@@ -236,7 +239,7 @@ const engine = /* @__PURE__ */ (() => {
 					:	isPure(op[1] as DirectCheck))
 			)
 		)
-			markPure(fn)
+			Object.isExtensible(fn) ? (fn.p = 1) : (out.p = 1)
 		return out
 	}
 
@@ -298,7 +301,7 @@ const engine = /* @__PURE__ */ (() => {
 		return true
 	}
 
-	return { o, a, d, p: isPure, s: markPure }
+	return { o, a, d, p: isPure }
 })()
 
 // sub-object wrapper for object validators whose top-level creator hoists !dNO(data)
@@ -309,7 +312,7 @@ export const dSub = ((fn: DirectCheck): DirectCheck => {
 	s.t = fn.t
 	s.e = (d, c, m) => {
 		const ok = engine.d(fn, d, c, m)
-		if (engine.p(fn)) engine.s(s)
+		if (engine.p(fn)) s.p = 1
 		return ok
 	}
 	return s
