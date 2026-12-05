@@ -335,12 +335,7 @@ const engine = /* @__PURE__ */ (() => {
 			const miss = v === undefined && !(k in data)
 			if (miss) {
 				if (f & 1) continue
-			} else if (
-				!(f & 64) &&
-				isPure(t) &&
-				!(appliesValues && t.t?.a) &&
-				t(v)
-			)
+			} else if (!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v))
 				continue
 			const path = pathOf(ctx)
 			path.push(k)
@@ -879,13 +874,28 @@ export const dDefF = (
 
 // array checks
 
+// the array whose item check, keyed by the element check that ran it (or its
+// validator), last failed, and at which index: an error walk of that array by
+// that key starts there, as each item before it passed
+let failArr: unknown,
+	failKey: unknown,
+	failIdx = 0
+
+export const dAt = (d: unknown, i: number, key: unknown): false => {
+	failArr = d
+	failKey = key
+	failIdx = i
+	return false
+}
+
 const arrCheck = (
 	d: any,
 	c: DirectCheck,
 	ctx: any,
 	max?: number,
 	min?: number,
-	msg?: string
+	msg?: string,
+	key: unknown = c
 ): boolean => {
 	const e: [ArkErrorCode, string] | 0 =
 		!Array.isArray(d) ? ["proto", "an array"]
@@ -895,12 +905,15 @@ const arrCheck = (
 	if (e) return !!ctx && !ctx._e(d, e[0], e[1], msg)
 	const len = d.length
 	if (!ctx) {
-		for (let i = 0; i < len; i++) if (!c(d[i])) return false
+		for (let i = 0; i < len; i++) if (!c(d[i])) return dAt(d, i, c)
 		return true
 	}
 	const canSkip = !(appliesValues && c.t?.a)
+	let i =
+		canSkip && d === failArr && key === failKey && engine.p(c) ? failIdx : 0
+	failArr = failKey = undefined
 	const path = pathOf(ctx)
-	for (let i = 0; i < len; i++) {
+	for (; i < len; i++) {
 		const v = d[i]
 		if (canSkip && engine.p(c) && c(v)) continue
 		path.push(i)
@@ -940,7 +953,7 @@ export const dOptA = (
 // zero-wrapper array loop attachment (returns loop itself)
 export const dArrL = ((loop: DirectCheck, el: DirectCheck): DirectCheck => {
 	const c = un(el)
-	loop.e = (d, ctx, msg) => arrCheck(d, c, ctx, undefined, undefined, msg)
+	loop.e = (d, ctx, msg) => arrCheck(d, c, ctx, undefined, undefined, msg, el)
 	loop.d = "an array"
 	if (c.p) loop.p = 1
 	return loop

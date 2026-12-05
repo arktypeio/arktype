@@ -1152,7 +1152,7 @@ const writeDirectShape = (
 		const elRef = readDirectHot(js, element)
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		if (rules[0] === undefined && rules[1] === undefined) {
-			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return false; return true }`
+			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
 			if (!directTransformFlags(element) && !deletes)
 				return writeCall("dArrLT", loop, elRef)
