@@ -399,7 +399,12 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					return this._.map(issueLineOf).join("\n")
+					// each line added to the last, as join copies what it joins
+					return this._.reduce(
+						(summary, issue, i) =>
+							summary + (i ? "\n" : "") + issueLineOf(issue),
+						""
+					)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -479,7 +484,12 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					return this._.map(issueLineOf).join("\n")
+					// each line added to the last, as join copies what it joins
+					return this._.reduce(
+						(summary, issue, i) =>
+							summary + (i ? "\n" : "") + issueLineOf(issue),
+						""
+					)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -525,7 +535,11 @@ const Issues: IssuesClass = (
 			ReadIssues
 		)) as typeof ReadIssues) {
 			get summary(): string {
-				return this._.map(issueLineOf).join("\n")
+				// each line added to the last, as join copies what it joins
+				return this._.reduce(
+					(summary, issue, i) => summary + (i ? "\n" : "") + issueLineOf(issue),
+					""
+				)
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -857,6 +871,8 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 			path +
 			((
 				writesText &&
+				// only a message other than the issue's own may read apart from its path
+				message !== defaultMessage &&
 				!(message === "is invalid" && issue.expected === "valid") &&
 				!message.startsWith(defaultMessage!)
 			) ?

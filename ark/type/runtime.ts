@@ -1072,10 +1072,9 @@ export const applyCallErrors = (
 	apply(data, ctx)
 	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
 	if (!errors?.count) return data
-	if (args.length) {
-		if (args[0]) return args[0].piped(errors as never)
-		if (args[1] !== undefined) onFail = args[1] as never
-	}
+	// a call passing neither, as most do, reads undefined for both
+	if (args[0]) return args[0].piped(errors as never)
+	if (args[1] !== undefined) onFail = args[1] as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1145,10 +1144,9 @@ export const unreadCallErrors = (
 	Ctx: IssuesClass = ArkErrors
 ): unknown => {
 	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
-	if (args.length) {
-		if (args[0]) return args[0].piped(errors as never)
-		if (args[1] !== undefined) onFail = args[1] as never
-	}
+	// a call passing neither, as most do, reads undefined for both
+	if (args[0]) return args[0].piped(errors as never)
+	if (args[1] !== undefined) onFail = args[1] as never
 	return onFail ? onFail(errors) : errors
 }
 

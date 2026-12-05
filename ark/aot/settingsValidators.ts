@@ -161,7 +161,11 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					return this._.map(issueLineOf).join("\n")
+					return this._.reduce(
+						(summary, issue, i) =>
+							summary + (i ? "\n" : "") + issueLineOf(issue),
+						""
+					)
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -217,7 +221,11 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					return this._.map(issueLineOf).join("\n")
+					return this._.reduce(
+						(summary, issue, i) =>
+							summary + (i ? "\n" : "") + issueLineOf(issue),
+						""
+					)
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -256,7 +264,10 @@ var Issues =
 	: readsSummary ?
 		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
-				return this._.map(issueLineOf).join("\n")
+				return this._.reduce(
+					(summary, issue, i) => summary + (i ? "\n" : "") + issueLineOf(issue),
+					""
+				)
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -328,7 +339,8 @@ var issueLineOf = issue => {
 		: path ?
 			path +
 			((
-				writesText &&
+				writesText && // only a message other than the issue's own may read apart from its path
+				message !== defaultMessage &&
 				!(message === "is invalid" && issue.expected === "valid") &&
 				!message.startsWith(defaultMessage)
 			) ?
