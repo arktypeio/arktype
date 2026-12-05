@@ -41,6 +41,7 @@ export type UsedMember =
 	| "errors"
 	| "thrown"
 	| "external"
+	| "identity"
 
 const usedMembersByName: Record<string, UsedMember | null> =
 	Object.setPrototypeOf(
@@ -111,6 +112,8 @@ export interface ProgramUse {
 	// where a validator first reaches code this doesn't follow, which
 	// readers.ts follows instead
 	handedOff: string | undefined
+	// e.g. `type.errors` in `out instanceof type.errors`
+	errorsTests: ReadonlySet<Node>
 }
 
 // the members some read needs, or why the program may read anything
@@ -122,7 +125,11 @@ export const usedMembersOf = (program: UsageProgram): ProgramUse | string => {
 		if (e instanceof Escape) return e.reason
 		throw e
 	}
-	return { used: analysis.used, handedOff: analysis.handedOff }
+	return {
+		used: analysis.used,
+		handedOff: analysis.handedOff,
+		errorsTests: analysis.errorsTests
+	}
 }
 
 class Escape {
@@ -156,7 +163,7 @@ class UsageAnalysis {
 	private readBindings = new Map<Binding, Set<string>>()
 	private readExports = new Set<string>()
 	// e.g. `type.errors` in `out instanceof type.errors`
-	private errorsTests = new Set<Node>()
+	errorsTests = new Set<Node>()
 	// each arktype export a module re-exports, as `name` re-exported `as`
 	private arkReexports: [runtime: RuntimeModule, as: string, name: string][] =
 		[]
@@ -457,115 +464,7 @@ class UsageAnalysis {
 
 	// a call's result, which holds errors unless it's past a test for them
 	private readResult(call: Node, runtime: RuntimeModule): void {
-		const [result, parent] = operatorOf(call)
-		if (parent?.type === "ExpressionStatement") return
-		if (
-			parent?.type !== "VariableDeclarator" ||
-			parent.init !== result ||
-			parent.id.type !== "Identifier"
-		)
-			return this.readErrors(result, parent)
-		const binding = runtime.module.scopes.bindingsById.get(parent.id)!
-		if (
-			binding.kind !== "const" ||
-			binding.exportNames.length ||
-			runtime.passed.includes(binding)
-		) {
-			this.used.add("errors")
-			return
-		}
-		for (const { id } of binding.references) {
-			if (isDead(id, runtime) || this.isPastErrorsTest(id, binding)) continue
-			const [operand, operator] = operatorOf(id)
-			this.readErrors(operand, operator)
-		}
-	}
-
-	private readErrors(node: Node, parent: Node | null | undefined): void {
-		if (this.isErrorsTest(parent, node)) return
-		if (
-			parent?.type === "MemberExpression" &&
-			parent.object === node &&
-			!isWriteTarget(parent)
-		) {
-			const name = memberNameOf(parent)
-			if (name === "count") return
-			if (name === "issues") {
-				this.used.add("issues")
-				return
-			}
-			if (name === "summary") {
-				this.used.add("summary")
-				return
-			}
-		}
-		this.used.add("errors")
-	}
-
-	private isErrorsTest(test: Node | null | undefined, tested: Node): boolean {
-		return (
-			test?.type === "BinaryExpression" &&
-			test.operator === "instanceof" &&
-			test.left === tested &&
-			this.errorsTests.has(test.right)
-		)
-	}
-
-	// e.g. `data` in `out instanceof type.errors ? out.issues : { data }`, or
-	// anywhere after `if (out instanceof type.errors) return out.issues`
-	private isPastErrorsTest(read: Node, binding: Binding): boolean {
-		const tests = (test: Node): boolean => {
-			const expression = unwrapExpression(test) as Node
-			return (
-				expression.type === "BinaryExpression" &&
-				this.isErrorsTest(expression, unwrapExpression(expression.left)) &&
-				binding.references.some(
-					({ id }) => id === unwrapExpression(expression.left)
-				)
-			)
-		}
-		const refutes = (test: Node): boolean => {
-			const expression = unwrapExpression(test) as Node
-			return (
-				expression.type === "UnaryExpression" &&
-				expression.operator === "!" &&
-				tests(expression.argument)
-			)
-		}
-		let node = read
-		for (
-			let parent = node.parent;
-			parent;
-			node = parent, parent = node.parent
-		) {
-			// hoisted, so it may run before any test
-			if (parent.type === "FunctionDeclaration") return false
-			if (
-				parent.type === "ConditionalExpression" ||
-				parent.type === "IfStatement"
-			) {
-				if (node === parent.alternate && tests(parent.test)) return true
-				if (node === parent.consequent && refutes(parent.test)) return true
-			} else if (
-				parent.type === "BlockStatement" ||
-				parent.type === "Program"
-			) {
-				const body = parent.body as Node[]
-				if (
-					body
-						.slice(0, body.indexOf(node))
-						.some(
-							statement =>
-								statement.type === "IfStatement" &&
-								!statement.alternate &&
-								tests(statement.test) &&
-								leaves(statement.consequent)
-						)
-				)
-					return true
-			}
-		}
-		return false
+		readCallResult(call, runtime.module, runtime, this.errorsTests, this.used)
 	}
 
 	// a validator, or an object literal holding one at path, as a value
@@ -863,12 +762,156 @@ class UsageAnalysis {
 
 	// a call's second argument is where its failure may pipe
 	private readArguments(call: Extract<Node, { type: "CallExpression" }>): void {
-		if (
-			call.arguments.length > 1 ||
-			call.arguments.some(arg => arg.type === "SpreadElement")
-		)
-			this.used.add("piped")
+		readCallArguments(call, this.used)
 	}
+}
+
+// a call's second argument is where its failure may pipe
+export const readCallArguments = (
+	call: Extract<Node, { type: "CallExpression" }>,
+	used: Set<UsedMember>
+): void => {
+	if (
+		call.arguments.length > 1 ||
+		call.arguments.some(arg => arg.type === "SpreadElement")
+	)
+		used.add("piped")
+}
+
+// a call's result, which holds errors unless it's past a test for them
+export const readCallResult = (
+	call: Node,
+	module: SourceModule,
+	runtime: RuntimeModule | undefined,
+	errorsTests: ReadonlySet<Node>,
+	used: Set<UsedMember>
+): void => {
+	const [result, parent] = operatorOf(call)
+	if (parent?.type === "ExpressionStatement") return
+	if (
+		parent?.type !== "VariableDeclarator" ||
+		parent.init !== result ||
+		parent.id.type !== "Identifier"
+	)
+		return readErrorsOf(result, parent, errorsTests, used)
+	const binding = module.scopes.bindingsById.get(parent.id)
+	if (
+		!binding ||
+		binding.kind !== "const" ||
+		binding.exportNames.length ||
+		binding.writes.length ||
+		runtime?.passed.includes(binding)
+	) {
+		used.add("errors")
+		return
+	}
+	for (const reference of binding.references) {
+		if (reference.isWrite) {
+			used.add("errors")
+			continue
+		}
+		if (
+			(runtime && isDead(reference.id, runtime)) ||
+			isPastErrorsTest(reference.id, binding, errorsTests)
+		)
+			continue
+		const [operand, operator] = operatorOf(reference.id)
+		readErrorsOf(operand, operator, errorsTests, used)
+	}
+}
+
+const readErrorsOf = (
+	node: Node,
+	parent: Node | null | undefined,
+	errorsTests: ReadonlySet<Node>,
+	used: Set<UsedMember>
+): void => {
+	if (isErrorsTest(parent, node, errorsTests)) return
+	if (
+		parent?.type === "MemberExpression" &&
+		parent.object === node &&
+		!isWriteTarget(parent)
+	) {
+		const name = memberNameOf(parent)
+		if (name === "count") return
+		if (name === "issues") {
+			used.add("issues")
+			return
+		}
+		if (name === "summary") {
+			used.add("summary")
+			return
+		}
+	}
+	used.add("errors")
+}
+
+const isErrorsTest = (
+	test: Node | null | undefined,
+	tested: Node,
+	errorsTests: ReadonlySet<Node>
+): boolean =>
+	test?.type === "BinaryExpression" &&
+	test.operator === "instanceof" &&
+	test.left === tested &&
+	errorsTests.has(test.right)
+
+// e.g. `data` in `out instanceof type.errors ? out.issues : { data }`, or
+// anywhere after `if (out instanceof type.errors) return out.issues`
+const isPastErrorsTest = (
+	read: Node,
+	binding: Binding,
+	errorsTests: ReadonlySet<Node>
+): boolean => {
+	const tests = (test: Node): boolean => {
+		const expression = unwrapExpression(test) as Node
+		return (
+			expression.type === "BinaryExpression" &&
+			isErrorsTest(
+				expression,
+				unwrapExpression(expression.left),
+				errorsTests
+			) &&
+			binding.references.some(
+				({ id }) => id === unwrapExpression(expression.left)
+			)
+		)
+	}
+	const refutes = (test: Node): boolean => {
+		const expression = unwrapExpression(test) as Node
+		return (
+			expression.type === "UnaryExpression" &&
+			expression.operator === "!" &&
+			tests(expression.argument)
+		)
+	}
+	let node = read
+	for (let parent = node.parent; parent; node = parent, parent = node.parent) {
+		// hoisted, so it may run before any test
+		if (parent.type === "FunctionDeclaration") return false
+		if (
+			parent.type === "ConditionalExpression" ||
+			parent.type === "IfStatement"
+		) {
+			if (node === parent.alternate && tests(parent.test)) return true
+			if (node === parent.consequent && refutes(parent.test)) return true
+		} else if (parent.type === "BlockStatement" || parent.type === "Program") {
+			const body = parent.body as Node[]
+			if (
+				body
+					.slice(0, body.indexOf(node))
+					.some(
+						statement =>
+							statement.type === "IfStatement" &&
+							!statement.alternate &&
+							tests(statement.test) &&
+							leaves(statement.consequent)
+					)
+			)
+				return true
+		}
+	}
+	return false
 }
 
 const isArkSpecifier = (specifier: string): boolean =>

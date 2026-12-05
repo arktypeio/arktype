@@ -25,9 +25,6 @@ var defineValue = (o, k, value) =>
 		configurable: true
 	})
 
-// ark/util/objectKinds.ts
-var isArray = /* @__PURE__ */ (() => Array.isArray)()
-
 // ark/schema/shared/issueFeatures.ts
 var reportsIndices = true
 var bracketsKeys = true
@@ -39,7 +36,6 @@ var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
 var labelsValues = true
-var joinsKept = true
 var readsContext = true
 var readsIssues = true
 var readsSummary = true
@@ -126,17 +122,6 @@ var UnreadIssues = class {
 		return stops2
 	}
 }
-var failsSite = (ctx, context, data) =>
-	ctx._e(data, context.code, context.description, context.x, context.text)
-var failsKeySite = (ctx, site, data, key) =>
-	ctx._k(
-		(value, ctx2) => !failsSite(ctx2, site.v ?? site, value),
-		data,
-		key,
-		...missingTextOf(site.m)
-	)
-var missingTextOf = missing =>
-	missing ? [missing.description, missing.x, missing.text] : []
 var Issues =
 	readsErrors ?
 		findsOnRead ?
@@ -301,34 +286,6 @@ var serializableIssues = issues => {
 			Object.defineProperty(issues, "toJSON", issuesToJson)
 		)
 }
-var foundErrors = (apply, data, onFail, Ctx = Issues) => {
-	const errors = new Ctx()
-	apply(data, errors)
-	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
-	return onFail ? onFail(errors) : errors
-}
-var mergeIssues = (errors, merged, prefix) => {
-	for (const issue of merged.issues) {
-		errors._.push(
-			listsUnions && issue._m ?
-				issue._m(prefix)
-			:	movedIssue(issue, [...prefix, ...issue.path])
-		)
-	}
-}
-var codedIssue = issue => Object.defineProperty(issue, "_c", { value: 2 })
-var notedAs = (issue, copy) =>
-	labelsValues && issue._n !== void 0 ? labeledIssue(copy, issue._n)
-	: listsUnions && writesText && issue._c ? codedIssue(copy)
-	: copy
-var movedIssue = (issue, path) =>
-	notedAs(issue, {
-		code: issue.code,
-		path,
-		data: issue.data,
-		expected: issue.expected,
-		message: issue.message
-	})
 var pathOf = issue => {
 	let path = ""
 	for (const k of issue.path) {
@@ -397,8 +354,6 @@ var ThrownIssues = /* @__PURE__ */ (() =>
 			Object.defineProperty(this, "arkErrors", { value: errors })
 		}
 	}))()
-var labeledIssue = (issue, label) =>
-	Object.defineProperty(issue, "_n", { value: label, configurable: true })
 var labeledPathOf = issue => {
 	const { path } = issue
 	const prefix = pathOf(
@@ -410,54 +365,6 @@ var labeledPathOf = issue => {
 }
 
 // ark/schema/shared/transform.ts
-var TransformErrors = class _TransformErrors {
-	// a function, so a check can rule out other values by typeof
-	constructor(result, data) {
-		const errors = Object.setPrototypeOf(() => {}, _TransformErrors.prototype)
-		errors.entries = [{ reversedPath: [], result, data }]
-		return errors
-	}
-	addTo(gathered, key) {
-		if (key !== void 0)
-			for (const entry of this.entries) entry.reversedPath.push(key)
-		if (!gathered) return this
-		gathered.entries.push(...this.entries)
-		return gathered
-	}
-}
-var copiedInPlace
-var deletableKeysOf = data => [
-	...Object.keys(data),
-	...Object.getOwnPropertySymbols(data)
-]
-var copyOf = data => {
-	if (isArray(data)) {
-		const copy = Array.prototype.slice.call(data)
-		const keys = Object.keys(data)
-		return (
-				keys.length !== copy.length ||
-					keys[copy.length - 1] !== `${copy.length - 1}` ||
-					Object.getOwnPropertySymbols(data).length
-			) ?
-				Object.defineProperties(
-					copy,
-					Object.getOwnPropertyDescriptors({ ...data })
-				)
-			:	copy
-	}
-	const prototype = Object.getPrototypeOf(data)
-	if (prototype === Object.prototype) return { ...data }
-	if (joinsKept && copiedInPlace?.has(data)) return data
-	if (Object.prototype.toString.call(data) === "[object Object]")
-		return Object.setPrototypeOf({ ...data }, prototype)
-	if (joinsKept && copiedInPlace) {
-		const copy = /* @__PURE__ */ Object.create(null)
-		for (const k of deletableKeysOf(data)) copy[k] = data[k]
-		copiedInPlace.set(copy, data)
-		return copy
-	}
-	return data
-}
 var setOwnValue = (out, k, value) => {
 	"use strict"
 	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
@@ -465,15 +372,6 @@ var setOwnValue = (out, k, value) => {
 }
 
 // ark/schema/shared/traversal.ts
-var errorsOf = ctx => (ctx._errors ??= ctx.createErrors())
-var receive = (ctx, data) => {
-	ctx.recv = data
-	ctx.recvAt = ctx.path.length
-}
-var transformsValid = ctx => ctx.branches.length === 0 && !ctx.chkOnly
-var transformedInApply = (ctx, result) => {
-	if (result instanceof TransformErrors) addMorphErrs(ctx, result)
-}
 var callContext
 var inContext = (context, run) => {
 	const outer = callContext
@@ -503,26 +401,6 @@ var withContextOf = (t, context) => {
 		)
 	})
 }
-var addErrors = (ctx, errors) => {
-	if (errors === ctx._errors) return
-	const target = errorsOf(ctx)
-	if (target._merge) target._merge(errors, ctx.path)
-	else mergeIssues(target, errors, ctx.path)
-}
-var addMorphErrs = (ctx, errors, key) => {
-	const { path, recv, recvAt } = ctx
-	for (const { reversedPath, result, data } of errors.entries) {
-		ctx.path = [...path]
-		if (key !== void 0) ctx.path.push(key)
-		for (let i = reversedPath.length - 1; i >= 0; i--)
-			ctx.path.push(reversedPath[i])
-		receive(ctx, data)
-		addErrors(ctx, result)
-	}
-	ctx.path = path
-	ctx.recv = recv
-	ctx.recvAt = recvAt
-}
 
 // ark/schema/structure/shared.ts
 var arrayIndexSource = `^(?:0|[1-9]\\d*)$`
@@ -534,54 +412,6 @@ var arrayPathKeyOf = k =>
 	:	k
 
 // ark/type/checkers.ts
-var transformedBy = ({ t }, data, ctx) =>
-	!t ? data
-	: t.c ? t(data, ctx)
-	: t(data)
-var holdingMorphs = (t, held) => {
-	for (const checker of held) {
-		t.e ??= checker.t?.e
-		t.c ??= checker.t?.c
-	}
-	return t
-}
-var check = (code, description, test) => {
-	const checker = (data, ctx) => test(data) || !failsAt(ctx, checker, data)
-	checker.code = code
-	checker.description = description
-	checker.test = test
-	return checker
-}
-var wrapping = (checker, also) =>
-	Object.assign((data, ctx) => checker(data, ctx), checker, also)
-var stringCheck = /* @__PURE__ */ check(
-	"domain",
-	"a string",
-	data => typeof data === "string"
-)
-var numberCheck = /* @__PURE__ */ check("domain", "a number", data =>
-	Number.isFinite(data)
-)
-var objectCheck = /* @__PURE__ */ check(
-	"domain",
-	"an object",
-	data => data instanceof Object || Object(data) === data
-)
-var arrayCheck = /* @__PURE__ */ check("proto", "an array", data =>
-	Array.isArray(data)
-)
-var moreThan = (
-	rule,
-	description = rule === 0 ? "positive" : `more than ${rule}`
-) => check("min", description, data => data > rule)
-var minLength = (
-	rule,
-	description = rule === 1 ? "non-empty" : `at least ${rule} characters`
-) => check("minLength", description, data => data.length >= rule)
-var divisor = (
-	rule,
-	description = rule === 2 ? "even" : `a multiple of ${rule}`
-) => check("divisor", description, data => data % rule === 0)
 var printValue = value =>
 	typeof value === "string" ? JSON.stringify(value) : `${value}`
 var listed = printed => {
@@ -589,347 +419,350 @@ var listed = printed => {
 	return printed.length ? `${printed.join(", ")} or ${last}` : last
 }
 var describeValues = values => listed(values.map(printValue))
-var unit = (value, description = printValue(value)) =>
-	check("unit", description, data => data === value)
-var booleanChecker = /* @__PURE__ */ check(
-	"discriminant",
-	"boolean",
-	data => typeof data === "boolean"
-)
-var intersection = (
-	basis,
-	refinements,
-	within,
-	brief = basis ? basis.description : "present"
-) => {
-	const checker = (data, ctx) => {
-		if (basis && !basis.test(data)) return !failsAt(ctx, basis, data)
-		let passed = true
-		for (const refinement of refinements) {
-			if (!refinement.test(data)) {
-				if (failsAt(ctx, refinement, data)) return false
-				passed = false
+
+// ark/type/direct.ts
+var pr = []
+var dNO = v => !(v instanceof Object || Object(v) === v)
+var isCtx = c => !!c?._e
+var isTok = v => pr.length > 0 && pr[0][2].has(v)
+var un = f => f._ ?? f.allows ?? f
+var errCount = ctx => ctx.errN ?? ctx._.length
+var isStop = ctx => !!(stopsAtFirst || ctx.failFast)
+var probe = (v, target, flags = 0, ...extra) => {
+	const k = pr[0][2].get(v)
+	return k !== void 0 && !!pr[0][1].push([k, target, flags, ...extra])
+}
+var probeK = (d, k, target, flags, ...extra) =>
+	d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
+var dF = (v, fn) => pr.length > 0 && probe(v, fn)
+var dFail = (v, fn, c, code, msg, desc = fn.m ?? fn.d) =>
+	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
+var coldFail = [dFail]
+var dPure = (f, m, d) => ((f.m = m), (f.p = 1), d && (f.d = d), f)
+var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
+var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
+var engine = /* @__PURE__ */ (() => {
+	const plans = /* @__PURE__ */ new WeakMap()
+	const pure = /* @__PURE__ */ new WeakSet()
+	const isPure = fn => !!(fn.p || pure.has(fn))
+	const markPure = fn => {
+		if (Object.isExtensible(fn)) fn.p = 1
+		else pure.add(fn)
+	}
+	const o = fn => {
+		const ops = plans.get(fn)
+		if (ops) return ops
+		const src = "" + fn
+		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
+		const box = {}
+		const map = /* @__PURE__ */ new Map()
+		const out = []
+		if (p) {
+			for (const m of src.matchAll(
+				new RegExp(`(?<![\\w$.])${p === "$" ? "\\$" : p}\\.([\\w$]+)`, "g")
+			)) {
+				const k = m[1]
+				if (!hasOwn(box, k)) {
+					const sym = Symbol()
+					map.set(sym, k)
+					setOwnValue(box, k, sym)
+				}
 			}
 		}
-		return !passed || !within || within(data, ctx)
-	}
-	checker.description = brief
-	checker.t = within?.t
-	return checker
-}
-var optional = (checker, ...value) => wrapping(checker, { o: 1, d: value })
-var failsValue = (ctx, checker, data, k, value) =>
-	ctx?._e ?
-		appliesValues && checker.e ? checker.e(ctx, checker, value, k)
-		: appliesValues && checker.t?.e ? checker.t.e(ctx, checker, value, k)
-		: (!checker.t ||
-				!(appliesValues && checker.a ?
-					// as arktype, a value reading its ctx is applied once where
-					// one only checks, as Allows does
-					!ctx.chkOnly && checker.a(value, ctx, k)
-				:	checker(value))) &&
-			ctx._k(checker, data, k)
-	:	!checker(value)
-var props = declared => {
-	const checker = (data, ctx) => {
-		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
-		for (const k in declared) {
-			const prop = declared[k]
-			const value = data[k]
-			if (
-				value === void 0 && !(k in data) ?
-					// entered by the ctx, which fails a key missing from data as
-					// required with what it's passed: what its checker holds for
-					// it, the description it expects, the message it says and
-					// what notes one that's its code's
-					!prop.o &&
-					(!ctx?._e ||
-						ctx._k(prop, data, k, prop.description, prop.x, prop.text))
-				:	failsValue(ctx, prop, data, k, value)
+		pr.unshift([box, out, map])
+		try {
+			fn(box)
+		} finally {
+			pr.shift()
+		}
+		plans.set(fn, out)
+		if (
+			out.every(
+				op =>
+					!(op[2] & 8) &&
+					(op[2] & 64 ? op[2] & 48 && isPure(op[3]) : isPure(op[1]))
 			)
-				return false
-		}
-		return true
-	}
-	checker.description = objectCheck.description
-	return checker
-}
-var closedProps = (declared, description = "removed") => {
-	const removed = siteOf("undeclared", description)
-	const walks = props(declared)
-	const checker = (data, ctx) => {
-		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
-		if (!walks(data, ctx)) return false
-		for (const k in data) {
-			if (
-				!hasOwn(declared, k) &&
-				hasOwn(data, k) &&
-				failsAtKey(ctx, removed, data, k)
-			)
-				return false
-		}
-		return true
-	}
-	checker.description = objectCheck.description
-	return checker
-}
-var recordOf = value => {
-	const checker = (data, ctx) => {
-		if (!objectCheck.test(data)) return !failsAt(ctx, objectCheck, data)
-		const isArray2 = Array.isArray(data)
-		for (const k of Object.keys(data)) {
-			const pathKey = isArray2 ? arrayPathKeyOf(k) : k
-			if (failsValue(ctx, value, data, pathKey, data[k])) return false
-		}
-		return true
-	}
-	checker.description = objectCheck.description
-	return checker
-}
-var holdsValue = (checker, data, k) =>
-	checker.u ? data[k] !== void 0 : k in data
-var keepDeclared = (declared, data, out) => {
-	if (out !== data) {
-		for (const k in declared)
-			if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k])
-	}
-	return out
-}
-var writtenProps = (declared, changing, data) => {
-	let out = data
-	for (const k in changing) {
-		const prop = changing[k]
-		const holds = k in data
-		const defaulted = prop.d
-		const value = holds ? prop.t?.(data[k]) : defaulted?.[0]
-		if (holds ? value !== void 0 && value !== data[k] : defaulted?.length) {
-			if (out === data) out = copyOf(data)
-			setOwnValue(out, k, value)
-		}
-	}
-	return keepDeclared(declared, data, out)
-}
-var isDefaulted = ({ d, w }) => !!(w || d?.length)
-var changingIn = declared => {
-	const changing = {}
-	for (const k in declared) {
-		const { t, d, w } = declared[k]
-		if (t || w || d?.length) changing[k] = declared[k]
-	}
-	return changing
-}
-var writtenValues = (declared, changing, data, values) => {
-	let out = data
-	let defaults = false
-	for (const k in changing) {
-		const checker = changing[k]
-		if (!holdsValue(checker, data, k)) {
-			defaults ||= isDefaulted(checker)
-			continue
-		}
-		if (!checker.t) continue
-		const value = values.transformed(checker.t, data[k], k)
-		if (Object.is(value, data[k])) continue
-		if (out === data) out = copyOf(data)
-		setOwnValue(out, k, value)
-	}
-	if (defaults && !values.failed()) {
-		for (const k in changing) {
-			const checker = changing[k]
-			if (holdsValue(checker, data, k) || !isDefaulted(checker)) continue
-			if (out === data) out = copyOf(data)
-			if (checker.w) values.defaulted(checker.w, out)
-			else setOwnValue(out, k, checker.d[0])
-		}
-	}
-	return keepDeclared(declared, data, out)
-}
-var deletes = (declared, data, out) => {
-	for (const k of [
-		...Object.keys(data),
-		...Object.getOwnPropertySymbols(data)
-	]) {
-		if (hasOwn(declared, k)) continue
-		if (out === data) out = copyOf(data)
-		delete out[k]
-	}
-	return keepDeclared(declared, data, out)
-}
-var sitedKeeps = (declared, checkers, write, fallback) => (data, values) => {
-	if (Object.getPrototypeOf(data) !== Object.prototype)
-		return fallback(data, values)
-	const out = write(data, checkers, values, copyOf)
-	return keepDeclared(declared, data, out)
-}
-var sitedProps = (allows, declared, write, walks = props(declared)) => {
-	const checkers = Object.values(declared)
-	const checker = (data, ctx) =>
-		!objectCheck.test(data) ? !failsAt(ctx, objectCheck, data)
-		: ctx?._e ? walks(data, ctx)
-		: allows(data, checkers)
-	checker.description = objectCheck.description
-	if (write) {
-		const changing = changingIn(declared)
-		const written = sitedKeeps(declared, checkers, write, data =>
-			writtenProps(declared, changing, data)
 		)
-		checker.t = data => written(data)
+			markPure(fn)
+		return out
 	}
-	return checker
-}
-var sited = (allows, declared, write, writes, removed, withCtx) => {
-	const checker = sitedProps(
-		allows,
-		declared,
-		0,
-		removed ? closedProps(declared, removed) : void 0
-	)
-	if (!write) return checker
-	const checkers = Object.values(declared)
-	const changing = changingIn(declared)
-	const fallback = (data, values) =>
-		values ?
-			writtenValues(declared, changing, data, values)
-		:	writtenProps(declared, changing, data)
-	const keeps = sitedKeeps(declared, checkers, write, fallback)
-	const written = (data, values) =>
-		writes < 3 ? keeps(data, values)
-		: Object.getPrototypeOf(data) === Object.prototype ?
-			write(data, checkers, values, copyOf)
-		:	deletes(declared, data, fallback(data, values))
-	checker.t =
-		writes % 2 ?
-			data => written(data)
-		:	readingValues(
-				(data, ctx) => {
-					const values = writtenFor(ctx)
-					try {
-						return values.resolved(data, written(data, values))
-					} finally {
-						freed(values)
-					}
-				},
-				checkers,
-				withCtx
+	const d = (fn, data, ctx, msg, br) => {
+		if (br && fn.t) {
+			if (appliesValues && fn.t.a) {
+				if (fn(data)) {
+					const n = errCount(ctx)
+					return !(fn.t.a(ctx, data) && isStop(ctx) && errCount(ctx) > n)
+				}
+			} else if (
+				br === 1 &&
+				(appliesValues && fn.a ? !ctx.chkOnly && fn.a(data, ctx) : fn(data))
 			)
-	return checker
-}
-var elementsOf = element => (data, ctx) => {
-	for (let i = 0; i < data.length; i++)
-		if (failsValue(ctx, element, data, i, data[i])) return false
-	return true
-}
-var Written = class {
-	constructor(ctx) {
-		this.ctx = ctx
-		this.issues = ctx?.errN
-		this.gathered = void 0
+				return true
+		}
+		return (
+			fn.e ? fn.e(data, ctx, msg)
+			: (fn.m ?? fn.d) !== void 0 ? fn(data, ctx, msg)
+			: a(fn, data, ctx, msg)
+		)
 	}
-	gather(errors, k) {
-		if (this.ctx) addMorphErrs(this.ctx, errors, k)
-		else this.gathered = errors.addTo(this.gathered, k)
+	const a = (fn, data, ctx, msg) => {
+		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
+		for (const op of o(fn)) {
+			const [k, t, f] = op
+			const miss = !(k in data)
+			if (miss && f & 1) continue
+			if (
+				!miss &&
+				!(f & 64) &&
+				isPure(t) &&
+				!(appliesValues && t.t?.a) &&
+				t(data[k])
+			)
+				continue
+			if (
+				ctx._k(
+					v =>
+						f & 64 ? t(miss ? data : v, ctx, void 0, miss, op)
+						: miss ?
+							!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+						:	d(t, v, ctx, f & 12 ? op[4] : op[3], 1),
+					data,
+					k
+				)
+			)
+				return false
+		}
+		return true
 	}
-	failed() {
-		return this.gathered ?? this.ctx?.errN > this.issues
+	return { o, a, d, p: isPure, s: markPure }
+})()
+var dClosed = (fn, desc = 1) => {
+	const removed = desc === 1 ? "removed" : desc
+	let keySet
+	fn.e = (data, ctx, msg) => {
+		if (!engine.a(fn, data, ctx, msg)) return false
+		if (dNO(data)) return true
+		keySet ??= new Set(engine.o(fn).map(op => op[0]))
+		for (const k in data) {
+			if (keySet.has(k) || !hasOwn(data, k)) continue
+			if (ctx._k(v => !ctx._e(v, "undeclared", removed), data, k)) return false
+		}
+		return true
 	}
-	// what a t returns of out where a value failed: with no ctx, what failed
-	resolved(data, out) {
-		return this.gathered ?? (this.ctx?.errN > this.issues ? data : out)
+	return fn
+}
+var dErrors = (check, data, onFail, Ctx = Issues) => {
+	const errors = new Ctx()
+	engine.d(check, data, errors)
+	if (!errors._.length) errors._e(data, "predicate", "valid", "is invalid")
+	return onFail ? onFail(errors) : errors
+}
+var dS = /* @__PURE__ */ dPure(
+	(v, c, m) => typeof v === "string" || coldFail[0](v, dS, c, "domain", m),
+	"a string"
+)
+var dB = /* @__PURE__ */ dPure(
+	(v, c, m) =>
+		typeof v === "boolean" || coldFail[0](v, dB, c, "discriminant", m),
+	"boolean"
+)
+var dCheck = (code, description, test, missDesc) => {
+	const f = (v, c, m) =>
+		!isCtx(c) && isTok(v) ?
+			probe(v, f, 0, c)
+		:	test(v) || dFail(v, f, c, code, m, description)
+	return dPure(f, missDesc ?? description)
+}
+var dGt = (r, d = r === 0 ? "positive" : `more than ${r}`) =>
+	dCheck("min", d, v => v > r)
+var dMinL = (r, d = r === 1 ? "non-empty" : `at least ${r} characters`) =>
+	dCheck("minLength", d, v => v.length >= r)
+var dDiv = (r, d = r === 2 ? "even" : `a multiple of ${r}`) =>
+	dCheck("divisor", d, v => v % r === 0)
+var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
+	const desc = description ?? (test && `matched by ${test.source}`)
+	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
+	const isFn = typeof test === "function"
+	const f = (v, c, m) => {
+		if (typeof v !== "string") return dFail(v, f, c, "domain", m, bDesc)
+		if (!isCtx(c)) {
+			return (
+				!(v.length > max || v.length < min) &&
+				(!test || (isFn ? test(v) : test.test(v)))
+			)
+		}
+		let ok = true
+		if (test && !(isFn ? test(v) : test.test(v)))
+			ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
+		if (ok && v.length > max)
+			ok = !c._e(v, "maxLength", lenMax(max, "character"), m)
+		if (ok && v.length < min)
+			ok = !c._e(v, "minLength", lenMin(min, "character"), m)
+		return ok
 	}
-	transformed(t, value, k) {
-		let result
-		if (t.c) {
-			this.ctx.path.push(k)
-			result = t(value, this.ctx)
-			this.ctx.path.pop()
-		} else result = t(value)
-		if (result === value || !(result instanceof TransformErrors)) return result
-		this.gather(result, k)
-		return value
-	}
-	defaulted(write, out) {
-		const written = write(out, this.ctx)
-		if (written !== out) this.gather(written)
-	}
+	return dPure(f, missDesc === 1 ? desc : (missDesc ?? "a string"))
 }
-var writtenAtDepth = []
-var depth = 0
-var writtenFor = ctx => {
-	if (ctx) return new Written(ctx)
-	const values = (writtenAtDepth[depth] ??= new Written())
-	depth++
-	return values
+var dSR = (max, min, re, patDesc) => dStr(max, min, re, patDesc)
+var dU = (
+	value,
+	description = typeof value === "string" ? JSON.stringify(value) : `${value}`
+) => {
+	const f = (v, c, m) => v === value || dFail(v, f, c, "unit", m)
+	return dPure(f, description)
 }
-var freed = values => {
-	if (values.ctx) return
-	depth--
-	values.gathered = void 0
-}
-var readingValues = (t, held, withCtx) => {
-	if (withCtx || held.some(({ w }) => w?.length === 2)) t.c = 1
-	if (held.some(({ w }) => w)) t.e = applyMorphAt
-	return holdingMorphs(t, held)
-}
-var applyMorphAt = (ctx, checker, value, k) => {
-	ctx.path.push(k)
-	const passes =
-		(
-			transformsValid(ctx) &&
-			(checker.a ? checker.a(value, ctx) : checker(value))
-		) ?
-			(transformedInApply(ctx, transformedBy(checker, value, ctx)), true)
-		:	checker(value, ctx)
-	ctx.path.pop()
-	return !passes
-}
-var units = (
+var dUs = (
 	values,
 	code = "discriminant",
 	description = describeValues(values)
-) => check(code, description, data => values.includes(data))
-var describeDomains = cases =>
-	listed(
-		Object.keys(cases).map(domain => {
-			const branch = cases[domain]
-			return (
-				branch !== 1 ? `${branch.description}`
-				: domain === "undefined" || domain === "null" ? domain
-				: `${domain === "object" ? "an" : "a"} ${domain}`
+) => {
+	const f = (v, c, m) => values.includes(v) || dFail(v, f, c, code, m)
+	return dPure(f, description)
+}
+var dOpt = (d, k, fn, m) => {
+	const ch = un(fn)
+	return pr.length && probeK(d, k, ch, 1, m) ? true : !(k in d) || ch(d[k])
+}
+var arrCheck = (d, c, ctx, max, min, msg) => {
+	const e =
+		!Array.isArray(d) ? ["proto", "an array"]
+		: d.length > max ? ["maxLength", lenMax(max, "item")]
+		: d.length < min ? ["minLength", lenMin(min, "item")]
+		: 0
+	if (e) return !!ctx && !ctx._e(d, e[0], e[1], msg)
+	const len = d.length
+	if (!ctx) {
+		for (let i = 0; i < len; i++) if (!c(d[i])) return false
+		return true
+	}
+	const canSkip = !(appliesValues && c.t?.a)
+	for (let i = 0; i < len; i++) {
+		if (canSkip && engine.p(c) && c(d[i])) continue
+		if (ctx._k(v => engine.d(c, v, ctx, void 0, 1), d, i)) return false
+	}
+	return true
+}
+var arrOpErr = (v, ctx, msg, miss, op) =>
+	miss ?
+		!ctx._e(v, "required", "an array", msg)
+	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
+var dOptA = (d, k, el, max, min) => {
+	const c = un(el)
+	return pr.length && probeK(d, k, arrOpErr, 97, c, max, min) ?
+			true
+		:	!(k in d) || arrCheck(d[k], c, void 0, max, min)
+}
+var dRec = val => {
+	const c = un(val)
+	const f = (d, ctx, msg) => {
+		if (dNO(d)) return dFail(d, f, ctx, "domain", msg)
+		const err = isCtx(ctx)
+		const isArr = err && Array.isArray(d)
+		for (const k of Object.keys(d)) {
+			if (
+				err ?
+					ctx._k(
+						v => engine.d(c, v, ctx, void 0, 1),
+						d,
+						isArr ? arrayPathKeyOf(k) : k
+					)
+				:	!c(d[k])
 			)
-		})
-	)
-var domains = (cases, description = describeDomains(cases), fails) => {
-	const site = { code: "discriminant", description }
+				return false
+		}
+		return true
+	}
+	f.m = "an object"
+	if (c.p) f.p = 1
+	return f
+}
+var dInt = (basis, refinements, within, predicates, missDesc) => {
+	const run = (list, v, c, msg) => {
+		const n = errCount(c)
+		for (const ch of list) if (!engine.d(ch, v, c, msg)) return -1
+		return errCount(c) - n
+	}
+	const f = (v, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			return (
+				(!basis || basis(v)) &&
+				refinements.every(r2 => r2(v)) &&
+				(!within || within(v)) &&
+				(!predicates || predicates.every(p => p(v)))
+			)
+		}
+		let r
+		if (basis && (r = run([basis], v, c, msg))) return r > 0
+		if (refinements.length && (r = run(refinements, v, c, msg))) return r > 0
+		if (within) {
+			if (predicates?.length && within.t) {
+				if (!within(v)) return engine.d(within, v, c, msg)
+			} else if ((r = run([within], v, c, msg))) return r > 0
+		}
+		if (predicates) {
+			for (const p of predicates) if ((r = run([p], v, c, msg))) return r > 0
+		}
+		return true
+	}
+	if (within && within.t) f.t = within.t
+	if (basis && basis.d) f.d = basis.d
+	f.m = missDesc ?? (basis ? (basis.m ?? basis.d ?? "an object") : "present")
+	return f
+}
+var dDescribeDomains = cases => {
+	const parts = Object.keys(cases).map(domain => {
+		const branch = cases[domain]
+		return (
+			branch !== 1 && branch.d !== void 0 ? branch.d
+			: domain === "undefined" || domain === "null" ? domain
+			: `${domain === "object" ? "an" : "a"} ${domain}`
+		)
+	})
+	return parts.length > 1 ?
+			`${parts.slice(0, -1).join(", ")} or ${parts[parts.length - 1]}`
+		:	(parts[0] ?? "")
+}
+var unwrapCases = cases => {
+	Object.setPrototypeOf(cases, null)
+	for (const k in cases) cases[k] = un(cases[k])
+}
+var dDom = (cases, description, fails) => {
+	unwrapCases(cases)
+	const desc = description ?? dDescribeDomains(cases)
 	const caseOf = data =>
 		cases[
 			data === null ? "null"
 			: typeof data === "function" ? "object"
 			: typeof data
 		]
-	const checker = (data, ctx) => {
-		const branch = caseOf(data)
-		return branch ?
-				branch === 1 || branch(data, ctx)
-			:	!failsAt(ctx, site, data)
+	const f = (v, c, msg) => {
+		if (!isCtx(c)) {
+			if (isTok(v)) return probe(v, f, 0, c)
+			const branch2 = caseOf(v)
+			return branch2 ? branch2 === 1 || branch2(v) : false
+		}
+		const branch = caseOf(v)
+		return !branch ?
+				!c._e(v, "discriminant", desc, msg)
+			:	branch === 1 || engine.d(branch, v, c, msg, 2)
 	}
-	checker.description = description
-	if (transformsBranches && Object.values(cases).some(branch => branch.t)) {
-		checker.t =
-			failsInBranches && fails ?
-				fails(caseOf, Object.values(cases))
-			:	data => caseOf(data).t?.(data) ?? data
+	if (transformsBranches) {
+		const vals = Object.values(cases)
+		if (vals.some(b => b.t)) {
+			f.t =
+				failsInBranches && fails ?
+					fails(caseOf, vals)
+				:	data => caseOf(data).t?.(data) ?? data
+		}
 	}
-	return checker
+	f.d = desc
+	return f
 }
 
 // ark/type/runtime.ts
 var freeze = /* @__PURE__ */ (() => Object.freeze)()
 var withContextOf2 = (validator, context) =>
 	readsContext ? withContextOf(validator, context) : validator
-var siteOf = (code, description, message) => ({ code, description, x: message })
-var failsAt = (ctx, site, data) => !ctx?._e || failsSite(ctx, site, data)
-var failsAtKey = (ctx, site, data, key) =>
-	!ctx?._e || failsKeySite(ctx, site, data, key)
 var checkedDefaultOf = ([id, holes]) => {
 	let table = checkedDefaults.next(id)
 	for (const hole of holes) table = table.next(hole)
@@ -973,25 +806,58 @@ var interned = (key, create, ...args) =>
 	intern(internedTable(key), [], () => create(...args))
 
 // <stdin>
-var intersectionj0sv370oqte88 = [
-	/* @__PURE__ */ sited(
-		(data, checkers) => {
-			if (
-				("assert" in data && !booleanChecker(data.assert)) ||
-				("meta" in data && !booleanChecker(data.meta)) ||
-				("~standard" in data && !booleanChecker(data["~standard"])) ||
-				("methods" in data && !booleanChecker(data.methods)) ||
-				("withContext" in data && !booleanChecker(data.withContext)) ||
-				("expression" in data && !booleanChecker(data.expression)) ||
-				("description" in data && !booleanChecker(data.description)) ||
-				("json" in data && !booleanChecker(data.json)) ||
-				("toJSON" in data && !booleanChecker(data.toJSON)) ||
-				("toJsonSchema" in data && !booleanChecker(data.toJsonSchema)) ||
-				("~standard.jsonSchema" in data &&
-					!booleanChecker(data["~standard.jsonSchema"]))
-			)
+var union1bo9lkn01dlyk9 = [/* @__PURE__ */ dUs(["introspectable", "smallest"])]
+var unit1fq849x03fp17u = [/* @__PURE__ */ dU("arktype")]
+var union1b507ay1r7vryq = /* @__PURE__ */ (() => {
+	const intersectioni4t34k0lj1lojAllows = /* @__PURE__ */ dInt(
+		/* @__PURE__ */ dCheck(
+			"domain",
+			"a module path or false",
+			data => typeof data === "string"
+		),
+		[/* @__PURE__ */ dMinL(1, "a module path or false")],
+		0,
+		void 0,
+		"a string"
+	)
+	const unit1pwkhc202xqzn7Allows = /* @__PURE__ */ dU(
+		false,
+		"a module path or false"
+	)
+	const union1b507ay1r7vryqAllows = /* @__PURE__ */ dDom(
+		{
+			string: intersectioni4t34k0lj1lojAllows,
+			boolean: unit1pwkhc202xqzn7Allows
+		},
+		"a module path or false"
+	)
+	return [union1b507ay1r7vryqAllows]
+})()
+var intersectionoub1so0l068nu = /* @__PURE__ */ ((
+	_dNO,
+	_dF,
+	_dOpt,
+	_dB,
+	_hasOwn
+) => {
+	const intersectionoub1so0l068nuAllows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!(
+				_dOpt(d, "assert", _dB) &&
+				_dOpt(d, "meta", _dB) &&
+				_dOpt(d, "~standard", _dB) &&
+				_dOpt(d, "methods", _dB) &&
+				_dOpt(d, "withContext", _dB) &&
+				_dOpt(d, "expression", _dB) &&
+				_dOpt(d, "description", _dB) &&
+				_dOpt(d, "json", _dB) &&
+				_dOpt(d, "toJSON", _dB) &&
+				_dOpt(d, "toJsonSchema", _dB) &&
+				_dOpt(d, "~standard.jsonSchema", _dB)
+			))
 				return false
-			for (const k in data)
+			for (const k in d)
 				switch (k) {
 					case "assert":
 					case "meta":
@@ -1006,64 +872,151 @@ var intersectionj0sv370oqte88 = [
 					case "~standard.jsonSchema":
 						break
 					default:
-						if (Object.prototype.hasOwnProperty.call(data, k)) return false
+						if (_hasOwn(d, k)) return false
 				}
 			return true
-		},
-		{
-			assert: /* @__PURE__ */ optional(booleanChecker),
-			meta: /* @__PURE__ */ optional(booleanChecker),
-			"~standard": /* @__PURE__ */ optional(booleanChecker),
-			methods: /* @__PURE__ */ optional(booleanChecker),
-			withContext: /* @__PURE__ */ optional(booleanChecker),
-			expression: /* @__PURE__ */ optional(booleanChecker),
-			description: /* @__PURE__ */ optional(booleanChecker),
-			json: /* @__PURE__ */ optional(booleanChecker),
-			toJSON: /* @__PURE__ */ optional(booleanChecker),
-			toJsonSchema: /* @__PURE__ */ optional(booleanChecker),
-			"~standard.jsonSchema": /* @__PURE__ */ optional(booleanChecker)
-		},
+		}
+	)
+	return [intersectionoub1so0l068nuAllows]
+})(dNO, dF, dOpt, dB, hasOwn)
+var unionis1fix0xqqvx0 = [/* @__PURE__ */ dUs(["all", "first", "none"])]
+var union1cwjybh0b65bdp = [/* @__PURE__ */ dUs(["always", false, true])]
+var unionb8h75q1rtflk7 = [/* @__PURE__ */ dUs(["size", "speed"])]
+var intersection15ao8of0pn08cu = /* @__PURE__ */ ((
+	[unionb8h75q1rtflk7Allows],
+	_dNO,
+	_dF,
+	_dOpt,
+	_hasOwn
+) => {
+	const intersection1atp2c508j94zmAllows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!_dOpt(d, "optimize", unionb8h75q1rtflk7Allows)) return false
+			for (const k in d)
+				switch (k) {
+					case "optimize":
+						break
+					default:
+						if (_hasOwn(d, k)) return false
+				}
+			return true
+		}
+	)
+	const intersection15ao8of0pn08cuAllows = /* @__PURE__ */ dRec(
+		intersection1atp2c508j94zmAllows
+	)
+	return [intersection15ao8of0pn08cuAllows]
+})(unionb8h75q1rtflk7, dNO, dF, dOpt, hasOwn)
+var intersectionelgucs0wiu7ed = /* @__PURE__ */ (() => {
+	const intersection1in9ssw0kzyfm7Allows = /* @__PURE__ */ dSR(void 0, 1)
+	const intersectionelgucs0wiu7edAllows = /* @__PURE__ */ dRec(
+		intersection1in9ssw0kzyfm7Allows
+	)
+	return [intersectionelgucs0wiu7edAllows]
+})()
+var intersectionoxrsvd11oeyj8 = [
+	/* @__PURE__ */ dInt(
+		/* @__PURE__ */ dCheck(
+			"domain",
+			"the characters a site's baked introspection may total",
+			data => Number.isFinite(data)
+		),
+		[
+			/* @__PURE__ */ dDiv(
+				1,
+				"the characters a site's baked introspection may total"
+			),
+			/* @__PURE__ */ dGt(
+				0,
+				"the characters a site's baked introspection may total"
+			)
+		],
 		0,
-		0,
-		"removed"
+		void 0,
+		"a number"
 	)
 ]
-var intersectionielnw11y5lwhc = /* @__PURE__ */ (([
-	intersectionj0sv370oqte88Allows
-]) => {
-	const intersectionielnw11y5lwhcAllows = /* @__PURE__ */ sited(
-		(data, checkers) => {
-			if (
-				("preset" in data && !checkers[0](data.preset)) ||
-				("runtime" in data && !checkers[1](data.runtime)) ||
-				("config" in data && !checkers[2](data.config)) ||
-				("members" in data && !checkers[3](data.members)) ||
-				("errors" in data && !checkers[4](data.errors)) ||
-				("mutatesInput" in data && !checkers[5](data.mutatesInput)) ||
-				("optimize" in data && !checkers[6](data.optimize)) ||
-				("optimizeErrors" in data && !checkers[6](data.optimizeErrors)) ||
-				("strategies" in data && !checkers[8](data.strategies)) ||
-				("schemas" in data && !checkers[9](data.schemas)) ||
-				("jsonInput" in data && !booleanChecker(data.jsonInput)) ||
-				("bakedLimit" in data && !checkers[11](data.bakedLimit)) ||
-				("freeze" in data && !booleanChecker(data.freeze)) ||
-				("lazy" in data && !booleanChecker(data.lazy)) ||
-				("creationChecks" in data && !checkers[14](data.creationChecks)) ||
-				("shadow" in data && !booleanChecker(data.shadow)) ||
-				("prune" in data && !booleanChecker(data.prune)) ||
-				("allowUnsafe" in data && !booleanChecker(data.allowUnsafe)) ||
-				("droppedNarrow" in data && !booleanChecker(data.droppedNarrow)) ||
-				("conditions" in data && !checkers[19](data.conditions)) ||
-				("tsconfig" in data && !checkers[20](data.tsconfig)) ||
-				("checker" in data && !checkers[21](data.checker)) ||
-				("dependencies" in data && !checkers[22](data.dependencies)) ||
-				("cwd" in data && !checkers[20](data.cwd)) ||
-				("inline" in data && !booleanChecker(data.inline)) ||
-				("declare" in data && !booleanChecker(data.declare)) ||
-				("defers" in data && !checkers[26](data.defers))
-			)
+var unionxpylfe0yu5fmg = [/* @__PURE__ */ dUs(["helpers", "none", "types"])]
+var intersectionjd279v0silg2m = [
+	/* @__PURE__ */ dInt(
+		/* @__PURE__ */ dCheck(
+			"domain",
+			"a path",
+			data => typeof data === "string"
+		),
+		[/* @__PURE__ */ dMinL(1, "a path")],
+		0,
+		void 0,
+		"a string"
+	)
+]
+var unionlye5i7004wy9a = [/* @__PURE__ */ dUs(["tsgo", "tsjs", "tsrs"])]
+var intersectionfll4no1jjnvxo = /* @__PURE__ */ (() => {
+	const union1yp1ao40a0rp23Allows = /* @__PURE__ */ dUs(["aot", "arktype"])
+	const intersectionfll4no1jjnvxoAllows = /* @__PURE__ */ dRec(
+		union1yp1ao40a0rp23Allows
+	)
+	return [intersectionfll4no1jjnvxoAllows]
+})()
+var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
+	[union1bo9lkn01dlyk9Allows],
+	[unit1fq849x03fp17uAllows],
+	[union1b507ay1r7vryqAllows],
+	[intersectionoub1so0l068nuAllows],
+	[unionis1fix0xqqvx0Allows],
+	[union1cwjybh0b65bdpAllows],
+	[unionb8h75q1rtflk7Allows],
+	[intersection15ao8of0pn08cuAllows],
+	[intersectionelgucs0wiu7edAllows],
+	[intersectionoxrsvd11oeyj8Allows],
+	[unionxpylfe0yu5fmgAllows],
+	[intersectionjd279v0silg2mAllows],
+	[unionlye5i7004wy9aAllows],
+	[intersectionfll4no1jjnvxoAllows],
+	_dNO,
+	_dF,
+	_dOpt,
+	_dB,
+	_dOptA,
+	_dS,
+	_hasOwn
+) => {
+	const unionvjz4oo181flpwAllows = /* @__PURE__ */ dUs(["large", false, true])
+	const intersection1lihkzm0tvm2olAllows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!(
+				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
+				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
+				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
+				_dOpt(d, "members", intersectionoub1so0l068nuAllows) &&
+				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
+				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
+				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
+				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
+				_dOpt(d, "strategies", intersection15ao8of0pn08cuAllows) &&
+				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
+				_dOpt(d, "jsonInput", _dB) &&
+				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
+				_dOpt(d, "freeze", _dB) &&
+				_dOpt(d, "lazy", _dB) &&
+				_dOpt(d, "creationChecks", unionxpylfe0yu5fmgAllows) &&
+				_dOpt(d, "shadow", _dB) &&
+				_dOpt(d, "prune", _dB) &&
+				_dOpt(d, "allowUnsafe", _dB) &&
+				_dOpt(d, "droppedNarrow", _dB) &&
+				_dOptA(d, "conditions", _dS) &&
+				_dOpt(d, "tsconfig", intersectionjd279v0silg2mAllows) &&
+				_dOpt(d, "checker", unionlye5i7004wy9aAllows) &&
+				_dOpt(d, "dependencies", intersectionfll4no1jjnvxoAllows) &&
+				_dOpt(d, "cwd", intersectionjd279v0silg2mAllows) &&
+				_dOpt(d, "inline", _dB) &&
+				_dOpt(d, "declare", _dB) &&
+				_dOpt(d, "defers", unionvjz4oo181flpwAllows)
+			))
 				return false
-			for (const k in data)
+			for (const k in d)
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1094,179 +1047,101 @@ var intersectionielnw11y5lwhc = /* @__PURE__ */ (([
 					case "defers":
 						break
 					default:
-						if (Object.prototype.hasOwnProperty.call(data, k)) return false
+						if (_hasOwn(d, k)) return false
 				}
 			return true
-		},
-		{
-			preset: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["introspectable", "smallest"])
-			),
-			runtime: /* @__PURE__ */ optional(/* @__PURE__ */ unit("arktype")),
-			config: /* @__PURE__ */ optional(
-				/* @__PURE__ */ domains(
-					{
-						string: /* @__PURE__ */ intersection(
-							/* @__PURE__ */ check(
-								"domain",
-								"a module path or false",
-								stringCheck.test
-							),
-							[/* @__PURE__ */ minLength(1, "a module path or false")],
-							void 0,
-							"a string"
-						),
-						boolean: /* @__PURE__ */ unit(false, "a module path or false")
-					},
-					"a module path or false"
-				)
-			),
-			members: /* @__PURE__ */ optional(intersectionj0sv370oqte88Allows),
-			errors: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["all", "first", "none"])
-			),
-			mutatesInput: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["always", false, true])
-			),
-			optimize: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["size", "speed"])
-			),
-			optimizeErrors: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["size", "speed"])
-			),
-			strategies: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(
-					/* @__PURE__ */ closedProps({
-						optimize: /* @__PURE__ */ optional(
-							/* @__PURE__ */ units(["size", "speed"])
-						)
-					})
-				)
-			),
-			schemas: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(
-					/* @__PURE__ */ intersection(stringCheck, [
-						/* @__PURE__ */ minLength(1)
-					])
-				)
-			),
-			jsonInput: /* @__PURE__ */ optional(booleanChecker),
-			bakedLimit: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					/* @__PURE__ */ check(
-						"domain",
-						"the characters a site's baked introspection may total",
-						numberCheck.test
-					),
-					[
-						/* @__PURE__ */ divisor(
-							1,
-							"the characters a site's baked introspection may total"
-						),
-						/* @__PURE__ */ moreThan(
-							0,
-							"the characters a site's baked introspection may total"
-						)
-					],
-					void 0,
-					"a number"
-				)
-			),
-			freeze: /* @__PURE__ */ optional(booleanChecker),
-			lazy: /* @__PURE__ */ optional(booleanChecker),
-			creationChecks: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["helpers", "none", "types"])
-			),
-			shadow: /* @__PURE__ */ optional(booleanChecker),
-			prune: /* @__PURE__ */ optional(booleanChecker),
-			allowUnsafe: /* @__PURE__ */ optional(booleanChecker),
-			droppedNarrow: /* @__PURE__ */ optional(booleanChecker),
-			conditions: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					arrayCheck,
-					[],
-					/* @__PURE__ */ elementsOf(stringCheck)
-				)
-			),
-			tsconfig: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					/* @__PURE__ */ check("domain", "a path", stringCheck.test),
-					[/* @__PURE__ */ minLength(1, "a path")],
-					void 0,
-					"a string"
-				)
-			),
-			checker: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["tsgo", "tsjs", "tsrs"])
-			),
-			dependencies: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(/* @__PURE__ */ units(["aot", "arktype"]))
-			),
-			cwd: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					/* @__PURE__ */ check("domain", "a path", stringCheck.test),
-					[/* @__PURE__ */ minLength(1, "a path")],
-					void 0,
-					"a string"
-				)
-			),
-			inline: /* @__PURE__ */ optional(booleanChecker),
-			declare: /* @__PURE__ */ optional(booleanChecker),
-			defers: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["large", false, true])
-			)
-		},
-		0,
-		0,
-		"removed"
+		}
 	)
-	return [intersectionielnw11y5lwhcAllows]
-})(intersectionj0sv370oqte88)
-var create1q5hta0h0lh5t = ([allows], id, holes = []) => {
+	return [intersection1lihkzm0tvm2olAllows]
+})(
+	union1bo9lkn01dlyk9,
+	unit1fq849x03fp17u,
+	union1b507ay1r7vryq,
+	intersectionoub1so0l068nu,
+	unionis1fix0xqqvx0,
+	union1cwjybh0b65bdp,
+	unionb8h75q1rtflk7,
+	intersection15ao8of0pn08cu,
+	intersectionelgucs0wiu7ed,
+	intersectionoxrsvd11oeyj8,
+	unionxpylfe0yu5fmg,
+	intersectionjd279v0silg2m,
+	unionlye5i7004wy9a,
+	intersectionfll4no1jjnvxo,
+	dNO,
+	dF,
+	dOpt,
+	dB,
+	dOptA,
+	dS,
+	hasOwn
+)
+var create15r7lpw136bc2a = ([allows], id, holes = []) => {
 	const validator = (data, pipedFromCtx, onFail) =>
-		allows(data) ?
-			(allows.t?.(data) ?? data)
-		:	foundErrors(
+		allows(data) ? data : (
+			dErrors(
 				allows,
 				data,
 				pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail
 			)
+		)
 	validator.allows = freeze(allows)
 	validator.withContext = freeze(context => withContextOf2(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
-var intersection1wq6sd31bdhaey = /* @__PURE__ */ (([
-	intersectionj0sv370oqte88Allows
-]) => {
-	const intersection1wq6sd31bdhaeyAllows = /* @__PURE__ */ sited(
-		(data, checkers) => {
-			if (
-				("preset" in data && !checkers[0](data.preset)) ||
-				("runtime" in data && !checkers[1](data.runtime)) ||
-				("config" in data && !checkers[2](data.config)) ||
-				("members" in data && !checkers[3](data.members)) ||
-				("errors" in data && !checkers[4](data.errors)) ||
-				("mutatesInput" in data && !checkers[5](data.mutatesInput)) ||
-				("optimize" in data && !checkers[6](data.optimize)) ||
-				("optimizeErrors" in data && !checkers[6](data.optimizeErrors)) ||
-				("strategies" in data && !checkers[8](data.strategies)) ||
-				("schemas" in data && !checkers[9](data.schemas)) ||
-				("jsonInput" in data && !booleanChecker(data.jsonInput)) ||
-				("bakedLimit" in data && !checkers[11](data.bakedLimit)) ||
-				("freeze" in data && !booleanChecker(data.freeze)) ||
-				("lazy" in data && !booleanChecker(data.lazy)) ||
-				("creationChecks" in data && !checkers[14](data.creationChecks)) ||
-				("shadow" in data && !booleanChecker(data.shadow)) ||
-				("prune" in data && !booleanChecker(data.prune)) ||
-				("allowUnsafe" in data && !booleanChecker(data.allowUnsafe)) ||
-				("droppedNarrow" in data && !booleanChecker(data.droppedNarrow)) ||
-				("conditions" in data && !checkers[19](data.conditions)) ||
-				("tsconfig" in data && !checkers[20](data.tsconfig)) ||
-				("checker" in data && !checkers[21](data.checker)) ||
-				("dependencies" in data && !checkers[22](data.dependencies))
-			)
+var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
+	[union1bo9lkn01dlyk9Allows],
+	[unit1fq849x03fp17uAllows],
+	[union1b507ay1r7vryqAllows],
+	[intersectionoub1so0l068nuAllows],
+	[unionis1fix0xqqvx0Allows],
+	[union1cwjybh0b65bdpAllows],
+	[unionb8h75q1rtflk7Allows],
+	[intersection15ao8of0pn08cuAllows],
+	[intersectionelgucs0wiu7edAllows],
+	[intersectionoxrsvd11oeyj8Allows],
+	[unionxpylfe0yu5fmgAllows],
+	[intersectionjd279v0silg2mAllows],
+	[unionlye5i7004wy9aAllows],
+	[intersectionfll4no1jjnvxoAllows],
+	_dNO,
+	_dF,
+	_dOpt,
+	_dB,
+	_dOptA,
+	_dS,
+	_hasOwn
+) => {
+	const intersection18tzxmu0vicvf6Allows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!(
+				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
+				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
+				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
+				_dOpt(d, "members", intersectionoub1so0l068nuAllows) &&
+				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
+				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
+				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
+				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
+				_dOpt(d, "strategies", intersection15ao8of0pn08cuAllows) &&
+				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
+				_dOpt(d, "jsonInput", _dB) &&
+				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
+				_dOpt(d, "freeze", _dB) &&
+				_dOpt(d, "lazy", _dB) &&
+				_dOpt(d, "creationChecks", unionxpylfe0yu5fmgAllows) &&
+				_dOpt(d, "shadow", _dB) &&
+				_dOpt(d, "prune", _dB) &&
+				_dOpt(d, "allowUnsafe", _dB) &&
+				_dOpt(d, "droppedNarrow", _dB) &&
+				_dOptA(d, "conditions", _dS) &&
+				_dOpt(d, "tsconfig", intersectionjd279v0silg2mAllows) &&
+				_dOpt(d, "checker", unionlye5i7004wy9aAllows) &&
+				_dOpt(d, "dependencies", intersectionfll4no1jjnvxoAllows)
+			))
 				return false
-			for (const k in data)
+			for (const k in d)
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1293,147 +1168,101 @@ var intersection1wq6sd31bdhaey = /* @__PURE__ */ (([
 					case "dependencies":
 						break
 					default:
-						if (Object.prototype.hasOwnProperty.call(data, k)) return false
+						if (_hasOwn(d, k)) return false
 				}
 			return true
-		},
-		{
-			preset: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["introspectable", "smallest"])
-			),
-			runtime: /* @__PURE__ */ optional(/* @__PURE__ */ unit("arktype")),
-			config: /* @__PURE__ */ optional(
-				/* @__PURE__ */ domains(
-					{
-						string: /* @__PURE__ */ intersection(
-							/* @__PURE__ */ check(
-								"domain",
-								"a module path or false",
-								stringCheck.test
-							),
-							[/* @__PURE__ */ minLength(1, "a module path or false")],
-							void 0,
-							"a string"
-						),
-						boolean: /* @__PURE__ */ unit(false, "a module path or false")
-					},
-					"a module path or false"
-				)
-			),
-			members: /* @__PURE__ */ optional(intersectionj0sv370oqte88Allows),
-			errors: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["all", "first", "none"])
-			),
-			mutatesInput: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["always", false, true])
-			),
-			optimize: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["size", "speed"])
-			),
-			optimizeErrors: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["size", "speed"])
-			),
-			strategies: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(
-					/* @__PURE__ */ closedProps({
-						optimize: /* @__PURE__ */ optional(
-							/* @__PURE__ */ units(["size", "speed"])
-						)
-					})
-				)
-			),
-			schemas: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(
-					/* @__PURE__ */ intersection(stringCheck, [
-						/* @__PURE__ */ minLength(1)
-					])
-				)
-			),
-			jsonInput: /* @__PURE__ */ optional(booleanChecker),
-			bakedLimit: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					/* @__PURE__ */ check(
-						"domain",
-						"the characters a site's baked introspection may total",
-						numberCheck.test
-					),
-					[
-						/* @__PURE__ */ divisor(
-							1,
-							"the characters a site's baked introspection may total"
-						),
-						/* @__PURE__ */ moreThan(
-							0,
-							"the characters a site's baked introspection may total"
-						)
-					],
-					void 0,
-					"a number"
-				)
-			),
-			freeze: /* @__PURE__ */ optional(booleanChecker),
-			lazy: /* @__PURE__ */ optional(booleanChecker),
-			creationChecks: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["helpers", "none", "types"])
-			),
-			shadow: /* @__PURE__ */ optional(booleanChecker),
-			prune: /* @__PURE__ */ optional(booleanChecker),
-			allowUnsafe: /* @__PURE__ */ optional(booleanChecker),
-			droppedNarrow: /* @__PURE__ */ optional(booleanChecker),
-			conditions: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					arrayCheck,
-					[],
-					/* @__PURE__ */ elementsOf(stringCheck)
-				)
-			),
-			tsconfig: /* @__PURE__ */ optional(
-				/* @__PURE__ */ intersection(
-					/* @__PURE__ */ check("domain", "a path", stringCheck.test),
-					[/* @__PURE__ */ minLength(1, "a path")],
-					void 0,
-					"a string"
-				)
-			),
-			checker: /* @__PURE__ */ optional(
-				/* @__PURE__ */ units(["tsgo", "tsjs", "tsrs"])
-			),
-			dependencies: /* @__PURE__ */ optional(
-				/* @__PURE__ */ recordOf(/* @__PURE__ */ units(["aot", "arktype"]))
-			)
-		},
-		0,
-		0,
-		"removed"
+		}
 	)
-	return [intersection1wq6sd31bdhaeyAllows]
-})(intersectionj0sv370oqte88)
-var intersection128xenx0krshz5 = /* @__PURE__ */ (([
-	intersection1wq6sd31bdhaeyAllows
-]) => {
-	const intersection128xenx0krshz5Allows = /* @__PURE__ */ closedProps({
-		$schema: /* @__PURE__ */ optional(stringCheck),
-		precompile: /* @__PURE__ */ optional(intersection1wq6sd31bdhaeyAllows)
-	})
-	return [intersection128xenx0krshz5Allows]
-})(intersection1wq6sd31bdhaey)
-var intersection1w95fmx179ztfg = /* @__PURE__ */ (([
-	intersection1wq6sd31bdhaeyAllows
-]) => {
-	const intersection1w95fmx179ztfgAllows = /* @__PURE__ */ closedProps({
-		precompile: /* @__PURE__ */ optional(intersection1wq6sd31bdhaeyAllows),
-		aot: /* @__PURE__ */ optional(/* @__PURE__ */ unit(true))
-	})
-	return [intersection1w95fmx179ztfgAllows]
-})(intersection1wq6sd31bdhaey)
+	return [intersection18tzxmu0vicvf6Allows]
+})(
+	union1bo9lkn01dlyk9,
+	unit1fq849x03fp17u,
+	union1b507ay1r7vryq,
+	intersectionoub1so0l068nu,
+	unionis1fix0xqqvx0,
+	union1cwjybh0b65bdp,
+	unionb8h75q1rtflk7,
+	intersection15ao8of0pn08cu,
+	intersectionelgucs0wiu7ed,
+	intersectionoxrsvd11oeyj8,
+	unionxpylfe0yu5fmg,
+	intersectionjd279v0silg2m,
+	unionlye5i7004wy9a,
+	intersectionfll4no1jjnvxo,
+	dNO,
+	dF,
+	dOpt,
+	dB,
+	dOptA,
+	dS,
+	hasOwn
+)
+var intersection1f0t0qc1kb94a2 = /* @__PURE__ */ ((
+	[intersection18tzxmu0vicvf6Allows],
+	_dNO,
+	_dF,
+	_dOpt,
+	_dS,
+	_hasOwn
+) => {
+	const intersection1f0t0qc1kb94a2Allows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!(
+				_dOpt(d, "$schema", _dS) &&
+				_dOpt(d, "precompile", intersection18tzxmu0vicvf6Allows)
+			))
+				return false
+			for (const k in d)
+				switch (k) {
+					case "$schema":
+					case "precompile":
+						break
+					default:
+						if (_hasOwn(d, k)) return false
+				}
+			return true
+		}
+	)
+	return [intersection1f0t0qc1kb94a2Allows]
+})(intersection18tzxmu0vicvf6, dNO, dF, dOpt, dS, hasOwn)
+var intersectionixvun919bx0gz = /* @__PURE__ */ ((
+	[intersection18tzxmu0vicvf6Allows],
+	_dNO,
+	_dF,
+	_dOpt,
+	_hasOwn
+) => {
+	const unit4zvsui0k8q6ceAllows = /* @__PURE__ */ dU(true)
+	const intersectionixvun919bx0gzAllows = /* @__PURE__ */ dClosed(
+		function _$d(d) {
+			if (_dNO(d)) return _dF(d, _$d)
+			if (!(
+				_dOpt(d, "precompile", intersection18tzxmu0vicvf6Allows) &&
+				_dOpt(d, "aot", unit4zvsui0k8q6ceAllows)
+			))
+				return false
+			for (const k in d)
+				switch (k) {
+					case "precompile":
+					case "aot":
+						break
+					default:
+						if (_hasOwn(d, k)) return false
+				}
+			return true
+		}
+	)
+	return [intersectionixvun919bx0gzAllows]
+})(intersection18tzxmu0vicvf6, dNO, dF, dOpt, hasOwn)
 var created0
 var created1
 var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("7znfwj0oli572", () =>
-					create1q5hta0h0lh5t(intersectionielnw11y5lwhc, "12wu7wd0")
+				const validator0 = interned("161ylcr0p5txdm", () =>
+					create15r7lpw136bc2a(intersection1lihkzm0tvm2ol, "12wu7wd0")
 				)
 				return validator0
 			})())
@@ -1442,8 +1271,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("1il4diq04vpcb0", () =>
-					create1q5hta0h0lh5t(intersection128xenx0krshz5, "ixdf2s01")
+				const validator0 = interned("19nr8oz1toqkmh", () =>
+					create15r7lpw136bc2a(intersection1f0t0qc1kb94a2, "ixdf2s01")
 				)
 				return validator0
 			})())
@@ -1452,8 +1281,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("1rcn1600dd67q5", () =>
-					create1q5hta0h0lh5t(intersection1w95fmx179ztfg, "1b6rquc1")
+				const validator0 = interned("byts5q1b1wwks", () =>
+					create15r7lpw136bc2a(intersectionixvun919bx0gz, "1b6rquc1")
 				)
 				return validator0
 			})())

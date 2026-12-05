@@ -511,7 +511,7 @@ console.log(JSON.stringify({
 				).equals(true)
 				attest(
 					bundles.smallest.includes(
-						'sayingMissing(stringCheck, "Required", codedIssue)'
+						'dReq(d.k, dS, "a string", "Required", codedIssue)'
 					)
 				).equals(true)
 			})

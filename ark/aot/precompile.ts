@@ -455,6 +455,7 @@ type ProgramReads = Pick<
 	| "members"
 	| "called"
 	| "readsAllows"
+	| "exposesCheck"
 	| "piped"
 	| "combines"
 	| "shapes"
@@ -487,6 +488,8 @@ interface ProgramUsage {
 	called: boolean
 	// false where no read takes a validator's .allows
 	readsAllows: boolean
+	// true where validators expose their raw check on ._ for cross-schema calls
+	exposesCheck?: boolean
 	// false where no call passes a second argument, a traversal to pipe into
 	piped: boolean
 	sources: Record<string, string>
@@ -1220,6 +1223,7 @@ export class Precompiler {
 			planned,
 			called,
 			readsAllows,
+			exposesCheck: false,
 			piped,
 			sources: plan.sources,
 			written: {},
@@ -1914,20 +1918,21 @@ export class Precompiler {
 			sharesCreators
 		})
 		// a unit a site creates its validator from is declared as that
-		// validator where validators expose allows
+		// validator where validators expose their check
 		if (link.unexposed >= unitsExposingAllowsPays && usage.combines) {
-			usage.readsAllows = true
+			usage.exposesCheck = true
 			const exposed = this.writeProgram(program, plan)
 			if (exposed) {
 				Object.assign(wrote, exposed)
 				unlinked = { ...wrote.written }
 				link = this.linkWritten(wrote.written, sources, {
-					exposesAllows: true,
+					exposesAllows: usage.readsAllows,
+					exposesCheck: true,
 					isOneChunk,
 					sharesCreators
 				})
 			} else {
-				usage.readsAllows = false
+				usage.exposesCheck = false
 				this.restoreRuntimes(wrote, plan)
 			}
 		}
@@ -1940,6 +1945,7 @@ export class Precompiler {
 				shaped &&
 				this.linkWritten(shaped.written, sources, {
 					exposesAllows: usage.readsAllows,
+					exposesCheck: usage.exposesCheck,
 					isOneChunk,
 					sharesCreators
 				})
@@ -1959,6 +1965,7 @@ export class Precompiler {
 			if (!isOneChunk) Object.assign(wrote.written, unlinked)
 			const shared = this.linkWritten(wrote.written, sources, {
 				exposesAllows: usage.readsAllows,
+				exposesCheck: usage.exposesCheck,
 				isOneChunk,
 				sharesChecks: true,
 				sharesCreators,
@@ -2258,7 +2265,11 @@ export class Precompiler {
 		if (!use.handedOff) return use.used
 		// code the plan doesn't follow is followed for each validator, keeping
 		// every member where that loses track of one too
-		const readerProgram = { ...usageProgram, whole: true }
+		const readerProgram = {
+			...usageProgram,
+			whole: true,
+			errorsTests: use.errorsTests
+		}
 		const { seeds } = seedsOf(readerProgram)
 		const readings = readingsOf(
 			readerProgram,
@@ -2277,10 +2288,10 @@ export class Precompiler {
 		return new Set<UsedMember>([
 			...use.used,
 			...readings.flatMap(reading => reading.pruned),
-			// what it's passed to may call it or read allows, with any arguments
+			...readings.flatMap(reading => reading.used),
+			// passed through code usage.ts didn't follow, which may call it or compare identity
 			"call",
-			"allows",
-			"piped"
+			"identity"
 		])
 	}
 
@@ -4336,6 +4347,7 @@ export class Precompiler {
 			members,
 			called,
 			readsAllows,
+			exposesCheck,
 			piped,
 			combines,
 			shapes,
@@ -4432,6 +4444,7 @@ export class Precompiler {
 								members,
 								called,
 								readsAllows,
+								exposesCheck,
 								piped,
 								combines,
 								shapes,

@@ -182,6 +182,8 @@ export interface StandaloneOptions {
 	bakedLimit?: number | undefined
 	// false where nothing reads a validator's .allows
 	readsAllows?: boolean | undefined
+	// true where validators expose their raw check on ._ for cross-schema calls
+	exposesCheck?: boolean | undefined
 	// false where no call passes a second argument, a traversal to pipe into
 	piped?: boolean | undefined
 	// holes a build reading the whole program found take one value
@@ -214,6 +216,7 @@ export type SharedWrites = Map<string, Map<string, SharedWrite>>
 export interface ValidatorReads {
 	called: boolean
 	readsAllows: boolean
+	exposesCheck?: boolean | undefined
 	piped: boolean
 }
 
@@ -518,6 +521,7 @@ export const bakingOf = (
 		bakedLimit: opts.bakedLimit ?? defaultBakedLimit,
 		called: opts.called !== false,
 		readsAllows: opts.readsAllows !== false,
+		exposesCheck: opts.exposesCheck === true,
 		piped: opts.piped !== false,
 		issues: { ...noIssueFeatures },
 		sharedWrites: opts.sharedWrites ?? new Map(),

@@ -15,8 +15,8 @@
 		"json-schema",
 		"precompile"
 	],
-	"version": "3.0.3",
-	"arkAotVersion": "3.0.3",
+	"version": "3.0.4",
+	"arkAotVersion": "3.0.4",
 	"license": "MIT",
 	"homepage": "https://arktype.io",
 	"repository": {
@@ -287,6 +287,16 @@
 		"./internal/checkers.js": {
 			"ark-ts": "./checkers.ts",
 			"types": "./out/checkers.d.ts",
+			"default": "./out/runtime.js"
+		},
+		"./internal/direct.ts": {
+			"ark-ts": "./direct.ts",
+			"types": "./out/direct.d.ts",
+			"default": "./out/runtime.js"
+		},
+		"./internal/direct.js": {
+			"ark-ts": "./direct.ts",
+			"types": "./out/direct.d.ts",
 			"default": "./out/runtime.js"
 		},
 		"./internal/regex.ts": {

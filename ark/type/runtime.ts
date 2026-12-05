@@ -208,6 +208,7 @@ export const regex: typeof arkregex = /* @__PURE__ */ Object.assign(
 	}
 ) as never
 export * from "./checkers.ts"
+export * from "./direct.ts"
 export * from "./keywords/functions.ts"
 
 export interface ValidatorAttributes {
@@ -223,7 +224,7 @@ export interface ValidatorAttributes {
 export type IntrospectionMember = (typeof introspectionMembers)[number]
 
 // each precompiled module imports it, so another version's runtime fails to link
-export const precompiledForArktype_3_0_3 = true
+export const precompiledForArktype_3_0_4 = true
 
 // captured at load so a program can't replace them; each alone to tree-shake
 export const assign = /* @__PURE__ */ (() => Object.assign)()

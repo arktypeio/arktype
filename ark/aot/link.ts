@@ -29,7 +29,8 @@ export interface LinkedCode {
 }
 
 export interface LinkOptions {
-	exposesAllows?: boolean
+	exposesAllows?: boolean | undefined
+	exposesCheck?: boolean | undefined
 	// the bundle is one chunk, so its units may be one module
 	isOneChunk?: boolean
 	// its units are checkers, so what they call may be shared
@@ -43,7 +44,8 @@ export interface LinkOptions {
 interface LinkPass {
 	// the last pass, which links units into the sites reading them
 	intoSites: boolean
-	exposesAllows?: boolean
+	exposesAllows?: boolean | undefined
+	exposesCheck?: boolean | undefined
 	// declares each validator its units can, not only those they read
 	declaresEach?: boolean
 }
@@ -54,6 +56,7 @@ export const linkBundle = (
 	modules: Record<string, string>,
 	{
 		exposesAllows = false,
+		exposesCheck = false,
 		isOneChunk = false,
 		sharesChecks = false,
 		sharesCreators = false,
@@ -76,6 +79,7 @@ export const linkBundle = (
 	linker.link({
 		intoSites: true,
 		exposesAllows,
+		exposesCheck,
 		declaresEach: isOneChunk && !sharesChecks
 	})
 	codes = linker.codes()
@@ -83,6 +87,11 @@ export const linkBundle = (
 	const shared =
 		sharesUnits && !one ? sharedModulesOf(codes, linker.siteTexts()) : undefined
 	if (shared) codes = shared.codes
+	if (!one) {
+		codes = Object.fromEntries(
+			Object.entries(codes).map(([k, v]) => [k, stripUnusedProbes(v, false)])
+		)
+	}
 	const originals = shared ? { ...modules, ...shared.modules } : modules
 	let renamed = one?.renamed
 	if (!renamed && sharesUnits) {
@@ -148,7 +157,7 @@ const oneModuleOf = (
 	codes: Record<string, string>,
 	siteTexts: string[]
 ): OneModule | undefined => {
-	const declarations = declarationsOf(codes)
+	const declarations = declarationsOf(codes, true)
 	if (!declarations) return
 	const { declared, imported, statements } = declarations
 	const order: string[] = []
@@ -187,15 +196,875 @@ const oneModuleOf = (
 		for (const [, specifier] of text.matchAll(virtualSource))
 			if (specifier in codes && !(specifier in renamed)) return
 	}
-	const code = [
-		...imported.values(),
-		...statements,
-		...order.map(name => declared.get(name)!.text),
-		`export { ${exported.join(", ")} }`
-	].join("\n")
+	const code = stripUnusedProbes(
+		[
+			...imported.values(),
+			...statements,
+			...order.map(name => declared.get(name)!.text),
+			`export { ${exported.join(", ")} }`
+		].join("\n"),
+		true,
+		externalProbeUsageOf(siteTexts, codes)
+	)
 	const specifier = `~arktype/${hashOf(code)}`
 	for (const imported in renamed) renamed[imported] = specifier
 	return { specifier, code, renamed }
+}
+
+const transparentProbeWrappers = new Set([
+	"dClosed",
+	"dT",
+	"dTF",
+	"dDel",
+	"dDelFail",
+	"dArrL",
+	"dArrLT",
+	"dArrLF"
+])
+
+interface CreateObjSite {
+	callee: Node
+	fnNode: Node
+	dtCall: Node | undefined
+	bodyStart: number
+	bodyEnd: number
+	variantKey: string
+	baseName: string
+	finder: string | undefined
+	needs: boolean
+	selfExpr: string | undefined
+	dNOExpr: string
+	dFExpr: string | undefined
+}
+
+interface BaseCreatorInfo {
+	name: string
+	declEnd: number
+	paramsEnd: number
+	hasFound: boolean
+	allowsCallStart: number
+	subAllowsStart: number | undefined
+	rtName: string
+}
+
+const directUnwrapArg: Record<string, number> = {
+	dOpt: 2,
+	dDef: 2,
+	dDefF: 2,
+	dHas: 2,
+	dReq: 1,
+	dAr: 1,
+	dOptA: 2,
+	dArr: 0,
+	dArrT: 0,
+	dArrF: 0,
+	dArrL: 1,
+	dArrLT: 1,
+	dArrLF: 1,
+	dEls: 0,
+	dElsT: 0,
+	dElsF: 0,
+	dRec: 0,
+	dNu: 0,
+	dSay: 0,
+	dNa: 1,
+	dOptNa: 2,
+	dNaFR: 0,
+	dNaP: 1,
+	dOptNaP: 2,
+	dNaBy: 1,
+	dOptNaBy: 2,
+	dNaFP: 0,
+	dNaF: 0,
+	dNaRej: 1,
+	dOptNaRej: 2,
+	dNaRejF: 0,
+	dObjKOr: 0
+}
+
+interface ExternalProbeUsage {
+	needsProbe: Set<string>
+	subProp: Map<string, "_" | "allows">
+}
+
+const isInsideDirectFn = (node: Node): boolean => {
+	for (let cur = node.parent; cur; cur = cur.parent)
+		if (cur.type === "FunctionExpression" && cur.id?.name === "_$d") return true
+
+	return false
+}
+
+// scans site modules that host inlined Direct object checks (function _$d) to see which
+// virtual-module exports are called directly inside a probed check or read via ._ / .allows
+const externalProbeUsageOf = (
+	siteTexts: string[],
+	codes: Record<string, string>
+): ExternalProbeUsage => {
+	const needsProbe = new Set<string>()
+	const subProp = new Map<string, "_" | "allows">()
+	for (const text of siteTexts) {
+		if (!text.includes("function _$d(")) continue
+		const module = new SourceModule("site.js", text, "site.js")
+		if (module.parseErrors.length) {
+			for (const match of text.matchAll(siteImport)) {
+				const [, names, specifier] = match
+				if (!(specifier in codes)) continue
+				for (const name of names.split(",")) {
+					const [read] = name.trim().split(/\s+as\s+/)
+					if (read) needsProbe.add(read)
+				}
+			}
+			continue
+		}
+		const { scopes } = module
+		const runtimeNames = new Set<string>()
+		const importedExports = new Map<Binding, string>()
+		for (const stmt of module.program.body) {
+			if (stmt.type !== "ImportDeclaration") continue
+			const src = stmt.source.value
+			if (src === "arktype/runtime") {
+				for (const spec of stmt.specifiers) {
+					if (spec.type === "ImportNamespaceSpecifier")
+						runtimeNames.add(spec.local.name)
+				}
+			} else if (src in codes) {
+				for (const spec of stmt.specifiers) {
+					if (spec.type !== "ImportSpecifier") continue
+					const b = scopes.bindingsById.get(spec.local)
+					const expName =
+						spec.imported.type === "Identifier" ?
+							spec.imported.name
+						:	spec.imported.value
+					if (b) importedExports.set(b, expName)
+				}
+			}
+		}
+		const rtMember = (node: Node | null | undefined): string | undefined =>
+			(
+				node?.type === "MemberExpression" &&
+				!node.computed &&
+				node.object.type === "Identifier" &&
+				runtimeNames.has(node.object.name) &&
+				node.property.type === "Identifier"
+			) ?
+				node.property.name
+			:	undefined
+		const inspect = (
+			binding: Binding,
+			exportName: string,
+			seen = new Set<Binding>()
+		): void => {
+			if (seen.has(binding)) return
+			seen.add(binding)
+			for (const { id } of binding.references) {
+				const p = id.parent
+				if (!p) continue
+				if (p.type === "CallExpression" && p.callee === id) {
+					if (isInsideDirectFn(id)) needsProbe.add(exportName)
+					continue
+				}
+				if (
+					p.type === "VariableDeclarator" &&
+					p.init === id &&
+					p.id.type === "Identifier"
+				) {
+					const alias = scopes.bindingsById.get(p.id)
+					if (alias) inspect(alias, exportName, seen)
+					continue
+				}
+				if (
+					p.type === "MemberExpression" &&
+					!p.computed &&
+					p.object === id &&
+					p.property.type === "Identifier" &&
+					(p.property.name === "_" || p.property.name === "allows")
+				) {
+					subProp.set(exportName, p.property.name)
+					const gp = p.parent
+					if (
+						gp?.type === "CallExpression" &&
+						gp.callee === p &&
+						isInsideDirectFn(id)
+					)
+						needsProbe.add(exportName)
+					continue
+				}
+				if (
+					p.type === "CallExpression" &&
+					p.arguments[0] === id &&
+					(rtMember(p.callee) === "dSubOf" || rtMember(p.callee) === "allowsOf")
+				) {
+					subProp.set(
+						exportName,
+						rtMember(p.callee) === "dSubOf" ? "_" : "allows"
+					)
+					const gp = p.parent
+					if (
+						gp?.type === "VariableDeclarator" &&
+						gp.id.type === "Identifier"
+					) {
+						const alias = scopes.bindingsById.get(gp.id)
+						if (alias) inspect(alias, exportName, seen)
+					} else if (
+						gp?.type === "CallExpression" &&
+						gp.callee === p &&
+						isInsideDirectFn(id)
+					)
+						needsProbe.add(exportName)
+				}
+			}
+		}
+		for (const [binding, exportName] of importedExports)
+			inspect(binding, exportName)
+	}
+	return { needsProbe, subProp }
+}
+
+// strips function _$d probe wrappers from Direct object/array checks that are never
+// called directly as a required property target, drops !dNO(d) on dObjK cases, and
+// hoists !dNO(d) into object validator creators on non-sub-referenced models
+const stripUnusedProbes = (
+	code: string,
+	isComplete: boolean,
+	external?: ExternalProbeUsage
+): string => {
+	if (!code.includes("function _$d(") && !code.includes(".dNO(")) return code
+	const module = new SourceModule("strip.js", code, "strip.js")
+	if (module.parseErrors.length) return code
+	const { scopes } = module
+	const runtimeNames = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (
+			importSourceOf(binding) === "arktype/runtime" &&
+			isNamespaceImport(binding)
+		)
+			runtimeNames.add(binding.name)
+	}
+	const defaultRt = [...runtimeNames][0]
+	const rtMember = (node: Node | null | undefined): string | undefined =>
+		(
+			node?.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			runtimeNames.has(node.object.name) &&
+			node.property.type === "Identifier"
+		) ?
+			node.property.name
+		:	undefined
+
+	const bindingNeedsProbe = (
+		binding: Binding,
+		seen = new Set<Binding>()
+	): boolean => {
+		if (seen.has(binding)) return false
+		seen.add(binding)
+		if (!isComplete && binding.exportNames.length) return true
+		if (
+			external &&
+			binding.exportNames.some(name => external.needsProbe.has(name))
+		)
+			return true
+		for (const ref of binding.references) {
+			const { id } = ref
+			const p = id.parent
+			if (!p) continue
+			if (p.type === "CallExpression" && p.callee === id) {
+				if (!isAtTopLevel(id)) return true
+				continue
+			}
+			if (
+				p.type === "MemberExpression" &&
+				!p.computed &&
+				p.object === id &&
+				p.property.type === "Identifier" &&
+				(p.property.name === "_" || p.property.name === "allows")
+			) {
+				const gp = p.parent
+				if (
+					gp?.type === "CallExpression" &&
+					gp.callee === p &&
+					!isAtTopLevel(id)
+				)
+					return true
+				continue
+			}
+			if (
+				p.type === "CallExpression" &&
+				p.arguments[0] === id &&
+				(rtMember(p.callee) === "dSubOf" || rtMember(p.callee) === "allowsOf")
+			) {
+				const gp = p.parent
+				if (gp?.type === "VariableDeclarator" && gp.id.type === "Identifier") {
+					const alias = scopes.bindingsById.get(gp.id)
+					if (alias && bindingNeedsProbe(alias, seen)) return true
+				} else if (
+					gp?.type === "CallExpression" &&
+					gp.callee === p &&
+					!isAtTopLevel(id)
+				)
+					return true
+			}
+		}
+		return false
+	}
+
+	const bindingExposesSub = (binding: Binding): boolean =>
+		(!!external &&
+			binding.exportNames.some(name => external.subProp.has(name))) ||
+		binding.references.some(({ id }) => {
+			const p = id.parent
+			if (!p) return false
+			if (
+				p.type === "MemberExpression" &&
+				!p.computed &&
+				p.object === id &&
+				p.property.type === "Identifier" &&
+				(p.property.name === "_" || p.property.name === "allows")
+			)
+				return true
+			return (
+				p.type === "CallExpression" &&
+				p.arguments[0] === id &&
+				(rtMember(p.callee) === "dSubOf" || rtMember(p.callee) === "allowsOf")
+			)
+		})
+
+	const isObjKCaseValue = (node: Node): boolean => {
+		const prop = node.parent
+		if (prop?.type !== "Property" || prop.value !== node) return false
+		const obj = prop.parent
+		if (obj?.type !== "ObjectExpression") return false
+		const call = obj.parent
+		if (call?.type !== "CallExpression") return false
+		const fn = rtMember(call.callee)
+		return (
+			(fn === "dObjK" && call.arguments[1] === obj) ||
+			(fn === "dObjKOr" && call.arguments[2] === obj)
+		)
+	}
+
+	const isDirectUnwrapPosition = (node: Node): boolean => {
+		const p = node.parent
+		if (!p) return false
+		if (p.type === "CallExpression" && p.callee !== node) {
+			const fn = rtMember(p.callee)
+			const idx = fn ? directUnwrapArg[fn] : undefined
+			return idx !== undefined && p.arguments[idx] === node
+		}
+		if (p.type === "Property" && p.value === node) {
+			const obj = p.parent
+			if (
+				obj?.type === "ObjectExpression" &&
+				obj.parent?.type === "CallExpression"
+			) {
+				const fn = rtMember(obj.parent.callee)
+				return (
+					(fn === "dObjK" && obj.parent.arguments[1] === obj) ||
+					(fn === "dObjKOr" && obj.parent.arguments[2] === obj) ||
+					(fn === "dDom" && obj.parent.arguments[0] === obj)
+				)
+			}
+		}
+		if (p.type === "ArrayExpression" && p.parent?.type === "CallExpression") {
+			const fn = rtMember(p.parent.callee)
+			return fn === "dUnion" && p.parent.arguments[0] === p
+		}
+		return false
+	}
+
+	const probeSelfOf = (
+		binding: Binding,
+		wrappedByCreate: boolean
+	): string | undefined => {
+		if (!wrappedByCreate) return binding.name
+		let hasCheck = false
+		let hasAllows = false
+		for (const { id } of binding.references) {
+			const p = id.parent
+			if (!p) continue
+			if (
+				p.type === "MemberExpression" &&
+				!p.computed &&
+				p.object === id &&
+				p.property.type === "Identifier"
+			) {
+				if (p.property.name === "_") hasCheck = true
+				else if (p.property.name === "allows") hasAllows = true
+			} else if (p.type === "CallExpression" && p.arguments[0] === id) {
+				const m = rtMember(p.callee)
+				if (m === "dSubOf") hasCheck = true
+				else if (m === "allowsOf") hasAllows = true
+			}
+		}
+		if (external) {
+			for (const name of binding.exportNames) {
+				const prop = external.subProp.get(name)
+				if (prop === "_") hasCheck = true
+				else if (prop === "allows") hasAllows = true
+			}
+		}
+		return (
+			hasCheck ? `${binding.name}._`
+			: hasAllows ? `${binding.name}.allows`
+			: undefined
+		)
+	}
+
+	// inspect top-level create* declarations for object-guard hoisting (isComplete only)
+	const baseCreators = new Map<string, BaseCreatorInfo>()
+	const resolveCreator = (
+		name: string,
+		seen = new Set<string>()
+	): { base: BaseCreatorInfo; finder: string | undefined } | undefined => {
+		if (!isComplete || !defaultRt || seen.has(name)) return
+		seen.add(name)
+		const binding = scopes.root.bindings[name]
+		if (!binding || binding.declaration.type !== "VariableDeclarator") return
+		const init = binding.declaration.init
+		if (!init) return
+		if (init.type === "Identifier") return resolveCreator(init.name, seen)
+		if (init.type !== "ArrowFunctionExpression") return
+		const initSrc = code.slice(init.start, init.end)
+		if (init.body.type === "CallExpression") {
+			if (
+				init.params.length === 1 &&
+				init.params[0].type === "Identifier" &&
+				init.body.callee.type === "Identifier" &&
+				init.body.arguments.length === 2 &&
+				init.body.arguments[0].type === "Identifier" &&
+				init.body.arguments[0].name === init.params[0].name
+			) {
+				const target = resolveCreator(init.body.callee.name, seen)
+				if (target && target.finder === undefined && target.base.hasFound) {
+					return {
+						base: target.base,
+						finder: code.slice(
+							init.body.arguments[1].start,
+							init.body.arguments[1].end
+						)
+					}
+				}
+			}
+			return
+		}
+		let info = baseCreators.get(name)
+		if (!info) {
+			if (
+				initSrc.includes("allows:") ||
+				initSrc.includes("_:") ||
+				initSrc.includes("_o")
+			)
+				return
+			const allowsIdx = initSrc.indexOf("allows(data) ?")
+			if (
+				allowsIdx < 0 ||
+				initSrc.indexOf("allows(data) ?", allowsIdx + 1) >= 0
+			)
+				return
+			const hasFound = init.params.length === 2
+			if (
+				init.params.length < 1 ||
+				init.params.length > 2 ||
+				init.params[0].type !== "Identifier" ||
+				init.params[0].name !== "allows"
+			)
+				return
+			let subAllowsStart: number | undefined
+			const checkIdx = initSrc.indexOf("validator._ = allows")
+			if (checkIdx >= 0)
+				subAllowsStart = init.start + checkIdx + "validator._ = ".length
+			else {
+				const aIdx = initSrc.indexOf("validator.allows = allows")
+				if (aIdx >= 0)
+					subAllowsStart = init.start + aIdx + "validator.allows = ".length
+				else if (initSrc.includes(".allows =")) return
+			}
+			const lastParam = init.params[init.params.length - 1]
+			const stmt = statementOf(binding.declaration)
+			info = {
+				name,
+				declEnd: stmt.end,
+				paramsEnd: lastParam.end,
+				hasFound,
+				allowsCallStart: init.start + allowsIdx,
+				subAllowsStart,
+				rtName: defaultRt
+			}
+			baseCreators.set(name, info)
+		}
+		return { base: info, finder: undefined }
+	}
+
+	const edits = new MagicString(code)
+	let changed = false
+	const createObjSites: CreateObjSite[] = []
+
+	const tryRecordCreateObj = (
+		fnNode: Node,
+		bodyStart: number,
+		bodyEnd: number,
+		isPlainOrDT: boolean,
+		needs: boolean,
+		selfExpr: string | undefined,
+		dNOExpr: string,
+		dFExpr: string | undefined
+	): boolean => {
+		if (
+			!isComplete ||
+			!isPlainOrDT ||
+			code.slice(bodyStart, bodyEnd) === "true"
+		)
+			return false
+		let inner: Node = fnNode
+		let dtCall: Node | undefined
+		if (
+			inner.parent?.type === "CallExpression" &&
+			inner.parent.arguments[0] === inner &&
+			rtMember(inner.parent.callee) === "dT"
+		) {
+			dtCall = inner.parent
+			inner = inner.parent
+		}
+		const call = inner.parent
+		if (
+			call?.type !== "CallExpression" ||
+			call.arguments.length !== 1 ||
+			call.arguments[0] !== inner ||
+			call.callee.type !== "Identifier" ||
+			!call.callee.name.startsWith("create")
+		)
+			return false
+		const decl = call.parent
+		if (
+			decl?.type !== "VariableDeclarator" ||
+			decl.init !== call ||
+			decl.id.type !== "Identifier"
+		)
+			return false
+		const binding = scopes.bindingsById.get(decl.id)
+		if (!binding) return false
+		const resolved = resolveCreator(call.callee.name)
+		if (!resolved) return false
+		// if validator exposes ._ or .allows, require baseCreator to support dSub(allows)
+		if (
+			(needs || bindingExposesSub(binding)) &&
+			resolved.base.subAllowsStart === undefined
+		)
+			return false
+		const variantKey = `${resolved.base.name}\0${resolved.finder ?? ""}`
+		createObjSites.push({
+			callee: call.callee,
+			fnNode,
+			dtCall,
+			bodyStart,
+			bodyEnd,
+			variantKey,
+			baseName: resolved.base.name,
+			finder: resolved.finder,
+			needs,
+			selfExpr,
+			dNOExpr,
+			dFExpr
+		})
+		return true
+	}
+
+	walk(module.program, node => {
+		if (
+			node.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			node.property.type === "Identifier" &&
+			(node.property.name === "_" || node.property.name === "allows") &&
+			isDirectUnwrapPosition(node)
+		) {
+			edits.overwrite(node.start, node.end, node.object.name)
+			changed = true
+			return true
+		}
+		if (
+			node.type === "CallExpression" &&
+			(rtMember(node.callee) === "dSubOf" ||
+				rtMember(node.callee) === "allowsOf") &&
+			node.arguments.length === 1 &&
+			node.arguments[0].type === "Identifier" &&
+			isDirectUnwrapPosition(node)
+		) {
+			edits.overwrite(node.start, node.end, node.arguments[0].name)
+			changed = true
+			return true
+		}
+		if (node.type === "ArrowFunctionExpression") {
+			const src = code.slice(node.start, node.end)
+			const arrowMatch = /^(d => !([\w$]+)\.dNO\(d\) && )([\S\s]+)$/.exec(src)
+			if (!arrowMatch) return true
+			const [, prefix, rtName] = arrowMatch
+			if (!runtimeNames.has(rtName)) return true
+			const bodyStart = node.start + prefix.length
+			const bodyEnd = node.end
+			let cur: Node = node
+			while (
+				cur.parent?.type === "CallExpression" &&
+				cur.parent.arguments[0] === cur
+			) {
+				const member = rtMember(cur.parent.callee)
+				if (member && transparentProbeWrappers.has(member)) cur = cur.parent
+				else break
+			}
+			if (isObjKCaseValue(cur)) {
+				edits.overwrite(node.start, bodyStart, "d => ")
+				changed = true
+				return true
+			}
+			tryRecordCreateObj(
+				node,
+				bodyStart,
+				bodyEnd,
+				true,
+				false,
+				undefined,
+				`${rtName}.dNO`,
+				undefined
+			)
+			return true
+		}
+		if (node.type !== "FunctionExpression" || node.id?.name !== "_$d")
+			return true
+		let cur: Node = node
+		let wrappedByCreate = false
+		let isOnlyDT = true
+		while (
+			cur.parent?.type === "CallExpression" &&
+			cur.parent.arguments[0] === cur
+		) {
+			const callee = cur.parent.callee
+			const member = rtMember(callee)
+			const isCreate =
+				callee.type === "Identifier" && callee.name.startsWith("create")
+			if (member && transparentProbeWrappers.has(member)) {
+				if (member !== "dT") isOnlyDT = false
+				cur = cur.parent
+			} else if (isCreate) {
+				wrappedByCreate = true
+				cur = cur.parent
+			} else break
+		}
+		let needs = false
+		let selfExpr: string | undefined
+		if (
+			cur.parent?.type === "VariableDeclarator" &&
+			cur.parent.init === cur &&
+			cur.parent.id.type === "Identifier"
+		) {
+			const binding = scopes.bindingsById.get(cur.parent.id)
+			if (!binding || bindingNeedsProbe(binding)) {
+				needs = true
+				selfExpr = binding && probeSelfOf(binding, wrappedByCreate)
+			}
+		} else if (
+			cur.parent?.type === "CallExpression" &&
+			cur.parent.callee === cur
+		)
+			needs = true
+
+		const src = code.slice(node.start, node.end)
+		const openMatch =
+			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*dF)\(d, _\$d\) : )([\S\s]+)( })$/.exec(
+				src
+			)
+		if (openMatch) {
+			const [, prefix, dNOExpr, dFExpr, body, suffix] = openMatch
+			const bodyStart = node.start + prefix.length
+			const bodyEnd = node.end - suffix.length
+			if (
+				tryRecordCreateObj(
+					node,
+					bodyStart,
+					bodyEnd,
+					isOnlyDT,
+					needs,
+					selfExpr,
+					dNOExpr,
+					dFExpr
+				)
+			)
+				return true
+			if (needs && !selfExpr) return true
+			if (!needs && body === "true")
+				edits.overwrite(node.start, node.end, `d => !${dNOExpr}(d)`)
+			else {
+				edits.overwrite(
+					node.start,
+					bodyStart,
+					needs ? `d => ${dNOExpr}(d) ? ${dFExpr}(d, ${selfExpr}) : `
+					: isObjKCaseValue(cur) ? "d => "
+					: `d => !${dNOExpr}(d) && `
+				)
+				edits.remove(bodyEnd, node.end)
+			}
+			changed = true
+			return true
+		}
+		if (needs && !selfExpr) return true
+		const closedMatch =
+			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+				src
+			)
+		if (closedMatch) {
+			const [, prefix, dNOExpr, dFExpr] = closedMatch
+			const restStart = node.start + prefix.length
+			edits.overwrite(
+				node.start,
+				restStart,
+				needs ? `d => { if (${dNOExpr}(d)) return ${dFExpr}(d, ${selfExpr}); `
+				: isObjKCaseValue(cur) ? "d => { "
+				: `d => { if (${dNOExpr}(d)) return false; `
+			)
+			changed = true
+			return true
+		}
+		const arrMatch =
+			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+				src
+			)
+		if (arrMatch) {
+			const arrCall = node.parent
+			if (
+				!wrappedByCreate &&
+				arrCall?.type === "CallExpression" &&
+				arrCall.arguments[0] === node &&
+				arrCall.arguments.length >= 2 &&
+				arrCall.callee.type === "MemberExpression"
+			) {
+				const arrMember = rtMember(arrCall.callee)
+				if (
+					arrMember === "dArrL" ||
+					arrMember === "dArrLT" ||
+					arrMember === "dArrLF"
+				) {
+					edits.overwrite(
+						arrCall.callee.property.start,
+						arrCall.callee.property.end,
+						arrMember.replace("L", "")
+					)
+					edits.remove(node.start, arrCall.arguments[1].start)
+					if (arrMember === "dArrLF" && arrCall.arguments.length === 3)
+						edits.appendLeft(arrCall.arguments[2].start, "void 0, void 0, ")
+
+					changed = true
+					return false
+				}
+			}
+			const [, prefix, dFExpr] = arrMatch
+			const restStart = node.start + prefix.length
+			edits.overwrite(
+				node.start,
+				restStart,
+				needs ?
+					`d => { if (!Array.isArray(d)) return ${dFExpr}(d, ${selfExpr}); `
+				:	`d => { if (!Array.isArray(d)) return false; `
+			)
+			changed = true
+		}
+		return true
+	})
+
+	if (createObjSites.length) {
+		const byBase = new Map<string, CreateObjSite[]>()
+		for (const site of createObjSites) {
+			let list = byBase.get(site.baseName)
+			if (!list) byBase.set(site.baseName, (list = []))
+			list.push(site)
+		}
+		for (const [baseName, sites] of byBase) {
+			const base = baseCreators.get(baseName)!
+			if (sites.length < 4) {
+				// fallback: strip deferred FunctionExpression sites normally
+				for (const site of sites) {
+					if (site.fnNode.type === "FunctionExpression") {
+						if (site.needs && !site.selfExpr) continue
+						edits.overwrite(
+							site.fnNode.start,
+							site.bodyStart,
+							site.needs ?
+								`d => ${site.dNOExpr}(d) ? ${site.dFExpr}(d, ${site.selfExpr}) : `
+							:	`d => !${site.dNOExpr}(d) && `
+						)
+						edits.remove(site.bodyEnd, site.fnNode.end)
+						changed = true
+					}
+				}
+				continue
+			}
+			edits.appendRight(base.paramsEnd, ", _o")
+			edits.prependLeft(
+				base.allowsCallStart,
+				`(!_o || !${base.rtName}.dNO(data)) && `
+			)
+			if (base.subAllowsStart !== undefined) {
+				edits.overwrite(
+					base.subAllowsStart,
+					base.subAllowsStart + 6,
+					`_o ? ${base.rtName}.dSub(allows) : allows`
+				)
+			}
+			const dtCounts = new Map<string, number>()
+			for (const site of sites) {
+				if (site.dtCall) {
+					dtCounts.set(
+						site.variantKey,
+						(dtCounts.get(site.variantKey) ?? 0) + 1
+					)
+				}
+			}
+			const variants = new Map<string, string>()
+			const dtVariants = new Map<string, string>()
+			let variantIdx = 0
+			const variantDecls: string[] = []
+			for (const site of sites) {
+				const foldDt =
+					!!site.dtCall && (dtCounts.get(site.variantKey) ?? 0) >= 4
+				let vName: string
+				if (foldDt) {
+					vName = dtVariants.get(site.variantKey) ?? ""
+					if (!vName) {
+						vName = `${baseName}_t${variantIdx++}`
+						dtVariants.set(site.variantKey, vName)
+						const secondArg =
+							site.finder !== undefined ? `, ${site.finder}`
+							: base.hasFound ? ", void 0"
+							: ""
+						variantDecls.push(
+							`\nconst ${vName} = allows => ${baseName}(${base.rtName}.dT(allows)${secondArg}, 1)`
+						)
+					}
+					edits.overwrite(site.callee.start, site.callee.end, vName)
+					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
+					edits.remove(site.bodyEnd, site.dtCall!.end)
+				} else {
+					vName = variants.get(site.variantKey) ?? ""
+					if (!vName) {
+						vName = `${baseName}_o${variantIdx++}`
+						variants.set(site.variantKey, vName)
+						const secondArg =
+							site.finder !== undefined ? `, ${site.finder}`
+							: base.hasFound ? ", void 0"
+							: ""
+						variantDecls.push(
+							`\nconst ${vName} = allows => ${baseName}(allows${secondArg}, 1)`
+						)
+					}
+					edits.overwrite(site.callee.start, site.callee.end, vName)
+					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+					if (site.bodyEnd < site.fnNode.end)
+						edits.remove(site.bodyEnd, site.fnNode.end)
+				}
+			}
+			edits.appendRight(base.declEnd, variantDecls.join(""))
+			changed = true
+		}
+	}
+	return changed ? edits.toString() : code
 }
 
 interface SharedModules {
@@ -546,7 +1415,8 @@ const orderOf = (
 
 // what each unit declares, imports and runs, where every unit is linkable
 const declarationsOf = (
-	codes: Record<string, string>
+	codes: Record<string, string>,
+	allowFunctions = false
 ): Declarations | undefined => {
 	const declared = new Map<string, Declared>()
 	const imported = new Map<string, string>()
@@ -590,12 +1460,33 @@ const declarationsOf = (
 				}
 			} else if (
 				statement.type === "VariableDeclaration" ||
+				(allowFunctions && statement.type === "FunctionDeclaration") ||
 				statement.type === "ExportNamedDeclaration"
 			) {
 				const declaration =
-					statement.type === "VariableDeclaration" ?
-						statement
-					:	statement.declaration
+					statement.type === "ExportNamedDeclaration" ?
+						statement.declaration
+					:	statement
+				if (allowFunctions && declaration?.type === "FunctionDeclaration") {
+					if (!declaration.id || declared.has(declaration.id.name)) return
+					const reads: Declared["reads"] = []
+					for (const { id, binding } of scopes.references) {
+						if (
+							binding?.scope === scopes.root &&
+							declaration.start <= id.start &&
+							id.end <= declaration.end &&
+							binding.name !== declaration.id.name
+						)
+							reads.push([binding.name, false])
+					}
+					if (statement.type === "ExportNamedDeclaration")
+						exported.add(declaration.id.name)
+					declared.set(declaration.id.name, {
+						text: source.slice(declaration.start, declaration.end),
+						reads
+					})
+					continue
+				}
 				if (declaration?.type !== "VariableDeclaration") return
 				const [declarator] = declaration.declarations
 				if (
@@ -730,12 +1621,15 @@ const failArgument = String.raw`(\((?:[^()]|\([^()]*\))*\)|[\w.]+)`
 
 // each way a creator's validator finds the issues of data its Allows rejected
 const foundCall = new RegExp(
-	String.raw`\bruntime\.(foundErrors|applyIssues)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\(allows, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
+	String.raw`\bruntime\.(foundErrors|applyIssues|dErrors|dApply)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\((runtime\.dAsChecker\()?allows\)?, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
 	"g"
 )
 
 const applyingErrors =
 	"(apply, data, onFail) => runtime.applyErrors(apply, data, runtime.runtimeConfig, onFail, runtime.Traversal)"
+
+const applyingDirectErrors =
+	"(apply, data, onFail) => runtime.applyErrors(runtime.dAsChecker(apply), data, runtime.runtimeConfig, onFail, runtime.Traversal)"
 
 // the module of a creator taking its root's Allows, itself or in an array
 const creatorModule =
@@ -752,7 +1646,12 @@ interface Creator {
 	body: string
 	// what it found them with
 	finder: string
+	// whether a Direct creator's valid branch transforms (`allows.t(data)` vs `data`)
+	directValid?: "data" | "t" | undefined
 }
+
+const directValidPattern =
+	/\ballows\(data\) \? (allows\.t\(data\)|data) : (found\(allows, data, [^)]+\))/g
 
 // A program's validators are created by a few functions alike but for what
 // finds a root's issues, which depends on whether it runs a narrow and whether
@@ -769,21 +1668,43 @@ const withOneCreator = (
 		if (!match) continue
 		const [, name, takes, rest, written] = match
 		const finders = new Set<string>()
-		const body = written.replace(
+		let body = written.replace(
 			foundCall,
-			(_, finder?: string, failing?: string, traversed?: string) => {
-				finders.add(finder ? `runtime.${finder}` : applyingErrors)
+			(
+				_,
+				finder?: string,
+				failing?: string,
+				directApply?: string,
+				traversed?: string
+			) => {
+				finders.add(
+					finder ? `runtime.${finder}`
+					: directApply ? applyingDirectErrors
+					: applyingErrors
+				)
 				return `found(allows, data, ${failing ?? traversed})`
 			}
 		)
 		if (finders.size !== 1 || /\bfound\b/.test(written)) continue
+		let directValid: Creator["directValid"]
+		if (written.includes("allows(data) ?") && !written.includes("const t =")) {
+			const validMatches = [...body.matchAll(directValidPattern)]
+			if (
+				validMatches.length &&
+				validMatches.every(m => m[1] === validMatches[0][1])
+			) {
+				directValid = validMatches[0][1] === "data" ? "data" : "t"
+				body = body.replace(directValidPattern, "allows(data) ? __VALID__ : $2")
+			}
+		}
 		const creator: Creator = {
 			specifier,
 			name,
 			takes,
 			rest,
 			body,
-			finder: [...finders][0]
+			finder: [...finders][0],
+			directValid
 		}
 		const key = `${rest}\n${body}`
 		const creators = alike.get(key)
@@ -798,12 +1719,34 @@ const withOneCreator = (
 		const first =
 			creators.find(creator => creator.takes === "allows") ?? creators[0]
 		const others = creators.filter(creator => creator !== first)
+		const validModes = new Set(creators.map(c => c.directValid))
+		const mergedBody =
+			first.directValid === undefined ? first.body
+			: validModes.size > 1 ?
+				`\tconst t = allows.t\n${first.body.replace(/__VALID__/g, "t ? t(data) : data")}`
+			:	first.body.replace(
+					/__VALID__/g,
+					first.directValid === "data" ? "data" : "allows.t(data)"
+				)
+		const needsFinder = others.some(other => other.finder !== first.finder)
 		codes[first.specifier] =
-			`${runtime}const ${first.name} = (${first.takes}${first.rest}, found = ${first.finder}) => {\n${first.body}\n}\n\nexport { ${first.name} }\n`
+			`${runtime}const ${first.name} = (${first.takes}${first.rest}${needsFinder ? `, found = ${first.finder}` : ""}) => {\n${needsFinder ? mergedBody : mergedBody.replace(/\bfound\(/g, `${first.finder}(`)}\n}\n\nexport { ${first.name} }\n`
 		const passed = `${first.takes}${first.rest.replace(/ = [\w.]+/g, "")}`
-		for (const { specifier, name, takes, rest, finder } of others) {
-			codes[specifier] =
-				`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${rest}) => ${first.name}(${passed}, ${finder})\n\nexport { ${name} }\n`
+		const byVariant = new Map<string, Creator>([
+			[`${first.takes}\n${first.finder}`, first]
+		])
+		for (const other of others) {
+			const { specifier, name, takes, rest, finder } = other
+			const variantKey = `${takes}\n${finder}`
+			const prior = byVariant.get(variantKey)
+			if (prior) {
+				codes[specifier] =
+					`import { ${prior.name} } from ${JSON.stringify(prior.specifier)}\nconst ${name} = ${prior.name}\n\nexport { ${name} }\n`
+			} else {
+				byVariant.set(variantKey, other)
+				codes[specifier] =
+					`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${rest}) => ${first.name}(${passed}${needsFinder ? `, ${finder}` : ""})\n\nexport { ${name} }\n`
+			}
 		}
 	}
 	return codes
@@ -935,6 +1878,7 @@ class Linker {
 	private readsByBinding = new Map<Binding, Read[]>()
 	private ownerByBinding = new Map<Binding, Unit>()
 	private declaresCreated = new Set<Binding>()
+	private usesCheck = false
 	private readAsCreated = new Set<Binding>()
 	// each read a link wrote the declaration it reads over
 	private inlined = new Set<Reference>()
@@ -1034,8 +1978,10 @@ class Linker {
 	link({
 		intoSites,
 		exposesAllows = false,
+		exposesCheck = false,
 		declaresEach = false
 	}: LinkPass): boolean {
+		this.usesCheck = exposesCheck && !exposesAllows
 		// e.g. a statement writing a checker read once, which a copy of it wouldn't have
 		for (const unit of this.units) {
 			const unread = unit.isSite ? unreadCreationsOf(unit) : undefined
@@ -1048,7 +1994,7 @@ class Linker {
 			}
 		}
 		if (intoSites) {
-			this.declareCreated(exposesAllows, declaresEach)
+			this.declareCreated(exposesAllows || exposesCheck, declaresEach)
 			this.readAllowsAsCreated()
 			this.readAssertAsCreated()
 		}
@@ -1282,7 +2228,9 @@ class Linker {
 				!live ||
 				(!readsAllows && !declaresEach) ||
 				reads.some(
-					([unit]) => this.allowsReadOf(unit, "", new Map()) === undefined
+					([unit, { id }]) =>
+						this.allowsReadOf(unit, "", new Map(), !isAtTopLevel(id)) ===
+						undefined
 				) ||
 				!this.declareAsCreated(binding, creation, exposesAllows || !readsAllows)
 			)
@@ -1298,7 +2246,7 @@ class Linker {
 				unit.edits.overwrite(
 					id.start,
 					id.end,
-					this.allowsReadOf(unit, id.name, imports)!
+					this.allowsReadOf(unit, id.name, imports, !isAtTopLevel(id))!
 				)
 			}
 		}
@@ -1309,8 +2257,11 @@ class Linker {
 	private allowsReadOf(
 		reader: Unit,
 		validator: string,
-		imports: Map<string, string>
+		imports: Map<string, string>,
+		deferred = false
 	): string | undefined {
+		if (this.usesCheck && deferred) return `${validator}._`
+		if (deferred) return `${validator}.allows`
 		const runtime = this.localOf(
 			reader,
 			"runtime",
@@ -1318,7 +2269,12 @@ class Linker {
 			"arktype/runtime",
 			imports
 		)
-		return runtime && `/* @__PURE__ */ ${runtime}.allowsOf(${validator})`
+		return (
+			runtime &&
+			`/* @__PURE__ */ ${runtime}.${
+				this.usesCheck ? "dSubOf" : "allowsOf"
+			}(${validator})`
+		)
 	}
 
 	private declareAsCreated(
@@ -1330,13 +2286,21 @@ class Linker {
 		const declarator = binding.declaration
 		if (
 			declarator.type !== "VariableDeclarator" ||
-			declarator.init?.type !== "CallExpression" ||
+			(declarator.init?.type !== "CallExpression" &&
+				declarator.init?.type !== "ArrowFunctionExpression" &&
+				declarator.init?.type !== "FunctionExpression") ||
 			!isAtTopLevel(declarator)
 		)
 			return false
 		const { init } = declarator
 		const { source } = owner.module
-		if (!pureAnnotation.test(source.slice(declarator.id.end, init.start)))
+		const isFn =
+			init.type === "ArrowFunctionExpression" ||
+			init.type === "FunctionExpression"
+		if (
+			!isFn &&
+			!pureAnnotation.test(source.slice(declarator.id.end, init.start))
+		)
 			return false
 		// e.g. a statement writing the checker's transform, which would write the validator's
 		for (const reference of binding.references)
@@ -1358,7 +2322,10 @@ class Linker {
 			:	undefined
 		if (local === undefined) return false
 		if (!edits) return true
-		owner.edits.prependRight(init.start, `${local}(/* @__PURE__ */ `)
+		owner.edits.prependRight(
+			init.start,
+			isFn ? `/* @__PURE__ */ ${local}(` : `${local}(/* @__PURE__ */ `
+		)
 		owner.edits.appendLeft(init.end, ")")
 		addImports(owner, imports)
 		// the unit is the validator now, under the name the site imports it by
@@ -1443,28 +2410,22 @@ class Linker {
 		}
 	}
 
-	private inline(owner: Unit, binding: Binding, read: Read): boolean {
-		const declarator = binding.declaration
-		if (
-			!binding.name.endsWith("Allows") ||
-			binding.kind !== "const" ||
-			declarator.type !== "VariableDeclarator" ||
-			declarator.init?.type !== "CallExpression" ||
-			!isAtTopLevel(read.reference.id) ||
-			!isAtTopLevel(declarator)
-		)
-			return false
-		const init = declarator.init
+	private copySpan(
+		owner: Unit,
+		span: Span,
+		read: Read,
+		imports: Map<string, string>,
+		exports: string[],
+		deferred = false
+	): string | undefined {
 		const text = new MagicString(owner.module.source)
-		const imports = new Map<string, string>()
-		const exports: string[] = []
 		for (const reference of owner.module.scopes.references) {
 			const { id } = reference
-			if (id.start < init.start || init.end < id.end) continue
+			if (id.start < span.start || span.end < id.end) continue
 			const outer = reference.binding
 			// a global, which a binding of the reader's may shadow
 			if (!outer) {
-				if (namesBinding(read.unit, id.name)) return false
+				if (namesBinding(read.unit, id.name)) return
 				continue
 			}
 			// e.g. a callback's parameter, or what the reader's own module declares
@@ -1496,7 +2457,7 @@ class Linker {
 				if (!exported) exports.push(outer.name)
 				// e.g. `export { other as name }`, which an import of it would read
 				else if (exported.kind !== "binding" || exported.binding !== outer)
-					return false
+					return
 			} else if (
 				source !== undefined &&
 				outer.kind === "import" &&
@@ -1512,15 +2473,133 @@ class Linker {
 					imports
 				)
 			}
-			if (local === undefined) return false
+			if (local === undefined) return
 			const declared = this.declarationOf(owner, outer)?.[1]
 			const value =
 				declared && this.declaresCreated.has(declared) ?
-					this.allowsReadOf(read.unit, local, imports)
+					this.allowsReadOf(
+						read.unit,
+						local,
+						imports,
+						deferred || !isAtTopLevel(id)
+					)
 				:	local
-			if (value === undefined) return false
+			if (value === undefined) return
 			if (value !== id.name) text.overwrite(id.start, id.end, value)
 		}
+		return text.slice(span.start, span.end)
+	}
+
+	private isMsgAcceptingRef(owner: Unit, node: Node): boolean {
+		const rtConst = runtimeMemberOf(owner, node)
+		if (rtConst) return directMsgConsts.has(rtConst)
+		if (node.type !== "Identifier") return false
+		const binding = owner.module.scopes.byId.get(node)?.binding
+		const declared = binding && this.declarationOf(owner, binding)
+		if (!declared) return false
+		const [targetUnit, targetBinding] = declared
+		const decl = targetBinding.declaration
+		if (decl.type !== "VariableDeclarator" || !decl.init) return false
+		const targetConst = runtimeMemberOf(targetUnit, decl.init)
+		if (targetConst) return directMsgConsts.has(targetConst)
+		if (decl.init.type !== "CallExpression") return false
+		const targetFactory = runtimeMemberOf(targetUnit, decl.init.callee)
+		return !!targetFactory && directMsgFactories.has(targetFactory)
+	}
+
+	// rewrites single-use direct factories called inside arrows without allocating:
+	// dSay(plain, msg)(arg) -> plain(arg, msg)
+	// dOpt/dDef/dDefF(..., dSay(plain, msg), ...) -> dOpt/dDef/dDefF(..., plain, ..., msg)
+	private inlineIntoCall(owner: Unit, binding: Binding, read: Read): boolean {
+		const declarator = binding.declaration
+		if (
+			declarator.type !== "VariableDeclarator" ||
+			declarator.init?.type !== "CallExpression"
+		)
+			return false
+		const init = declarator.init
+		const factory = runtimeMemberOf(owner, init.callee)
+		if (factory !== "dSay" || init.arguments.length !== 2) return false
+		const { id } = read.reference
+		const parent = id.parent
+		if (parent?.type !== "CallExpression") return false
+		const [plainArg, msgArg] = init.arguments
+		if (msgArg.type !== "Literal" || typeof msgArg.value !== "string")
+			return false
+		if (!this.isMsgAcceptingRef(owner, plainArg)) return false
+		const imports = new Map<string, string>()
+		const exports: string[] = []
+		const copiedMsg = this.copySpan(owner, msgArg, read, imports, exports, true)
+		if (copiedMsg === undefined) return false
+		const copiedPlain = this.copySpan(
+			owner,
+			plainArg,
+			read,
+			imports,
+			exports,
+			true
+		)
+		if (copiedPlain === undefined) return false
+		const commit = () => {
+			this.inlined.add(read.reference)
+			addImports(read.unit, imports)
+			for (const name of exports) {
+				const statement = `\nexport { ${name} }`
+				if (!owner.added.includes(statement)) owner.added.push(statement)
+			}
+			return true
+		}
+		if (parent.callee === id && parent.arguments.length === 1) {
+			read.unit.edits.overwrite(id.start, id.end, copiedPlain)
+			read.unit.edits.appendLeft(parent.arguments[0].end, `, ${copiedMsg}`)
+			return commit()
+		}
+		if (parent.arguments[2] === id) {
+			const helper = runtimeMemberOf(read.unit, parent.callee)
+			if (helper === "dOpt" && parent.arguments.length === 3) {
+				read.unit.edits.overwrite(
+					id.start,
+					id.end,
+					`${copiedPlain}, ${copiedMsg}`
+				)
+				return commit()
+			}
+			if (
+				(helper === "dDef" || helper === "dDefF") &&
+				(parent.arguments.length === 4 || parent.arguments.length === 5)
+			) {
+				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
+				read.unit.edits.appendLeft(
+					parent.arguments[parent.arguments.length - 1].end,
+					parent.arguments.length === 4 ?
+						`, void 0, ${copiedMsg}`
+					:	`, ${copiedMsg}`
+				)
+				return commit()
+			}
+		}
+		return false
+	}
+
+	private inline(owner: Unit, binding: Binding, read: Read): boolean {
+		const declarator = binding.declaration
+		if (
+			!binding.name.endsWith("Allows") ||
+			binding.kind !== "const" ||
+			declarator.type !== "VariableDeclarator" ||
+			(declarator.init?.type !== "CallExpression" &&
+				declarator.init?.type !== "ArrowFunctionExpression" &&
+				declarator.init?.type !== "FunctionExpression") ||
+			!isAtTopLevel(declarator)
+		)
+			return false
+		if (!isAtTopLevel(read.reference.id))
+			return this.inlineIntoCall(owner, binding, read)
+		const init = declarator.init
+		const imports = new Map<string, string>()
+		const exports: string[] = []
+		const copied = this.copySpan(owner, init, read, imports, exports)
+		if (copied === undefined) return false
 		const { id } = read.reference
 		// with its annotation, so a bundler still drops it where it's unread
 		const annotation = pureAnnotation.test(
@@ -1529,7 +2608,7 @@ class Linker {
 		read.unit.edits.overwrite(
 			id.start,
 			id.end,
-			`${annotation ? "/* @__PURE__ */ " : ""}${text.slice(init.start, init.end)}`
+			`${annotation ? "/* @__PURE__ */ " : ""}${copied}`
 		)
 		this.inlined.add(read.reference)
 		addImports(read.unit, imports)
@@ -1575,6 +2654,72 @@ class Linker {
 		imports.set(local, statement)
 		return local
 	}
+}
+
+const directMsgConsts = new Set(["dS", "dN", "dB", "dO", "dA", "dIntCheck"])
+
+const directMsgFactories = new Set([
+	"dSR",
+	"dNR",
+	"dNRX",
+	"dSPt",
+	"dSPtP",
+	"dPt",
+	"dCheck",
+	"dMin",
+	"dGt",
+	"dMax",
+	"dLt",
+	"dMinL",
+	"dMaxL",
+	"dEqL",
+	"dDiv",
+	"dU",
+	"dUs",
+	"dNu",
+	"dDom",
+	"dObjK",
+	"dObjKOr",
+	"dUnion",
+	"dInt",
+	"dArr",
+	"dArrT",
+	"dArrF",
+	"dEls",
+	"dElsT",
+	"dElsF",
+	"dRec",
+	"dIdx",
+	"dBridge",
+	"dSay",
+	"dPred",
+	"dPredBy",
+	"dPredRej",
+	"dPredDyn",
+	"dNaF",
+	"dNaRejF",
+	"dNaFP",
+	"dNaFR",
+	"dMorph",
+	"dMorphP"
+])
+
+const runtimeMemberOf = (unit: Unit, node: Node): string | undefined => {
+	if (
+		node.type !== "MemberExpression" ||
+		node.computed ||
+		node.object.type !== "Identifier" ||
+		node.property.type !== "Identifier"
+	)
+		return
+	const binding = unit.module.scopes.byId.get(node.object)?.binding
+	return (
+			binding &&
+				importSourceOf(binding) === "arktype/runtime" &&
+				isNamespaceImport(binding)
+		) ?
+			node.property.name
+		:	undefined
 }
 
 const readsAllows = (read: Node | null | undefined): read is MemberExpression =>

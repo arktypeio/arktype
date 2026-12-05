@@ -1062,7 +1062,7 @@ for (const data of [" a ", " @a ", 1]) {
 // each with what shows a program's written as checkers
 const themes: Record<string, [marker: string, names: string[]]> = {
 	"unions and index signatures": [
-		"indexed(",
+		"dIdx(",
 		[
 			"indexBoth",
 			"discBool",
@@ -1086,9 +1086,9 @@ const themes: Record<string, [marker: string, names: string[]]> = {
 			"indexErrors"
 		]
 	],
-	"literal defaults": ["transformingProps(", ["literalDefaults"]],
+	"literal defaults": ["dT(", ["literalDefaults"]],
 	"function defaults": [
-		"writtenBy(",
+		"dTF(",
 		[
 			"defaultSharesRoot",
 			"defaultFails",
@@ -1098,7 +1098,7 @@ const themes: Record<string, [marker: string, names: string[]]> = {
 		]
 	],
 	morphs: [
-		"morphing(",
+		"dMorph(",
 		[
 			"nullBranches",
 			"branchedPipes",

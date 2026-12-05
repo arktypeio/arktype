@@ -1,5 +1,9 @@
 # @ark/aot
 
+## 3.0.4
+
+- Compiled `preset: "smallest"` (`optimize: "size"`) to direct monomorphic JS predicate functions with CSP-safe lazy Proxy error probing (`ark/type/direct.ts`, `ark/type/standalone/direct.ts`), speeding up `benchValidate` by 1.97x overall and 3.26x on valid paths (`moltar` 7.2x, `strip` 34x, `allows` 9.9x) while staying smaller than Valibot at `n=1` and `n>=1000` (#1828).
+
 ## 3.0.3
 
 - Stopped `@ark/aot/unplugin` from resolving `~arktype/*` in webpack's `resolveId` hook (webpack already loads them via the `arktype:` scheme), preventing nonexistent `_virtual_%00~arktype%2F*` entries from leaking into Next.js `.nft.json` build traces under `next build --webpack` (#1826).

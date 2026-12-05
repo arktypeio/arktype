@@ -72,6 +72,7 @@ export const fusedApplierOf = (
 			// a validator written as what's read of it reads no other Allows
 		:	!applied.local &&
 			!reads.readsAllows &&
+			!reads.exposesCheck &&
 			preciseFormOf(baking, members, unconfigured, reads) !== undefined
 	if (!fuses) return
 	// read only for allows, a validator is created from its Allows, dropping its Apply
@@ -204,6 +205,7 @@ export const preciseFormOf = (
 		unconfigured &&
 		!reads.piped &&
 		!reads.readsAllows &&
+		!reads.exposesCheck &&
 		!members.has("assert") &&
 		!members.has("meta") &&
 		!introspectionMembers.some(member => members.has(member))
@@ -234,6 +236,7 @@ interface CreatorForm extends ValidatorForm {
 	isApply: boolean
 	assertion: string
 	allowsOf: string
+	rawAllows: string
 }
 
 export type CreatedFrom = "parts" | "node"
@@ -276,6 +279,10 @@ const creatorFormOf = (
 		: piped ?
 			"(data, pipedFromCtx) => validator(data, pipedFromCtx, runtime.throwOnDefault)"
 		:	"data => validator(data, undefined, runtime.throwOnDefault)"
+	const rawAllows =
+		makes === "node" ? "parts.allows"
+		: ownsValidator || makes || applier?.bound ? "parts[0]"
+		: "allows"
 	return {
 		...form,
 		applier,
@@ -291,12 +298,8 @@ const creatorFormOf = (
 		isCalled,
 		isApply: precise === "apply",
 		assertion,
-		allowsOf: frozen(
-			baking,
-			makes === "node" ? "parts.allows"
-			: ownsValidator || makes || applier?.bound ? "parts[0]"
-			: "allows"
-		)
+		allowsOf: frozen(baking, rawAllows),
+		rawAllows
 	}
 }
 
@@ -317,7 +320,8 @@ const creatorCallOf = (baking: Baking, form: CreatorForm): string => {
 		return `{ ${[
 			members.has("assert") && `assert: ${frozen(baking, form.assertion)}`,
 			form.hasAttributes && (holdsOnlyMeta(members) ? "meta" : "...attributes"),
-			reads.readsAllows && `allows: ${form.allowsOf}`
+			reads.readsAllows && `allows: ${form.allowsOf}`,
+			!reads.readsAllows && reads.exposesCheck && `_: ${form.rawAllows}`
 		]
 			.filter(member => member)
 			.join(", ")} }`
@@ -359,7 +363,9 @@ const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 		!form.hasAttributes || !isCalled ? ""
 		: holdsOnlyMeta(members) ? "validator.meta = meta"
 		: "runtime.own(validator, attributes)",
-		reads.readsAllows && isCalled ? `validator.allows = ${form.allowsOf}` : "",
+		reads.readsAllows && isCalled ? `validator.allows = ${form.allowsOf}`
+		: reads.exposesCheck && isCalled ? `validator._ = ${form.rawAllows}`
+		: "",
 		members.has("~standard") ? `validator["~standard"] = ${standard}` : "",
 		members.has("withContext") && isCalled ?
 			`validator.withContext = ${frozen(baking, "context => runtime.withContextOf(validator, context)")}`

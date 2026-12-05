@@ -128,7 +128,8 @@ export const forwardedOf = (
 			targetSource &&
 			!targetSource.includes("transformedSequence") &&
 			(passesCtx ||
-				!/\bctx\b/.test(targetSource.slice("function(data, ctx)".length)))
+				(targetSource.startsWith("function(data, ctx)") &&
+					!/\bctx\b/.test(targetSource.slice("function(data, ctx)".length))))
 		)
 			targetsByName.set(name, target)
 	}

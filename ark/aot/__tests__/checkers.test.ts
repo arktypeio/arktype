@@ -75,7 +75,7 @@ contextualize(function (this: Mocha.Suite) {
 		forms: [proved: string, unproved: string, checker: string] = [
 			proved,
 			unproved,
-			"narrowedBy("
+			"dNaBy("
 		]
 	) =>
 		it(name, async () => {
@@ -245,10 +245,10 @@ form.plain must be a string (was missing)
 			attest(behaviorOf(await bundle(root))).equals(expected)
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
-			// each field is a checker saying its message, none compiled with sites of its own
-			attest(checkers.match(/saying\(/g)?.length).equals(5)
+			// each field passes its message directly to its checker without a dSay wrapper or sites of its own
+			attest(checkers.includes("dSay(")).equals(false)
 			attest(sitesSaying.test(checkers)).equals(false)
-			attest(checkers.includes("sayingMissing(")).equals(false)
+			attest(checkers.includes("dReq(")).equals(false)
 		})
 
 		it("is said by each check it's configured for where its root checks keys or calls a narrow", async () => {
@@ -302,8 +302,8 @@ amount: Enter an amount.
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
 			attest(sitesSaying.test(checkers)).equals(false)
-			// the missing key of a field whose checks say it, not its checker
-			attest(checkers.match(/sayingMissing\(/g)?.length).equals(2)
+			// the missing key of a field whose checks say it, not its checker (amount uses dNaBy directly)
+			attest(checkers.match(/dReq\(/g)?.length).equals(2)
 			// what a narrowed field checks ahead of its narrow is one checker,
 			// which says the message its checks share once
 			attest(checkers.match(/"Enter an amount\."/g)?.length).equals(1)
@@ -374,10 +374,9 @@ customerId: Choose a customer.
 			attest(behaviorOf(await bundle(root))).equals(expected)
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
-			// each message wraps the checker the key with none reads, whose RegExp
-			// is written once, and the union's wraps one reading its branch's
+			// each message is passed inline to the shared checker, whose RegExp is written once
 			attest(checkers.match(/\[89ABab]/g)?.length).equals(1)
-			attest(checkers.match(/saying\(/g)?.length).equals(3)
+			attest(checkers.includes("dSay(")).equals(false)
 		})
 	})
 
@@ -615,8 +614,8 @@ ${repaying}
 `
 		)
 		const written = await bundle(root, smallest)
-		attest(written.includes("nullable(")).equals(true)
-		attest(written.includes("nullableObject(")).equals(true)
+		attest(written.includes("dNu(")).equals(true)
+		attest(written.includes('"object"')).equals(true)
 		attest(behaviorOf(written)).equals(behaviorOf(await bundle(root)))
 	})
 
@@ -725,7 +724,8 @@ ${repaying}
 `
 			)
 			const checkers = await bundle(root, smallest)
-			attest(checkers.includes("narrowedBy(")).equals(true)
+			attest(checkers.includes("dNaF(")).equals(true)
+			attest(checkers.includes("dPredBy(")).equals(true)
 			const expected = `[
   [ true, false ],
   [ true, false ],
@@ -796,7 +796,8 @@ bare must be present (was missing)
 				const expected = "s must be reached\n"
 				attest(behaviorOf(await bundle(root))).equals(expected)
 				const checkers = await bundle(root, smallest)
-				attest(checkers.includes("narrowedBy(")).equals(false)
+				attest(checkers.includes("dNaBy(")).equals(false)
+				attest(checkers.includes("dPredBy(")).equals(false)
 				attest(behaviorOf(checkers)).equals(expected)
 			})
 		}
@@ -872,10 +873,10 @@ false
 		attest(behaviorOf(await bundle(root))).equals(expected)
 		const checkers = await bundle(root, smallest)
 		attest(behaviorOf(checkers)).equals(expected)
-		// each is one call where its field is checked, after the checker of what
+		// each is one call where its field or element is checked, after the checker of what
 		// it narrows: no variable holds it and no site sets one
-		attest(checkers.match(/\brejectsWith\(/g)?.length).equals(3)
-		attest(/\brejectsWith\(isSlug, "Use lowercase/.test(checkers)).equals(true)
+		attest(checkers.match(/\bdNa(?:FR)?\(/g)?.length).equals(3)
+		attest(/\bdNa\([^)]*, isSlug, "Use lowercase/.test(checkers)).equals(true)
 		attest(/sethole|\bheld\(/.test(checkers)).equals(false)
 		// and each fails at a site, so nothing its root is passed is a Traversal
 		attest(/\bclass Traversal\b/.test(checkers)).equals(false)
@@ -904,9 +905,7 @@ show(T.allows({ name: "root" }))
 ${repaying}
 `
 		const formsIn = (js: string) =>
-			["narrowedAfter", "transformingNarrowedAfter"].filter(form =>
-				new RegExp(`\\b${form}\\b`).test(js)
-			)
+			["dInt", "dT", "dTF"].filter(form => new RegExp(`\\b${form}\\(`).test(js))
 
 		it("ships only what narrows a checker where none it narrows transforms", async () => {
 			const root = fixture(
@@ -914,7 +913,7 @@ ${repaying}
 				narrowing(`type({ name: "string", "age?": "number" })`, "narrow")
 			)
 			const js = await bundle(root, smallest)
-			attest(formsIn(js)).equals(["narrowedAfter"])
+			attest(formsIn(js)).equals(["dInt"])
 			attest(behaviorOf(js)).equals(runPlain(root))
 			attest(runPlain(root)).snap(`{"name":" ada "} 1
 Pick another name than "root". 3
@@ -935,7 +934,7 @@ false 4
 				)
 			)
 			const js = await bundle(root, smallest)
-			attest(formsIn(js)).equals(["transformingNarrowedAfter"])
+			attest(formsIn(js)).equals(["dInt", "dT"])
 			attest(behaviorOf(js)).equals(runPlain(root))
 			attest(runPlain(root)).snap(`{"name":" ada ","role":"user"} 1
 Pick another name than "root". 3
@@ -1152,9 +1151,11 @@ name must be a string (was missing)
 name must be a string
 `)
 		attest(js.match(/vendor: "arktype"/g)?.length).equals(1)
-		for (const finder of ["foundErrors", "applyIssues", "applyErrors"]) {
+		for (const finder of ["dErrors", "dApply", "applyErrors"]) {
 			attest(
-				new RegExp(`[=,] ${finder}\\b|\\b${finder}\\(apply, `).test(js)
+				new RegExp(
+					`[=,] ${finder}\\b|\\b${finder}\\((?:dAsChecker\\()?apply`
+				).test(js)
 			).equals(true)
 		}
 	})
@@ -1200,7 +1201,7 @@ run(() => Above({ p: "x", q: "x" }))
 		const reporting = (returns: string): [string, string, string] => [
 			`function (s: string, ctx: any) { globalThis.calls++; return ${returns} }`,
 			`function (s: string, ctx: any) { const held = ctx; globalThis.calls++; return ${returns.replace("ctx.", "held.")} }`,
-			"narrowedWithCtx("
+			"dPredCtx("
 		]
 		const long = "s.length > (globalThis.limit ?? 2)"
 
@@ -1260,7 +1261,7 @@ run(() => N("x"))
 			[
 				`function (s: string, ctx: any, expected?: string) { globalThis.calls++; return ${long} || ctx.reject({ expected: expected ?? "long" }) }`,
 				`function (s: string, ctx: any, expected?: string) { const held = ctx; globalThis.calls++; return ${long} || held.reject({ expected: expected ?? "long" }) }`,
-				"narrowedWithCtx("
+				"dPredCtx("
 			]
 		)
 
@@ -1327,7 +1328,7 @@ tell(() => type({ s: N }).allows({ s: "x" }))
 				)
 				const whole = behaviorOf(await bundle(root, { prune: false }))
 				const js = await bundle(root, smallest)
-				attest(js.includes("narrowedWithCtx(")).equals(false)
+				attest(js.includes("dPredCtx(")).equals(false)
 				attest(behaviorOf(await bundle(root))).equals(whole)
 				attest(behaviorOf(js)).equals(whole)
 			})
@@ -1340,7 +1341,7 @@ tell(() => type({ s: N }).allows({ s: "x" }))
 		const rejecting: [string, string, string] = [
 			`(s: string, ctx: any) => (globalThis.calls++, ${long}) || ctx.reject({ message: "Too short." })`,
 			`(s: string, ctx: any) => { const held = ctx; globalThis.calls++; return ${long} || held.reject({ message: "Too short." }) }`,
-			"narrowedRejecting("
+			"dNaRej"
 		]
 
 		itRunsAsUnproved(
@@ -1395,7 +1396,7 @@ run(() => N(""))
 			[
 				`function (s: string, ctx: any, said?: string) { if (!(globalThis.calls++, ${long})) { return ctx.reject({ message: said ?? (s ? \`Short by \${3 - s.length}.\` : "Required.") }) } return true }`,
 				`function (s: string, ctx: any, said?: string) { const held = ctx; globalThis.calls++; if (!(${long})) { return held.reject({ message: said ?? (s ? \`Short by \${3 - s.length}.\` : "Required.") }) } return true }`,
-				"narrowedRejecting("
+				"dNaRej("
 			]
 		)
 
@@ -1430,7 +1431,7 @@ run(() => T.allows({ a: "x", b: { c: "abc" } }))
 				),
 				smallest
 			)
-			attest(js.includes("narrowedRejecting(")).equals(true)
+			attest(js.includes("dNaRej(")).equals(true)
 			attest(/\bclass Traversal\b/.test(js)).equals(false)
 			attest(behaviorOf(js)).snap(`s: Too short.
 t[1]: Too short. 4
@@ -1457,7 +1458,8 @@ run(() => type({ s: N }).allows({ s: "x" }))
 				)
 				const whole = behaviorOf(await bundle(root, { prune: false }))
 				const js = await bundle(root, smallest)
-				attest(js.includes("narrowedRejecting(")).equals(false)
+				attest(js.includes("dNaRej")).equals(false)
+				attest(js.includes("dPredDyn(")).equals(false)
 				attest(behaviorOf(js)).equals(whole)
 			})
 		}
@@ -1607,7 +1609,7 @@ ${repaying}
 				const compiled = behaviorOf(await bundle(root))
 				attest(compiled).equals(expected(runPlain(root)))
 				const checkers = await bundle(root, smallest)
-				attest(checkers.includes("morphing(")).equals(true)
+				attest(checkers.includes("dMorph(")).equals(true)
 				attest(behaviorOf(checkers)).equals(compiled)
 			})
 
@@ -2092,21 +2094,21 @@ ${body}
 ${repaying}
 `
 
-		// sited where a shape closes or its transform can fail, sitedProps where
-		// neither, each as a definition calls it
 		const itWritesAsArktype = (
 			name: string,
 			body: string,
-			forms: ("sited" | "sitedProps")[] = ["sited"]
+			forms: ("dObj" | "dClosed" | "dT" | "dDel" | "dTF" | "dDelFail")[] = [
+				"dDel"
+			]
 		) =>
 			it(name, async () => {
 				const root = fixture(`sited-${name.replace(/\W+/g, "-")}`, app(body))
 				const js = await bundle(root, smallest)
 				attest(
-					(["sited", "sitedProps"] as const).filter(form =>
+					(["dClosed", "dT", "dDel", "dTF", "dDelFail"] as const).filter(form =>
 						js.includes(`/* @__PURE__ */ ${form}(`)
 					)
-				).equals(forms)
+				).equals(forms.filter(f => f !== "dObj"))
 				attest(behaviorOf(js)).equals(runPlain(root))
 			})
 
@@ -2149,7 +2151,8 @@ show(Literal({ other: 1, nested: { a: "a", b: 1 }, k1: "x" }))
 show(Literal({ literal: 2 }))
 class Held { parsed = "1"; other = 1; nested = { a: "a", b: 1 } }
 const held = T(new Held())
-show(held)`
+show(held)`,
+			["dDel", "dDelFail"]
 		)
 
 		itWritesAsArktype(
@@ -2166,7 +2169,7 @@ show(out)
 console.log(out.k3, out === hidden)
 const full = { literal: 2, k1: "x" }
 console.log(Literal(full) === full)`,
-			["sited", "sitedProps"]
+			["dT", "dTF"]
 		)
 
 		itWritesAsArktype(
@@ -2174,7 +2177,8 @@ console.log(Literal(full) === full)`,
 			`const T = type({ "+": "reject", a: "string", ${optionalKeys} })
 show(T({ a: "a", k1: "x" }))
 show(T({ a: "a", other: 1 }))
-console.log(T.allows({ a: "a", k1: "x" }), T.allows({ a: "a", other: 1 }), T.allows(Object.create({ other: 1, a: "a" })))`
+console.log(T.allows({ a: "a", k1: "x" }), T.allows({ a: "a", other: 1 }), T.allows(Object.create({ other: 1, a: "a" })))`,
+			["dClosed"]
 		)
 
 		itWritesAsArktype(
@@ -2187,7 +2191,7 @@ console.log(T.allows(Object.create({ ...present, k1: 1 })), T.allows({ ...presen
 console.log(T.allows(Object.defineProperty({ ...present }, "k2", { value: 1 })))
 console.log(T.allows(new Proxy({ ...present }, { has: (data, k) => k === "k3" || k in data, get: (data, k) => k === "k3" ? 1 : (data as any)[k] })))
 console.log(T.allows({ a: 1, u: "u", get k0(): string { throw new Error("read past a failure") } }))`,
-			["sitedProps"]
+			["dObj"]
 		)
 
 		it("holds nothing a closed shape or a failing transform calls where its shapes do neither", async () => {
@@ -2202,10 +2206,10 @@ show(T({ k1: 1, k2: 2 }))`)
 			)
 			const js = await bundle(root, smallest)
 			attest(
-				["sitedProps(", "writtenValues", "class Written", "closedProps"].filter(
-					name => js.includes(name)
+				["dT(", "dTF(", "class DirectWritten", "dClosed("].filter(name =>
+					js.includes(name)
 				)
-			).equals(["sitedProps("])
+			).equals(["dT("])
 			attest(behaviorOf(js)).equals(runPlain(root))
 		})
 
@@ -2225,7 +2229,7 @@ show(T({ literal: "x" }))`)}`
 				tempPath("checkers", "sited-config")
 			)
 			const js = await bundle(root, { ...smallest, config: "config.ts" })
-			attest(js.includes(" sited(")).equals(true)
+			attest(js.includes(" dDelFail(")).equals(true)
 			attest(behaviorOf(js)).equals(runPlain(root))
 		})
 	})

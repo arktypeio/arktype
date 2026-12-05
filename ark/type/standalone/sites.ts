@@ -194,6 +194,9 @@ export const addIssueFeatures = (
 			features.transformsBranches = true
 			if (node.hasMorph || node.hasAlias) features.failsInBranches = true
 		}
+		if (node.meta.message !== undefined) features.writesText = true
+		if (node.is("predicate") && testsOrRejects.has(node.predicate))
+			features.writesText = true
 		if (
 			(node.is("predicate") && !isKeyword(node.predicate)) ||
 			(node.is("morph") &&
@@ -225,18 +228,19 @@ const isUnion = (node: BaseNode): boolean => node.is("union")
 
 // what makes a checker apply a value itself
 const appliesValue =
-	/runtime\.(?:morphing|writtenBy|readingCtx|holdingAlias|aliasedValue|aliasedMember)\(/
+	/runtime\.(?:morphing|writtenBy|readingCtx|holdingAlias|aliasedValue|aliasedMember|dMorph|dTF|dDelFail|dArrF|dArrLF|dElsF)\(/
 
 // a string key written alike may match too, where it's only read needlessly
 const discriminatesBoolean =
-	/runtime\.discriminate\("(?:[^"\\]|\\.)*", { (?:true|false): /
+	/runtime\.(?:discriminate|dObjK)\("(?:[^"\\]|\\.)*", { (?:true|false): /
 
 // what adds a union's issue of its branches'
 const addsUnionIssue =
-	/runtime\.(?:failsBranches|failsListed|union|discriminateOr)\(/
+	/runtime\.(?:failsBranches|failsListed|union|discriminateOr|dUnion|dObjKOr)\(/
 
 // a checker saying a message set apart from its path, which its issue notes
-const saysMessage = /runtime\.(?:saying(?:Missing)?|narrowedRejecting)\(/
+const saysMessage =
+	/runtime\.(?:saying(?:Missing)?|narrowedRejecting|dSay|dNaRej|dNa|dOptNaRej|dOptNa|dNaRejF|dNaFR|dPredDyn|dPredRej|dReq|dHas)\(/
 
 // a message set apart from its path, or text written from the program's
 // config, each noted or set by a call on its issue

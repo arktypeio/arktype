@@ -22,7 +22,8 @@ import {
 import type { UnionSite } from "@ark/schema/internal"
 import { throwInternalError } from "@ark/util"
 import { failsAtPath, FirstIssues } from "../runtime.ts"
-import { combines, writeCombinator } from "./combinators.ts"
+import { combines, isDirect, writeCombinator } from "./combinators.ts"
+import { writeDirect } from "./direct.ts"
 import {
 	isDescribed,
 	isInlineSite,
@@ -735,12 +736,64 @@ class CombinatorCompiler extends forSize(UnifiedCompiler) {
 		return (combines(node) && !node.allowsCtx) || unifies(node)
 	}
 
+	rawRefToId(id: NodeId, opts?: ReferenceOptions): string {
+		return super.refToId(id, opts)
+	}
+
+	bridgeRefToId(id: NodeId, missDesc?: string): string {
+		const target = this.link.byId[id]
+		const raw = super.refToId(id, {
+			kind: target?.allowsCtx ? "Apply" : "Allows"
+		})
+		const bridged = `${raw}Dir`
+		if (!this.link.members.some(([name]) => name === bridged)) {
+			this.link.members.push([
+				bridged,
+				`/* @__PURE__ */ runtime.dBridge(${raw}${missDesc !== undefined ? `, ${JSON.stringify(missDesc)}` : ""})`
+			])
+		}
+		return bridged
+	}
+
+	override refToId(id: NodeId, opts?: ReferenceOptions): string {
+		const target = this.link.byId[id]
+		if (
+			target &&
+			isDirect(target) &&
+			(opts?.kind ?? this.trav) !== "Transform"
+		) {
+			const raw = super.refToId(id, { ...opts, kind: "Allows" })
+			const wrapped = `${raw}Chk`
+			if (!this.link.members.some(([name]) => name === wrapped)) {
+				this.link.members.push([
+					wrapped,
+					`/* @__PURE__ */ runtime.dAsChecker(${raw})`
+				])
+			}
+			return wrapped
+		}
+		return super.refToId(id, opts)
+	}
+
 	override declareTraversals(node: BaseNode): string[] | undefined {
+		if (isDirect(node)) {
+			const source = writeDirect(this, node)
+			if (source === undefined) return
+			const allows = this.rawRefToId(node.id, { kind: "Allows" })
+			this.link.members.push([allows, source])
+			if (!node.tfs) return [allows, allows]
+			const transform = this.rawRefToId(node.id, { kind: "Transform" })
+			this.link.members.push([
+				transform,
+				`/* @__PURE__ */ runtime.transformOf(${allows})`
+			])
+			return [allows, allows, transform]
+		}
 		const source = writeCombinator(this, node)
 		if (source === undefined) return
-		const allows = this.refToId(node.id, { kind: "Allows" })
+		const allows = this.rawRefToId(node.id, { kind: "Allows" })
 		const apply =
-			node.allowsCtx ? this.refToId(node.id, { kind: "Apply" }) : allows
+			node.allowsCtx ? this.rawRefToId(node.id, { kind: "Apply" }) : allows
 		this.link.members.push([apply, source])
 		if (node.allowsCtx) {
 			this.link.members.push([
@@ -749,7 +802,7 @@ class CombinatorCompiler extends forSize(UnifiedCompiler) {
 			])
 		}
 		if (!node.tfs) return [allows, apply]
-		const transform = this.refToId(node.id, { kind: "Transform" })
+		const transform = this.rawRefToId(node.id, { kind: "Transform" })
 		this.link.members.push([
 			transform,
 			`/* @__PURE__ */ runtime.transformOf(${apply})`
@@ -848,10 +901,16 @@ export const isChecker = (root: BaseRoot, variant: number): boolean =>
 		baseVariantOf(variant) === shapedForSize) &&
 	combines(root)
 
+export const isDirectChecker = (root: BaseRoot, variant: number): boolean =>
+	isChecker(root, variant) && isDirect(root)
+
 // a unit is compiled by the variant of the root it was reached from, which
 // needn't be the one its own roots would pick
 export const isCheckerIn = (unit: RootUnit, root: BaseRoot): boolean =>
 	isChecker(root, variantsOfUnits.get(unit)!)
+
+export const isDirectIn = (unit: RootUnit, root: BaseRoot): boolean =>
+	isDirectChecker(root, variantsOfUnits.get(unit)!)
 
 // a pass can reach content-equal roots, which share a name but not a unit
 export const unitOf = (node: BaseNode, reader: RootUnit): RootUnit =>
