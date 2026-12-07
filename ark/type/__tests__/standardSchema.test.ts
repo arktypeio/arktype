@@ -288,6 +288,49 @@ contextualize(() => {
 			) as type.cast<{ id: string }> & ((data: unknown) => { id: string })
 		const Foreign = foreignType()
 
+		// like a 3.x Type from a duplicate install: callable, with arkKind
+		// "root", a ~standard that answers _c, and a node tree of its own
+		// copy's kind/inner/meta, none of which are this copy's nodes
+		const foreignNode = (node: any): any => {
+			const convert = (e: any) =>
+				(
+					e &&
+					(typeof e === "object" || typeof e === "function") &&
+					e[" arkKind"]
+				) ?
+					foreignNode(e)
+				:	e
+			const inner: Record<string, unknown> = {}
+			for (const [k, v] of Object.entries(node.inner)) {
+				inner[k] =
+					Array.isArray(v) ?
+						v.map(e =>
+							k === "defaultables" && Array.isArray(e) ?
+								[convert(e[0]), e[1]]
+							:	convert(e)
+						)
+					:	convert(v)
+			}
+			return {
+				" arkKind": node[" arkKind"],
+				kind: node.kind,
+				inner,
+				meta: node.meta
+			}
+		}
+		const foreign3Type = <t>(T: type.cast<t>) => {
+			const own = T as any
+			return Object.setPrototypeOf(
+				Object.assign((data: unknown) => own(data), {
+					...foreignNode(own),
+					expression: own.expression,
+					json: own.json,
+					"~standard": own["~standard"]
+				}),
+				{ " arkKind": "root" }
+			) as type.cast<t>
+		}
+
 		it("parses a Type as a Standard Schema", () => {
 			const T = type({ user: Foreign, thunk: () => Foreign })
 			attest<{ user: { id: string }; thunk: { id: string } }>(T.infer)
@@ -344,6 +387,50 @@ contextualize(() => {
 			attest(T({ user: { id: 1, email: 1 } }).toString()).snap(
 				"user.id must be a string\nuser.email: Enter a valid email"
 			)
+		})
+
+		it("composes a Type from another copy of arktype 3 as a node", () => {
+			const U = type("number").configure({ description: "a lib number" })
+			const ForeignNumber = foreign3Type(U)
+			const T = type({ id: ForeignNumber, name: "string" })
+			attest<{ id: number; name: string }>(T.infer)
+			attest(T.expression).snap("{ id: number, name: string }")
+			attest(T.get("id").meta).snap({ description: "a lib number" })
+			attest(T.extends(type({ id: "number", name: "string" }))).equals(true)
+			attest(T.omit("name").expression).snap("{ id: number }")
+			attest(T({ id: 1, name: "a" })).equals({ id: 1, name: "a" })
+			attest(T({ id: "x", name: "a" }).toString()).snap(
+				"id must be a lib number"
+			)
+			attest(type([ForeignNumber, "|", "string"]).expression).snap(
+				"number | string"
+			)
+			const S = scope({
+				u: ForeignNumber,
+				P: { id: "u", name: "string" }
+			}).export()
+			attest(S.u.expression).snap("number")
+			attest(S.P.expression).snap("{ id: number, name: string }")
+		})
+
+		it("composes a morph from another copy of arktype 3 as a node", () => {
+			const ForeignMorph = foreign3Type(type("string").pipe(s => s.length))
+			const T = type({ n: ForeignMorph })
+			attest(T.expression).snap("{ n: (In: string) => Out<unknown> }")
+			attest(T({ n: "abc" })).equals({ n: 3 })
+			attest(T({ n: 1 }).toString()).snap("n must be a string")
+		})
+
+		it("validates a cyclic Type from another copy of arktype 3 as a Standard Schema", () => {
+			const Node = scope({
+				node: { id: "string", "next?": "node" }
+			}).export().node
+			const T = type({ node: foreign3Type(Node) })
+			attest(T.expression).snap("{ node: (In: unknown) => Out<unknown> }")
+			attest(T({ node: { id: "a", next: { id: "b" } } })).equals({
+				node: { id: "a", next: { id: "b" } }
+			})
+			attest(T({ node: { id: 1 } }).toString()).snap("node.id must be a string")
 		})
 
 		it("a union read as a Standard Schema's at the root keeps its listing", () => {
