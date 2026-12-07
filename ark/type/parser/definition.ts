@@ -204,11 +204,6 @@ const parseForeignRoot = (def: object, ctx: BaseParseContext): BaseRoot =>
 // Anything that can't be rebuilt faithfully, like a cyclic Type holding an
 // alias into its own scope, falls back to that morph too: the rebuilt node
 // is only kept where its expression and json match the foreign Type's
-const composedForeignRoots = new WeakMap<
-	object,
-	WeakMap<BaseScope, BaseRoot | null>
->()
-
 interface ForeignNode {
 	kind: unknown
 	inner: unknown
@@ -221,50 +216,34 @@ interface ForeignRoot extends ForeignNode {
 	"~standard"?: { vendor?: unknown; _c?: unknown }
 }
 
-const foreignRootKinds: readonly string[] = [
-	"domain",
-	"proto",
-	"unit",
-	"union",
-	"morph",
-	"intersection"
-]
-
 const composeForeignRoot = (
 	def: object,
 	ctx: BaseParseContext
 ): BaseRoot | undefined => {
-	let byScope = composedForeignRoots.get(def)
-	if (!byScope) composedForeignRoots.set(def, (byScope = new WeakMap()))
-	const cached = byScope.get(ctx.$)
-	if (cached !== undefined) return cached ?? undefined
-	let composed: BaseRoot | null = null
 	try {
 		const foreign = def as ForeignRoot
 		const standard = foreign["~standard"]
 		if (
-			standard?.vendor === "arktype" &&
-			typeof standard._c === "function" &&
-			typeof foreign.expression === "string" &&
-			foreignRootKinds.includes(foreign.kind as string) &&
-			(isForeignRecord(foreign.json) || isArray(foreign.json))
-		) {
-			assertForeignNode(foreign, new Set())
-			const candidate = convertForeignNode(foreign, ctx.$, new Map())
-			if (
-				candidate.expression === foreign.expression &&
-				isForeignJsonEqual(candidate.json, foreign.json)
+			standard?.vendor !== "arktype" ||
+			typeof standard._c !== "function" ||
+			typeof foreign.expression !== "string" ||
+			!/^(domain|proto|unit|union|morph|intersection)$/.test(
+				foreign.kind as string
 			)
-				composed = candidate as BaseRoot
-		}
+		)
+			return
+		const candidate = convertForeignNode(foreign, ctx.$, new Map(), new Set())
+		if (
+			candidate.expression === foreign.expression &&
+			isForeignJsonEqual(candidate.json, foreign.json)
+		)
+			return candidate as BaseRoot
 	} catch {
 		// a foreign node this copy can't rebuild validates as a morph instead
 	}
-	byScope.set(ctx.$, composed)
-	return composed ?? undefined
 }
 
-const isForeignRecord = (value: unknown): value is Record<string, unknown> =>
+const isForeignRecord = (value: unknown): value is Dict =>
 	typeof value === "object" && value !== null && !isArray(value)
 
 const isForeignNode = (value: unknown): value is ForeignNode =>
@@ -272,48 +251,28 @@ const isForeignNode = (value: unknown): value is ForeignNode =>
 	value !== null &&
 	(hasArkKind(value, "root") || hasArkKind(value, "constraint"))
 
-const assertForeignNode = (node: ForeignNode, visiting: Set<object>): void => {
-	if (isInstanceOf(node as object, BaseNode)) return
-	if (visiting.has(node as object))
-		throwError("a cyclic foreign node can't be composed")
-	if (!isNodeKind(node.kind) || node.kind === "alias")
-		throwError("a foreign alias can't be composed")
-	if (!isForeignRecord(node.inner))
-		throwError("a foreign node without an inner can't be composed")
-	if (node.meta !== undefined && !isForeignRecord(node.meta))
-		throwError("a foreign node without meta can't be composed")
-	visiting.add(node as object)
-	for (const [k, v] of Object.entries(node.inner))
-		assertForeignValue(k, v, visiting)
-	visiting.delete(node as object)
-}
-
-const assertForeignValue = (
-	k: string,
-	v: unknown,
-	visiting: Set<object>
-): void => {
-	if (isForeignNode(v)) assertForeignNode(v, visiting)
-	else if (isArray(v)) {
-		for (const e of v) {
-			// a defaultable element pairs its node with its default value
-			const element = k === "defaultables" && isArray(e) ? e[0] : e
-			if (isForeignNode(element)) assertForeignNode(element, visiting)
-		}
-	}
-}
-
 const convertForeignNode = (
 	node: ForeignNode,
 	$: BaseScope,
-	memo: Map<object, BaseNode>
+	memo: Map<object, BaseNode>,
+	visiting: Set<object>
 ): BaseNode => {
 	if (isInstanceOf(node as object, BaseNode)) return node as BaseNode
 	const converted = memo.get(node as object)
 	if (converted) return converted
+	if (
+		visiting.has(node as object) ||
+		!isNodeKind(node.kind) ||
+		node.kind === "alias" ||
+		!isForeignRecord(node.inner) ||
+		(node.meta !== undefined && !isForeignRecord(node.meta))
+	)
+		throwError("a foreign node that can't be composed")
+	visiting.add(node as object)
 	const inner: Record<string, unknown> = {}
-	for (const [k, v] of Object.entries(node.inner as Dict))
-		inner[k] = convertForeignValue(k, v, $, memo)
+	for (const [k, v] of Object.entries(node.inner))
+		inner[k] = convertForeignValue(k, v, $, memo, visiting)
+	visiting.delete(node as object)
 	if (isForeignRecord(node.meta) && Object.keys(node.meta).length)
 		inner.meta = { ...node.meta }
 	const result = $.node(node.kind as NodeKind, inner as never)
@@ -325,47 +284,42 @@ const convertForeignValue = (
 	k: string,
 	v: unknown,
 	$: BaseScope,
-	memo: Map<object, BaseNode>
-): unknown => {
-	if (isForeignNode(v)) return convertForeignNode(v, $, memo)
-	if (!isArray(v)) return v
-	return v.map(e =>
-		k === "defaultables" && isArray(e) ?
-			[isForeignNode(e[0]) ? convertForeignNode(e[0], $, memo) : e[0], e[1]]
-		: isForeignNode(e) ? convertForeignNode(e, $, memo)
-		: e
-	)
-}
+	memo: Map<object, BaseNode>,
+	visiting: Set<object>
+): unknown =>
+	isForeignNode(v) ? convertForeignNode(v, $, memo, visiting)
+	: !isArray(v) ? v
+	: v.map(e =>
+			// a defaultable element pairs its node with its default value
+			k === "defaultables" && isArray(e) ?
+				[
+					isForeignNode(e[0]) ?
+						convertForeignNode(e[0], $, memo, visiting)
+					:	e[0],
+					e[1]
+				]
+			: isForeignNode(e) ? convertForeignNode(e, $, memo, visiting)
+			: e
+		)
 
 // a reference in a foreign Type's json names its own copy's registry, like
 // "$ark2.fn", where this copy's is "$ark.fn$1" for the same function, so
 // references compare by the name they were given, without either copy's
 // registry or count
-const foreignJsonRef = (value: string): string => {
-	const ref = /^\$ark\d*\.(.+)$/.exec(value)
-	return ref ? `$ark.${ref[1].replace(/\$\d+$/, "")}` : value
-}
+const foreignJsonRef = (value: string): string =>
+	value.startsWith("$ark") ?
+		value.replace(/^\$ark\d*\./, "$ark.").replace(/\$\d+$/, "")
+	:	value
 
-const isForeignJsonEqual = (l: unknown, r: unknown): boolean => {
-	if (typeof l === "string" && typeof r === "string")
-		return foreignJsonRef(l) === foreignJsonRef(r)
-	if (isArray(l) || isArray(r)) {
-		return (
-			isArray(l) &&
-			isArray(r) &&
-			l.length === r.length &&
-			l.every((v, i) => isForeignJsonEqual(v, r[i]))
-		)
-	}
-	if (isForeignRecord(l) && isForeignRecord(r)) {
-		const keys = Object.keys(l)
-		return (
-			keys.length === Object.keys(r).length &&
-			keys.every(k => hasOwn(r, k) && isForeignJsonEqual(l[k], r[k]))
-		)
-	}
-	return l === r
-}
+const isForeignJsonEqual = (l: unknown, r: unknown): boolean =>
+	typeof l === "string" && typeof r === "string" ?
+		foreignJsonRef(l) === foreignJsonRef(r)
+	: isArray(l) && isArray(r) ?
+		l.length === r.length && l.every((v, i) => isForeignJsonEqual(v, r[i]))
+	: isForeignRecord(l) && isForeignRecord(r) ?
+		Object.keys(l).length === Object.keys(r).length &&
+		Object.keys(l).every(k => hasOwn(r, k) && isForeignJsonEqual(l[k], r[k]))
+	:	l === r
 
 type StandardMorph = (v: unknown, ctx: Traversal) => unknown
 
