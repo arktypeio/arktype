@@ -1433,14 +1433,16 @@ const writeFlat = (
 			// one value is returned as itself
 			const returned =
 				values.length === 1 ? values[0] : `[${values.join(", ")}]`
-			let written = writtenByReturned.get(returned)
+			const key = `${returned}\0${read.join(",")}`
+			let written = writtenByReturned.get(key)
 			if (written === undefined) {
-				written = writtenUnitsOf(body, returned)
-				writtenByReturned.set(returned, written)
+				written = writtenUnitsOf(body, returned, read, created)
+				writtenByReturned.set(key, written)
 			}
+			const names = written.read ?? read
 			// swc would inline the IIFE, making its constants module variables
 			// V8 doesn't inline calls through
-			return `const ${read.length === 1 ? read[0] : `[${read.join(", ")}]`} = /* @__NOINLINE__ */ (() => {
+			return `const ${names.length === 1 ? names[0] : `[${names.join(", ")}]`} = /* @__NOINLINE__ */ (() => {
 ${written.body}
 return ${written.returned}
 })()`
@@ -1519,9 +1521,57 @@ const unitsParser = (): UnitsParser => {
 interface WrittenUnits {
 	body: string
 	returned: string
+	read?: string[] | undefined
 }
 
-const writtenUnitsOf = (body: string, returned: string): WrittenUnits => {
+const pureReturnedOf = (
+	{ body, returned }: WrittenUnits,
+	parse: UnitsParser,
+	read?: string[],
+	created?: ReadonlySet<string>
+): boolean[] | undefined => {
+	if (!read || read.length <= 1) return
+	const code = `${body}\n;${returned}`
+	const { program, scopes } = parse(code)
+	const last = program.body[program.body.length - 1] as Node | undefined
+	const array =
+		(
+			last?.type === "ExpressionStatement" &&
+			last.expression.type === "ArrayExpression"
+		) ?
+			last.expression
+		:	undefined
+	if (!array || array.elements.length !== read.length) return
+	const isPureRef = (node: Node): boolean => {
+		node = unwrapExpression(node)
+		if (node.type === "Identifier") {
+			if (created?.has(node.name)) return true
+			const binding = scopes.byId.get(node)?.binding
+			if (!binding || binding.scope !== scopes.root) return true
+			if (binding.declaration.type === "VariableDeclarator") {
+				const init = binding.declaration.init
+				return !init || isPureExpression(init, code)
+			}
+			return binding.declaration.type === "FunctionDeclaration"
+		}
+		if (node.type === "ArrayExpression") {
+			return node.elements.every(
+				e => !e || (e.type !== "SpreadElement" && isPureRef(e))
+			)
+		}
+		return isPureExpression(node, code)
+	}
+	return array.elements.map(
+		el => !!el && el.type !== "SpreadElement" && isPureRef(el)
+	)
+}
+
+const writtenUnitsOf = (
+	body: string,
+	returned: string,
+	read?: string[],
+	created?: ReadonlySet<string>
+): WrittenUnits => {
 	const parse = unitsParser()
 	let written: WrittenUnits = { body, returned }
 	for (const pass of [
@@ -1538,9 +1588,14 @@ const writtenUnitsOf = (body: string, returned: string): WrittenUnits => {
 		parse,
 		writesArrows ? functionsAsArrows : shareObjectChecks
 	)
+	written = untilUnchanged(written, parse, shareMessagedApplies(writesArrows))
 	written = untilUnchanged(written, parse, shareFailuresAs(writesArrows))
+	written = untilUnchanged(written, parse, mergeEqualFunctions)
+	written = untilUnchanged(written, parse, dropUnread)
+	const pureReturned = pureReturnedOf(written, parse, read, created)
 	written = untilUnchanged(written, parse, writtenWhereRead)
-	written.body = functionsDeclared(inGzipOrder(written.body))
+	written = inGzipOrder(written, read, pureReturned)
+	written.body = functionsDeclared(written.body)
 	return written
 }
 
@@ -1682,13 +1737,26 @@ const inlineCalls: UnitsPass = ({ code, program, scopes }, s, body) => {
 				call?.type !== "CallExpression" ||
 				call.callee !== references[0].id ||
 				(call.start > fn.start && call.end < fn.end) ||
-				!passesParams(call, fn) ||
+				!passesParams(call, fn, scopes) ||
 				!readsAlike(fn)
 			)
 				continue
+			const onlyReturn =
+				(
+					fn.body.type === "BlockStatement" &&
+					fn.body.body.length === 1 &&
+					fn.body.body[0].type === "ReturnStatement" &&
+					fn.body.body[0].argument
+				) ?
+					fn.body.body[0].argument
+				:	undefined
 			const [replaced, text] =
 				fn.body.type !== "BlockStatement" ?
-					[call, `(${code.slice(fn.body.start, fn.body.end)})`]
+					call.parent?.type !== "ExpressionStatement" ?
+						[call, `(${code.slice(fn.body.start, fn.body.end)})`]
+					:	[]
+				: onlyReturn && call.parent?.type !== "ExpressionStatement" ?
+					[call, `(${code.slice(onlyReturn.start, onlyReturn.end)})`]
 				: (
 					call.parent?.type === "ReturnStatement" &&
 					fn.body.body[fn.body.body.length - 1]?.type === "ReturnStatement"
@@ -1752,13 +1820,21 @@ const writtenWhereRead: UnitsPass = ({ code, program, scopes }, s, body) => {
 		}
 	}
 	const moving = new Map<Reference, VariableDeclarator>()
+	const hasImpureBetween = (
+		declarator: VariableDeclarator,
+		readStart: number
+	): boolean => {
+		for (const [other, at] of impure) {
+			if (other !== declarator && declarator.end < at && at < readStart)
+				return true
+		}
+		return false
+	}
 	// the last first, so one moving past another sees where it went
 	for (const [declarator, read] of values.reverse()) {
 		const passes =
-			[...impure].some(
-				([other, at]) =>
-					other !== declarator && declarator.end < at && at < read.id.start
-			) || callsBefore(topStatementOf(read.id), read.id, code)
+			(impure.size > 0 && hasImpureBetween(declarator, read.id.start)) ||
+			callsBefore(topStatementOf(read.id), read.id, code)
 		if (passes) continue
 		moving.set(read, declarator)
 		if (impure.has(declarator)) impure.set(declarator, read.id.start)
@@ -1768,10 +1844,22 @@ const writtenWhereRead: UnitsPass = ({ code, program, scopes }, s, body) => {
 	for (const [declarator, read] of functions)
 		if (isInMoved(read.id)) moving.set(read, declarator)
 	const reads = [...moving.keys()].sort((l, r) => l.id.start - r.id.start)
+	const lowerBoundRead = (pos: number): number => {
+		let lo = 0
+		let hi = reads.length
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1
+			if (reads[mid].id.start < pos) lo = mid + 1
+			else hi = mid
+		}
+		return lo
+	}
 	// a span's text with each read within it written as what it reads
 	const textOf = (start: number, end: number): string => {
 		let text = ""
-		for (const read of reads) {
+		for (let i = lowerBoundRead(start); i < reads.length; i++) {
+			const read = reads[i]
+			if (read.id.start >= end) break
 			if (read.id.start < start || read.id.end > end) continue
 			text += code.slice(start, read.id.start) + writtenAt(read)
 			start = read.id.end
@@ -1897,14 +1985,19 @@ const statementEndIn = (body: string, statement: Node): number =>
 
 const passesParams = (
 	call: Node & { type: "CallExpression" },
-	fn: FunctionExpressionNode
+	fn: FunctionExpressionNode,
+	scopes?: ModuleScopes
 ) =>
-	call.arguments.length === fn.params.length &&
+	(scopes ?
+		call.arguments.length <= fn.params.length
+	:	call.arguments.length === fn.params.length) &&
 	fn.params.every(
 		(param, i) =>
 			param.type === "Identifier" &&
-			call.arguments[i].type === "Identifier" &&
-			(call.arguments[i] as { name: string }).name === param.name
+			(i < call.arguments.length ?
+				call.arguments[i].type === "Identifier" &&
+				(call.arguments[i] as { name: string }).name === param.name
+			:	!scopes!.bindingsById.get(param)?.references.length)
 	)
 
 // a function written as another is, reading what that reads, is that one, as
@@ -2035,9 +2128,380 @@ interface FailingCall {
 	/** what the call is on, passed first where it's the errors */
 	on: string | undefined
 	first: Span
-	/** from the last argument a call of its own passes to the last literal */
+	/** span of constant arguments to remove from each call site */
 	literals: Span
+	/** minimum byte savings required for this group */
+	minSaved: number
+	/** effective per-call saved bytes */
+	savedPerCall: number
 }
+
+const isConstantFailureArg = (arg: Node): boolean =>
+	arg.type === "Literal" ||
+	(arg.type === "Identifier" && arg.name === "undefined") ||
+	(arg.type === "UnaryExpression" &&
+		((arg.operator === "void" && arg.argument.type === "Literal") ||
+			(arg.operator === "-" &&
+				arg.argument.type === "Literal" &&
+				typeof arg.argument.value === "number"))) ||
+	(arg.type === "MemberExpression" &&
+		!arg.computed &&
+		arg.object.type === "Identifier" &&
+		arg.object.name === "runtime" &&
+		arg.property.type === "Identifier")
+
+interface MessagedApply {
+	id: Node & { type: "Identifier"; name: string }
+	binding: Binding
+	init: FunctionExpressionNode
+	p0: string
+	p1: string
+	msgParam: string
+	msg: string | undefined
+	msgRaw: string | undefined
+	calls: (Node & { type: "CallExpression" })[]
+	templateBody: string
+}
+
+const isSafeUnmessagedRef = (ref: Reference, bodyLength: number): boolean => {
+	const id = ref.id
+	const parent = id.parent
+	if (!parent) return false
+	if (parent.type === "ArrayExpression" && id.start > bodyLength) return true
+	if (parent.type !== "CallExpression") return false
+	if (parent.arguments.some(arg => arg.type === "SpreadElement")) return false
+	if (parent.callee === id) return parent.arguments.length === 2
+	if (
+		parent.callee.type === "MemberExpression" &&
+		!parent.callee.computed &&
+		parent.callee.property.type === "Identifier"
+	) {
+		const prop = parent.callee.property.name
+		if (prop === "_k" && parent.arguments[0] === id)
+			return parent.arguments.length <= 4
+		if (
+			parent.callee.object.type === "Identifier" &&
+			parent.callee.object.name === "runtime"
+		) {
+			if (prop === "optKey" && parent.arguments[1] === id)
+				return parent.arguments.length === 4
+			if (prop === "optKeyBy" && parent.arguments[2] === id)
+				return parent.arguments.length === 5
+			if (prop === "reqKeyBy" && parent.arguments[2] === id)
+				return parent.arguments.length === 6
+		}
+	}
+	return false
+}
+
+// deduplicates leaf Apply functions that differ only by a single custom message
+// string literal, passing that message as a third parameter through _k / optKey
+// / optKeyBy / reqKeyBy, and hoists repeated message literals in singletons
+const shareMessagedApplies =
+	(writesArrows: boolean): UnitsPass =>
+	({ code, program, scopes }, s, body) => {
+		const messagedByKey = new Map<string, MessagedApply[]>()
+		const unmessagedByKey = new Map<string, MessagedApply>()
+		for (const statement of program.body as Node[]) {
+			if (
+				statement.type !== "VariableDeclaration" ||
+				statement.kind !== "const"
+			)
+				continue
+			for (const { id, init } of statement.declarations) {
+				if (
+					id.type !== "Identifier" ||
+					!applyName.test(id.name) ||
+					!init ||
+					!isFunctionExpression(init) ||
+					init.async ||
+					init.params.length !== 2 ||
+					init.params[0].type !== "Identifier" ||
+					init.params[1].type !== "Identifier" ||
+					init.body.type !== "BlockStatement"
+				)
+					continue
+				const binding = scopes.bindingsById.get(id)
+				if (!binding || !binding.references.length) continue
+				const p0 = init.params[0].name
+				const p1 = init.params[1].name
+				const fourArgs: (Node & { type: "CallExpression" })[] = []
+				const threeArgs: (Node & { type: "CallExpression" })[] = []
+				let disqualified = false
+				walk(init.body, node => {
+					if (disqualified) return false
+					if (
+						node !== init &&
+						(isFunctionExpression(node) || node.type === "FunctionDeclaration")
+					)
+						return false
+					if (node.type !== "CallExpression") return true
+					if (
+						node.callee.type === "MemberExpression" &&
+						!node.callee.computed &&
+						node.callee.property.type === "Identifier"
+					) {
+						const prop = node.callee.property.name
+						if (
+							prop === "_k" ||
+							prop === "optKey" ||
+							prop === "optKeyBy" ||
+							prop === "reqKeyBy" ||
+							prop === "failsSite" ||
+							prop === "failsKeySite"
+						) {
+							disqualified = true
+							return false
+						}
+						if (
+							prop === "_e" &&
+							node.callee.object.type === "Identifier" &&
+							node.callee.object.name === p1
+						) {
+							if (node.arguments.some(arg => arg.type === "SpreadElement")) {
+								disqualified = true
+								return false
+							}
+							if (node.arguments.length === 4) {
+								const arg3 = node.arguments[3]
+								if (arg3.type === "Literal" && typeof arg3.value === "string")
+									fourArgs.push(node)
+								else {
+									disqualified = true
+									return false
+								}
+							} else if (node.arguments.length === 3) threeArgs.push(node)
+							else {
+								disqualified = true
+								return false
+							}
+						}
+					}
+					return true
+				})
+				if (disqualified) continue
+				const fnTextNoStrings = code
+					.slice(init.start, init.end)
+					.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+				const bodyText = code.slice(init.body.start, init.body.end)
+				const base = init.body.start
+				const pickParam = () => {
+					let candidate = "m"
+					let n = 0
+					while (new RegExp(`\\b${candidate}\\b`).test(fnTextNoStrings))
+						candidate = `_m${n++}`
+					return candidate
+				}
+				if (fourArgs.length > 0) {
+					const msg = (fourArgs[0].arguments[3] as { value: string }).value
+					if (
+						msg.length < 4 ||
+						!fourArgs.every(
+							call => (call.arguments[3] as { value: string }).value === msg
+						)
+					)
+						continue
+					const msgParam = pickParam()
+					let templateBody = ""
+					let cursor = 0
+					for (const call of fourArgs) {
+						const arg3 = call.arguments[3]
+						templateBody += bodyText.slice(cursor, arg3.start - base) + msgParam
+						cursor = arg3.end - base
+					}
+					templateBody += bodyText.slice(cursor)
+					const key = `(${p0}, ${p1}, ${msgParam}) ${templateBody}`
+					pushTo(messagedByKey, key, {
+						id,
+						binding,
+						init,
+						p0,
+						p1,
+						msgParam,
+						msg,
+						msgRaw: JSON.stringify(msg),
+						calls: fourArgs,
+						templateBody
+					})
+				} else if (threeArgs.length > 0) {
+					if (
+						!binding.references.every(ref =>
+							isSafeUnmessagedRef(ref, body.length)
+						)
+					)
+						continue
+					const msgParam = pickParam()
+					let templateBody = ""
+					let cursor = 0
+					for (const call of threeArgs) {
+						const arg2 = call.arguments[2]
+						templateBody +=
+							bodyText.slice(cursor, arg2.end - base) + `, ${msgParam}`
+						cursor = arg2.end - base
+					}
+					templateBody += bodyText.slice(cursor)
+					const key = `(${p0}, ${p1}, ${msgParam}) ${templateBody}`
+					if (!unmessagedByKey.has(key)) {
+						unmessagedByKey.set(key, {
+							id,
+							binding,
+							init,
+							p0,
+							p1,
+							msgParam,
+							msg: undefined,
+							msgRaw: undefined,
+							calls: threeArgs,
+							templateBody
+						})
+					}
+				}
+			}
+		}
+
+		const declarations: string[] = []
+		for (const [key, entries] of messagedByKey) {
+			const unmessaged = unmessagedByKey.get(key)
+			if (entries.length >= 2 || (entries.length === 1 && unmessaged)) {
+				const sample = entries[0]
+				let sharedName: string
+				if (unmessaged) {
+					sharedName = unmessaged.id.name
+					s.appendRight(
+						unmessaged.init.params[1].end,
+						`, ${unmessaged.msgParam}`
+					)
+					for (const call of unmessaged.calls)
+						s.appendRight(call.arguments[2].end, `, ${unmessaged.msgParam}`)
+				} else {
+					sharedName = nameFreeIn(code, `applyM${declarations.length}`)
+					declarations.push(
+						writesArrows ?
+							`const ${sharedName} = (${sample.p0}, ${sample.p1}, ${sample.msgParam}) => ${sample.templateBody}\n`
+						:	`const ${sharedName} = function (${sample.p0}, ${sample.p1}, ${sample.msgParam}) ${sample.templateBody}\n`
+					)
+				}
+				for (const entry of entries) {
+					let needsWrapper = false
+					for (const ref of entry.binding.references) {
+						const id = ref.id
+						const parent = id.parent
+						if (
+							parent?.type === "CallExpression" &&
+							parent.callee.type === "MemberExpression" &&
+							!parent.callee.computed &&
+							parent.callee.property.type === "Identifier" &&
+							!parent.arguments.some(arg => arg.type === "SpreadElement")
+						) {
+							const prop = parent.callee.property.name
+							const onRuntime =
+								parent.callee.object.type === "Identifier" &&
+								parent.callee.object.name === "runtime"
+							if (
+								prop === "_k" &&
+								parent.arguments[0] === id &&
+								parent.arguments.length === 5 &&
+								parent.arguments[4].type === "Literal" &&
+								parent.arguments[4].value === entry.msg
+							) {
+								const ctxName = code.slice(
+									parent.callee.object.start,
+									parent.callee.object.end
+								)
+								const expectedText = code.slice(
+									parent.arguments[3].start,
+									parent.arguments[3].end
+								)
+								s.overwrite(
+									parent.callee.start,
+									parent.callee.end,
+									"runtime.reqKeyM"
+								)
+								s.overwrite(id.start, id.end, `${ctxName}, ${sharedName}`)
+								s.overwrite(
+									parent.arguments[3].start,
+									parent.arguments[4].end,
+									`${entry.msgRaw}, ${expectedText}`
+								)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "optKey" &&
+								parent.arguments[1] === id &&
+								parent.arguments.length === 4
+							) {
+								s.overwrite(
+									parent.callee.property.start,
+									parent.callee.property.end,
+									"optKeyM"
+								)
+								s.overwrite(id.start, id.end, sharedName)
+								s.appendRight(parent.arguments[3].end, `, ${entry.msgRaw}`)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "optKeyBy" &&
+								parent.arguments[2] === id &&
+								parent.arguments.length === 5
+							) {
+								s.overwrite(
+									parent.callee.property.start,
+									parent.callee.property.end,
+									"optKeyByM"
+								)
+								s.overwrite(id.start, id.end, sharedName)
+								s.appendRight(parent.arguments[4].end, `, ${entry.msgRaw}`)
+								continue
+							}
+							if (
+								onRuntime &&
+								prop === "reqKeyByM" &&
+								parent.arguments[2] === id &&
+								parent.arguments.length === 7 &&
+								parent.arguments[5].type === "Literal" &&
+								parent.arguments[5].value === entry.msg
+							) {
+								s.overwrite(id.start, id.end, sharedName)
+								continue
+							}
+						}
+						needsWrapper = true
+					}
+					if (needsWrapper) {
+						s.overwrite(
+							entry.init.start,
+							entry.init.end,
+							writesArrows ?
+								`(${entry.p0}, ${entry.p1}) => ${sharedName}(${entry.p0}, ${entry.p1}, ${entry.msgRaw})`
+							:	`function (${entry.p0}, ${entry.p1}) { return ${sharedName}(${entry.p0}, ${entry.p1}, ${entry.msgRaw}) }`
+						)
+					}
+				}
+			} else {
+				const entry = entries[0]
+				if (
+					entry.calls.length >= 2 &&
+					(entry.calls.length - 1) * entry.msgRaw!.length > 14
+				) {
+					s.appendRight(
+						entry.init.body.start + 1,
+						` const ${entry.msgParam} = ${entry.msgRaw};`
+					)
+					for (const call of entry.calls) {
+						s.overwrite(
+							call.arguments[3].start,
+							call.arguments[3].end,
+							entry.msgParam
+						)
+					}
+				}
+			}
+		}
+		if (declarations.length) s.prependRight(0, declarations.join(""))
+		return true
+	}
 
 // what fails is written as literals where it fails, as gzip writes its text's
 // repeats in fewer bytes than a name. Literals whose repeats are bytes enough
@@ -2046,7 +2510,7 @@ interface FailingCall {
 // the frame
 const shareFailuresAs =
 	(writesArrows: boolean): UnitsPass =>
-	({ code, program }, s) => {
+	({ code, program, scopes }, s) => {
 		// by the call each would share, then its parameters
 		const callsByShared = new Map<string, FailingCall[]>()
 		const paramsByShared = new Map<string, string>()
@@ -2060,15 +2524,50 @@ const shareFailuresAs =
 				return true
 			const fails = node.callee.property.name
 			const onRuntime = node.callee.object.name === "runtime"
-			const passed = (onRuntime ? passedToFailing : passedToErrors).get(fails)
 			const args = node.arguments
+			if (onRuntime && (fails === "failsSite" || fails === "failsKeySite")) {
+				const expectedLen = fails === "failsSite" ? 3 : 4
+				if (
+					args.length === expectedLen &&
+					!args.some(arg => arg.type === "SpreadElement")
+				) {
+					const siteArg = args[1]
+					const isConstSite =
+						(siteArg.type === "Identifier" &&
+							scopes.byId.get(siteArg)?.binding?.scope === scopes.root &&
+							scopes.byId.get(siteArg)?.binding?.kind === "const") ||
+						isClosedConstant(siteArg)
+					if (isConstSite) {
+						const siteText = code.slice(siteArg.start, siteArg.end)
+						const params =
+							fails === "failsSite" ? "ctx, data" : "ctx, data, key"
+						const shared =
+							fails === "failsSite" ?
+								`runtime.failsSite(ctx, ${siteText}, data)`
+							:	`runtime.failsKeySite(ctx, ${siteText}, data, key)`
+						paramsByShared.set(shared, params)
+						const isIdent = siteArg.type === "Identifier"
+						const literals = { start: args[0].end, end: siteArg.end }
+						pushTo(callsByShared, shared, {
+							callee: node.callee,
+							on: undefined,
+							first: args[0],
+							literals,
+							minSaved: isIdent ? 64 : minSavedByShared,
+							savedPerCall: isIdent ? 3 : literals.end - literals.start
+						})
+					}
+				}
+				return true
+			}
+			const passed = (onRuntime ? passedToFailing : passedToErrors).get(fails)
 			if (
 				!passed ||
 				args.length <= passed.length ||
 				args.some(
 					(arg, i) =>
 						arg.type === "SpreadElement" ||
-						(i >= passed.length && arg.type !== "Literal")
+						(i >= passed.length && !isConstantFailureArg(arg))
 				)
 			)
 				return true
@@ -2085,15 +2584,17 @@ const shareFailuresAs =
 				callee: node.callee,
 				on: onRuntime ? undefined : node.callee.object.name,
 				first: args[0],
-				literals
+				literals,
+				minSaved: minSavedByShared,
+				savedPerCall: literals.end - literals.start
 			})
 			// an Apply a key is entered by may be written where it's passed
 			return true
 		})
 		const declarations: string[] = []
 		for (const [shared, calls] of callsByShared) {
-			const { start, end } = calls[0].literals
-			if ((calls.length - 1) * (end - start) < minSavedByShared) continue
+			const { minSaved, savedPerCall } = calls[0]
+			if ((calls.length - 1) * savedPerCall < minSaved) continue
 			const name = nameFreeIn(code, `fails${declarations.length}`)
 			const params = paramsByShared.get(shared)!
 			declarations.push(
@@ -2120,9 +2621,15 @@ const passedToErrors = new Map([
 
 const passedToFailing = new Map([
 	["failsKey", ["ctx", "data", "key"]],
+	["failsVal", ["ctx", "data", "key"]],
 	["failsWith", ["ctx", "data"]],
 	["failsKeyWith", ["ctx", "data", "key"]],
-	["failsIn", ["ctx", "apply", "data", "key"]]
+	["failsIn", ["ctx", "apply", "data", "key"]],
+	["reqKeyBy", ["ctx", "allows", "apply", "data", "key"]],
+	["reqKeyM", ["ctx", "apply", "data", "key", "message"]],
+	["reqKeyByM", ["ctx", "allows", "apply", "data", "key", "message"]],
+	["applyPred", ["ctx", "predicate", "data"]],
+	["enumKey", ["ctx", "data", "key"]]
 ])
 
 // the bytes of literals a function must save to be written. esbuild default,
@@ -2259,26 +2766,82 @@ const dropUnread: UnitsPass = ({ code, program, scopes }, s, body) => {
 
 const pureAnnotation = /^\s*[#@]__PURE__\s*$/
 
+const stripPureAnnotations = (source: string, annotations: readonly Span[]) => {
+	let next = 0
+	return (start: number, end: number): string => {
+		while (next < annotations.length && annotations[next].start < start) next++
+		let text = ""
+		for (; next < annotations.length && annotations[next].end <= end; next++) {
+			text += source.slice(start, annotations[next].start)
+			start = annotations[next].end
+		}
+		return text + source.slice(start, end)
+	}
+}
+
+const gzipSortKeyOf = (text: string): string =>
+	text
+		.replace(noInlineAnnotation, "")
+		.replace(pureCommentRe, "")
+		.replace(identTokenRe, token => (unitNameTest.test(token) ? "_" : token))
+
+const isClosedConstant = (node: Node): boolean => {
+	node = unwrapExpression(node)
+	switch (node.type) {
+		case "Literal":
+			return true
+		case "Identifier":
+			return node.name === "undefined"
+		case "UnaryExpression":
+			return (
+				(node.operator === "void" ||
+					node.operator === "-" ||
+					node.operator === "+") &&
+				isClosedConstant(node.argument)
+			)
+		case "ArrayExpression":
+			return node.elements.every(
+				e => !e || (e.type !== "SpreadElement" && isClosedConstant(e))
+			)
+		case "ObjectExpression":
+			return node.properties.every(
+				p =>
+					p.type === "Property" &&
+					(!p.computed || p.key.type === "Literal") &&
+					isClosedConstant(p.value)
+			)
+	}
+	return false
+}
+
+const restKindOf = (node: Node): string => {
+	node = unwrapExpression(node)
+	if (node.type === "Literal") {
+		if ("regex" in node && node.regex) return "0"
+		return typeof node.value === "string" ? "1" : "2"
+	}
+	if (node.type === "ArrayExpression") return "3"
+	if (node.type === "ObjectExpression") return "4"
+	return "5"
+}
+
 // functions first and beside those like them, so gzip finds their repeats,
-// where there are enough to pay; without annotations, as a bundler keeps the
-// call anyway, and oxc's minifier keeps their bytes
-const inGzipOrder = (body: string): string => {
+// where there are enough to pay; co-sorts pure elements of written.returned
+// with their destructured names, and strips pure annotations as a bundler keeps
+// the calls anyway and oxc's minifier keeps their bytes
+const inGzipOrder = (
+	written: WrittenUnits,
+	read?: string[],
+	pureReturned?: boolean[]
+): WrittenUnits => {
+	const { body, returned } = written
 	const { program, comments } = parseUnits(body)
 	const annotations = comments.filter(comment =>
 		pureAnnotation.test(comment.value)
 	)
-	let next = 0
-	// read in order, each span after the last
-	const textOf = (start: number, end: number) => {
-		while (next < annotations.length && annotations[next].start < start) next++
-		let text = ""
-		for (; next < annotations.length && annotations[next].end <= end; next++) {
-			text += body.slice(start, annotations[next].start)
-			start = annotations[next].end
-		}
-		return text + body.slice(start, end)
-	}
+	const textOf = stripPureAnnotations(body, annotations)
 	const functions: [key: string, text: string][] = []
+	const closedRest: [key: string, text: string][] = []
 	const rest: string[] = []
 	for (const statement of program.body as Node[]) {
 		if (statement.type !== "VariableDeclaration") {
@@ -2288,34 +2851,127 @@ const inGzipOrder = (body: string): string => {
 		for (const declarator of statement.declarations) {
 			const text = `${statement.kind} ${textOf(declarator.start, declarator.end)}`
 			const { init } = declarator
-			if (init && isFunctionExpression(init)) {
-				functions.push([
-					body.slice(init.start, init.end).replace(unitName, "_"),
+			if (init && isFunctionExpression(init))
+				functions.push([gzipSortKeyOf(body.slice(init.start, init.end)), text])
+			else if (statement.kind === "const" && init && isClosedConstant(init)) {
+				closedRest.push([
+					`${restKindOf(init)}\0${gzipSortKeyOf(body.slice(init.start, init.end))}`,
 					text
 				])
 			} else rest.push(text)
 		}
 	}
-	if (functions.length < minSortedFunctions) {
-		next = 0
-		return textOf(0, body.length)
+	// parse returned expression to count functions inside single-use validators
+	// inlined by writtenWhereRead and co-sort pure returned array elements
+	const wrapped = `(${returned})`
+	const parsedReturned = parseUnits(wrapped)
+	const returnedAnnotations = parsedReturned.comments.filter(comment =>
+		pureAnnotation.test(comment.value)
+	)
+	const returnedTextOf = stripPureAnnotations(wrapped, returnedAnnotations)
+	let returnedFunctions = 0
+	walk(parsedReturned.program, node => {
+		if (isFunctionExpression(node)) returnedFunctions++
+		return true
+	})
+	const totalFunctions = functions.length + returnedFunctions
+	if (totalFunctions < minSortedFunctions) {
+		return {
+			body: stripPureAnnotations(body, annotations)(0, body.length),
+			returned: stripPureAnnotations(wrapped, returnedAnnotations)(
+				1,
+				wrapped.length - 1
+			),
+			read
+		}
 	}
-	functions.sort(([l], [r]) =>
+	const cmpKey = ([l]: [string, unknown], [r]: [string, unknown]) =>
 		l < r ? -1
 		: l > r ? 1
 		: 0
+	functions.sort(cmpKey)
+	closedRest.sort(cmpKey)
+	const sortedBody = [
+		...functions.map(([, text]) => text),
+		...closedRest.map(([, text]) => text),
+		...rest
+	].join("\n")
+	// co-sort (read[i], element[i]) pairs across contiguous runs of pure elements
+	const stmt = parsedReturned.program.body[0] as Node | undefined
+	const array =
+		(
+			stmt?.type === "ExpressionStatement" &&
+			stmt.expression.type === "ArrayExpression"
+		) ?
+			stmt.expression
+		:	undefined
+	if (!read || !array || array.elements.length !== read.length) {
+		return {
+			body: sortedBody,
+			returned: stripPureAnnotations(wrapped, returnedAnnotations)(
+				1,
+				wrapped.length - 1
+			),
+			read
+		}
+	}
+	const elements = array.elements as (Node | null)[]
+	const pureFlags =
+		pureReturned && pureReturned.length === elements.length ?
+			pureReturned
+		:	elements.map(
+				el =>
+					!!el && el.type !== "SpreadElement" && isPureExpression(el, wrapped)
+			)
+	const elementTexts = elements.map(el =>
+		el ? returnedTextOf(el.start, el.end) : ""
 	)
-	return [...functions.map(([, text]) => text), ...rest].join("\n")
+	const sortedRead = [...read]
+	const sortedElements = [...elementTexts]
+	for (let i = 0; i < elements.length;) {
+		if (!pureFlags[i]) {
+			i++
+			continue
+		}
+		let j = i
+		while (j < elements.length && pureFlags[j]) j++
+		if (j - i > 1) {
+			const slice: [key: string, idx: number][] = []
+			for (let k = i; k < j; k++)
+				slice.push([gzipSortKeyOf(elementTexts[k]), k])
+			slice.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: l[1] - r[1]
+			)
+			for (let k = 0; k < slice.length; k++) {
+				const srcIdx = slice[k][1]
+				sortedRead[i + k] = read[srcIdx]
+				sortedElements[i + k] = elementTexts[srcIdx]
+			}
+		}
+		i = j
+	}
+	return {
+		body: sortedBody,
+		returned: `[${sortedElements.join(", ")}]`,
+		read: sortedRead
+	}
 }
 
-const minSortedFunctions = 64
+const minSortedFunctions = 32
+
+const pureCommentRe = /\/\* @__PURE__ \*\/ /g
 
 const runtimeMember = /^runtime\.\w+$/
 
 const primitive =
 	/^(?:\d[\d+.e]*|"(?:[^\n"\\]|\\.)*"|true|false|null|undefined)$/
 
-const unitName = /\b\w+?(?:R\d+|Allows|Apply|Transform)\b/g
+const identTokenRe = /\b[\w$]+\b/g
+
+const unitNameTest =
+	/(?:R\d+|Allows|Apply|Transform)(?:\$\d+)?$|^(?:fails\d+|(?:literal|site|regex|hole)[0-9a-z]+)(?:\$\d+)?$/
 
 const declarationOf = (
 	statement: Node,

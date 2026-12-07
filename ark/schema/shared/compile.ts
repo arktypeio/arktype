@@ -327,6 +327,13 @@ export abstract class NodeCompiler extends CompiledFunction<
 	// what a key's value whose condition failed is applied by, if not its Apply
 	failingApplyOf?(value: BaseNode): string | undefined
 	addsNoIssues?(predicate: Predicate): boolean
+	applyPredicate?(
+		predicate: string,
+		says: string | undefined,
+		node: BaseNode
+	): string | undefined
+	requiredEnumHolds?(prop: BaseNode, key: string): string | undefined
+	enumApply?(node: UnionNode): string | undefined
 
 	// returns the call of a function its unit declares for a rare path
 	abstract outline(
@@ -449,6 +456,16 @@ export abstract class NodeCompiler extends CompiledFunction<
 				:	`${key}, ${missing}`
 			:	`${key}, ${missing ?? "void 0"}, ${value}`
 		)
+	}
+
+	// an optional key's value an Apply fails where data holds it
+	optionalKeyHolds(key: string, fails: string): string {
+		return `!(${key} in data) || !(${fails})`
+	}
+
+	// a required key's value an Apply fails, or its missing key
+	requiredKeyHolds(key: string, fails: string, missing: string): string {
+		return `${key} in data ? !(${fails}) : !${missing}`
 	}
 
 	// a case returning what the next one does falls through to it

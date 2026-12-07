@@ -1,5 +1,9 @@
 # @ark/aot
 
+## 3.0.5
+
+- Optimized both `default` (`optimize: "speed"`) and `smallest` (`{ optimize: "size", lazy: false }`) presets across validation speed, error paths, linker clustering/dedup, and pruning: `default` is 1.49x faster overall (1.10x valid) and 11–20% smaller gzipped at n=1000; `smallest` is 2.10x faster overall (1.63x valid) while staying below Valibot gzipped across all four n=1000 corpora, and `sizeScale` build time is cut ~48% (#1829).
+
 ## 3.0.4
 
 - Compiled `preset: "smallest"` (`optimize: "size"`) to direct monomorphic JS predicate functions with CSP-safe lazy Proxy error probing (`ark/type/direct.ts`, `ark/type/standalone/direct.ts`), speeding up `benchValidate` by 1.97x overall and 3.26x on valid paths (`moltar` 7.2x, `strip` 34x, `allows` 9.9x) while staying smaller than Valibot at `n=1` and `n>=1000` (#1828).

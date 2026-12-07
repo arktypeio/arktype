@@ -1,4 +1,4 @@
-import type { array } from "@ark/util"
+import { defineProperty, type array } from "@ark/util"
 import type { ArkErrorCode } from "./errors.ts"
 import type {
 	ArkIssue,
@@ -93,6 +93,21 @@ export const failsKey = (
 ): boolean | undefined =>
 	ctx._k((value, ctx) => !ctx._e(value, code, expected), data, key, missing)
 
+export const failsVal = (
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): boolean | undefined =>
+	ctx._k(
+		(value, ctx) => !ctx._e(value, code, expected, message, text),
+		data,
+		key
+	)
+
 export const failsSite = (
 	ctx: FailureContext,
 	context: SiteContext,
@@ -181,7 +196,7 @@ const Issues: new () => Issues = (
 					throw new definedThrown(this as never)
 				const thrown = Error(this.summary)
 				thrown.name = "TraversalError"
-				throw Object.defineProperty(thrown, "arkErrors", { value: this })
+				throw defineProperty(thrown, "arkErrors", { value: this })
 			}
 
 			toJSON(): readonly IssueJson[] {
@@ -256,7 +271,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 	for (const issue of issues) issue.message ??= messageOf(issue)
 	return (issues as IssuesWithToJson).toJSON ?
 			(issues as WrittenIssue[])
-		:	(Object.defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
+		:	(defineProperty(issues, "toJSON", issuesToJson) as WrittenIssue[])
 }
 
 export class FirstIssues extends Issues {
@@ -370,7 +385,7 @@ export const isCustomIssue = (issue: ArkIssue): boolean =>
 
 // as issues.ts's codedIssue, labeledIssue, notedAs and movedIssue
 export const codedIssue = <issue extends ArkIssue>(issue: issue): issue =>
-	Object.defineProperty(issue, "_c", { value: 2 })
+	defineProperty(issue, "_c", { value: 2 })
 
 export const notedAs = (issue: ArkIssue, copy: ArkIssue): ArkIssue =>
 	labelsValues && issue._n !== undefined ? labeledIssue(copy, issue._n)
@@ -386,6 +401,8 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 		message: issue.message
 	})
 
+const identMatcher = /^[$_a-z][\w$]*$/i
+
 // the path as issues.ts writes it
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
@@ -394,7 +411,7 @@ export const pathOf = (issue: {
 	for (const k of issue.path) {
 		path +=
 			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !/^[$_a-z][\w$]*$/i.test(String(k)) ?
+			: bracketsKeys && !identMatcher.test(String(k)) ?
 				`[${JSON.stringify(k) ?? String(k)}]`
 			:	(path && ".") + String(k)
 	}
@@ -437,31 +454,25 @@ const isLabeledIssue = (
 
 // an issue's line of a summary, as issues.ts's issueLineOf
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage =
-		writesText || labelsValues ? messageOf(issue) : undefined
-	const message =
-		issue.message ??
-		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
+	if (listsUnions && (issue as ArkIssue)._l !== undefined)
+		return (issue as ArkIssue)._l!
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	return (
-		listsUnions && (issue as ArkIssue)._l !== undefined ?
-			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
-			labeledPathOf(issue) + message
-		: path ?
-			path +
-			((
-				writesText &&
-				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage!)
-			) ?
-				": "
-			:	" ") +
-			message
-		:	message
-	)
+	if ((writesText || labelsValues) && issue.message !== undefined) {
+		const defaultMessage = messageOf(issue)
+		if (labelsValues && isLabeledIssue(issue, issue.message, defaultMessage))
+			return labeledPathOf(issue) + issue.message
+		if (
+			writesText &&
+			path &&
+			!(issue.message === "is invalid" && issue.expected === "valid") &&
+			!issue.message.startsWith(defaultMessage)
+		)
+			return path + ": " + issue.message
+	}
+	const message = issue.message ?? messageOf(issue)
+	return path ? path + " " + message : message
 }
 
 // an issue's line of a summary, as issues.ts's lineOf
@@ -506,7 +517,7 @@ const ThrownIssues: new (errors: Issues) => ThrownIssues =
 				// assigned, as a field's initializer compiles where the class is defined
 				this.name = "TraversalError"
 				// defined, so it's neither enumerable nor writable
-				Object.defineProperty(this, "arkErrors", { value: errors })
+				defineProperty(this, "arkErrors", { value: errors })
 			}
 		}))()
 
@@ -518,8 +529,7 @@ export { ThrownIssues as TraversalError }
 export const labeledIssue = <issue extends ArkIssue>(
 	issue: issue,
 	label: string
-): issue =>
-	Object.defineProperty(issue, "_n", { value: label, configurable: true })
+): issue => defineProperty(issue, "_n", { value: label, configurable: true })
 
 // as issues.ts's labeledPathOf
 export const labeledPathOf = (issue: {

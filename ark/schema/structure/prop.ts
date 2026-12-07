@@ -174,6 +174,8 @@ export abstract class BaseProp<
 			})
 		) {
 			if (js.trav === "Apply") {
+				const enumHolds = js.requiredEnumHolds?.(this, key)
+				if (enumHolds !== undefined) return enumHolds
 				// a value a condition decides is checked by it before it's applied,
 				// a union by its branches
 				const condition =
@@ -194,9 +196,9 @@ export abstract class BaseProp<
 		const fails = js.keyFails(key, value, this.value)
 		if (fails === undefined) return
 		return (
-			this.is("optional") ? `!(${key} in data) || !(${fails})`
+			this.is("optional") ? js.optionalKeyHolds(key, fails)
 			: js.trav === "Apply" ?
-				`${key} in data ? !(${fails}) : !${js.error(this, key)}`
+				js.requiredKeyHolds(key, fails, js.error(this, key))
 			:	`${key} in data && !(${fails})`
 		)
 	}

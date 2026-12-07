@@ -526,6 +526,13 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 	}
 
 	compile(js: NodeCompiler): void {
+		if (js.trav === "Apply" && js.enumApply) {
+			const call = js.enumApply(this)
+			if (call !== undefined) {
+				js.return(call)
+				return
+			}
+		}
 		const discriminant = this.discriminant
 		if (!discriminant) return this.jsIndisc(js)
 		// two branches of different domains are checked in turn, a unit first

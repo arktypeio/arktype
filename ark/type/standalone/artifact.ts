@@ -191,7 +191,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dOpt|dDef|dDefF|dAr|dOptA|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dOpt|dDef|dDefF|dAr|dOptA|dAt|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
@@ -3187,6 +3187,9 @@ return namespace`
 			}
 			if (asValidator) {
 				if (direct) {
+					// dCallErrors' errors wait to be read, at any optimization
+					if (reportsIssues && !runsNarrow)
+						this.baking.issues.findsOnRead = true
 					const directCtx =
 						this.baking.firstIssue && !this.baking.stopsAtFirst ?
 							`, ${Ctx}`

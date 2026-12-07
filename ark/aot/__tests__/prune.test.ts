@@ -236,6 +236,24 @@ contextualize(function (this: Mocha.Suite) {
 			attest(await droppedReading("User.allows({})")).equals(everyMember)
 		})
 
+		it(".withContext followed to what reads the bound validator", async () => {
+			attest(
+				await droppedReading(
+					`const Bound = User.withContext({ locale: "en" })\nBound({})`
+				)
+			).snap(["assert", "meta", "~standard", "methods"])
+			attest(
+				await droppedReading(
+					`const Bound = User.withContext({ locale: "en" })\nBound.assert({})`
+				)
+			).snap(["meta", "~standard", "methods"])
+			attest(
+				await droppedReading(
+					`User.withContext({ locale: "en" })["~standard"].validate({})`
+				)
+			).snap(["assert", "meta", "methods"])
+		})
+
 		it("at a key it's stored at, past a type's computed key, which nothing reads as the program runs", async () => {
 			attest(
 				await droppedReading(
@@ -1779,6 +1797,40 @@ o.run()`
 					kept
 				)
 			).equals(true)
+			// dead arktype imports (e.g. folded scope().type() or unused TraversalError) leak neither errors nor thrown
+			const deadScope = await issuesOf(
+				`import { type, scope, TraversalError } from "arktype"\nconst User = scope({ name: "string" }).type("name")\nconsole.log(User.allows("a"))\n`
+			)
+			attest(
+				typeof deadScope === "object" &&
+					!Array.isArray(deadScope) && {
+						readsErrors: deadScope.readsErrors,
+						namesTraversalError: deadScope.namesTraversalError
+					}
+			).equals({ readsErrors: false, namesTraversalError: false })
+			// node:* builtins and external packages without arktype do not set mayDefineTraversalError
+			const withBuiltin = await usageFrom({
+				"/main.ts": `import { join } from "node:path"\nimport { clsx } from "clsx"\nimport { type } from "arktype"\nconst User = type({ name: "string" })\nconsole.log(join("a", clsx("b")), User.allows({ name: "a" }))\n`,
+				"/node_modules/clsx/package.json": `{"name":"clsx","version":"1.0.0"}`,
+				"/node_modules/clsx/index.js": `export const clsx = (...a) => a.join(" ")`
+			})
+			attest(
+				typeof withBuiltin === "object" &&
+					!Array.isArray(withBuiltin) &&
+					withBuiltin.issues?.mayDefineTraversalError
+			).equals(false)
+			// naming TraversalError does not force validator identity interning
+			const withThrown = await writtenFrom(
+				{
+					"/main.ts": `import { type, TraversalError } from "arktype"\nconst A = type({ name: "string" })\nconst B = type({ name: "string" })\ntry {\n\tA.assert({})\n\tB.assert({})\n} catch (e) {\n\tconsole.log(e instanceof TraversalError)\n}\n`
+				},
+				"/main.ts",
+				{}
+			)
+			attest(
+				Array.isArray(withThrown) &&
+					withThrown.some(text => text.includes("intern"))
+			).equals(false)
 		})
 
 		const bundleMain = async (

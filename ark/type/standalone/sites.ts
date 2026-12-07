@@ -236,7 +236,7 @@ const discriminatesBoolean =
 
 // what adds a union's issue of its branches'
 const addsUnionIssue =
-	/runtime\.(?:failsBranches|failsListed|union|discriminateOr|dUnion|dObjKOr)\(/
+	/runtime\.(?:failsBranches|failsListed|union|discriminateOr|dUnion|dAlike|dObjKOr)\(/
 
 // a checker saying a message set apart from its path, which its issue notes
 const saysMessage =
@@ -317,8 +317,13 @@ export const writeSiteOf = (
 		else if (c === 2) writer = "codeSiteOf"
 	}
 	const args =
-		writer === "keySiteOf" ?
-			[code, description, missing === description ? undefined : missing]
+		writer === "keySiteOf" || writer === "keyMsgSiteOf" ?
+			[
+				code,
+				description,
+				missing === description ? undefined : missing,
+				message
+			]
 		: writer === "labelSiteOf" ? [code, description, message, label]
 		: [code, description, message]
 	while (args[args.length - 1] === undefined) args.pop()
@@ -335,6 +340,22 @@ export const missingDescriptionOf = (site: object): string | undefined => {
 				isDescribed(missing)
 		) ?
 			missing.description
+		:	undefined
+}
+
+// a required key's inline missing context (plain description and optional
+// authored string message, no code-configured text or label)
+export const inlineMissingOf = (site: object): IssueContext | undefined => {
+	const { m: missing } = site as { m?: IssueContext }
+	return (
+			missing &&
+				missing.code === "required" &&
+				isInlineSite(missing) &&
+				missing.c !== 2 &&
+				missing.label === undefined &&
+				(missing.description !== undefined || missing.message !== undefined)
+		) ?
+			missing
 		:	undefined
 }
 
