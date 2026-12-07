@@ -14,7 +14,7 @@
 		"esbuild",
 		"unplugin"
 	],
-	"version": "3.0.4",
+	"version": "3.0.5",
 	"license": "MIT",
 	"homepage": "https://arktype.io/docs/precompile",
 	"author": {
