@@ -36,6 +36,7 @@
 		"./config.ts",
 		"./errors.ts",
 		"./mutatesInput.ts",
+		"./patterns.ts",
 		"./i18n.ts",
 		"./locales/*.ts",
 		"./schema.ts",
@@ -51,6 +52,7 @@
 		"./out/config.js",
 		"./out/errors.js",
 		"./out/mutatesInput.js",
+		"./out/patterns.js",
 		"./out/i18n.js",
 		"./out/locales/*.js",
 		"./out/schema.js",
@@ -87,6 +89,9 @@
 			],
 			"mutatesInput": [
 				"./out/mutatesInput.d.ts"
+			],
+			"patterns": [
+				"./out/patterns.d.ts"
 			],
 			"regex": [
 				"./out/regex.d.ts"
@@ -164,6 +169,10 @@
 		"./mutatesInput": {
 			"ark-ts": "./mutatesInput.ts",
 			"default": "./out/mutatesInput.js"
+		},
+		"./patterns": {
+			"ark-ts": "./patterns.ts",
+			"default": "./out/patterns.js"
 		},
 		"./regex": {
 			"ark-ts": "./regex.ts",
@@ -307,6 +316,14 @@
 			"ark-ts": "./regex.ts",
 			"default": "./out/regex.js"
 		},
+		"./internal/patternAlgebra.ts": {
+			"ark-ts": "./patternAlgebra.ts",
+			"default": "./out/patternAlgebra.js"
+		},
+		"./internal/patternAlgebra.js": {
+			"ark-ts": "./patternAlgebra.ts",
+			"default": "./out/patternAlgebra.js"
+		},
 		"./internal/schema.ts": {
 			"ark-ts": "./schema.ts",
 			"default": "./out/schema.js"
@@ -389,7 +406,7 @@
 	"scripts": {
 		"build": "ts ../repo/build.ts",
 		"test": "ts ../repo/testPackage.ts; pnpm testIntegration",
-		"testIntegration": "pnpm testSimpleConfig && pnpm testAllConfig && pnpm testOnFailConfig && pnpm testEoptConfig && pnpm testJitlessConfig && pnpm testCsp && pnpm testCspConfiguredAfterImport && pnpm testCspAfterLoad && pnpm testPrecompiled && pnpm testSchemaFirst && pnpm testConfigAfterImport && pnpm testMissingGlobals && pnpm testLocaleConfig && pnpm testLocaleWithoutIntl && pnpm testLocaleWithoutI18n && pnpm testLocaleImportedAfter && pnpm testLocaleNormalizedEarly",
+		"testIntegration": "pnpm testSimpleConfig && pnpm testAllConfig && pnpm testOnFailConfig && pnpm testEoptConfig && pnpm testJitlessConfig && pnpm testCsp && pnpm testCspConfiguredAfterImport && pnpm testCspAfterLoad && pnpm testPrecompiled && pnpm testSchemaFirst && pnpm testConfigAfterImport && pnpm testMissingGlobals && pnpm testLocaleConfig && pnpm testLocaleWithoutIntl && pnpm testLocaleWithoutI18n && pnpm testLocaleImportedAfter && pnpm testLocaleNormalizedEarly && pnpm testPatterns",
 		"testSimpleConfig": "ts ./__tests__/integration/testSimpleConfig.ts",
 		"testAllConfig": "ts ./__tests__/integration/testAllConfig.ts",
 		"testOnFailConfig": "ts ./__tests__/integration/testOnFailConfig.ts",
@@ -406,7 +423,8 @@
 		"testLocaleWithoutIntl": "ts ./__tests__/integration/testLocaleWithoutIntl.ts",
 		"testLocaleWithoutI18n": "ts ./__tests__/integration/testLocaleWithoutI18n.ts",
 		"testLocaleImportedAfter": "ts ./__tests__/integration/testLocaleImportedAfter.ts",
-		"testLocaleNormalizedEarly": "ts ./__tests__/integration/testLocaleNormalizedEarly.ts"
+		"testLocaleNormalizedEarly": "ts ./__tests__/integration/testLocaleNormalizedEarly.ts",
+		"testPatterns": "ts ./__tests__/integration/testPatterns.ts"
 	},
 	"devDependencies": {
 		"@ark/util": "workspace:*",

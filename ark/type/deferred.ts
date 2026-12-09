@@ -524,11 +524,12 @@ const scanUnion = (def: string): Facts | undefined => {
 const refinesString = (f: Facts | undefined): f is Facts =>
 	!!f && f.pure && f.domains === stringBits && !f.values && !f.defaults
 
-// nothing but two ranges of a string conflicts
+// nothing but two ranges of a string conflicts unless arktype/patterns is loaded
 const andFacts = (l: Facts, r: Facts): Facts | undefined => {
 	if (
-		(l.min !== undefined || l.max !== undefined) &&
-		(r.min !== undefined || r.max !== undefined)
+		$ark.patterns ||
+		((l.min !== undefined || l.max !== undefined) &&
+			(r.min !== undefined || r.max !== undefined))
 	)
 		return
 	return {
@@ -562,13 +563,14 @@ const patternFacts = (rule: string, flags: string): Facts => ({
 
 // a subclass says what it likes of its source and flags, or throws
 const regexFacts = (v: RegExp): Facts | undefined =>
-	Object.getPrototypeOf(v) === RegExp.prototype ?
+	!$ark.patterns && Object.getPrototypeOf(v) === RegExp.prototype ?
 		patternFacts(v.source, v.flags)
 	:	undefined
 
 // a string's, whose source is what's written but for a / it escapes, which
 // isn't the source of a RegExp writing that escape
-const regexLiteralFacts = (literal: string): Facts => {
+const regexLiteralFacts = (literal: string): Facts | undefined => {
+	if ($ark.patterns) return
 	const rule = literal
 		.slice(1, -1)
 		.replace(/\\./g, escape => (escape === "\\/" ? "/" : escape))

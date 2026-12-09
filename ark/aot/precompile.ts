@@ -872,7 +872,10 @@ export class Precompiler {
 			opts,
 			module => this.readsOf(module),
 			// arktype throws reading .encode in a program built on it
-			module => this.mode !== "standalone" || this.importsCodecs(module)
+			module => this.mode !== "standalone" || this.importsCodecs(module),
+			module =>
+				this.importsPatterns(module) ||
+				(this.config !== undefined && this.importsPatternsId(this.config))
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -7547,14 +7550,26 @@ export class Precompiler {
 	// reading each module alone can't see another loading it first, so a module
 	// encoding imports it itself, as one a test loads alone must
 	private importsCodecs(module: SourceModule): boolean {
-		return this.importClosureOf(module.id).some(id => {
-			const reached = this.graph.moduleOf(id)
+		return this.importsSpecifier(module.id, codecsSpecifier)
+	}
+
+	private importsPatterns(module: SourceModule): boolean {
+		return this.importsPatternsId(module.id)
+	}
+
+	private importsPatternsId(id: string): boolean {
+		return this.importsSpecifier(id, patternsSpecifier)
+	}
+
+	private importsSpecifier(id: string, specifier: RegExp): boolean {
+		return this.importClosureOf(id).some(reachedId => {
+			const reached = this.graph.moduleOf(reachedId)
 			return (
 				reached instanceof SourceModule &&
 				reached.program.body.some(
 					statement =>
 						"source" in statement &&
-						codecsSpecifier.test(statement.source?.value ?? "") &&
+						specifier.test(statement.source?.value ?? "") &&
 						!isTypeOnly(statement)
 				)
 			)
@@ -9051,10 +9066,11 @@ const isEncodingError = (e: Error) =>
 	e.message === encodeWithoutCodecsMessage
 
 const codecsSpecifier = /^(?:arktype|@ark\/type)\/codecs$/
+const patternsSpecifier = /^(?:arktype|@ark\/type)\/patterns$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|regex))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|patterns|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g

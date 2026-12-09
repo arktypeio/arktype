@@ -460,7 +460,8 @@ export const runtimeSpecifiers = [
 	"arktype/codecs",
 	"arktype/config",
 	"arktype/errors",
-	"arktype/mutatesInput"
+	"arktype/mutatesInput",
+	"arktype/patterns"
 ]
 
 // what arktype/runtime loads

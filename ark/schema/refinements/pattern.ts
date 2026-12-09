@@ -92,6 +92,16 @@ const shortestTestsByExpression: {
 	[`${iso8601Matcher}`]: isIso8601Compact
 }
 
+export const hasFastPatternTest = (
+	rule: string,
+	flags: string | undefined
+): boolean => {
+	const expression = `${regexOf(rule, flags)}`
+	return (
+		expression in testsByExpression || expression in shortestTestsByExpression
+	)
+}
+
 // a whole string of one atom repeated without bound, e.g. /^[ab]+$/
 const repeatedAtom =
 	/^\^(?:\[(?:[^\\\]]|\\.)*]|\\[DSWdsw]|\\[^\dA-Za-z]|[^$()*+?[\\\]^{|}])(?:[*+]|{\d+,})\$$/
@@ -198,6 +208,12 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 	}
 
 	readonly implied: BaseRoot = $ark.kw.string.internal
+
+	override sameInner(r: PatternNode): boolean | undefined {
+		if (this === r) return true
+		if (this.rule === r.rule && this.flags === r.flags) return true
+		return $ark.patterns?.samePattern(this, r) ?? false
+	}
 }
 
 export const Pattern = {

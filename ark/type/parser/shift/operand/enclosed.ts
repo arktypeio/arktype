@@ -1,4 +1,4 @@
-import { execMorph, makeMorph, node } from "@ark/schema"
+import { $ark, execMorph, makeMorph, node } from "@ark/schema"
 import {
 	Backslash,
 	cached,
@@ -78,7 +78,7 @@ export const parseEnclosed = (
 				domain: s.ctx.$.node("domain", { domain: "string" }),
 				pattern: [s.ctx.$.node("pattern", { rule: enclosed })]
 			},
-			{ reduced: true }
+			$ark.patterns ? undefined : { reduced: true }
 		)
 
 		if (enclosing === "x/") {

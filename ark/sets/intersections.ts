@@ -34,8 +34,10 @@ type IntersectionCache = WeakMap<
 	>
 >
 
-// a result belongs to the scope that parsed it
-let intersectionCache: IntersectionCache = new WeakMap()
+// a result belongs to the scope that parsed it; keep separate caches for
+// default vs pattern-algebra mode so toggling arktype/patterns never poisons
+let defaultIntersectionCache: IntersectionCache = new WeakMap()
+let patternIntersectionCache: IntersectionCache = new WeakMap()
 
 // a result cached while a check waited is served without queueing the check
 // again, so once checks are discarded that hadn't passed, none is kept
@@ -66,9 +68,12 @@ export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext>
 		ctx: IntersectionContext
 	): BaseNode | Disjoint | null => {
 		if (checkedAsOf !== uncheckedDiscards()) {
-			intersectionCache = new WeakMap()
+			defaultIntersectionCache = new WeakMap()
+			patternIntersectionCache = new WeakMap()
 			checkedAsOf = uncheckedDiscards()
 		}
+		const intersectionCache =
+			$ark.patterns ? patternIntersectionCache : defaultIntersectionCache
 		let cacheByOperator = intersectionCache.get(ctx.$)
 		if (!cacheByOperator) {
 			intersectionCache.set(
@@ -111,6 +116,7 @@ export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext>
 			// returning the original reference
 			result =
 				$ark.sets!.disjointOf?.(result) ??
+				$ark.patterns?.disjointOf(result) ??
 				((
 					l.equals(result) &&
 					listsKeysAlike(l, result) &&

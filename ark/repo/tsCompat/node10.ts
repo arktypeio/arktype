@@ -11,6 +11,7 @@ import { groupByPath } from "arktype/i18n"
 import { de } from "arktype/locales/de"
 import { en } from "arktype/locales/en"
 import "arktype/mutatesInput"
+import "arktype/patterns"
 import * as runtime from "arktype/runtime"
 
 // @ts-expect-error resolved types reject an unknown option

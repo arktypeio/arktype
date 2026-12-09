@@ -24,6 +24,7 @@ import {
 import { configure } from "arktype"
 import { InternalTypedFn } from "arktype/internal/fn.ts"
 import { InternalChainedMatchParser } from "arktype/internal/match.ts"
+import { patternAlgebra } from "arktype/internal/patternAlgebra.ts"
 import {
 	holeNamePattern,
 	keyOf,
@@ -489,17 +490,21 @@ export class Interpreter {
 	// whether arktype/codecs has installed encoding where a module runs, as
 	// the build's own import of it installs it for every program
 	private importsCodecs: ((module: SourceModule) => boolean) | undefined
+	// whether arktype/patterns has installed pattern reduction where a module runs
+	private importsPatterns: ((module: SourceModule) => boolean) | undefined
 
 	constructor(
 		graph: ModuleGraph,
 		opts: InterpreterOptions = {},
 		registerSites?: (module: SourceModule) => unknown,
-		importsCodecs?: (module: SourceModule) => boolean
+		importsCodecs?: (module: SourceModule) => boolean,
+		importsPatterns?: (module: SourceModule) => boolean
 	) {
 		this.graph = graph
 		this.opts = opts
 		this.registerSites = registerSites
 		this.importsCodecs = importsCodecs
+		this.importsPatterns = importsPatterns
 	}
 
 	holesIn(
@@ -2376,6 +2381,14 @@ export class Interpreter {
 			:	this.reject(node, ctx, `throws ${String(e)} at build`)
 	}
 
+	private reducesPatterns(ctx: Context): boolean {
+		if (!this.importsPatterns) return false
+		return (
+			this.importsPatterns(ctx.module) ||
+			(!!ctx.site && this.importsPatterns(ctx.site.module))
+		)
+	}
+
 	private callArktype(
 		fn: Function,
 		args: unknown[],
@@ -2398,9 +2411,11 @@ export class Interpreter {
 		const previous = this.activeCall
 		const previousDefer = $ark.deferDefaultCheck
 		const previousReached = $ark.reached
+		const previousPatterns = $ark.patterns
 		this.activeCall = { ctx, isArktype: true, isDefining: true }
 		$ark.deferDefaultCheck = this.deferDefaultCheck
 		$ark.reached = this.reached
+		$ark.patterns = this.reducesPatterns(ctx) ? patternAlgebra : undefined
 		try {
 			const result = this.admit(
 				Reflect.apply(fn, receiver, converted),
@@ -2460,6 +2475,7 @@ export class Interpreter {
 			this.activeCall = previous
 			$ark.deferDefaultCheck = previousDefer
 			$ark.reached = previousReached
+			$ark.patterns = previousPatterns
 		}
 	}
 
