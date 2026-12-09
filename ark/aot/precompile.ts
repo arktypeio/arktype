@@ -813,6 +813,7 @@ export class Precompiler {
 	>()
 	private inertByModule = new WeakMap<SourceModule, boolean>()
 	private namesArkById: Record<string, boolean> = Object.create(null)
+	private importsPatternsById: Record<string, boolean> = Object.create(null)
 	private valueSpecifiersById: Record<
 		string,
 		[source: string, specifiers: ReadonlySet<string> | undefined]
@@ -2910,6 +2911,7 @@ export class Precompiler {
 		this.interpreter.forget(dropped)
 		if (files.length) {
 			this.namesArkById = Object.create(null)
+			this.importsPatternsById = Object.create(null)
 			this.componentsById = Object.create(null)
 			this.onCycleById = Object.create(null)
 			this.loadedBeforeConfigure = undefined
@@ -7558,7 +7560,10 @@ export class Precompiler {
 	}
 
 	private importsPatternsId(id: string): boolean {
-		return this.importsSpecifier(id, patternsSpecifier)
+		return (this.importsPatternsById[id] ??= this.importsSpecifier(
+			id,
+			patternsSpecifier
+		))
 	}
 
 	private importsSpecifier(id: string, specifier: RegExp): boolean {
