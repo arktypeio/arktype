@@ -19,6 +19,7 @@ import {
 } from "@ark/schema"
 
 import {
+	graphsByCarrier,
 	rootApplyRuntime,
 	rootApplyParts,
 	type FailureSite,
@@ -3818,6 +3819,7 @@ return namespace`
 				`${this.emit(made[0])}(${this.emitAll(made[1])})`
 			)
 		}
+		if (graphsByCarrier.has(value as never)) return "(v => v)"
 		// a unit is compared by reference, so a copy wouldn't equal it
 		if (this.objectUnits.has(value)) {
 			throwParseError(

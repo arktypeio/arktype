@@ -1,6 +1,7 @@
 import {
 	$ark,
 	encodeWithoutCodecsMessage,
+	projectWithoutGraphMessage,
 	hasArkKind,
 	holeNameMarker,
 	writeMissingImportMessage,
@@ -343,6 +344,7 @@ import {
 	writeVariantOption,
 	withAllowUnsafe,
 	codecsImportHint,
+	graphImportHint,
 	unwrittenHint
 } from "./messages.ts"
 import {
@@ -872,7 +874,8 @@ export class Precompiler {
 			opts,
 			module => this.readsOf(module),
 			// arktype throws reading .encode in a program built on it
-			module => this.mode !== "standalone" || this.importsCodecs(module)
+			module => this.mode !== "standalone" || this.importsCodecs(module),
+			module => this.mode !== "standalone" || this.importsGraph(module)
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -7453,6 +7456,8 @@ export class Precompiler {
 			const hint =
 				site.parseError.message === encodeWithoutCodecsMessage ?
 					codecsImportHint
+				: site.parseError.message === projectWithoutGraphMessage ?
+					graphImportHint
 				:	hintsByRule.parse
 			result.push(
 				this.diagnostic(
@@ -7547,14 +7552,22 @@ export class Precompiler {
 	// reading each module alone can't see another loading it first, so a module
 	// encoding imports it itself, as one a test loads alone must
 	private importsCodecs(module: SourceModule): boolean {
-		return this.importClosureOf(module.id).some(id => {
-			const reached = this.graph.moduleOf(id)
+		return this.importsSpecifier(module.id, codecsSpecifier)
+	}
+
+	private importsGraph(module: SourceModule): boolean {
+		return this.importsSpecifier(module.id, graphSpecifier)
+	}
+
+	private importsSpecifier(id: string, specifier: RegExp): boolean {
+		return this.importClosureOf(id).some(reachedId => {
+			const reached = this.graph.moduleOf(reachedId)
 			return (
 				reached instanceof SourceModule &&
 				reached.program.body.some(
 					statement =>
 						"source" in statement &&
-						codecsSpecifier.test(statement.source?.value ?? "") &&
+						specifier.test(statement.source?.value ?? "") &&
 						!isTypeOnly(statement)
 				)
 			)
@@ -9048,13 +9061,15 @@ const sharedSchemaExports = Object.keys(runtimeExports).filter(
 // import of arktype/codecs, either failing the build whatever the build reads
 const isEncodingError = (e: Error) =>
 	e.message.startsWith(writeMissingInverseMessage("")) ||
-	e.message === encodeWithoutCodecsMessage
+	e.message === encodeWithoutCodecsMessage ||
+	e.message === projectWithoutGraphMessage
 
-const codecsSpecifier = /^(?:arktype|@ark\/type)\/codecs$/
+const codecsSpecifier = /^(?:arktype|@ark\/type)\/(?:codecs|graph)$/
+const graphSpecifier = /^(?:arktype|@ark\/type)\/graph$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|regex))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|graph|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g

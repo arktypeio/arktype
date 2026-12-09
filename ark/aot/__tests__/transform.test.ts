@@ -742,6 +742,30 @@ export const encode = (v: unknown) => T.encode(v)`)
 			])
 		})
 
+		it("precompiles graph projections and refuses .project without arktype/graph", () => {
+			const ok = precompile(`import { type } from "arktype"
+import { graph } from "arktype/graph"
+const Ts = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })
+	.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+	.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+const Event = type({ name: "string", at: Ts })
+const Lifted = graph.lift(Event)
+	.vertex("json", "string.json")
+	.edge("json", "iso", { to: s => JSON.parse(s), from: v => JSON.stringify(v) })
+export const isoToMs = Event.project("iso", "ms")
+export const msToIso = isoToMs.encode
+export const fromJson = Lifted.project("json", "date")`)
+			attest(ok.diagnostics).equals([])
+			attest(ok.code.includes('from "arktype/graph"')).equals(false)
+
+			const missing = precompile(`import { type } from "arktype"
+const T = type({ name: "string" })
+export const p = T.project("a", "b")`)
+			attest(missing.diagnostics.map(renderDiagnostic)).snap([
+				'/main.ts:3:18  T.project("a", "b") throws a ParseError\n  .project requires import "arktype/graph"\n  Import "arktype/graph" in this module or one it imports, as arktype throws calling .project before it loads, or set allowUnsafe: true to build anyway, with a warning.'
+			])
+		})
+
 		it("refuses a Scope or Generic's json", () => {
 			const result = precompile(`import { scope, type } from "arktype"
 const $ = scope({ a: "string" })

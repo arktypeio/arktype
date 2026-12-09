@@ -31,6 +31,7 @@ import {
 	type ScopeParser
 } from "arktype"
 import { codec } from "arktype/codecs"
+import { graph, project } from "arktype/graph"
 import {
 	describeCause,
 	describeMissing,
@@ -155,6 +156,8 @@ export const kwFormData = keywords.FormData
 export const arkScope = ark
 export const scopeFn = scope
 export const codecFn = codec
+export const graphFn = graph
+export const projectFn = project
 export const typeFn = type
 export const typeModule = type.module
 export const typeSchema = type.schema

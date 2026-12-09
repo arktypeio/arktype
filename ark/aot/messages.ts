@@ -282,6 +282,9 @@ export const hintsByRule: Record<Exclude<Rule, "syntax">, string> = {
 export const codecsImportHint =
 	'Import "arktype/codecs" in this module or one it imports, as arktype throws reading .encode before it loads.'
 
+export const graphImportHint =
+	'Import "arktype/graph" in this module or one it imports, as arktype throws calling .project before it loads.'
+
 const opaqueSchemaNote =
 	"A Standard Schema other than a Type, like a Zod schema, needs no change."
 

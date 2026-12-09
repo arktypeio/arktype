@@ -1,4 +1,5 @@
 import type { anyOrNever, array, brand } from "@ark/util"
+import type { graphKey } from "../attributes.ts"
 import type { ArrayType } from "./array.ts"
 import type { BaseType } from "./base.ts"
 import type { DateType } from "./date.ts"
@@ -16,7 +17,10 @@ export type instantiateType<t, $> =
 
 // a branded primitive like Brand<boolean, "flag"> is assignable to object, so
 // an object is told from one by what its brand, if it has one, is of
-type ObjectBasis = object & { readonly [brand]?: [object, unknown] }
+type ObjectBasis = object & {
+	readonly [brand]?: [object, unknown]
+	readonly [graphKey]?: never
+}
 
 // a nested [array] check on t would resolve every member of an array t
 type instantiateObjectType<t extends object, $> =

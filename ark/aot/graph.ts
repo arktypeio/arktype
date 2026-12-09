@@ -2,6 +2,8 @@ import { Callable, hasDomain, includes } from "arktype/util"
 import * as arkregex from "arktype/regex"
 import * as arktype from "arktype"
 import * as arktypeCodecs from "arktype/codecs"
+import * as arktypeGraph from "arktype/graph"
+import type { Graph } from "arktype/graph"
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import * as arktypeConfig from "arktype/config"
 import type { BaseRoot, GenericRoot } from "arktype/schema"
@@ -93,6 +95,7 @@ interface Reach {
 export type ArkExportName =
 	| keyof typeof arktype
 	| keyof typeof arktypeCodecs
+	| keyof typeof arktypeGraph
 	| keyof typeof arktypeConfig
 	| keyof typeof arkregex
 
@@ -101,6 +104,7 @@ const arktypeNamespacesBySpecifier: Record<string, object> =
 		{
 			arktype,
 			"arktype/codecs": arktypeCodecs,
+			"arktype/graph": arktypeGraph,
 			"arktype/config": arktypeConfig,
 			"arktype/regex": arkregex,
 			arkregex
@@ -212,6 +216,11 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		in: 1,
 		out: 1,
 		encode: 1,
+		project: 1,
+		at: 1,
+		vertex: 1,
+		vertices: 1,
+		edge: 1,
 		brand: 1,
 		array: 1,
 		optional: 1,
@@ -267,6 +276,7 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		Record<
 			Exclude<
 				| keyof BaseType
+				| keyof Graph
 				| keyof StringType
 				| keyof NumberType
 				| keyof DateType
@@ -916,6 +926,7 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		in: kinds.type,
 		out: kinds.type,
 		encode: kinds.type,
+		project: typeMethod,
 		and: typeMethod,
 		or: typeMethod,
 		intersect: anyKind,
@@ -984,9 +995,11 @@ const inferenceMembers: Record<string, 1> = Object.setPrototypeOf(
 
 const exportKindOf = (name: ArkExportName): KindBits =>
 	isRuntimeExport(name) || name in errorReaders ? kinds.data
-	: name === "type" ? kinds.otherArk | kinds.returnsType | kinds.returnsArk
-	: name === "codec" || name === "fromJsonSchema" ? typeMethod
-	: kinds.otherArk | kinds.returnsArk
+	: name === "type" || name === "graph" ?
+		kinds.otherArk | kinds.returnsType | kinds.returnsArk
+	: name === "codec" || name === "project" || name === "fromJsonSchema" ?
+		typeMethod
+	:	kinds.otherArk | kinds.returnsArk
 
 // e.g. a Type for `T.in`, a method for `T.and`, data for `T.expression`
 const memberKindOf = (objectKind: KindBits, name: unknown): KindBits => {
