@@ -60,27 +60,27 @@ const dbInput = {
 }
 
 bench("graph 1-hop (iso -> date)", () => isoToDate(isoInput)).median([
-	137.45,
+	144.15,
 	"ns"
 ])
 
 bench("graph 2-hop (iso -> date -> ms)", () => isoToMs(isoInput)).median([
-	204.76,
+	164.3,
 	"ns"
 ])
 
 bench("structurally lifted (Event iso -> ms)", () =>
-	eventIsoToMs(eventIsoInput)).median([753.66, "ns"])
+	eventIsoToMs(eventIsoInput)).median([523.45, "ns"])
 
 bench("graph.lift fused (EventGraph iso -> ms)", () =>
-	liftedIsoToMs(eventIsoInput)).median([692.38, "ns"])
+	liftedIsoToMs(eventIsoInput)).median([501.85, "ns"])
 
 bench("graph.lift 4-hop (EventGraph db -> json)", () =>
-	dbToJson(dbInput)).median([2.43, "us"])
+	dbToJson(dbInput)).median([1.6, "us"])
 
-bench("codec decode (EpochMs)", () => EpochMs(5)).median([49.06, "ns"])
+bench("codec decode (EpochMs)", () => EpochMs(5)).median([47.06, "ns"])
 
 bench("codec encode (EpochMs.encode)", () => epochEncode(dateInput)).median([
-	11.98,
+	11.66,
 	"ns"
 ])

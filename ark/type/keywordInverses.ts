@@ -31,14 +31,11 @@ import {
 	urlProto
 } from "./keywords/string.ts"
 
-let registered = false
-
 export const registerKeywordInverses = (
 	inverses: WeakMap<Morph, Morph>,
 	inverseIns: WeakMap<Morph, Thunk<BaseRoot>>
 ): void => {
-	if (registered) return
-	registered = true
+	if (inverses.has(parseBoolean)) return
 	const register = (
 		morph: Morph,
 		inverse: Morph,

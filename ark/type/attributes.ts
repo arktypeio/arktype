@@ -445,8 +445,12 @@ type _representationKeyOf<t, depth extends 1[] = []> =
 	: t extends TerminallyInferredObject | Primitive ? never
 	: t extends Function ?
 		t extends (...args: never) => anyOrNever ? never
-		: t extends InferredMorph ? "in" | "out"
-		: never
+		: t extends InferredMorph<infer i, infer o> ?
+			| "in"
+			| "out"
+			| _representationKeyOf<i, [...depth, 1]>
+			| _representationKeyOf<o["t"], [...depth, 1]>
+		:	never
 	: t extends Default<infer base> ? _representationKeyOf<base, [...depth, 1]>
 	: t extends array ?
 		keyof t extends ArrayKey ?
@@ -493,7 +497,11 @@ type graphVertexSetsOf<t, depth extends 1[] = []> =
 		b extends [infer base, unknown] ?
 			graphVertexSetsOf<base, [...depth, 1]>
 		:	never
-	: t extends TerminallyInferredObject | Primitive | Function ? never
+	: t extends TerminallyInferredObject | Primitive ? never
+	: t extends Function ?
+		t extends (...args: never) => anyOrNever ? never
+		: t extends InferredMorph ? (k: "in" | "out") => void
+		: never
 	: t extends Default<infer base> ? graphVertexSetsOf<base, [...depth, 1]>
 	: t extends array ?
 		keyof t extends ArrayKey ?
@@ -546,18 +554,21 @@ type _project<t, from extends string, to extends string> =
 	: t extends TerminallyInferredObject | Primitive ? t
 	: t extends Function ?
 		t extends (...args: never) => anyOrNever ? t
-		: t extends InferredMorph ?
+		: t extends InferredMorph<infer i, infer o> ?
 			[from, to] extends ["out", "in"] ?
 				(In: distill.Out<t>) => To<distillEncoded<t>>
 			: [from, to] extends ["in", "in"] ? distill.In<t>
 			: [from, to] extends ["out", "out"] ? distill.Out<t>
-			: t
+			: [from, to] extends ["in", "out"] ? t
+			: o extends To<infer validatedOut> ?
+				(In: _project<i, from, to>) => To<_project<validatedOut, from, to>>
+			:	(In: _project<i, from, to>) => o
 		:	t
 	: t extends Default<infer base, infer v> ?
 		[from, to] extends ["out", "in"] | ["out", "out"] | ["in", "in"] ?
 			_project<base, from, to>
 		: _project<base, from, to> extends infer next ?
-			[v] extends [distill.In<next>] ?
+			[v extends () => infer r ? r : v] extends [distill.In<next>] ?
 				withDefault<next, v>
 			:	next
 		:	never

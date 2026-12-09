@@ -102,7 +102,7 @@ export class BaseGraph {
 		const names = Object.keys(vertices)
 		if (!names.length) throwParseError(writeEmptyGraphMessage())
 		this.$ = $
-		this.vertices = Object.freeze({ ...vertices })
+		this.vertices = Object.freeze(Object.assign(Object.create(null), vertices))
 		this.edges = edges
 		this.lifted = lifted
 	}
@@ -265,27 +265,36 @@ export class BaseGraph {
 		if (cached) return cached
 
 		const steps = this.path(from, to)
-		let acc: BaseRoot | undefined
+		// coalesce contiguous lifted hops into a single structural pass
+		const segments: GraphStep[] = []
 		for (let i = 0; i < steps.length; i++) {
 			const step = steps[i]
-			let segment: BaseRoot
 			if (step.kind === "lifted") {
-				// fuse contiguous lifted hops into a single structural pass
 				let j = i
 				while (steps[j + 1]?.kind === "lifted") j++
-				segment = projectNode(this.lifted!.base, step.from, steps[j].to)
+				segments.push({ kind: "lifted", from: step.from, to: steps[j].to })
 				i = j
+			} else segments.push(step)
+		}
+
+		// fold right-to-left so each intermediate vertex is validated once
+		// (the downstream segment already starts by validating step.to)
+		let acc: BaseRoot | undefined
+		for (let i = segments.length - 1; i >= 0; i--) {
+			const segment = segments[i]
+			if (segment.kind === "lifted") {
+				const lifted = projectNode(this.lifted!.base, segment.from, segment.to)
+				acc = acc ? lifted.pipe(acc) : lifted
 			} else {
-				const fromNode = this.vertices[step.from]
-				const toNode = this.vertices[step.to]
-				const reverse = this.edges.get(step.to)?.get(step.from)
+				const fromNode = this.vertices[segment.from]
+				const toNode = this.vertices[segment.to]
+				const reverse = this.edges.get(segment.to)?.get(segment.from)
 				const hop = this.$.node("morph", {
-					morphs: [fromNode, step.morph],
+					morphs: [fromNode, segment.morph],
 					...(reverse ? { inverse: reverse } : {})
 				})
-				segment = hop.pipe(toNode)
+				acc = hop.pipe(acc ?? toNode)
 			}
-			acc = acc ? acc.pipe(segment) : segment
 		}
 
 		const result = this.$.fin(acc!)
@@ -295,42 +304,51 @@ export class BaseGraph {
 
 	static lift(root: BaseRoot): BaseGraph {
 		const embedded = collectEmbeddedGraphs(root)
-		if (!embedded.graphs.length) {
-			if (!embedded.hasNonCarrierMorph)
-				throwParseError(writeLiftEmptyGraphMessage(root.expression))
-			const vertices: Record<string, BaseRoot> = {
-				in: projectNode(root, "in", "in"),
-				out: projectNode(root, "out", "out")
-			}
-			const liftedEdges = new Map<string, Set<string>>([
-				["in", new Set(["out"])]
-			])
-			if (canEncode(root)) liftedEdges.set("out", new Set(["in"]))
-			return new BaseGraph(vertices, new Map(), root.$, {
-				base: root,
-				vertices: new Set(["in", "out"]),
-				edges: liftedEdges
-			})
-		}
+		if (!embedded.graphs.length && !embedded.hasNonCarrierMorph)
+			throwParseError(writeLiftEmptyGraphMessage(root.expression))
 
-		// intersect vertex names across all embedded graphs, preserving first graph's order
-		const firstNames = Object.keys(embedded.graphs[0].vertices)
-		const common = firstNames.filter(name =>
-			embedded.graphs.every(g => name in g.vertices)
-		)
+		// intersect vertex names across all embedded graphs; non-carrier morphs
+		// (codecs and parse keywords) act as 2-vertex graphs over { in, out }
+		const common =
+			embedded.graphs.length ?
+				Object.keys(embedded.graphs[0].vertices).filter(
+					name =>
+						embedded.graphs.every(g => name in g.vertices) &&
+						(!embedded.hasNonCarrierMorph || name === "in" || name === "out")
+				)
+			:	["in", "out"]
+
 		if (!common.length)
 			throwParseError(writeLiftEmptyGraphMessage(root.expression))
 
 		const commonSet = new Set(common)
-		const vertices: Record<string, BaseRoot> = {}
+		const vertices: Record<string, BaseRoot> = Object.create(null)
 		for (const name of common) vertices[name] = projectNode(root, name, name)
+
+		const liftedEdges = new Map<string, Set<string>>()
+		if (!embedded.graphs.length) {
+			liftedEdges.set("in", new Set(["out"]))
+			if (canEncode(root)) liftedEdges.set("out", new Set(["in"]))
+			return new BaseGraph(vertices, new Map(), root.$, {
+				base: root,
+				vertices: commonSet,
+				edges: liftedEdges
+			})
+		}
 
 		// derive atomic lifted edges: pairs (u, w) where every embedded graph has
 		// a unique shortest path u -> w with no shared intermediate vertex in common
-		const liftedEdges = new Map<string, Set<string>>()
+		const reversible = !embedded.hasNonCarrierMorph || canEncode(root)
 		for (const u of common) {
 			for (const w of common) {
 				if (u === w) continue
+				if (
+					embedded.hasNonCarrierMorph &&
+					u === "out" &&
+					w === "in" &&
+					!reversible
+				)
+					continue
 				const paths: (readonly GraphStep[])[] = []
 				let allReachable = true
 				for (const g of embedded.graphs) {
@@ -536,6 +554,7 @@ const projectedOf = (node: BaseRoot, from: string, to: string): BaseRoot => {
 	const branchTfs: boolean[][] = []
 	const headTfs: boolean[] = []
 	const originalOptionalValues: BaseRoot[] = []
+	const originalSequenceDefaultables: (readonly BaseRoot[] | undefined)[] = []
 
 	const mapper: DeepNodeTransformHandlers = {
 		morph: (inner, ctx) => {
@@ -608,10 +627,12 @@ const projectedOf = (node: BaseRoot, from: string, to: string): BaseRoot => {
 				)
 		},
 		structure: inner => requireDefaulted(inner),
-		sequence: inner =>
-			isEncode || isExtractOut ?
-				requireDefaultables(inner, node.$)
-			:	projectDefaultables(inner, node.$),
+		sequence: inner => {
+			const origNodes = originalSequenceDefaultables.pop()
+			return isEncode || isExtractOut ?
+					requireDefaultables(inner, node.$)
+				:	projectDefaultables(inner, origNodes, node.$)
+		},
 		union: inner => projectUnion(inner, branchTfs.pop()!, node.$)
 	}
 
@@ -624,6 +645,11 @@ const projectedOf = (node: BaseRoot, from: string, to: string): BaseRoot => {
 				headTfs.push(n.head ? transformsOnProject(n.head, from, to) : false)
 			if (tfs && n.is("optional") && n.hasDef())
 				originalOptionalValues.push(n.value)
+			if (tfs && n.is("sequence")) {
+				originalSequenceDefaultables.push(
+					n.defaultables?.map(([defaultNode]) => defaultNode)
+				)
+			}
 			return tfs
 		}
 	}) as never
@@ -852,11 +878,12 @@ const requireDefaultables = (
 
 const projectDefaultables = (
 	inner: Sequence.Inner,
+	origNodes: readonly BaseRoot[] | undefined,
 	$: BaseScope
 ): Sequence.Inner => {
 	if (!inner.defaultables?.length) return inner
-	const allValid = inner.defaultables.every(([node, def]) =>
-		isDefaultAllowedBy(node, def)
+	const allValid = inner.defaultables.every(
+		([node, def], i) => origNodes?.[i] === node || isDefaultAllowedBy(node, def)
 	)
 	return allValid ? inner : requireDefaultables(inner, $)
 }

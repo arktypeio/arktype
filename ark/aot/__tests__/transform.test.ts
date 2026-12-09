@@ -754,7 +754,9 @@ const Lifted = graph.lift(Event)
 	.edge("json", "iso", { to: s => JSON.parse(s), from: v => JSON.stringify(v) })
 export const isoToMs = Event.project("iso", "ms")
 export const msToIso = isoToMs.encode
-export const fromJson = Lifted.project("json", "date")`)
+export const fromJson = Lifted.project("json", "date")
+export const checkAt = (v: unknown) => Ts.at("iso")(v)
+export const checkVertex = (v: unknown) => Ts.vertices.iso(v)`)
 			attest(ok.diagnostics).equals([])
 			attest(ok.code.includes('from "arktype/graph"')).equals(false)
 

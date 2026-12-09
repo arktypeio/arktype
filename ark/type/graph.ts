@@ -1,13 +1,20 @@
 import {
 	hasArkKind,
 	intrinsic,
+	MorphNode,
 	type ArkError,
 	type ArkErrors,
 	type BaseRoot,
 	type Morph
 } from "@ark/schema"
 // installs projection and encoding, which .project and .encode require
-import { BaseGraph, inverseIns, inverses, projectNode } from "@ark/schema/graph"
+import {
+	BaseGraph,
+	graphOf,
+	inverseIns,
+	inverses,
+	projectNode
+} from "@ark/schema/graph"
 import type { ErrorMessage, inferred, noInfer, show } from "@ark/util"
 import type {
 	distill,
@@ -117,35 +124,81 @@ export type GraphParser = (<
 	) => Graph<vertices, {}>
 }
 
-type GraphCarrierAttachment = Record<PropertyKey, unknown>
+// Graph carriers inherit from MorphNode.prototype via a shared prototype so
+// every Graph shares one V8 fast-property map with zero extra own slots, and
+// metadata methods (.label, .describe, .configure, .message) preserve Graph
+const GraphPrototype: object = Object.create(MorphNode.prototype, {
+	vertices: {
+		get(this: BaseRoot) {
+			return graphOf(this)!.vertices
+		},
+		enumerable: false,
+		configurable: true
+	},
+	at: {
+		value(this: BaseRoot, vertex: string) {
+			return graphOf(this)!.at(vertex)
+		},
+		enumerable: false,
+		configurable: true
+	},
+	vertex: {
+		value(this: BaseRoot, name: string, defOrFn: unknown) {
+			const base = graphOf(this)!
+			const resolved =
+				typeof defOrFn === "function" && !hasArkKind(defOrFn, "root") ?
+					(defOrFn as (g: unknown) => unknown)(this)
+				:	defOrFn
+			return wrapGraph(base.vertex(name, type(resolved as never).internal))
+		},
+		enumerable: false,
+		configurable: true
+	},
+	edge: {
+		value(
+			this: BaseRoot,
+			from: string,
+			to: string,
+			morphOrPair: Morph | GraphBidirectionalEdge<unknown, unknown>
+		) {
+			const base = graphOf(this)!
+			const next =
+				typeof morphOrPair === "function" ?
+					base.edge(from, to, morphOrPair)
+				:	base.edge(from, to, morphOrPair.to, morphOrPair.from)
+			return wrapGraph(next)
+		},
+		enumerable: false,
+		configurable: true
+	},
+	configureRefs: {
+		value(
+			this: BaseRoot,
+			meta: Parameters<BaseRoot["configureRefs"]>[0],
+			selector?: Parameters<BaseRoot["configureRefs"]>[1]
+		) {
+			const configured = MorphNode.prototype.configureRefs.call(
+				this,
+				meta,
+				selector
+			)
+			return (
+					graphOf(configured) &&
+						Object.getPrototypeOf(configured) !== GraphPrototype
+				) ?
+					Object.setPrototypeOf(configured, GraphPrototype)
+				:	configured
+		},
+		enumerable: false,
+		configurable: true
+	}
+})
 
-const wrapGraph = (base: BaseGraph): Graph => {
-	const carrier: GraphCarrierAttachment = base.carrier as never
-	carrier.vertices = base.vertices
-	carrier.at = (vertex: string) => base.at(vertex)
-	carrier.vertex = (name: string, defOrFn: unknown) => {
-		const resolved =
-			typeof defOrFn === "function" && !hasArkKind(defOrFn, "root") ?
-				(defOrFn as (g: unknown) => unknown)(carrier)
-			:	defOrFn
-		return wrapGraph(base.vertex(name, type(resolved as never).internal))
-	}
-	carrier.edge = (
-		from: string,
-		to: string,
-		morphOrPair: Morph | GraphBidirectionalEdge<unknown, unknown>
-	) => {
-		const next =
-			typeof morphOrPair === "function" ?
-				base.edge(from, to, morphOrPair)
-			:	base.edge(from, to, morphOrPair.to, morphOrPair.from)
-		return wrapGraph(next)
-	}
-	return carrier as never
-}
+const wrapGraph = (base: BaseGraph): Graph =>
+	Object.setPrototypeOf(base.carrier, GraphPrototype) as never
 
 const createGraph = (defs: Record<string, unknown>): Graph => {
-	const vertices: Record<string, BaseRoot> = {}
+	const vertices: Record<string, BaseRoot> = Object.create(null)
 	let $ = intrinsic.unknown.$
 	for (const name of Object.keys(defs)) {
 		const root = type(defs[name] as never).internal

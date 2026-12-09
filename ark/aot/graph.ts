@@ -927,6 +927,10 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		out: kinds.type,
 		encode: kinds.type,
 		project: typeMethod,
+		at: typeMethod,
+		vertex: typeMethod,
+		vertices: kinds.otherArk,
+		edge: typeMethod,
 		and: typeMethod,
 		or: typeMethod,
 		intersect: anyKind,
@@ -983,7 +987,10 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		internal: kinds.type | kinds.data,
 		$: anyKind,
 		precompilation: kinds.data
-	} satisfies Record<UnavailableMember, KindBits>,
+	} satisfies Record<
+		UnavailableMember | Exclude<keyof Graph, keyof BaseType>,
+		KindBits
+	>,
 	null
 )
 
@@ -6401,7 +6408,9 @@ const isUnsureRead = (
 
 // e.g. `in`, which reads a Type off any Type
 export const isTypeOnlyMember = (name: PropertyKey): boolean =>
-	typeof name === "string" && typeMemberKinds[name] === kinds.type
+	typeof name === "string" &&
+	(typeMemberKinds[name] === kinds.type ||
+		typeMemberKinds[name] === kinds.otherArk)
 
 // e.g. `or`, which a value the build can't see may read off a Type
 export const isTypeMemberRead = (

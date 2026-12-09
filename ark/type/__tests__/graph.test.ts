@@ -525,4 +525,110 @@ contextualize(() => {
 		).snap("n must be non-negative")
 		attest(BadOut.project("a", "b")(5).toString()).snap("must be a string")
 	})
+
+	it("isolates vertex names from Object.prototype and preserves Graph through meta methods", () => {
+		attest(() => Timestamp.at("toString" as never)).throws(
+			writeUnknownVertexMessage("toString", ["iso", "ms", "date"])
+		)
+		const WithProtoKey = graph({ toString: "string", n: "number" }).edge(
+			"toString",
+			"n",
+			{ to: s => s.length, from: n => "x".repeat(n) }
+		)
+		attest(WithProtoKey.project("toString", "n")("abc")).equals(3)
+
+		const Labeled = Timestamp.label("ts")
+		attest<typeof Timestamp>(Labeled)
+		attest(Labeled.at("iso")("1970-01-01T00:00:00.000Z")).equals(
+			"1970-01-01T00:00:00.000Z"
+		)
+		attest(Labeled.vertices.ms(5)).equals(5)
+		attest(
+			Labeled.edge("iso", "ms", s => Date.parse(s)).project(
+				"iso",
+				"ms"
+			)("1970-01-01T00:00:00.003Z")
+		).equals(3)
+	})
+
+	it("handles mixed graphs and codecs in graph.lift, thunk defaults, and piped graph targets", () => {
+		// disjoint Graph (iso|ms|date) + codec (in|out) cannot lift
+		attest(() =>
+			graph.lift({ count: "string.numeric.parse", at: Timestamp })
+		).throws("no common graph representations found")
+
+		// compatible Graph (in|date|out) + codec (in|out) lifts cleanly over { in, out }
+		const InOutTs = graph({
+			in: "string.date.iso",
+			date: "Date",
+			out: "number.integer"
+		})
+			.edge("in", "date", {
+				to: s => new Date(s),
+				from: d => d.toISOString()
+			})
+			.edge("date", "out", {
+				to: d => d.getTime(),
+				from: n => new Date(n)
+			})
+		const Mixed = graph
+			.lift({ count: "string.numeric.parse", at: InOutTs })
+			.vertex("json", "string.json")
+			.edge("json", "in", {
+				to: s => JSON.parse(s),
+				from: v => JSON.stringify(v)
+			})
+		attest(
+			Mixed.project(
+				"json",
+				"out"
+			)('{"count":"42","at":"1970-01-01T00:00:00.001Z"}')
+		).equals({ count: 42, at: 1 })
+		attest(Mixed.project("out", "json")({ count: 42, at: 1 })).equals(
+			'{"count":"42","at":"1970-01-01T00:00:00.001Z"}'
+		)
+
+		// thunk default matches type-level and runtime across projections
+		const WithDateDefault = type({
+			at: Timestamp.default(() => new Date(0))
+		})
+		const DateToIso = WithDateDefault.project("date", "iso")
+		attest<{ at?: Date }>(DateToIso.inferIn)
+		attest<{ at: string }>(DateToIso.infer)
+		attest(DateToIso({})).equals({ at: "1970-01-01T00:00:00.000Z" })
+
+		const IsoToDate = WithDateDefault.project("iso", "date")
+		attest<{ at: string }>(IsoToDate.inferIn)
+		attest(IsoToDate({}).toString()).snap("at must be a string (was missing)")
+
+		// morph piping into a Type containing a Graph projects the piped target
+		const FromJson = type("string")
+			.pipe(s => JSON.parse(s))
+			.to({ at: Timestamp })
+		const JsonIsoToDate = FromJson.project("iso", "date")
+		attest<string>(JsonIsoToDate.inferIn)
+		attest<{ at: Date }>(JsonIsoToDate.infer)
+		attest(JsonIsoToDate('{"at":"1970-01-01T00:00:00.005Z"}')).equals({
+			at: new Date(5)
+		})
+	})
+
+	it("avoids redundant intermediate validation on multi-hop projections", () => {
+		let midChecks = 0
+		const Mid = type("string").narrow(() => {
+			midChecks++
+			return true
+		})
+		const Chain = graph({ a: "string", b: Mid, c: "string" })
+			.edge("a", "b", { to: s => `${s}b`, from: s => s.slice(0, -1) })
+			.edge("b", "c", { to: s => `${s}c`, from: s => s.slice(0, -1) })
+
+		const AToC = Chain.project("a", "c")
+		attest(AToC("x")).equals("xbc")
+		attest(midChecks).equals(1)
+
+		midChecks = 0
+		attest(AToC.encode("xbc")).equals("x")
+		attest(midChecks).equals(1)
+	})
 })

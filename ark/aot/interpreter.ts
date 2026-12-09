@@ -1978,6 +1978,12 @@ export class Interpreter {
 			hasDomain(value, "object")
 		)
 			this.validators.add(value)
+		if (
+			key === "vertices" &&
+			hasDomain(value, "object") &&
+			hasArkKind(object, "root")
+		)
+			this.arkObjects.add(value)
 		const opaque = this.opaqueStandInsByValue.get(object)
 		if (opaque && isArkValue(value))
 			this.opaqueStandInsByValue.set(value, opaque)
