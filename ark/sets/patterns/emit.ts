@@ -38,17 +38,15 @@ const exprEquals = (a: Expr, b: Expr): boolean => {
 		case "seq": {
 			const sb = b as typeof a
 			if (a.items.length !== sb.items.length) return false
-			for (let i = 0; i < a.items.length; i++) {
+			for (let i = 0; i < a.items.length; i++)
 				if (!exprEquals(a.items[i], sb.items[i])) return false
-			}
 			return true
 		}
 		case "alt": {
 			const ab = b as typeof a
 			if (a.branches.length !== ab.branches.length) return false
-			for (let i = 0; i < a.branches.length; i++) {
+			for (let i = 0; i < a.branches.length; i++)
 				if (!exprEquals(a.branches[i], ab.branches[i])) return false
-			}
 			return true
 		}
 	}
@@ -194,9 +192,7 @@ const makeAlt = (a: Expr | undefined, b: Expr): Expr => {
 				mergedChars ? unionCharSets(mergedChars, branch.set) : branch.set
 			return
 		}
-		for (const existing of others) {
-			if (exprEquals(existing, branch)) return
-		}
+		for (const existing of others) if (exprEquals(existing, branch)) return
 		others.push(branch)
 	}
 	add(a)
@@ -385,9 +381,8 @@ const exprNeedsUnicodeFlag = (e: Expr, maxChar: number): boolean => {
 			const s = e.set
 			if (s.length === 0) return false
 			if (s[s.length - 1] > 0xffff) return true
-			for (let i = 0; i < s.length; i += 2) {
+			for (let i = 0; i < s.length; i += 2)
 				if (s[i] <= 0xdfff && s[i + 1] >= 0xd800) return true
-			}
 			return false
 		}
 		case "quant":
@@ -488,9 +483,8 @@ export const emitDfaRegex = (
 	setEdge(START, dfa.start, epsExpr)
 	for (let q = 0; q < n; q++) {
 		if (dfa.accept[q]) setEdge(q, END, epsExpr)
-		for (const t of dfa.states[q]) {
+		for (const t of dfa.states[q])
 			setEdge(q, t.to, { kind: "chars", set: t.chars })
-		}
 	}
 
 	const alive = new Set<number>()

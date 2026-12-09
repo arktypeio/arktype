@@ -1,8 +1,12 @@
 import { attest, contextualize } from "@ark/attest"
 import { $ark, rootSchema } from "@ark/schema"
-import "../index.ts"
-import { compileRegexToDfa, dfaAccepts } from "../patterns/automaton.ts"
-import { patternAlgebra, withPatternAlgebra } from "../patterns/index.ts"
+import "arksets"
+import {
+	compileRegexToDfa,
+	dfaAccepts,
+	patternAlgebra,
+	withPatternAlgebra
+} from "arksets/patterns/engine"
 
 const testCorpus = [
 	"",

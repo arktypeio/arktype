@@ -37,8 +37,8 @@
 			"default": "./out/patterns.js"
 		},
 		"./patterns/engine": {
-			"ark-ts": "./patterns/index.ts",
-			"default": "./out/patterns/index.js"
+			"ark-ts": "./patterns/engine.ts",
+			"default": "./out/patterns/engine.js"
 		},
 		"./internal": {
 			"ark-ts": "./internal.ts",

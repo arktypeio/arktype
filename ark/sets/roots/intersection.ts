@@ -157,9 +157,8 @@ const intersectIntersections = (
 				if (!c.is("pattern")) continue
 				const root = $ark.patterns!.reducePatternToRoot(c, ctx.$)
 				if (!root) continue
-				if (root.isUnknown()) {
-					constraints.splice(i--, 1)
-				} else if (root.isNever()) {
+				if (root.isUnknown()) constraints.splice(i--, 1)
+				else if (root.isNever()) {
 					if (isSingleReduction) return root
 					roots.push(root)
 					constraints.splice(i--, 1)

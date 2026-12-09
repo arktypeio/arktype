@@ -39,9 +39,8 @@ export const normalizeRanges = (raw: readonly number[]): CharSet => {
 	if (count === 1) return [raw[0], raw[1]]
 
 	const pairs: [number, number][] = []
-	for (let i = 0; i < raw.length; i += 2) {
+	for (let i = 0; i < raw.length; i += 2)
 		if (raw[i] <= raw[i + 1]) pairs.push([raw[i], raw[i + 1]])
-	}
 	if (pairs.length === 0) return EMPTY_CHAR_SET
 	pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1])
 
@@ -225,8 +224,7 @@ export const collectPartitionPoints = (sets: readonly CharSet[]): number[] => {
 	if (pts.length <= 1) return pts
 	pts.sort((a, b) => a - b)
 	const unique: number[] = [pts[0]]
-	for (let i = 1; i < pts.length; i++) {
+	for (let i = 1; i < pts.length; i++)
 		if (pts[i] !== pts[i - 1]) unique.push(pts[i])
-	}
 	return unique
 }

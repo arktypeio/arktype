@@ -189,9 +189,8 @@ const sameIntersectionPatterns = (
 // (handles multi-pattern intersections whose combined regex exceeded the emit budget)
 const pruneRedundantPatterns = (constraints: BaseConstraint[]): void => {
 	const patternIndices: number[] = []
-	for (let i = 0; i < constraints.length; i++) {
+	for (let i = 0; i < constraints.length; i++)
 		if (constraints[i].is("pattern")) patternIndices.push(i)
-	}
 	if (patternIndices.length < 2) return
 
 	const removed = new Set<number>()
@@ -218,9 +217,8 @@ const pruneRedundantPatterns = (constraints: BaseConstraint[]): void => {
 	}
 
 	if (removed.size > 0) {
-		for (let i = constraints.length - 1; i >= 0; i--) {
+		for (let i = constraints.length - 1; i >= 0; i--)
 			if (removed.has(i)) constraints.splice(i, 1)
-		}
 	}
 }
 
@@ -394,6 +392,8 @@ const disjointOf = (node: BaseNode): Disjoint | undefined => {
 			return Disjoint.init("assignability", firstPattern, lengthRef!)
 	}
 }
+
+export { compileRegexToDfa, dfaAccepts } from "./automaton.ts"
 
 export const patternAlgebra: PatternAlgebra = {
 	reducePattern,

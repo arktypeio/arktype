@@ -14,7 +14,6 @@ import {
 	charSetsEqual,
 	charSetsOverlap,
 	collectPartitionPoints,
-	complementCharSet,
 	fullCharSet,
 	intersectCharSets,
 	subtractCharSets,
@@ -249,9 +248,8 @@ const lowerStartEndAnchors = (src: Nfa): Nfa | null => {
 				} else if (edge.anchor === "end") {
 					const nextP = p === 0 || p === 3 ? 3 : 2
 					out.eps[from].push(idOf(edge.to, nextP))
-				} else {
+				} else
 					out.anchors[from].push({ anchor: edge.anchor, to: idOf(edge.to, p) })
-				}
 			}
 		}
 	}
@@ -295,11 +293,10 @@ const lowerMultilineAnchors = (src: Nfa): Nfa | null => {
 			for (const edge of src.anchors[q]) {
 				if (edge.anchor === "start") {
 					if (prevLineStart === 1) out.eps[from].push(idOf(edge.to, p))
-				} else if (edge.anchor === "end") {
+				} else if (edge.anchor === "end")
 					out.eps[from].push(idOf(edge.to, p | 1))
-				} else {
+				else
 					out.anchors[from].push({ anchor: edge.anchor, to: idOf(edge.to, p) })
-				}
 			}
 		}
 	}
@@ -423,9 +420,8 @@ const determinizeNfa = (
 			const hi = pts[p + 1] - 1
 			if (lo > hi) continue
 			const targets: number[] = []
-			for (let e = 0; e < edges.length; e++) {
+			for (let e = 0; e < edges.length; e++)
 				if (charSetContains(edges[e].chars, lo)) targets.push(edges[e].to)
-			}
 			if (targets.length === 0) continue
 			const closure = epsilonClosure(nfa, targets)
 			const key = closure.join(",")
@@ -440,11 +436,9 @@ const determinizeNfa = (
 			if (!ranges) {
 				ranges = [lo, hi]
 				rangesByTarget.set(targetId, ranges)
-			} else if (ranges[ranges.length - 1] + 1 === lo) {
+			} else if (ranges[ranges.length - 1] + 1 === lo)
 				ranges[ranges.length - 1] = hi
-			} else {
-				ranges.push(lo, hi)
-			}
+			else ranges.push(lo, hi)
 		}
 
 		const transitions: DfaTransition[] = []
@@ -473,9 +467,8 @@ export const emptyDfa = (unicode: boolean, maxChar: number): SymbolicDfa => ({
 export const trimDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 	const n = dfa.states.length
 	const reverse: number[][] = Array.from({ length: n }, () => [])
-	for (let q = 0; q < n; q++) {
+	for (let q = 0; q < n; q++)
 		for (const t of dfa.states[q]) reverse[t.to].push(q)
-	}
 
 	const live = new Uint8Array(n)
 	const stack: number[] = []
@@ -561,9 +554,8 @@ export const minimizeDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 			}
 			const entries = [...mergedByBlock.entries()].sort((a, b) => a[0] - b[0])
 			let sig = `${blockOf[q]}|`
-			for (let i = 0; i < entries.length; i++) {
+			for (let i = 0; i < entries.length; i++)
 				sig += `${entries[i][0]}:${charSetKey(entries[i][1])};`
-			}
 			let id = sigToBlock.get(sig)
 			if (id === undefined) {
 				id = nextCount++
@@ -579,9 +571,8 @@ export const minimizeDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 
 	// rebuild canonical BFS-ordered minimized DFA
 	const repOfBlock = new Int32Array(blockCount).fill(-1)
-	for (let q = 0; q < n; q++) {
+	for (let q = 0; q < n; q++)
 		if (repOfBlock[blockOf[q]] === -1) repOfBlock[blockOf[q]] = q
-	}
 
 	const states: DfaTransition[][] = []
 	const accept: boolean[] = []
@@ -757,9 +748,8 @@ const targetFor = (
 	transitions: readonly DfaTransition[],
 	cp: number
 ): number => {
-	for (let i = 0; i < transitions.length; i++) {
+	for (let i = 0; i < transitions.length; i++)
 		if (charSetContains(transitions[i].chars, cp)) return transitions[i].to
-	}
 	return -1
 }
 
@@ -769,7 +759,7 @@ const appendRange = (
 	lo: number,
 	hi: number
 ): void => {
-	let ranges = map.get(to)
+	const ranges = map.get(to)
 	if (!ranges) map.set(to, [lo, hi])
 	else if (ranges[ranges.length - 1] + 1 === lo) ranges[ranges.length - 1] = hi
 	else ranges.push(lo, hi)
@@ -786,27 +776,24 @@ const toSortedTransitions = (
 
 export const dfaTouchesSurrogates = (dfa: SymbolicDfa): boolean => {
 	for (const ts of dfa.states) {
-		for (const t of ts) {
+		for (const t of ts)
 			if (charSetsOverlap(t.chars, SURROGATE_CHAR_SET)) return true
-		}
 	}
 	return false
 }
 
 export const dfaTouchesHighSurrogates = (dfa: SymbolicDfa): boolean => {
 	for (const ts of dfa.states) {
-		for (const t of ts) {
+		for (const t of ts)
 			if (charSetsOverlap(t.chars, HIGH_SURROGATE_CHAR_SET)) return true
-		}
 	}
 	return false
 }
 
 export const dfaTouchesAstral = (dfa: SymbolicDfa): boolean => {
 	for (const ts of dfa.states) {
-		for (const t of ts) {
+		for (const t of ts)
 			if (charSetsOverlap(t.chars, ASTRAL_CHAR_SET)) return true
-		}
 	}
 	return false
 }
@@ -883,9 +870,8 @@ export const lowerUnicodeToUtf16 = (dfa: SymbolicDfa): SymbolicDfa | null => {
 	if (baseStates + 1 > MAX_NFA_STATES) return null
 
 	const nfa = createNfa()
-	for (let i = 0; i <= baseStates; i++) {
+	for (let i = 0; i <= baseStates; i++)
 		if (addNfaState(nfa) === null) return null
-	}
 	nfa.start = dfa.start
 	nfa.accept = baseStates
 
@@ -972,9 +958,8 @@ const addSurrogatePairRange = (
 		if (!link(h2, h2, 0xdc00, l2)) return false
 		midEnd--
 	}
-	if (midStart <= midEnd) {
-		if (!link(midStart, midEnd, 0xdc00, 0xdfff)) return false
-	}
+	if (midStart <= midEnd && !link(midStart, midEnd, 0xdc00, 0xdfff))
+		return false
 	return true
 }
 
@@ -1059,9 +1044,8 @@ export const lengthBoundsOf = (dfa: SymbolicDfa): LengthBounds | null => {
 		const d = maxDist[q]
 		if (d < 0) continue
 		if (utf16.accept[q] && d > max) max = d
-		for (const t of utf16.states[q]) {
+		for (const t of utf16.states[q])
 			if (d + 1 > maxDist[t.to]) maxDist[t.to] = d + 1
-		}
 	}
 	return { min, max }
 }
@@ -1083,14 +1067,10 @@ export const acceptsExactLength = (
 	for (let len = 0; len < target; len++) {
 		if (current.size === 0) return false
 		const next = new Set<number>()
-		for (const q of current) {
-			for (const t of utf16.states[q]) next.add(t.to)
-		}
+		for (const q of current) for (const t of utf16.states[q]) next.add(t.to)
 		current = next
 	}
-	for (const q of current) {
-		if (utf16.accept[q]) return true
-	}
+	for (const q of current) if (utf16.accept[q]) return true
 	return false
 }
 
@@ -1161,12 +1141,8 @@ const compilePlainAst = (
 				seq.length === 0 ? { kind: "empty" }
 				: seq.length === 1 ? seq[0]
 				: { kind: "seq", items: seq }
-		} else {
-			needAnchorPass = true
-		}
-	} else {
-		needAnchorPass = features.hasAnchor || flags.sticky
-	}
+		} else needAnchorPass = true
+	} else needAnchorPass = features.hasAnchor || flags.sticky
 
 	if (needAnchorPass || features.hasWordBoundary || flags.multiline) {
 		const seq: RegexAst[] = []
@@ -1306,9 +1282,8 @@ export const compileRegexToDfa = (
 	scanFeatures(ast, features)
 
 	let dfa: SymbolicDfa | null
-	if (!features.hasLookaround) {
-		dfa = compilePlainAst(ast, f, false, false)
-	} else if (ast.kind === "alt") {
+	if (!features.hasLookaround) dfa = compilePlainAst(ast, f, false, false)
+	else if (ast.kind === "alt") {
 		let acc: SymbolicDfa | null = null
 		for (const branch of ast.branches) {
 			const branchDfa = compileBranch(branch, f)
@@ -1317,9 +1292,7 @@ export const compileRegexToDfa = (
 			if (!acc) return null
 		}
 		dfa = acc
-	} else {
-		dfa = compileBranch(ast, f)
-	}
+	} else dfa = compileBranch(ast, f)
 
 	return dfa ? minimizeDfa(dfa) : null
 }
@@ -1336,15 +1309,14 @@ const canonicalKeyCache = new WeakMap<SymbolicDfa, string>()
 // Myhill-Nerode + sorted-transition BFS numbering, two reducible regexes accept
 // the exact same set of JS strings iff their canonicalDfaKeys match
 export const canonicalDfaKey = (dfa: SymbolicDfa): string => {
-	let cached = canonicalKeyCache.get(dfa)
+	const cached = canonicalKeyCache.get(dfa)
 	if (cached !== undefined) return cached
 	let out = ""
 	for (let q = 0; q < dfa.states.length; q++) {
 		out += dfa.accept[q] ? "1:" : "0:"
 		const ts = dfa.states[q]
-		for (let i = 0; i < ts.length; i++) {
+		for (let i = 0; i < ts.length; i++)
 			out += `${charSetKey(ts[i].chars)}>${ts[i].to},`
-		}
 		out += ";"
 	}
 	canonicalKeyCache.set(dfa, out)

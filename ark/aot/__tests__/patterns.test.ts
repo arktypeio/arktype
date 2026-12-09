@@ -1,6 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { renderDiagnostic } from "@ark/aot"
-import { runtimeSpecifiers } from "../host.ts"
+import { runtimeSpecifiers } from "@ark/aot/internal/host.ts"
 import { precompile } from "./utils.ts"
 
 contextualize(() => {

@@ -71,7 +71,7 @@ const schemaSubpaths: Record<string, string> = {
 
 const setsSubpaths: Record<string, string> = {
 	patterns: "patterns.js",
-	"patterns/engine": "patterns/index.js"
+	"patterns/engine": "patterns/engine.js"
 }
 
 const resolveInlinedDtsTarget = (
