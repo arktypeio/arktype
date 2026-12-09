@@ -19,6 +19,12 @@
 	"types": "./out/index.d.ts",
 	"typesVersions": {
 		"*": {
+			"patterns": [
+				"./out/patterns.d.ts"
+			],
+			"patterns/engine": [
+				"./out/patterns/engine.d.ts"
+			],
 			"internal": [
 				"./out/internal.d.ts"
 			],
