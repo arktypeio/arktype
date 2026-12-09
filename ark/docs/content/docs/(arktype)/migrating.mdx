@@ -564,7 +564,7 @@ const Sku = type.string
 	.message("SKU must be text", "domain")
 ```
 
-- Pure predicate keywords (`string.url`, `string.date`) use code `"predicate"`, not `"pattern"` — passing `"pattern"` to them silently does nothing. Hybrid pattern+predicate keywords (`string.url.http`, `string.creditCard`) run both checks, so use a whole-value `.message(text)` (or configure both `"pattern"` and `"predicate"`) to cover every invalid string. `string.json` and `string.regex` call `ctx.reject()` inside their predicate, so `.message()` doesn't override their failure text.
+- Pure predicate keywords (`string.url`, `string.date`) use code `"predicate"`, not `"pattern"` — passing `"pattern"` to them silently does nothing. Hybrid pattern+predicate keywords (`string.url.http`, `string.creditCard`) run both checks, so use a whole-value `.message(text)` (or configure both `"pattern"` and `"predicate"`) to cover every invalid string.
 - Zod says `required_error` for a key given `undefined` too, which here is a value of the wrong type. To keep that, write `"domain"`'s message as `error => (error.data === undefined ? "SKU is required" : "SKU must be text")`.
 - A code names every check of that kind in the Type, a nested key's included, so configure a key's value rather than the object around it. A message passed to a constraint's method is that constraint's alone, so two checks of one kind, like two patterns, or an array's length and its elements', each keep their own, as in `Tags` below.
 - A function, like Zod 4's `error: issue => ...`, receives the error: `error.data` is Zod's `issue.input`, and once `error.code === "min"` is checked, `error.rule` is its `issue.minimum`. A missing key doesn't say a function's message, so give `"self"` a string.
