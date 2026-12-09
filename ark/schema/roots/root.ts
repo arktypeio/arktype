@@ -29,7 +29,7 @@ import {
 	isMutuallySimulated,
 	referencesWithoutCases,
 	type DeepNodeTransformContext,
-	type DeepNodeTransformation,
+	type DeepNodeTransformMapper,
 	type GettableKeyOrNode,
 	type KeyOrKeyNode,
 	type NodeSelector
@@ -83,12 +83,8 @@ import {
 	type ContextualTarget
 } from "../shared/traversal.ts"
 import { hasArkKind, isNode, isResolutionFinal } from "../shared/utils.ts"
-import {
-	assertDefaultValueAssignability,
-	type Optional
-} from "../structure/optional.ts"
+import { assertDefaultValueAssignability } from "../structure/optional.ts"
 import type { Prop } from "../structure/prop.ts"
-import type { Sequence } from "../structure/sequence.ts"
 import type {
 	PropFlatMapper,
 	Structure,
@@ -457,7 +453,7 @@ export abstract class BaseRoot<
 
 	/** transforms this root inside an enclosing transform, sharing its cycle state */
 	transformWithin(
-		mapper: DeepNodeTransformation,
+		mapper: DeepNodeTransformMapper,
 		ctx: DeepNodeTransformContext
 	): BaseRoot | null {
 		return this._tf(mapper, {
@@ -712,8 +708,7 @@ export abstract class BaseRoot<
 		const deep = typeof cfg === "string" ? false : cfg.deep
 		return this.$.fin(
 			this.transform(
-				(kind, inner) =>
-					kind === "structure" ? { ...inner, undeclared: rule } : inner,
+				{ structure: inner => ({ ...inner, undeclared: rule }) },
 				deep ?
 					{ throughMorphs: true }
 				:	{ shouldTf: node => !includes(structuralKinds, node.kind) }
@@ -945,20 +940,20 @@ const withoutDefaults = (node: BaseRoot): BaseRoot => {
 	const result =
 		reachesDefault(node) ?
 			(node.transform(
-				(kind, inner) => {
-					if (kind === "optional" && "default" in inner)
-						return omit(inner as Optional.Inner, { default: 1 })
-					if (kind === "sequence" && (inner as Sequence.Inner).defaultables) {
-						const { defaultables, optionals, ...rest } = inner as Sequence.Inner
+				{
+					optional: inner =>
+						"default" in inner ? omit(inner, { default: 1 }) : inner,
+					sequence: inner => {
+						if (!inner.defaultables) return inner
+						const { defaultables, optionals, ...rest } = inner
 						return {
 							...rest,
 							optionals: [
-								...defaultables!.map(([element]) => element),
+								...defaultables.map(([element]) => element),
 								...(optionals ?? [])
 							]
 						}
 					}
-					return inner
 				},
 				{
 					shouldTf: n =>

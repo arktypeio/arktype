@@ -2773,16 +2773,16 @@ export const pruneDiscriminant = (
 		}
 	}
 	return discriminantBranch.transform(
-		(nodeKind, inner) => {
-			if (nodeKind === "unit") return null
+		{
+			unit: () => null,
 			// a discriminant's typeof check doesn't exclude NaN or Infinity
-			if (nodeKind === "domain") {
-				const { domain, numberAllowsNaN, numberAllowsInfinity } =
-					inner as Domain.Inner
-				if (domain !== "number" || (numberAllowsNaN && numberAllowsInfinity))
-					return null
-			}
-			return inner
+			domain: inner =>
+				(
+					inner.domain !== "number" ||
+					(inner.numberAllowsNaN && inner.numberAllowsInfinity)
+				) ?
+					null
+				:	inner
 		},
 		{
 			shouldTf: (node, ctx) => {

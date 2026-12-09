@@ -5,12 +5,7 @@ import {
 } from "@ark/util"
 import { BaseConstraint } from "../constraint.ts"
 import type { nodeOfKind } from "../kinds.ts"
-import {
-	flatRefsAt,
-	type BaseNode,
-	type DeepNodeTransformContext,
-	type DeepNodeTransformation
-} from "../node.ts"
+import { flatRefsAt, type KeyOrKeyNode } from "../node.ts"
 import type { BaseRoot } from "../roots/root.ts"
 import type { declareNode } from "../shared/declare.ts"
 import {
@@ -145,14 +140,8 @@ export class IndexNode extends BaseConstraint<Index.Declaration> {
 		}
 	}
 
-	protected override _tf(
-		mapper: DeepNodeTransformation,
-		ctx: DeepNodeTransformContext
-	): BaseNode | null {
-		ctx.path.push(this.signature)
-		const result = super._tf(mapper, ctx)
-		ctx.path.pop()
-		return result
+	protected override get foldPathKey(): KeyOrKeyNode {
+		return this.signature
 	}
 
 	compile(): void {
