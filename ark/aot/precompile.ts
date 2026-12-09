@@ -7587,6 +7587,19 @@ export class Precompiler {
 		return module instanceof SourceModule ? this.importsIn(module) : []
 	}
 
+	private isErased(statement: Node, module: SourceModule): boolean {
+		return (
+			statement.type === "ImportDeclaration" ? !this.isKept(statement, module)
+			: statement.type === "ExportNamedDeclaration" ?
+				statement.exportKind === "type" ||
+				(!!statement.specifiers.length &&
+					statement.specifiers.every(
+						specifier => specifier.exportKind === "type"
+					))
+			:	isTypeOnly(statement)
+		)
+	}
+
 	private importsIn(
 		module: SourceModule
 	): [target: string, isErased: boolean][] {
@@ -7597,7 +7610,7 @@ export class Precompiler {
 			const target = this.graph.host.resolve(
 				specifier,
 				module.id,
-				() => !isTypeOnly(statement)
+				() => !this.isErased(statement, module)
 			)
 			if (target && this.graph.isFollowed(target))
 				result.push([target, isTypeOnly(statement)])
