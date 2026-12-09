@@ -3,13 +3,14 @@ import {
 	referencesWithoutCases,
 	type BaseNode,
 	type DeepNodeTransformContext,
-	type DeepNodeTransformation
+	type DeepNodeTransformHandlers,
+	type DeepNodeTransformMapper
 } from "../node.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
 import type { Union } from "../roots/union.ts"
 import type { BaseScope } from "../scope.ts"
-import { withoutUndefined, type Optional } from "../structure/optional.ts"
+import { withoutUndefined } from "../structure/optional.ts"
 import type { Sequence } from "../structure/sequence.ts"
 import type { Structure } from "../structure/structure.ts"
 import { $ark } from "./registry.ts"
@@ -60,19 +61,19 @@ const encoderOf = (node: BaseRoot): BaseRoot => {
 	// that's still being encoded can't resolve yet
 	const branchTfs: boolean[][] = []
 	const headTfs: boolean[] = []
-	const mapper: DeepNodeTransformation = (kind, inner, ctx) =>
-		kind === "morph" ?
-			invert(inner as never, headTfs.pop()!, node.$, mapper, ctx)
-		: kind === "optional" && "default" in inner ?
-			node.$.node("required", {
-				...omit(inner as Optional.Inner, { default: 1 }),
-				value: decodedValueOf((inner as Optional.Inner).value, node.$)
-			})
-		: kind === "structure" ? requireDefaulted(inner as never)
-		: kind === "sequence" ? requireDefaultables(inner as never, node.$)
-		: kind === "union" ?
-			encodeUnion(inner as Union.Inner, branchTfs.pop()!, node.$)
-		:	(inner as never)
+	const mapper: DeepNodeTransformHandlers = {
+		morph: (inner, ctx) => invert(inner, headTfs.pop()!, node.$, mapper, ctx),
+		optional: inner =>
+			"default" in inner ?
+				node.$.node("required", {
+					...omit(inner, { default: 1 }),
+					value: decodedValueOf(inner.value, node.$)
+				})
+			:	inner,
+		structure: inner => requireDefaulted(inner),
+		sequence: inner => requireDefaultables(inner, node.$),
+		union: inner => encodeUnion(inner, branchTfs.pop()!, node.$)
+	}
 	return node.transform(mapper, {
 		shouldTf: n => {
 			const tfs = n.tfs || (n.is("optional") && n.hasDef())
@@ -161,7 +162,7 @@ const invert = (
 	inner: Morph.Inner & { meta?: TypeMeta },
 	headTransforms: boolean,
 	$: BaseScope,
-	mapper: DeepNodeTransformation,
+	mapper: DeepNodeTransformMapper,
 	ctx: DeepNodeTransformContext
 ): BaseRoot => {
 	let encoder = inner.declaredOut ?? $ark.kw.unknown.internal

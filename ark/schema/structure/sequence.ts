@@ -10,14 +10,7 @@ import {
 } from "@ark/util"
 import { BaseConstraint } from "../constraint.ts"
 
-import {
-	flatRefsAt,
-	ioOf,
-	uniqueFlatRefs,
-	type BaseNode,
-	type DeepNodeTransformContext,
-	type DeepNodeTransformation
-} from "../node.ts"
+import { flatRefsAt, ioOf, uniqueFlatRefs, type KeyOrKeyNode } from "../node.ts"
 import type { ExactLengthNode } from "../refinements/exactLength.ts"
 import type { MaxLengthNode } from "../refinements/maxLength.ts"
 import type { MinLengthNode } from "../refinements/minLength.ts"
@@ -525,14 +518,8 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 			if (reaches(node)) compileElement(`firstPostfixIndex + ${i}`, node)
 	}
 
-	protected override _tf(
-		mapper: DeepNodeTransformation,
-		ctx: DeepNodeTransformContext
-	): BaseNode | null {
-		ctx.path.push($ark.kw.nonNegativeIntegerString.internal)
-		const result = super._tf(mapper, ctx)
-		ctx.path.pop()
-		return result
+	protected override get foldPathKey(): KeyOrKeyNode {
+		return $ark.kw.nonNegativeIntegerString.internal
 	}
 
 	get expression(): string {

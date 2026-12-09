@@ -5,7 +5,6 @@ import {
 	appendUnique,
 	arityOf,
 	entriesOf,
-	flatMorph,
 	hasDomain,
 	hashOf,
 	includes,
@@ -41,6 +40,7 @@ import {
 import type { ResolvedConfig } from "./config.ts"
 import type {
 	Inner,
+	NodeInput,
 	childKindOf,
 	nodeOfKind,
 	reducibleKindOf
@@ -1389,12 +1389,328 @@ export abstract class BaseNode<
 		)
 	}
 
-	transform<mapper extends DeepNodeTransformation>(
+	/** path key pushed while folding or transforming this node's subtree */
+	protected get foldPathKey(): KeyOrKeyNode | undefined {
+		return undefined
+	}
+
+	/** folds this node bottom-up into an arbitrary output type `result` */
+	fold<result>(
+		mapper: DeepNodeFold<result>,
+		opts?: DeepNodeFoldOptions<result>
+	): result {
+		const throughAliases = opts?.throughAliases ?? isResolutionFinal()
+		const throughMorphs = opts?.throughMorphs ?? true
+		const beforeOpt = opts?.before
+		// single-leaf fast path: avoid driver, path, and closure allocations
+		if (
+			!beforeOpt &&
+			!this.children.length &&
+			this.kind !== "morph" &&
+			this.kind !== "alias" &&
+			this.foldPathKey === undefined
+		) {
+			const leafCtx: DeepNodeFoldContext<result> = {
+				root: this,
+				node: this,
+				path: emptyPath,
+				throughAliases,
+				throughMorphs,
+				fold: node => node.fold(mapper, opts)
+			}
+			return invokeFoldMapper(
+				mapper,
+				this,
+				{ ...this.inner, meta: this.meta },
+				leafCtx
+			)
+		}
+		const path: mutable<array<KeyOrKeyNode>> = []
+		const memo = opts?.memoize ? new Map<string, result>() : undefined
+		const onCycleOpt = opts?.onCycle
+		const foldCtx: mutableFoldCtx<result> = {
+			root: this,
+			node: this,
+			path,
+			throughAliases,
+			throughMorphs,
+			fold: node => {
+				if (node.hasAlias && !driver.activeDepth) enableCycleTracking()
+				return node._fold(driver) as result
+			}
+		}
+		const driver: InternalFoldDriver<result> = {
+			path,
+			seen: undefined,
+			activeDepth: undefined,
+			depth: 0,
+			lowlink: Number.POSITIVE_INFINITY,
+			memo,
+			cyclicMemo: undefined,
+			sccStack: undefined,
+			throughAliases,
+			throughMorphs,
+			preserveUnvisitedPiped: false,
+			omittedMorphRoot: undefined,
+			before:
+				beforeOpt ?
+					node => {
+						const prevNode = foldCtx.node
+						foldCtx.node = node
+						try {
+							return beforeOpt(
+								node,
+								() => {
+									try {
+										return node._foldNode(driver) as result
+									} finally {
+										foldCtx.node = node
+									}
+								},
+								foldCtx
+							)
+						} finally {
+							foldCtx.node = prevNode
+						}
+					}
+				:	undefined,
+			onCycle: undefined,
+			onAlias: undefined,
+			visit: createFoldVisitor(mapper, foldCtx)
+		}
+		const enableCycleTracking = () => {
+			const activeDepth = new Map<string, number>()
+			driver.activeDepth = activeDepth
+			if (memo) {
+				driver.cyclicMemo = new Map<string, CyclicMemoEntry<result>>()
+				driver.sccStack = []
+			}
+			const onCycle: NonNullable<
+				InternalFoldDriver<result>["onCycle"]
+			> = node => {
+				if (onCycleOpt) {
+					const prevNode = foldCtx.node
+					foldCtx.node = node
+					try {
+						return onCycleOpt(node, foldCtx)
+					} finally {
+						foldCtx.node = prevNode
+					}
+				}
+				return throwParseError(writeCyclicFoldMessage(node.expression))
+			}
+			driver.onCycle = onCycle
+			driver.onAlias = alias => {
+				const resolution = alias.resolution
+				const hitDepth = activeDepth.get(resolution.id)
+				if (hitDepth !== undefined) {
+					if (hitDepth < driver.lowlink) driver.lowlink = hitDepth
+					return onCycle(alias)
+				}
+				return resolution._fold(driver)
+			}
+		}
+		if (this.hasAlias) enableCycleTracking()
+		return this._fold(driver) as result
+	}
+
+	/** shared recursive traversal engine backing both `fold` and `transform` */
+	private _fold<result>(
+		driver: InternalFoldDriver<result>
+	): result | OmitFoldChild {
+		const pathKey = this.foldPathKey
+		if (pathKey === undefined) return this._foldAtPath(driver)
+		driver.path.push(pathKey)
+		try {
+			return this._foldAtPath(driver)
+		} finally {
+			driver.path.pop()
+		}
+	}
+
+	private _foldAtPath<result>(
+		driver: InternalFoldDriver<result>
+	): result | OmitFoldChild {
+		if (driver.memo?.has(this.id)) return driver.memo.get(this.id)!
+		if (driver.seen) {
+			const resolved = driver.seen[this.id]?.()
+			if (resolved !== undefined) return resolved
+			return driver.before ? driver.before(this) : this._foldNode(driver)
+		}
+		const activeDepth = driver.activeDepth
+		if (!activeDepth) {
+			const out = driver.before ? driver.before(this) : this._foldNode(driver)
+			if (driver.memo && out !== omitFoldChild) driver.memo.set(this.id, out)
+			return out
+		}
+		const cyclicEntry = driver.cyclicMemo?.get(this.id)
+		if (cyclicEntry && !hasActiveDep(activeDepth, cyclicEntry.deps))
+			return cyclicEntry.value
+		const hitDepth = activeDepth.get(this.id)
+		if (hitDepth !== undefined) {
+			if (hitDepth < driver.lowlink) driver.lowlink = hitDepth
+			return driver.onCycle!(this)
+		}
+		const memoizeThis =
+			driver.memo !== undefined && !(this.is("alias") && driver.throughAliases)
+		const prevLowlink = driver.lowlink
+		const entryDepth = memoizeThis ? driver.depth + 1 : 0
+		const sccMark = memoizeThis ? driver.sccStack!.length : 0
+		if (memoizeThis) driver.lowlink = Number.POSITIVE_INFINITY
+		const out = driver.before ? driver.before(this) : this._foldNode(driver)
+		if (memoizeThis) {
+			const childLowlink = driver.lowlink
+			const sccStack = driver.sccStack!
+			if (childLowlink === Number.POSITIVE_INFINITY) {
+				// cycle-free subtree: unconditionally memoizable
+				if (out !== omitFoldChild) driver.memo!.set(this.id, out)
+				sccStack.length = sccMark
+				driver.lowlink = prevLowlink
+			} else if (childLowlink >= entryDepth) {
+				// closed cycle entry: memoize guarded by its SCC member set so entering
+				// a mutual cycle from another member still folds identically to memoize: false
+				if (out !== omitFoldChild) {
+					driver.cyclicMemo!.set(this.id, {
+						value: out,
+						deps: new Set(sccStack.slice(sccMark))
+					})
+				}
+				sccStack.length = sccMark
+				driver.lowlink = prevLowlink
+			} else {
+				// depends on an active ancestor cycle: propagate lowlink without caching
+				driver.lowlink = childLowlink < prevLowlink ? childLowlink : prevLowlink
+			}
+		}
+		return out
+	}
+
+	private _foldNode<result>(
+		driver: InternalFoldDriver<result>
+	): result | OmitFoldChild {
+		if (this.is("alias") && driver.throughAliases) return driver.onAlias!(this)
+		if (!this.children.length && this.kind !== "morph" && this.kind !== "alias")
+			return driver.visit(this, { ...this.inner, meta: this.meta })
+
+		if (driver.seen) {
+			const prev = driver.seen[this.id]
+			let result: result | undefined
+			driver.seen[this.id] = () => result
+			try {
+				const mapped = this._mapChildren(driver)
+				const next = driver.visit(this, mapped)
+				if (next !== omitFoldChild) result = next
+				return next
+			} finally {
+				if (prev) driver.seen[this.id] = prev
+				else delete driver.seen[this.id]
+			}
+		}
+
+		const activeDepth = driver.activeDepth
+		if (!activeDepth) {
+			const mapped = this._mapChildren(driver)
+			return driver.visit(this, mapped)
+		}
+
+		const prevDepth = activeDepth.get(this.id)
+		const myDepth = ++driver.depth
+		activeDepth.set(this.id, myDepth)
+		driver.sccStack?.push(this.id)
+		try {
+			const mapped = this._mapChildren(driver)
+			return driver.visit(this, mapped)
+		} finally {
+			driver.depth--
+			if (prevDepth !== undefined) activeDepth.set(this.id, prevDepth)
+			else activeDepth.delete(this.id)
+		}
+	}
+
+	/** its inner with each child folded through `driver`, omitted children dropped */
+	private _mapChildren<result>(driver: InternalFoldDriver<result>): Dict {
+		const mapped: Record<string, unknown> = {}
+		const inner = this.inner as Dict
+		const keys = this.impl.keys
+		for (const k in inner) {
+			const v = inner[k]
+			if (!keys[k].child) {
+				mapped[k] = v
+				continue
+			}
+			if (k === "morphs") {
+				mapped[k] = this._mapMorphs(driver)
+				continue
+			}
+			const children = v as listable<BaseNode>
+			if (!isArray(children)) {
+				const mappedChild = children._fold(driver)
+				if (mappedChild !== omitFoldChild) mapped[k] = mappedChild
+				continue
+			}
+			// if the value was previously explicitly set to an empty list,
+			// (e.g. branches for `never`), ensure it is not pruned
+			const len = children.length
+			if (len === 0) {
+				mapped[k] = v
+				continue
+			}
+			const mappedList: unknown[] = []
+			if (k === "defaultables") {
+				const defaultables = v as array<Sequence.DefaultableElement>
+				for (let i = 0; i < len; i++) {
+					const entry = defaultables[i]
+					const mappedElement = entry[0]._fold(driver)
+					if (mappedElement !== omitFoldChild)
+						mappedList.push([mappedElement, entry[1]])
+				}
+			} else {
+				for (let i = 0; i < len; i++) {
+					const mappedChild = children[i]._fold(driver)
+					if (mappedChild !== omitFoldChild) mappedList.push(mappedChild)
+				}
+			}
+			if (mappedList.length) mapped[k] = mappedList
+		}
+		mapped.meta = this.meta
+		return mapped
+	}
+
+	/** maps a morph's head and (when `throughMorphs` is set) piped roots */
+	private _mapMorphs<result>(driver: InternalFoldDriver<result>): unknown[] {
+		const { head, piped } = this as {} as Morph.Node
+		const mappedHead = head ? head._fold(driver) : omitFoldChild
+		let mappedPiped: unknown[]
+		if (driver.throughMorphs) {
+			mappedPiped = []
+			for (let i = 0; i < piped.length; i++) {
+				const step = piped[i]
+				if (hasArkKind(step, "root")) {
+					const mappedStep = step._fold(driver)
+					if (mappedStep !== omitFoldChild) mappedPiped.push(mappedStep)
+					else if (driver.omittedMorphRoot !== undefined)
+						mappedPiped.push(driver.omittedMorphRoot)
+				} else mappedPiped.push(step)
+			}
+		} else if (driver.preserveUnvisitedPiped) mappedPiped = piped as unknown[]
+		else mappedPiped = piped.filter(step => !hasArkKind(step, "root"))
+
+		if (mappedHead !== omitFoldChild) return [mappedHead, ...mappedPiped]
+		if (
+			head &&
+			driver.omittedMorphRoot !== undefined &&
+			hasArkKind(mappedPiped[0], "root")
+		) {
+			// a pruned head accepts anything, so what it piped to isn't promoted
+			return [driver.omittedMorphRoot, ...mappedPiped]
+		}
+		return mappedPiped
+	}
+
+	transform<mapper extends DeepNodeTransformMapper>(
 		mapper: mapper,
 		opts?: DeepNodeTransformOptions
-	):
-		| nodeOfKind<reducibleKindOf<this["kind"]>>
-		| Extract<ReturnType<mapper>, null> {
+	): nodeOfKind<reducibleKindOf<this["kind"]>> | transformReturnNull<mapper> {
 		const ctx = this._tfContext(opts)
 		if (!ctx.throughAliases) return this._tf(mapper, ctx) as never
 		// an alias to a resolution still transforming resolves once the transform
@@ -1451,154 +1767,60 @@ export abstract class BaseNode<
 
 	/** transforms it and the nodes it holds with mapper, returning null to remove it */
 	protected _tf(
-		mapper: DeepNodeTransformation,
+		mapper: DeepNodeTransformMapper,
 		ctx: DeepNodeTransformContext
 	): BaseNode | null {
-		const $ = ctx.bindScope ?? this.$
-		const seen = ctx.seen[this.id]
-		const transformedResolution = seen?.()
-		if (transformedResolution) return transformedResolution
-		if (ctx.shouldTf?.(this as never, ctx) === false) return this
-		if (this.is("alias") && ctx.throughAliases) {
-			const resolution = this.resolution
-			if (!ctx.seen[resolution.id]) {
-				const transformed = resolution._tf(mapper, ctx)
-				if (!transformed) return transformed
-				ctx.seen[resolution.id] = () => transformed
-			}
-			ctx.synth[resolution.id] ??= this.$.openSynthetic(
-				ctx.names?.[resolution.id] ??
-					(resolution.id === ctx.root.id ? undefined : this.expression)
-			)
-			return this.$.lazilyResolve(
-				ctx.seen[resolution.id]! as never,
-				ctx.synth[resolution.id].id
-			)
-		}
-
-		let transformedNode: BaseRoot | undefined
-
-		ctx.seen[this.id] = () => transformedNode
-
-		try {
-			if (
-				this.is("structure") &&
-				this.handlesUndeclared !== ctx.undeclaredHandling
-			) {
-				ctx = {
-					...ctx,
-					undeclaredHandling: this.handlesUndeclared
+		const driver: InternalFoldDriver<BaseNode> = {
+			path: ctx.path,
+			seen: ctx.seen,
+			activeDepth: undefined,
+			depth: 0,
+			lowlink: Number.POSITIVE_INFINITY,
+			memo: undefined,
+			cyclicMemo: undefined,
+			sccStack: undefined,
+			throughAliases: ctx.throughAliases,
+			throughMorphs: ctx.throughMorphs ?? false,
+			preserveUnvisitedPiped: true,
+			omittedMorphRoot: $ark.kw.unknown,
+			before: node => {
+				if (ctx.shouldTf?.(node as never, ctx) === false) return node
+				if (
+					node.is("structure") &&
+					node.handlesUndeclared !== ctx.undeclaredHandling
+				) {
+					const prev = ctx.undeclaredHandling
+					ctx.undeclaredHandling = node.handlesUndeclared
+					try {
+						return node._foldNode(driver)
+					} finally {
+						ctx.undeclaredHandling = prev
+					}
 				}
-			}
-
-			const innerWithTransformedChildren = this._tfChildren(mapper, ctx)
-
-			const innerWithMeta = Object.assign(innerWithTransformedChildren, {
-				meta: this.meta
-			})
-
-			// a node with a selected node's id is that node as another object, as an unread
-			// Type built to a node that already existed is and as one bound to another
-			// scope is. It's selected too unless the selector's predicate refuses it, as
-			// one asking for an object does
-			const selected =
-				!ctx.selected ||
-				ctx.selected.includes(this) ||
-				(ctx.selected.some(node => node.id === this.id) &&
-					(!ctx.selectedWhere || ctx.selectedWhere(this)))
-
-			let transformedInner =
-				selected ? mapper(this.kind, innerWithMeta, ctx) : innerWithMeta
-
-			if (transformedInner === null) return null
-
-			if (isNode(transformedInner))
-				return (transformedNode = transformedInner as never)
-
-			const transformedKeys = Object.keys(transformedInner)
-			const hasNoTypedKeys =
-				transformedKeys.length === 0 ||
-				(transformedKeys.length === 1 && transformedKeys[0] === "meta")
-
-			if (
-				hasNoTypedKeys &&
-				// if inner was previously an empty object (e.g. unknown) ensure it is not pruned
-				!isEmptyObject(this.inner)
-			)
-				return null
-
-			if (
-				this.hasKindIn("required", "optional", "index") &&
-				!("value" in transformedInner)
-			) {
-				if (!ctx.undeclaredHandling) return null
-				transformedInner = {
-					...transformedInner,
-					value: $ark.kw.unknown
-				} as never
-			}
-
-			return (transformedNode = $.node(
-				this.kind,
-				transformedInner as never,
-				ctx.parseOptions
-			) as never)
-		} finally {
-			if (seen) ctx.seen[this.id] = seen
-			else delete ctx.seen[this.id]
-		}
-	}
-
-	/** its inner with each child transformed, a child the mapper removed left out */
-	private _tfChildren(
-		mapper: DeepNodeTransformation,
-		ctx: DeepNodeTransformContext
-	): Dict {
-		return flatMorph(this.inner as Dict, (k, v) => {
-			if (!this.impl.keys[k].child) return [k, v]
-			// a morph's only child is the head of its pipeline
-			if (k === "morphs") {
-				const { head, piped } = this as {} as Morph.Node
-				const transformedHead = head?._tf(mapper, ctx)
-				const transformedPiped =
-					ctx.throughMorphs ?
-						piped.map(step =>
-							hasArkKind(step, "root") ?
-								(step._tf(mapper, ctx) ?? $ark.kw.unknown)
-							:	step
-						)
-					:	piped
-				if (transformedHead) return [k, [transformedHead, ...transformedPiped]]
-				// a pruned head accepts anything, so what it piped to isn't promoted
-				return [
-					k,
-					hasArkKind(transformedPiped[0], "root") ?
-						[$ark.kw.unknown, ...transformedPiped]
-					:	transformedPiped
-				]
-			}
-			const children = v as listable<BaseNode>
-			if (!isArray(children)) {
-				const transformed = children._tf(mapper, ctx)
-				return transformed ? [k, transformed] : []
-			}
-			// if the value was previously explicitly set to an empty list,
-			// (e.g. branches for `never`), ensure it is not pruned
-			if (children.length === 0) return [k, v]
-			const transformed = (
-				children as array<BaseNode | Sequence.DefaultableElement>
-			).flatMap<BaseNode | Sequence.DefaultableElement>(n => {
-				if (isArray(n)) {
-					const transformedElement = n[0]._tf(mapper, ctx)
-					return transformedElement ?
-							[[transformedElement as BaseRoot, n[1]]]
-						:	[]
+				return node._foldNode(driver)
+			},
+			onCycle: undefined,
+			onAlias: alias => {
+				const resolution = alias.resolution
+				if (!ctx.seen[resolution.id]) {
+					const transformed = resolution._fold(driver)
+					if (transformed === omitFoldChild) return omitFoldChild
+					ctx.seen[resolution.id] = () => transformed
 				}
-				const transformedChild = n._tf(mapper, ctx)
-				return transformedChild ?? []
-			})
-			return transformed.length ? [k, transformed] : []
-		})
+				ctx.synth[resolution.id] ??= alias.$.openSynthetic(
+					ctx.names?.[resolution.id] ??
+						(resolution.id === ctx.root.id ? undefined : alias.expression)
+				)
+				return alias.$.lazilyResolve(
+					ctx.seen[resolution.id]! as never,
+					ctx.synth[resolution.id].id
+				)
+			},
+			visit: (node, innerWithMeta) =>
+				finalizeTransformNode(node, innerWithMeta, mapper, ctx)
+		}
+		const result = this._fold(driver)
+		return result === omitFoldChild ? null : result
 	}
 
 	/** a copy with meta applied to the references a selector picks */
@@ -2232,6 +2454,248 @@ export const appendUniqueNodes = <node extends BaseNode>(
 		isEqual: (l, r) => l.equals(r)
 	})
 
+const omitFoldChild = Symbol("omitFoldChild")
+type OmitFoldChild = typeof omitFoldChild
+
+const emptyPath: array<KeyOrKeyNode> = Object.freeze([])
+
+type mutableFoldCtx<result> = {
+	readonly root: BaseNode
+	node: BaseNode
+	readonly path: array<KeyOrKeyNode>
+	readonly throughAliases: boolean
+	readonly throughMorphs: boolean
+	readonly fold: (node: BaseNode) => result
+}
+
+export const writeCyclicFoldMessage = (expression: string): string =>
+	`Cyclic node '${expression}' cannot be folded without an 'onCycle' handler`
+
+export const writeMissingFoldHandlerMessage = (kind: NodeKind): string =>
+	`Missing fold handler for node kind '${kind}'`
+
+type nonChildInnerKey = "declaredIn" | "declaredOut" | "operands"
+
+type foldChildValue<v, result> =
+	v extends BaseNode ? result
+	: v extends readonly [BaseRoot, infer def] ? readonly [result, def]
+	: v extends readonly (infer item)[] ? readonly foldChildValue<item, result>[]
+	: v
+
+export type FoldedInner<kind extends NodeKind, result> =
+	kind extends NodeKind ?
+		{
+			[k in keyof Inner<kind>]: k extends nonChildInnerKey ? Inner<kind>[k]
+			:	foldChildValue<Inner<kind>[k], result>
+		} & { meta: ArkEnv.meta }
+	:	never
+
+export type DeepNodeFoldOptions<result> = {
+	/** whether to recurse through alias resolutions (defaults to `isResolutionFinal()`) */
+	throughAliases?: boolean
+	/** whether to also fold root schemas piped after a morph (defaults to `true`) */
+	throughMorphs?: boolean
+	/** cache folded outputs by node id across shared DAG references */
+	memoize?: boolean
+	/** called before descending into a node; call `descend()` to fold normally or return a value to short-circuit */
+	before?: (
+		node: BaseNode,
+		descend: () => result,
+		ctx: DeepNodeFoldContext<NoInfer<result>>
+	) => result
+	/** called when traversal encounters a cycle back to an active ancestor */
+	onCycle?: (
+		node: BaseNode,
+		ctx: DeepNodeFoldContext<NoInfer<result>>
+	) => result
+}
+
+export interface DeepNodeFoldContext<
+	result = unknown,
+	kind extends NodeKind = NodeKind
+> {
+	readonly root: BaseNode
+	readonly node: NodeKind extends kind ? BaseNode : nodeOfKind<kind>
+	readonly path: array<KeyOrKeyNode>
+	readonly throughAliases: boolean
+	readonly throughMorphs: boolean
+	/** fold another node within this traversal, sharing its memo cache, path, and cycle state */
+	readonly fold: (node: BaseNode) => result
+}
+
+export type DeepNodeFoldHandler<kind extends NodeKind, result> = (
+	inner: FoldedInner<kind, NoInfer<result>>,
+	ctx: DeepNodeFoldContext<NoInfer<result>, kind>
+) => result
+
+export type DeepNodeFoldHandlers<result> =
+	| {
+			[kind in NodeKind]: DeepNodeFoldHandler<kind, result>
+	  }
+	| ({
+			[kind in NodeKind]?: DeepNodeFoldHandler<kind, result>
+	  } & {
+			default: (
+				inner: FoldedInner<NodeKind, NoInfer<result>>,
+				ctx: DeepNodeFoldContext<NoInfer<result>>
+			) => result
+	  })
+
+export type FoldedNode<result, kind extends NodeKind = NodeKind> =
+	kind extends NodeKind ?
+		{
+			readonly kind: kind
+			readonly inner: FoldedInner<kind, result>
+			readonly node: nodeOfKind<kind>
+		}
+	:	never
+
+export type DeepNodeFoldFn<result> = (
+	folded: FoldedNode<NoInfer<result>>,
+	ctx: DeepNodeFoldContext<NoInfer<result>>
+) => result
+
+export type DeepNodeFold<result> =
+	| DeepNodeFoldHandlers<result>
+	| DeepNodeFoldFn<result>
+
+const invokeFoldMapper = <result>(
+	mapper: DeepNodeFold<result>,
+	node: BaseNode,
+	inner: Dict,
+	ctx: DeepNodeFoldContext<result>
+): result => {
+	if (typeof mapper === "function")
+		return mapper({ kind: node.kind, inner, node } as never, ctx)
+	const handlers = mapper as Record<string, Function | undefined>
+	const handler = handlers[node.kind] ?? handlers.default
+	if (!handler)
+		return throwParseError(writeMissingFoldHandlerMessage(node.kind))
+	return handler(inner, ctx)
+}
+
+const createFoldVisitor = <result>(
+	mapper: DeepNodeFold<result>,
+	foldCtx: mutableFoldCtx<result>
+): InternalFoldDriver<result>["visit"] => {
+	if (typeof mapper === "function") {
+		return (node, inner) => {
+			const prevNode = foldCtx.node
+			foldCtx.node = node
+			const res = mapper({ kind: node.kind, inner, node } as never, foldCtx)
+			foldCtx.node = prevNode
+			return res
+		}
+	}
+	const handlers = mapper as Record<string, Function | undefined>
+	const defaultHandler = handlers.default
+	return (node, inner) => {
+		const handler = handlers[node.kind] ?? defaultHandler
+		if (!handler)
+			return throwParseError(writeMissingFoldHandlerMessage(node.kind))
+		const prevNode = foldCtx.node
+		foldCtx.node = node
+		const res = handler(inner, foldCtx)
+		foldCtx.node = prevNode
+		return res
+	}
+}
+
+const finalizeTransformNode = (
+	node: BaseNode,
+	innerWithMeta: Dict,
+	mapper: DeepNodeTransformMapper,
+	ctx: DeepNodeTransformContext
+): BaseNode | OmitFoldChild => {
+	const $ = ctx.bindScope ?? node.$
+	// a node with a selected node's id is that node as another object, as an unread
+	// Type built to a node that already existed is and as one bound to another
+	// scope is. It's selected too unless the selector's predicate refuses it, as
+	// one asking for an object does
+	const selected =
+		!ctx.selected ||
+		ctx.selected.includes(node) ||
+		(ctx.selected.some(s => s.id === node.id) &&
+			(!ctx.selectedWhere || ctx.selectedWhere(node)))
+
+	let transformedInner: object | null
+	if (!selected) transformedInner = innerWithMeta
+	else if (typeof mapper === "function")
+		transformedInner = mapper(node.kind, innerWithMeta as never, ctx)
+	else {
+		const handler = mapper[node.kind]
+		transformedInner =
+			handler ? handler(innerWithMeta as never, ctx) : innerWithMeta
+	}
+
+	if (transformedInner === null) return omitFoldChild
+
+	if (isNode(transformedInner)) return transformedInner as BaseNode
+
+	const transformedKeys = Object.keys(transformedInner)
+	const hasNoTypedKeys =
+		transformedKeys.length === 0 ||
+		(transformedKeys.length === 1 && transformedKeys[0] === "meta")
+
+	if (
+		hasNoTypedKeys &&
+		// if inner was previously an empty object (e.g. unknown) ensure it is not pruned
+		!isEmptyObject(node.inner)
+	)
+		return omitFoldChild
+
+	if (
+		node.hasKindIn("required", "optional", "index") &&
+		!("value" in transformedInner)
+	) {
+		if (!ctx.undeclaredHandling) return omitFoldChild
+		transformedInner = {
+			...transformedInner,
+			value: $ark.kw.unknown
+		} as never
+	}
+
+	return $.node(
+		node.kind,
+		transformedInner as never,
+		ctx.parseOptions
+	) as BaseNode
+}
+
+const hasActiveDep = (
+	activeDepth: Map<string, number>,
+	deps: Set<string>
+): boolean => {
+	for (const id of activeDepth.keys()) if (deps.has(id)) return true
+	return false
+}
+
+type CyclicMemoEntry<result> = {
+	value: result
+	deps: Set<string>
+}
+
+type InternalFoldDriver<result> = {
+	path: mutable<array<KeyOrKeyNode>>
+	seen:
+		| { [originalId: string]: (() => result | undefined) | undefined }
+		| undefined
+	activeDepth: Map<string, number> | undefined
+	depth: number
+	lowlink: number
+	memo: Map<string, result> | undefined
+	cyclicMemo: Map<string, CyclicMemoEntry<result>> | undefined
+	sccStack: string[] | undefined
+	throughAliases: boolean
+	throughMorphs: boolean
+	preserveUnvisitedPiped: boolean
+	omittedMorphRoot: result | undefined
+	before: ((node: BaseNode) => result | OmitFoldChild) | undefined
+	onCycle: ((node: BaseNode) => result | OmitFoldChild) | undefined
+	onAlias: ((node: AliasNode) => result | OmitFoldChild) | undefined
+	visit: (node: BaseNode, inner: Dict) => result | OmitFoldChild
+}
+
 export type DeepNodeTransformOptions = {
 	/** whether a transform visits a node, else it's kept as is */
 	shouldTf?: ShouldTransformFn
@@ -2268,6 +2732,29 @@ export type DeepNodeTransformation = <kind extends NodeKind>(
 	innerWithMeta: Inner<kind> & { meta: ArkEnv.meta },
 	ctx: DeepNodeTransformContext
 ) => (Inner<kind> & BaseNodeInput) | null
+
+export type DeepNodeTransformHandler<kind extends NodeKind> = (
+	innerWithMeta: Inner<kind> & { meta: ArkEnv.meta },
+	ctx: DeepNodeTransformContext
+) => NodeInput<kind> | (Inner<kind> & BaseNodeInput) | BaseNode | null
+
+export type DeepNodeTransformHandlers = {
+	[kind in NodeKind]?: DeepNodeTransformHandler<kind>
+}
+
+export type DeepNodeTransformMapper =
+	| DeepNodeTransformation
+	| DeepNodeTransformHandlers
+
+type transformReturnNull<mapper> =
+	mapper extends DeepNodeTransformation ? Extract<ReturnType<mapper>, null>
+	: mapper extends DeepNodeTransformHandlers ?
+		{
+			[k in keyof mapper]: mapper[k] extends (...args: never[]) => infer r ?
+				Extract<r, null>
+			:	never
+		}[keyof mapper]
+	:	never
 
 export const rootApplyRuntimeOf = (config: ResolvedConfig): RootApplyRuntime =>
 	config.errors === "all" ? rootApplyRuntime : $ark.errorModes![config.errors]
