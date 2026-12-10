@@ -21,6 +21,7 @@ import {
 	type setImplementationOf
 } from "../implement.ts"
 import {
+	disjointOf,
 	intersectOrPipeNodes,
 	listsKeysAlike,
 	sameBoundUnits
@@ -101,8 +102,7 @@ export const constrainIntersection = (
 	})
 	if (result instanceof Disjoint) return result
 	return (
-		$ark.sets!.disjointOf?.(result) ??
-		$ark.patterns?.disjointOf(result) ??
+		disjointOf(result) ??
 		((
 			l.equals(result) && listsKeysAlike(l, result) && sameBoundUnits(l, result)
 		) ?
@@ -148,30 +148,19 @@ const intersectIntersections = (
 
 	const roots: BaseRoot[] = []
 	if ($ark.patterns) {
-		const isSingleReduction = !lBasis && lConstraints.length === 0
-		const reducePatterns = (
-			constraints: BaseConstraint[]
-		): BaseRoot | undefined => {
+		const isSingle = !lBasis && !lConstraints.length
+		for (const constraints of [lConstraints, rConstraints]) {
 			for (let i = 0; i < constraints.length; i++) {
 				const c = constraints[i]
 				if (!c.is("pattern")) continue
-				const root = $ark.patterns!.reducePatternToRoot(c, ctx.$)
+				const root = $ark.patterns.reducePatternToRoot(c, ctx.$)
 				if (!root) continue
-				if (root.isUnknown()) constraints.splice(i--, 1)
-				else if (root.isNever()) {
-					if (isSingleReduction) return root
-					roots.push(root)
-					constraints.splice(i--, 1)
-				} else {
-					roots.push(root)
-					constraints.splice(i--, 1)
-				}
+				constraints.splice(i--, 1)
+				if (root.isUnknown()) continue
+				if (isSingle && root.isNever()) return root
+				roots.push(root)
 			}
 		}
-		const lNever = reducePatterns(lConstraints)
-		if (lNever) return lNever
-		const rNever = reducePatterns(rConstraints)
-		if (rNever) return rNever
 	}
 
 	return intersectConstraints({

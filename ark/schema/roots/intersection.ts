@@ -1,9 +1,4 @@
-import {
-	hasDomain,
-	isEmptyObject,
-	type array,
-	type JsonObject
-} from "@ark/util"
+import { hasDomain, type array, type JsonObject } from "@ark/util"
 import type { nodeOfKind } from "../kinds.ts"
 import type { RangeKind } from "../refinements/kinds.ts"
 import type { LimitKind } from "../refinements/range.ts"
@@ -29,7 +24,7 @@ import {
 	composing,
 	type makeRootAndArrayPropertiesMutable
 } from "../shared/utils.ts"
-import { $ark, ambientResolver } from "../shared/registry.ts"
+import { ambientResolver } from "../shared/registry.ts"
 import type { Structure } from "../structure/structure.ts"
 import type { Domain } from "./domain.ts"
 import type { Morph } from "./morph.ts"
@@ -232,48 +227,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		// a structure holding nothing writes nothing, so its absence wouldn't differ
 		if (lStructure?.children.length === 0 || rStructure?.children.length === 0)
 			return undefined
-		if (
-			$ark.patterns &&
-			this.inner.pattern?.length &&
-			r.inner.pattern?.length &&
-			this.children.length - this.inner.pattern.length ===
-				r.children.length - r.inner.pattern.length
-		) {
-			const samePatterns = $ark.patterns.sameIntersectionPatterns(
-				this.inner.pattern,
-				r.inner.pattern
-			)
-			if (samePatterns !== undefined) {
-				if (!samePatterns) return false
-				// preserve child-meta distinctions (matching innerJson semantics)
-				if (
-					this.inner.pattern.every(p => isEmptyObject(p.meta)) &&
-					r.inner.pattern.every(p => isEmptyObject(p.meta))
-				) {
-					let li = 0
-					let ri = 0
-					let allNonPatternIdentical = true
-					while (li < this.children.length || ri < r.children.length) {
-						while (li < this.children.length && this.children[li].is("pattern"))
-							li++
-						while (ri < r.children.length && r.children[ri].is("pattern")) ri++
-						if (li >= this.children.length && ri >= r.children.length) break
-						if (li >= this.children.length || ri >= r.children.length)
-							return false
-						const lChild = this.children[li++]
-						const rChild = r.children[ri++]
-						if (lChild === rChild) continue
-						allNonPatternIdentical = false
-						if (
-							lChild.kind !== rChild.kind ||
-							lChild.sameInner(rChild as never) === false
-						)
-							return false
-					}
-					if (allNonPatternIdentical) return true
-				}
-			}
-		}
 		if (this.children.length !== r.children.length) return false
 		for (let i = 0; i < this.children.length; i++) {
 			const lChild = this.children[i]

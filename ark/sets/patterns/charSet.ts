@@ -4,8 +4,8 @@ export const BMP_MAX = 0xffff
 export const UNICODE_MAX = 0x10ffff
 
 export const EMPTY_CHAR_SET: CharSet = []
-export const FULL_BMP_CHAR_SET: CharSet = [0, BMP_MAX]
-export const FULL_UNICODE_CHAR_SET: CharSet = [0, UNICODE_MAX]
+const FULL_BMP_CHAR_SET: CharSet = [0, BMP_MAX]
+const FULL_UNICODE_CHAR_SET: CharSet = [0, UNICODE_MAX]
 
 export const DIGIT_CHAR_SET: CharSet = [0x30, 0x39]
 export const WORD_CHAR_SET: CharSet = [
@@ -33,7 +33,7 @@ export const fullCharSet = (maxChar: number): CharSet =>
 export const charSetOf = (lo: number, hi: number = lo): CharSet =>
 	lo > hi ? EMPTY_CHAR_SET : [lo, hi]
 
-export const normalizeRanges = (raw: readonly number[]): CharSet => {
+const normalizeRanges = (raw: readonly number[]): CharSet => {
 	const count = raw.length >> 1
 	if (count === 0) return EMPTY_CHAR_SET
 	if (count === 1) return [raw[0], raw[1]]

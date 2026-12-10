@@ -61,6 +61,9 @@ export const pipeNodesRoot: InternalNodeIntersection<BaseScope> = (l, r, $) =>
 		pipe: true
 	})
 
+export const disjointOf = (node: BaseNode): Disjoint | undefined =>
+	$ark.sets!.disjointOf?.(node) ?? $ark.patterns?.disjointOf(node)
+
 export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext> =
 	((
 		l: BaseNode,
@@ -115,8 +118,7 @@ export const intersectOrPipeNodes: InternalNodeIntersection<IntersectionContext>
 			// if the result equals one of the operands, preserve its metadata by
 			// returning the original reference
 			result =
-				$ark.sets!.disjointOf?.(result) ??
-				$ark.patterns?.disjointOf(result) ??
+				disjointOf(result) ??
 				((
 					l.equals(result) &&
 					listsKeysAlike(l, result) &&

@@ -269,15 +269,7 @@ const escapeCommon = (cp: number, inClass: boolean): string => {
 }
 
 const formatRangesBody = (set: CharSet): string => {
-	let plain = ""
-	for (let i = 0; i < set.length; i += 2) {
-		const lo = set[i]
-		const hi = set[i + 1]
-		if (lo === hi) plain += escapeCommon(lo, true)
-		else if (lo + 1 === hi)
-			plain += escapeCommon(lo, true) + escapeCommon(hi, true)
-		else plain += `${escapeCommon(lo, true)}-${escapeCommon(hi, true)}`
-	}
+	const plain = formatRangesPlain(set)
 	if (subtractCharSets(WORD_CHAR_SET, set).length === 0) {
 		const rest = subtractCharSets(set, WORD_CHAR_SET)
 		const withW = `\\w${formatRangesPlain(rest)}`
@@ -373,7 +365,7 @@ const isFullStar = (e: Expr, maxChar: number): boolean =>
 	e.body.kind === "chars" &&
 	charSetsEqual(e.body.set, fullCharSet(maxChar))
 
-const exprNeedsUnicodeFlag = (e: Expr, maxChar: number): boolean => {
+const exprNeedsUnicodeFlag = (e: Expr): boolean => {
 	switch (e.kind) {
 		case "eps":
 			return false
@@ -386,11 +378,11 @@ const exprNeedsUnicodeFlag = (e: Expr, maxChar: number): boolean => {
 			return false
 		}
 		case "quant":
-			return exprNeedsUnicodeFlag(e.body, maxChar)
+			return exprNeedsUnicodeFlag(e.body)
 		case "seq":
-			return e.items.some(item => exprNeedsUnicodeFlag(item, maxChar))
+			return e.items.some(exprNeedsUnicodeFlag)
 		case "alt":
-			return e.branches.some(b => exprNeedsUnicodeFlag(b, maxChar))
+			return e.branches.some(exprNeedsUnicodeFlag)
 	}
 }
 
@@ -441,11 +433,11 @@ const formatTopLevel = (
 		: needsWrap ? `(?:${formatExpr(core, maxChar, 1)})`
 		: formatExpr(core, maxChar, anchorStart || anchorEnd ? 2 : 1)
 	const rule = `${anchorStart ? "^" : ""}${inner}${anchorEnd ? "$" : ""}`
-	const needsU = unicode && exprNeedsUnicodeFlag(core, maxChar)
+	const needsU = unicode && exprNeedsUnicodeFlag(core)
 	return needsU ? { rule, flags: "u" } : { rule }
 }
 
-export type EmittedRegex = {
+type EmittedRegex = {
 	readonly rule: string
 	readonly flags?: string
 }

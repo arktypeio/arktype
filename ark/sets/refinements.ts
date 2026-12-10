@@ -103,12 +103,10 @@ export const pattern: setImplementationOf<Pattern.Declaration> = {
 	intersections: {
 		// without arktype/patterns, non-equal regex are naively stacked
 		pattern: (l, r, ctx) => $ark.patterns?.intersectPatterns(l, r, ctx) ?? null,
-		exactLength: (l, r, ctx) =>
-			$ark.patterns?.intersectLength(l, r, ctx) ?? null,
-		maxLength: (l, r, ctx) => $ark.patterns?.intersectLength(l, r, ctx) ?? null,
-		minLength: (l, r, ctx) => $ark.patterns?.intersectLength(l, r, ctx) ?? null,
-		notEqualLength: (l, r, ctx) =>
-			$ark.patterns?.intersectLength(l, r, ctx) ?? null
+		exactLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		maxLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		minLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		notEqualLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null
 	}
 }
 

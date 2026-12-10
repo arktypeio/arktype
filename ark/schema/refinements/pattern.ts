@@ -208,12 +208,6 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 	}
 
 	readonly implied: BaseRoot = $ark.kw.string.internal
-
-	override sameInner(r: PatternNode): boolean | undefined {
-		if (this === r) return true
-		if (this.rule === r.rule && this.flags === r.flags) return true
-		return $ark.patterns?.samePattern(this, r) ?? false
-	}
 }
 
 export const Pattern = {

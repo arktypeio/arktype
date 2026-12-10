@@ -875,8 +875,8 @@ export class Precompiler {
 			// arktype throws reading .encode in a program built on it
 			module => this.mode !== "standalone" || this.importsCodecs(module),
 			module =>
-				this.importsPatterns(module) ||
-				(this.config !== undefined && this.importsPatternsId(this.config))
+				this.importsPatterns(module.id) ||
+				(this.config !== undefined && this.importsPatterns(this.config))
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -7555,11 +7555,7 @@ export class Precompiler {
 		return this.importsSpecifier(module.id, codecsSpecifier)
 	}
 
-	private importsPatterns(module: SourceModule): boolean {
-		return this.importsPatternsId(module.id)
-	}
-
-	private importsPatternsId(id: string): boolean {
+	private importsPatterns(id: string): boolean {
 		return (this.importsPatternsById[id] ??= this.importsSpecifier(
 			id,
 			patternsSpecifier

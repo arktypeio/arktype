@@ -16,15 +16,16 @@ import type { JsonSchema } from "./jsonSchema.ts"
 import { $ark } from "./registry.ts"
 import type { ToJsonSchema } from "./toJsonSchema.ts"
 
+export type PatternLengthConstraint =
+	| ExactLength.Node
+	| MaxLength.Node
+	| MinLength.Node
+	| NotEqualLength.Node
+
 // installed by arktype/patterns, so default arktype ships without the DFA engine
 export interface PatternAlgebra {
 	reducePattern(inner: Pattern.Inner, $: BaseScope): Pattern.Node | undefined
 	reducePatternToRoot(pattern: Pattern.Node, $: BaseScope): BaseRoot | undefined
-	samePattern(l: Pattern.Node, r: Pattern.Node): boolean | undefined
-	sameIntersectionPatterns(
-		l: readonly Pattern.Node[],
-		r: readonly Pattern.Node[]
-	): boolean | undefined
 	pruneRedundantPatterns(constraints: BaseConstraint[]): void
 	intersectPatterns(
 		l: Pattern.Node,
@@ -33,12 +34,7 @@ export interface PatternAlgebra {
 	): BaseNode | Disjoint | null
 	intersectLength(
 		pattern: Pattern.Node,
-		length:
-			| ExactLength.Node
-			| MaxLength.Node
-			| MinLength.Node
-			| NotEqualLength.Node,
-		ctx: IntersectionContext
+		length: PatternLengthConstraint
 	): BaseNode | Disjoint | null
 	disjointOf(node: BaseNode): Disjoint | undefined
 }

@@ -1,6 +1,6 @@
 import { attest, contextualize } from "@ark/attest"
 import { $ark } from "@ark/schema"
-import { type } from "arktype"
+import { scope, type } from "arktype"
 import { withPatternAlgebra } from "arksets/patterns/engine"
 
 contextualize(() => {
@@ -59,6 +59,11 @@ contextualize(() => {
 			attest(type(uuidA).equals(uuidB)).equals(true)
 			attest(type({ id: uuidA }).equals({ id: uuidB })).equals(true)
 			attest(type(uuidA).array().equals(type(uuidB).array())).equals(true)
+			attest(
+				scope({ id: uuidA })
+					.export()
+					.id.equals(scope({ id: uuidB }).export().id)
+			).equals(true)
 			attest(type(/^a/u).equals(/^a/)).equals(true)
 			attest(type(/^.$/).extends(/^.$/u)).equals(true)
 			attest(type("string.uuid").extends(uuidB)).equals(true)

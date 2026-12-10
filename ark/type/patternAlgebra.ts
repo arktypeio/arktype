@@ -1,5 +1,1 @@
-export {
-	installPatternAlgebra,
-	patternAlgebra,
-	withPatternAlgebra
-} from "arksets/patterns/engine"
+export { patternAlgebra } from "arksets/patterns/engine"

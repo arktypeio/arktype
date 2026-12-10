@@ -6,14 +6,11 @@ import {
 	type BaseNode,
 	type BaseRoot,
 	type BaseScope,
-	type ExactLength,
 	type Intersection,
 	type IntersectionContext,
-	type MaxLength,
-	type MinLength,
-	type NotEqualLength,
 	type Pattern,
-	type PatternAlgebra
+	type PatternAlgebra,
+	type PatternLengthConstraint
 } from "@ark/schema"
 import {
 	MAX_PRODUCT_STATES,
@@ -33,34 +30,42 @@ import {
 } from "./automaton.ts"
 import { emitDfaRegex } from "./emit.ts"
 
-const compiledByPattern = new WeakMap<Pattern.Node, SymbolicDfa | null>()
-const canonicalByPattern = new WeakMap<Pattern.Node, SymbolicDfa | null>()
-const boundsByDfa = new WeakMap<SymbolicDfa, LengthBounds | null>()
-// per-scope canonical PatternNode interning keyed by Myhill-Nerode minimal UTF-16 DFA
-const internedByScope = new WeakMap<BaseScope, Map<string, Pattern.Node>>()
-
+const MAX_CACHE_ENTRIES = 4096
 const MAX_CANONICAL_EMIT_LENGTH = 512
 const MAX_DISJOINT_LENGTH_SCAN = 256
 
-export const compilePatternNode = (node: Pattern.Node): SymbolicDfa | null => {
-	let cached = compiledByPattern.get(node)
-	if (cached === undefined) {
-		cached = compileRegexToDfa(node.rule, node.flags)
-		compiledByPattern.set(node, cached)
-	}
-	return cached
+const compiledBySpec = new Map<string, SymbolicDfa | null>()
+const canonicalBySpec = new Map<string, SymbolicDfa | null>()
+// maps Myhill-Nerode canonical UTF-16 DFA key -> canonical Pattern.Inner
+const canonicalInnerByKey = new Map<string, Pattern.Inner>()
+const boundsByDfa = new WeakMap<SymbolicDfa, LengthBounds | null>()
+
+const setBounded = <v>(map: Map<string, v>, key: string, value: v): v => {
+	if (map.size >= MAX_CACHE_ENTRIES) map.delete(map.keys().next().value!)
+	map.set(key, value)
+	return value
 }
 
-// returns the unique Myhill-Nerode canonical minimal UTF-16 DFA for a PatternNode
-const canonicalPatternDfa = (node: Pattern.Node): SymbolicDfa | null => {
-	let cached = canonicalByPattern.get(node)
-	if (cached === undefined) {
-		const raw = compilePatternNode(node)
-		cached = raw ? canonicalizeDfa(raw) : null
-		canonicalByPattern.set(node, cached)
-	}
-	return cached
+const specKey = (rule: string, flags?: string): string =>
+	`${flags ?? ""}\0${rule}`
+
+const compileSpec = (rule: string, flags?: string): SymbolicDfa | null => {
+	const key = specKey(rule, flags)
+	const cached = compiledBySpec.get(key)
+	if (cached !== undefined) return cached
+	return setBounded(compiledBySpec, key, compileRegexToDfa(rule, flags))
 }
+
+const canonicalSpec = (rule: string, flags?: string): SymbolicDfa | null => {
+	const key = specKey(rule, flags)
+	const cached = canonicalBySpec.get(key)
+	if (cached !== undefined) return cached
+	const raw = compileSpec(rule, flags)
+	return setBounded(canonicalBySpec, key, raw ? canonicalizeDfa(raw) : null)
+}
+
+const canonicalPatternDfa = (node: Pattern.Node): SymbolicDfa | null =>
+	canonicalSpec(node.rule, node.flags)
 
 const getLengthBounds = (dfa: SymbolicDfa): LengthBounds | null => {
 	let cached = boundsByDfa.get(dfa)
@@ -71,41 +76,11 @@ const getLengthBounds = (dfa: SymbolicDfa): LengthBounds | null => {
 	return cached
 }
 
-const getScopeInternMap = ($: BaseScope): Map<string, Pattern.Node> => {
-	let map = internedByScope.get($)
-	if (!map) {
-		map = new Map()
-		internedByScope.set($, map)
-	}
-	return map
-}
-
-const combinePatternDfas = (
-	patterns: readonly Pattern.Node[]
-): SymbolicDfa | null => {
-	let combined: SymbolicDfa | null = null
-	for (const p of patterns) {
-		const dfa = canonicalPatternDfa(p)
-		if (!dfa) return null
-		if (!combined) {
-			combined = dfa
-			continue
-		}
-		const next = intersectDfa(combined, dfa, MAX_PRODUCT_STATES)
-		if (!next) return null
-		combined = next
-	}
-	return combined ? minimizeDfa(combined) : null
-}
-
 const reducePattern = (
 	inner: Pattern.Inner,
 	$: BaseScope
 ): Pattern.Node | undefined => {
-	const raw = compileRegexToDfa(inner.rule, inner.flags)
-	if (!raw) return undefined
-
-	const canon = canonicalizeDfa(raw)
+	const canon = canonicalSpec(inner.rule, inner.flags)
 	if (!canon) return undefined
 
 	// universal, empty, and single-string patterns reduce to string / never / unit at intersection level
@@ -117,24 +92,23 @@ const reducePattern = (
 		return undefined
 
 	const key = canonicalDfaKey(canon)
-	const interned = getScopeInternMap($)
-	const isFast = hasFastPatternTest(inner.rule, inner.flags)
-
-	if (!isFast) {
-		const existing = interned.get(key)
-		if (existing) return existing
+	// preserve builtin regexes with dedicated fast runtime validators (isUuid, isIpv4, etc.)
+	if (hasFastPatternTest(inner.rule, inner.flags)) {
+		if (!canonicalInnerByKey.has(key))
+			setBounded(canonicalInnerByKey, key, inner)
+		return undefined
 	}
 
-	// preserve builtin regexes with dedicated fast runtime validators (isUuid, isIpv4, etc.)
-	// while still interning them so equivalent user regexes share the fast node
-	if (isFast) {
-		const fastNode = $.node("pattern", inner, { reduced: true })
-		interned.set(key, fastNode)
-		return fastNode
+	const existing = canonicalInnerByKey.get(key)
+	if (existing) {
+		return existing.rule === inner.rule && existing.flags === inner.flags ?
+				undefined
+			:	$.node("pattern", existing, { reduced: true })
 	}
 
 	// emit from raw u DFA when u-mode is cleaner, or from canonical UTF-16 DFA;
 	// only rewrite rule when emitted canonical regex is at least as compact as input
+	const raw = compileSpec(inner.rule, inner.flags)!
 	const emitted = emitDfaRegex(raw, inner.rule.length)
 	const chosen: Pattern.Inner =
 		(
@@ -146,9 +120,10 @@ const reducePattern = (
 			emitted
 		:	inner
 
-	const node = $.node("pattern", chosen, { reduced: true })
-	interned.set(key, node)
-	return node
+	setBounded(canonicalInnerByKey, key, chosen)
+	return chosen === inner ? undefined : (
+			$.node("pattern", chosen, { reduced: true })
+		)
 }
 
 const reducePatternToRoot = (
@@ -162,27 +137,6 @@ const reducePatternToRoot = (
 	const single = singleStringOf(canon)
 	if (single !== null) return $.node("unit", { unit: single })
 	return undefined
-}
-
-const samePattern = (l: Pattern.Node, r: Pattern.Node): boolean | undefined => {
-	const dfaL = canonicalPatternDfa(l)
-	const dfaR = canonicalPatternDfa(r)
-	if (!dfaL || !dfaR) return false
-	return canonicalDfaKey(dfaL) === canonicalDfaKey(dfaR)
-}
-
-const sameIntersectionPatterns = (
-	l: readonly Pattern.Node[],
-	r: readonly Pattern.Node[]
-): boolean | undefined => {
-	if (l.length === 1 && r.length === 1) {
-		if (l[0].rule === r[0].rule && l[0].flags === r[0].flags) return true
-		return samePattern(l[0], r[0])
-	}
-	const dfaL = combinePatternDfas(l)
-	const dfaR = combinePatternDfas(r)
-	if (!dfaL || !dfaR) return undefined
-	return canonicalDfaKey(dfaL) === canonicalDfaKey(dfaR)
 }
 
 // drops any stacked pattern already implied by the intersection of the others
@@ -210,8 +164,7 @@ const pruneRedundantPatterns = (constraints: BaseConstraint[]): void => {
 				continue
 			}
 			const next = intersectDfa(rest, dfa, MAX_PRODUCT_STATES)
-			if (!next) continue
-			rest = next
+			if (next) rest = next
 		}
 		if (rest && isSubsetDfa(rest, target) === true) removed.add(idx)
 	}
@@ -247,9 +200,8 @@ const intersectPatterns = (
 
 	const minProd = minimizeDfa(prod)
 	const key = canonicalDfaKey(minProd)
-	const interned = getScopeInternMap(ctx.$)
-	const existing = interned.get(key)
-	if (existing) return existing
+	const existing = canonicalInnerByKey.get(key)
+	if (existing) return ctx.$.node("pattern", existing, { reduced: true })
 
 	// if both operands were u-mode, prefer emitting from their u-mode product
 	// when cleaner than expanded UTF-16 surrogate pairs
@@ -257,8 +209,8 @@ const intersectPatterns = (
 		MAX_CANONICAL_EMIT_LENGTH,
 		(l.rule.length + r.rule.length) * 2
 	)
-	const rawL = compilePatternNode(l)
-	const rawR = compilePatternNode(r)
+	const rawL = compileSpec(l.rule, l.flags)
+	const rawR = compileSpec(r.rule, r.flags)
 	let emitted =
 		rawL?.unicode && rawR?.unicode ?
 			(() => {
@@ -267,24 +219,15 @@ const intersectPatterns = (
 			})()
 		:	null
 	emitted ??= emitDfaRegex(minProd, maxLen)
-	if (emitted) {
-		const node = ctx.$.node("pattern", emitted, { reduced: true })
-		interned.set(key, node)
-		return node
-	}
+	if (!emitted) return null
 
-	return null
+	setBounded(canonicalInnerByKey, key, emitted)
+	return ctx.$.node("pattern", emitted, { reduced: true })
 }
-
-type LengthConstraintNode =
-	| ExactLength.Node
-	| MaxLength.Node
-	| MinLength.Node
-	| NotEqualLength.Node
 
 const intersectLength = (
 	pattern: Pattern.Node,
-	length: LengthConstraintNode
+	length: PatternLengthConstraint
 ): BaseNode | Disjoint | null => {
 	const dfa = canonicalPatternDfa(pattern)
 	if (!dfa) return null
@@ -309,16 +252,14 @@ const intersectLength = (
 			)
 		case "exactLength": {
 			if (bounds.min === n && bounds.max === n) return pattern
-			const ok = acceptsExactLength(dfa, bounds, n)
-			return ok === false ?
+			return acceptsExactLength(dfa, bounds, n) === false ?
 					Disjoint.init("assignability", pattern, length)
 				:	null
 		}
 		case "notEqualLength": {
 			if (bounds.min === n && bounds.max === n)
 				return Disjoint.init("assignability", pattern, length)
-			const ok = acceptsExactLength(dfa, bounds, n)
-			return ok === false ? pattern : null
+			return acceptsExactLength(dfa, bounds, n) === false ? pattern : null
 		}
 	}
 }
@@ -327,15 +268,14 @@ const disjointOf = (node: BaseNode): Disjoint | undefined => {
 	if (!node.is("intersection")) return
 	const { inner } = node as Intersection.Node
 	const patterns = inner.pattern
-	if (!patterns || patterns.length === 0) return
+	if (!patterns?.length) return
 
-	const hasLengthBound = Boolean(
-		inner.exactLength ||
-		inner.minLength ||
-		inner.maxLength ||
-		inner.notEqualLength?.length
-	)
-	if (patterns.length === 1 && !hasLengthBound) return
+	const lengthRef =
+		inner.exactLength ??
+		inner.maxLength ??
+		inner.minLength ??
+		inner.notEqualLength?.[0]
+	if (patterns.length === 1 && !lengthRef) return
 
 	let combined: SymbolicDfa | null = null
 	let firstPattern: Pattern.Node | undefined
@@ -353,7 +293,7 @@ const disjointOf = (node: BaseNode): Disjoint | undefined => {
 		if (isEmptyDfa(combined))
 			return Disjoint.init("assignability", firstPattern!, p)
 	}
-	if (!combined || !firstPattern || !hasLengthBound) return
+	if (!combined || !firstPattern || !lengthRef) return
 
 	const bounds = getLengthBounds(combined)
 	if (!bounds) return
@@ -368,28 +308,17 @@ const disjointOf = (node: BaseNode): Disjoint | undefined => {
 		inner.exactLength?.rule ?? Number.POSITIVE_INFINITY,
 		inner.maxLength?.rule ?? Number.POSITIVE_INFINITY
 	)
-	const lengthRef =
-		inner.exactLength ??
-		inner.maxLength ??
-		inner.minLength ??
-		inner.notEqualLength?.[0]
 
 	if (minAllowed > maxAllowed)
-		return Disjoint.init("assignability", firstPattern, lengthRef!)
+		return Disjoint.init("assignability", firstPattern, lengthRef)
 
 	if (maxAllowed - minAllowed <= MAX_DISJOINT_LENGTH_SCAN) {
 		const excluded = new Set(inner.notEqualLength?.map(e => e.rule) ?? [])
-		let anyAccepted = false
 		for (let len = minAllowed; len <= maxAllowed; len++) {
 			if (excluded.has(len)) continue
-			const ok = acceptsExactLength(combined, bounds, len)
-			if (ok !== false) {
-				anyAccepted = true
-				break
-			}
+			if (acceptsExactLength(combined, bounds, len) !== false) return
 		}
-		if (!anyAccepted)
-			return Disjoint.init("assignability", firstPattern, lengthRef!)
+		return Disjoint.init("assignability", firstPattern, lengthRef)
 	}
 }
 
@@ -398,8 +327,6 @@ export { compileRegexToDfa, dfaAccepts } from "./automaton.ts"
 export const patternAlgebra: PatternAlgebra = {
 	reducePattern,
 	reducePatternToRoot,
-	samePattern,
-	sameIntersectionPatterns,
 	pruneRedundantPatterns,
 	intersectPatterns,
 	intersectLength,

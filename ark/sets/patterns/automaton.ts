@@ -27,13 +27,13 @@ import {
 	type RegexAst
 } from "./parse.ts"
 
-export const MAX_NFA_STATES = 4096
-export const MAX_DFA_STATES = 2048
+const MAX_NFA_STATES = 4096
+const MAX_DFA_STATES = 2048
 export const MAX_PRODUCT_STATES = 4096
 const MAX_QUANTIFIER_EXPANSION = 512
 const MAX_EXACT_LENGTH_DP = 512
 
-export type DfaTransition = {
+type DfaTransition = {
 	readonly chars: CharSet
 	readonly to: number
 }
@@ -432,19 +432,10 @@ const determinizeNfa = (
 				stateIdByKey.set(key, targetId)
 				stateSets.push(closure)
 			}
-			let ranges = rangesByTarget.get(targetId)
-			if (!ranges) {
-				ranges = [lo, hi]
-				rangesByTarget.set(targetId, ranges)
-			} else if (ranges[ranges.length - 1] + 1 === lo)
-				ranges[ranges.length - 1] = hi
-			else ranges.push(lo, hi)
+			appendRange(rangesByTarget, targetId, lo, hi)
 		}
 
-		const transitions: DfaTransition[] = []
-		for (const [to, chars] of rangesByTarget) transitions.push({ chars, to })
-		transitions.sort((a, b) => a.chars[0] - b.chars[0])
-		dfaStates.push(transitions)
+		dfaStates.push(toSortedTransitions(rangesByTarget))
 	}
 
 	return trimDfa({
@@ -456,7 +447,7 @@ const determinizeNfa = (
 	})
 }
 
-export const emptyDfa = (unicode: boolean, maxChar: number): SymbolicDfa => ({
+const emptyDfa = (unicode: boolean, maxChar: number): SymbolicDfa => ({
 	unicode,
 	maxChar,
 	start: 0,
@@ -464,7 +455,7 @@ export const emptyDfa = (unicode: boolean, maxChar: number): SymbolicDfa => ({
 	accept: [false]
 })
 
-export const trimDfa = (dfa: SymbolicDfa): SymbolicDfa => {
+const trimDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 	const n = dfa.states.length
 	const reverse: number[][] = Array.from({ length: n }, () => [])
 	for (let q = 0; q < n; q++)
@@ -600,7 +591,7 @@ export const minimizeDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 	})
 }
 
-export const complementDfa = (dfa: SymbolicDfa): SymbolicDfa => {
+const complementDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 	const n = dfa.states.length
 	const full = fullCharSet(dfa.maxChar)
 	let needsSink = false
@@ -640,7 +631,7 @@ export const complementDfa = (dfa: SymbolicDfa): SymbolicDfa => {
 	})
 }
 
-export const unionDfa = (
+const unionDfa = (
 	a: SymbolicDfa,
 	b: SymbolicDfa,
 	maxStates: number = MAX_PRODUCT_STATES
@@ -713,7 +704,7 @@ export const intersectDfa = (
 			states.push([])
 			continue
 		}
-		const rangesByTarget = new Map<number, number[]>()
+		const transitions: DfaTransition[] = []
 		for (let i = 0; i < ta.length; i++) {
 			for (let j = 0; j < tb.length; j++) {
 				const inter = intersectCharSets(ta[i].chars, tb[j].chars)
@@ -728,11 +719,11 @@ export const intersectDfa = (
 					idByKey.set(k, tid)
 					pairs.push([nextA, nextB])
 				}
-				for (let r = 0; r < inter.length; r += 2)
-					appendRange(rangesByTarget, tid, inter[r], inter[r + 1])
+				transitions.push({ chars: inter, to: tid })
 			}
 		}
-		states.push(toSortedTransitions(rangesByTarget))
+		transitions.sort((a, b) => a.chars[0] - b.chars[0])
+		states.push(transitions)
 	}
 
 	return trimDfa({
@@ -774,7 +765,7 @@ const toSortedTransitions = (
 	return out
 }
 
-export const dfaTouchesSurrogates = (dfa: SymbolicDfa): boolean => {
+const dfaTouchesSurrogates = (dfa: SymbolicDfa): boolean => {
 	for (const ts of dfa.states) {
 		for (const t of ts)
 			if (charSetsOverlap(t.chars, SURROGATE_CHAR_SET)) return true
@@ -782,15 +773,7 @@ export const dfaTouchesSurrogates = (dfa: SymbolicDfa): boolean => {
 	return false
 }
 
-export const dfaTouchesHighSurrogates = (dfa: SymbolicDfa): boolean => {
-	for (const ts of dfa.states) {
-		for (const t of ts)
-			if (charSetsOverlap(t.chars, HIGH_SURROGATE_CHAR_SET)) return true
-	}
-	return false
-}
-
-export const dfaTouchesAstral = (dfa: SymbolicDfa): boolean => {
+const dfaTouchesAstral = (dfa: SymbolicDfa): boolean => {
 	for (const ts of dfa.states) {
 		for (const t of ts)
 			if (charSetsOverlap(t.chars, ASTRAL_CHAR_SET)) return true
@@ -851,7 +834,7 @@ export const isSubsetDfa = (
 // lowers ANY u-mode DFA (including astral code points and lone surrogates) into
 // an exact UTF-16 code-unit DFA over [0, 0xffff], so u and non-u patterns share
 // one unified alphabet, length metric, and Myhill-Nerode canonical form
-export const lowerUnicodeToUtf16 = (dfa: SymbolicDfa): SymbolicDfa | null => {
+const lowerUnicodeToUtf16 = (dfa: SymbolicDfa): SymbolicDfa | null => {
 	if (!dfa.unicode) return dfa
 	if (!dfaTouchesSurrogates(dfa) && !dfaTouchesAstral(dfa)) {
 		return {
@@ -1324,7 +1307,8 @@ export const canonicalDfaKey = (dfa: SymbolicDfa): string => {
 }
 
 export const isUniversalDfa = (dfa: SymbolicDfa): boolean => {
-	const utf16 = canonicalizeDfa(dfa)
+	const utf16 =
+		dfa.unicode || dfa.states.length > 1 ? canonicalizeDfa(dfa) : dfa
 	if (!utf16) return false
 	return (
 		utf16.states.length === 1 &&
@@ -1353,17 +1337,3 @@ export const dfaAccepts = (dfa: SymbolicDfa, s: string): boolean => {
 	}
 	return dfa.accept[q]
 }
-
-export const dfaEquals = (
-	a: SymbolicDfa,
-	b: SymbolicDfa
-): boolean | undefined => {
-	const sub1 = isSubsetDfa(a, b)
-	if (sub1 !== true) return sub1
-	return isSubsetDfa(b, a)
-}
-
-export const areCharSetsDisjoint = (a: CharSet, b: CharSet): boolean =>
-	!charSetsOverlap(a, b)
-
-export { charSetsEqual }

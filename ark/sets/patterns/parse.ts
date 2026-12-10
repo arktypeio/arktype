@@ -40,7 +40,7 @@ export type ParsedRegexFlags = {
 	maxChar: number
 }
 
-export type ParsedRegex = {
+type ParsedRegex = {
 	ast: RegexAst
 	flags: ParsedRegexFlags
 }
@@ -59,7 +59,7 @@ const hexValue = (code: number): number =>
 
 const isDecimalDigit = (code: number): boolean => code >= 0x30 && code <= 0x39
 
-export const parseFlags = (flags = ""): ParsedRegexFlags | null => {
+const parseFlags = (flags = ""): ParsedRegexFlags | null => {
 	let ignoreCase = false
 	let multiline = false
 	let dotAll = false
@@ -381,10 +381,14 @@ class RegexParser {
 			case "u": {
 				if (this.flags.unicode && this.source[this.pos + 1] === "{") {
 					const end = this.source.indexOf("}", this.pos + 2)
-					if (end === -1) return this.fail()
-					const hex = this.source.slice(this.pos + 2, end)
-					const cp = Number.parseInt(hex, 16)
-					if (!Number.isFinite(cp) || cp > UNICODE_MAX) return this.fail()
+					if (end === -1 || end === this.pos + 2) return this.fail()
+					let cp = 0
+					for (let i = this.pos + 2; i < end; i++) {
+						const code = this.source.charCodeAt(i)
+						if (!isHexDigit(code)) return this.fail()
+						cp = cp * 16 + hexValue(code)
+						if (cp > UNICODE_MAX) return this.fail()
+					}
 					this.pos = end + 1
 					return cp
 				}
