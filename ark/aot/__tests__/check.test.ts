@@ -134,6 +134,17 @@ export const name = (data: unknown) => {
 		])
 	})
 
+	it("reads a module whose only arktype import is arktype/graph", () => {
+		const root = writeFixture({
+			"main.ts": `import { graph } from "arktype/graph"\nconst Ts = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })\n\t.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })\n\t.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })\nexport const IsoToMs = Ts.project("iso", "ms")\n`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:12  accepted",
+			"main.ts:5:24  accepted",
+			"2 sites in 1 file: 2 accepted (100.0%)"
+		])
+	})
+
 	it("skips what a build wrote, at any depth", () => {
 		const site = `import { type } from "arktype"\nexport const A = type("string")\n`
 		const root = writeFixture({

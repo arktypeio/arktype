@@ -1,6 +1,7 @@
 import { fromHere } from "@ark/fs"
 import type { ArkErrors, BaseNode } from "@ark/schema"
 import { scope, type } from "arktype"
+import { graph } from "arktype/graph"
 
 // natives are parsed from these strings, so only the process needs
 // --allow-natives-syntax
@@ -259,3 +260,25 @@ for (const [name, config] of Object.entries(configs)) {
 }
 
 console.log("🏎️  Resolved scope configs have fast properties!")
+
+console.log(
+	"\n⏱️  Checking that Graph carriers have fast properties and share one V8 map...\n"
+)
+
+const g1 = graph({ a: "string", b: "number" }).edge("a", "b", s => s.length)
+const g2 = graph({ iso: "string.date.iso", ms: "number.integer" })
+	.edge("iso", "ms", {
+		to: s => Date.parse(s),
+		from: n => new Date(n).toISOString()
+	})
+	.label("ts")
+
+for (const [name, g] of [
+	["a plain graph", g1],
+	["a labeled graph", g2]
+] as const)
+	if (!hasFastProperties(g)) throw new Error(`⚠️  ${name} has slow properties.`)
+if (!haveSameMap(g1, g2))
+	throw new Error("⚠️  Graph instances have different V8 maps.")
+
+console.log("🏎️  Graph carriers have fast properties and one map!")

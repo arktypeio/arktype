@@ -531,6 +531,60 @@ console.log(JSON.stringify(encoded), refused instanceof type.errors && refused.s
 		attest(run(await bundlers.esbuild({ cwd: root }, root))).equals(plain)
 	})
 
+	it("esbuild projects and encodes graphs and prunes arktype/graph", async () => {
+		const root = writeFixture(
+			{
+				"graphs.ts": `import { graph } from "arktype/graph"
+export const Ts = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+`,
+				"main.ts": `import { type } from "arktype"
+import { graph } from "arktype/graph"
+import { Ts } from "./graphs.ts"
+
+const Event = type({ name: "string", at: Ts })
+const EventGraph = graph
+	.lift(Event)
+	.vertex("json", "string.json")
+	.edge("json", "iso", {
+		to: s => JSON.parse(s),
+		from: v => JSON.stringify(v)
+	})
+
+const isoToMs = Event.project("iso", "ms")
+const msToIso = isoToMs.encode
+const fromJson = EventGraph.project("json", "date")
+const toJson = fromJson.encode
+const iso = Ts.vertices.iso("1970-01-01T00:00:00.001Z")
+const ms = isoToMs({ name: "launch", at: iso })
+const back = msToIso(ms)
+const parsed = fromJson('{"name":"launch","at":"1970-01-01T00:00:00.005Z"}')
+const wire = toJson(parsed)
+console.log(JSON.stringify([ms, back, parsed.at.getTime(), wire]))
+`
+			},
+			tempPath("graphImported")
+		)
+		const plain = runPlain(root)
+		attest(plain)
+			.snap(`[{"name":"launch","at":1},{"name":"launch","at":"1970-01-01T00:00:00.001Z"},5,"{\\"name\\":\\"launch\\",\\"at\\":\\"1970-01-01T00:00:00.005Z\\"}"]
+`)
+		const bundled = await bundlers.esbuild({ cwd: root }, root)
+		attest(bundled.includes("arktype/graph")).equals(false)
+		attest(run(bundled)).equals(plain)
+	})
+
 	it("esbuild writes no NUL into its output", async () => {
 		const standalone = await bundlers.esbuild({}, app, false)
 		attest(standalone.includes("~arktype/")).equals(true)

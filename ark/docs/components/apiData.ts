@@ -1603,6 +1603,22 @@ export const apiDocsByGroup: ApiDocsByGroup = {
                 ]
             ],
             "example": "import { codec } from \"arktype/codecs\"\n\nconst EpochMs = codec(\"number.integer\", \"Date\", {\n    decode: n => new Date(n),\n    encode: d => d.getTime()\n})\nconst Event = type({ name: \"string\", at: EpochMs })\n// { name: \"launch\", at: 0 }\nconst encoded = Event.encode({ name: \"launch\", at: new Date(0) })"
+        },
+        {
+            "group": "Morphs",
+            "name": "project",
+            "summary": [
+                {
+                    "kind": "text",
+                    "value": "project embedded representation graphs from one vertex to another"
+                }
+            ],
+            "notes": [],
+            "params": [
+                "from",
+                "to"
+            ],
+            "example": "import { graph } from \"arktype/graph\"\n\nconst Timestamp = graph({ iso: \"string.date.iso\", ms: \"number.integer\", date: \"Date\" })\n    .edge(\"iso\", \"date\", { to: s => new Date(s), from: d => d.toISOString() })\n    .edge(\"ms\", \"date\", { to: n => new Date(n), from: d => d.getTime() })\nconst Event = type({ name: \"string\", at: Timestamp })\nconst isoToMs = Event.project(\"iso\", \"ms\")"
         }
     ],
     "Comparison": [

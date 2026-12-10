@@ -458,6 +458,7 @@ export const appendSourceMap = (
 export const runtimeSpecifiers = [
 	"arktype",
 	"arktype/codecs",
+	"arktype/graph",
 	"arktype/config",
 	"arktype/errors",
 	"arktype/mutatesInput"

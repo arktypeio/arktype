@@ -1,6 +1,7 @@
 import { unset } from "@ark/util"
 import * as arktypeExports from "arktype"
 import * as arktypeCodecs from "arktype/codecs"
+import * as arktypeGraph from "arktype/graph"
 import type { ParseResult } from "./ParseResult.tsx"
 import type { TraverseResult } from "./TraverseResult.tsx"
 import {
@@ -16,8 +17,12 @@ export interface ExecutionResult {
 	js?: string
 }
 
-if (!("type" in globalThis) || !("codec" in globalThis))
-	Object.assign(globalThis, arktypeExports, arktypeCodecs)
+if (
+	!("type" in globalThis) ||
+	!("codec" in globalThis) ||
+	!("graph" in globalThis)
+)
+	Object.assign(globalThis, arktypeExports, arktypeCodecs, arktypeGraph)
 
 // an import declaration from the start of a line to the end of the one its
 // specifier is on: `import` then, unless it's for side effects alone, a clause

@@ -81,23 +81,11 @@ const check1 = function (data, ctx) {
 }
 
 const check2 = function (data, ctx) {
-	for (;;) {
-		if (!((check4(data.radius)))) {
-			break
-		}
-		return true
-	}
-	return false
+	return (((check4(data.radius))))
 }
 
 const check3 = function (data, ctx) {
-	for (;;) {
-		if (!((check4(data.side)))) {
-			break
-		}
-		return true
-	}
-	return false
+	return (((check4(data.side))))
 }
 
 const check4 = function (data, ctx) {
@@ -690,7 +678,7 @@ const out = User(data)
 if (out instanceof type.errors) console.error(out.summary)
 ```
 
-Scopes, Modules, Generics, cyclic Types, `match`, `type.fn` and [codecs](https://arktype.io/docs/codecs) are precompiled too. A Module becomes a plain object of its validators, and a Scope or Generic an empty object, since resolving an alias or instantiating a Generic needs arktype. A call to `define`, which returns its argument, is replaced by the argument.
+Scopes, Modules, Generics, cyclic Types, `match`, `type.fn`, [codecs](https://arktype.io/docs/codecs) and [representation graphs](https://arktype.io/docs/graphs) are precompiled too. A Module becomes a plain object of its validators, and a Scope or Generic an empty object, since resolving an alias or instantiating a Generic needs arktype. A call to `define`, which returns its argument, is replaced by the argument.
 
 A definition holding functions, like a narrow, a morph or a class, becomes a call to a factory passing each one where the definition was written. The factory checks at creation that each class, and each function another module supplies, is what its code was compiled for, and throws if not.
 
@@ -712,7 +700,7 @@ The build resolves an import as TypeScript does, and where that fails, a bundler
 
 The members that exist only as types, `infer`, `inferIn`, `inferOut`, `inferIntrospectableOut` and `t`, are `undefined` on a Type too, so reading one is never reported, as in `typeof User.infer.address`.
 
-Composing inside a definition is fine, since the build evaluates it: `export const Admin = User.and({ role: "'admin'" })` is precompiled to a validator of its own, as is composing the Type a call to a helper returns, like `addressOf(saved).or("undefined")`. Where the build refused the definition of `User` itself, the read is reported as ``User.and composes `User`, which can't be precompiled``, under the reasons of that definition's own report. So is [`.encode`](https://arktype.io/docs/codecs#precompiling) wherever the build sees it read, like `const encode = (event: unknown) => Event.encode(event)`, where its module imports `arktype/codecs`.
+Composing inside a definition is fine, since the build evaluates it: `export const Admin = User.and({ role: "'admin'" })` is precompiled to a validator of its own, as is composing the Type a call to a helper returns, like `addressOf(saved).or("undefined")`. Where the build refused the definition of `User` itself, the read is reported as ``User.and composes `User`, which can't be precompiled``, under the reasons of that definition's own report. So is [`.encode`](https://arktype.io/docs/codecs#precompiling) wherever the build sees it read, like `const encode = (event: unknown) => Event.encode(event)`, where its module imports `arktype/codecs`, and [`.project()`](https://arktype.io/docs/graphs#precompiling) where its module imports `arktype/graph`.
 
 A validator and its members are frozen, except a Date or RegExp it holds, unless the build sets [`freeze: false`](https://arktype.io/docs/precompile/options#freeze), as a [production build](https://arktype.io/docs/precompile/options#production-builds) does by default.
 
@@ -2023,9 +2011,7 @@ export const appRouter = t.router({
 
 // router.d.ts, from tsc
 export declare const appRouter: import("@trpc/server").TRPCBuiltRouter<
-	{
-		/* ... */
-	},
+	{/* ... */},
 	import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		createUser: import("@trpc/server").TRPCMutationProcedure<{
 			input: {
@@ -2042,9 +2028,7 @@ export declare const appRouter: import("@trpc/server").TRPCBuiltRouter<
 
 // router.d.ts, from ark declare
 export declare const appRouter: import("@trpc/server").TRPCBuiltRouter<
-	{
-		/* ... */
-	},
+	{/* ... */},
 	import("@trpc/server").TRPCDecorateCreateRouterOptions<{
 		createUser: import("@trpc/server").TRPCMutationProcedure<{
 			input: import("./~arktype.js").User

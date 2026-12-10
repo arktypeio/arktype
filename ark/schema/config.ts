@@ -55,6 +55,7 @@ export interface ArkSchemaRegistry extends ArkRegistry {
 	nodesById: typeof nodesById
 	sets?: SetEngine
 	encode?: (node: BaseRoot) => BaseRoot
+	project?: (node: BaseRoot, from: string, to?: string) => BaseRoot
 	inPlace?: InPlaceTransforms
 	// standalone builds check a default where its Type is created
 	deferDefaultCheck?:
