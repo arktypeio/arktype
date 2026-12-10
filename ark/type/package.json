@@ -33,6 +33,7 @@
 	"sideEffects": [
 		"./index.ts",
 		"./codecs.ts",
+		"./graph.ts",
 		"./config.ts",
 		"./errors.ts",
 		"./mutatesInput.ts",
@@ -49,6 +50,7 @@
 		"./runtimeDevelopment.ts",
 		"./out/index.js",
 		"./out/codecs.js",
+		"./out/graph.js",
 		"./out/config.js",
 		"./out/errors.js",
 		"./out/mutatesInput.js",
@@ -74,6 +76,9 @@
 		"*": {
 			"codecs": [
 				"./out/codecs.d.ts"
+			],
+			"graph": [
+				"./out/graph.d.ts"
 			],
 			"config": [
 				"./out/config.d.ts"
@@ -145,6 +150,10 @@
 		"./codecs": {
 			"ark-ts": "./codecs.ts",
 			"default": "./out/codecs.js"
+		},
+		"./graph": {
+			"ark-ts": "./graph.ts",
+			"default": "./out/graph.js"
 		},
 		"./config": {
 			"ark-ts": "./config.ts",

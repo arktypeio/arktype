@@ -57,6 +57,7 @@ export interface ArkSchemaRegistry extends ArkRegistry {
 	// installed by arktype/patterns
 	patterns?: PatternAlgebra | undefined
 	encode?: (node: BaseRoot) => BaseRoot
+	project?: (node: BaseRoot, from: string, to?: string) => BaseRoot
 	inPlace?: InPlaceTransforms
 	// standalone builds check a default where its Type is created
 	deferDefaultCheck?:

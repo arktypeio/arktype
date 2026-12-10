@@ -1,6 +1,7 @@
 import {
 	$ark,
 	encodeWithoutCodecsMessage,
+	projectWithoutGraphMessage,
 	hasArkKind,
 	holeNameMarker,
 	writeMissingImportMessage,
@@ -343,6 +344,7 @@ import {
 	writeVariantOption,
 	withAllowUnsafe,
 	codecsImportHint,
+	graphImportHint,
 	unwrittenHint
 } from "./messages.ts"
 import {
@@ -874,6 +876,7 @@ export class Precompiler {
 			module => this.readsOf(module),
 			// arktype throws reading .encode in a program built on it
 			module => this.mode !== "standalone" || this.importsCodecs(module),
+			module => this.mode !== "standalone" || this.importsGraph(module),
 			module =>
 				this.importsPatterns(module.id) ||
 				(this.config !== undefined && this.importsPatterns(this.config))
@@ -7458,6 +7461,8 @@ export class Precompiler {
 			const hint =
 				site.parseError.message === encodeWithoutCodecsMessage ?
 					codecsImportHint
+				: site.parseError.message === projectWithoutGraphMessage ?
+					graphImportHint
 				:	hintsByRule.parse
 			result.push(
 				this.diagnostic(
@@ -7553,6 +7558,10 @@ export class Precompiler {
 	// encoding imports it itself, as one a test loads alone must
 	private importsCodecs(module: SourceModule): boolean {
 		return this.importsSpecifier(module.id, codecsSpecifier)
+	}
+
+	private importsGraph(module: SourceModule): boolean {
+		return this.importsSpecifier(module.id, graphSpecifier)
 	}
 
 	private importsPatterns(id: string): boolean {
@@ -9077,14 +9086,16 @@ const sharedSchemaExports = Object.keys(runtimeExports).filter(
 // import of arktype/codecs, either failing the build whatever the build reads
 const isEncodingError = (e: Error) =>
 	e.message.startsWith(writeMissingInverseMessage("")) ||
-	e.message === encodeWithoutCodecsMessage
+	e.message === encodeWithoutCodecsMessage ||
+	e.message === projectWithoutGraphMessage
 
-const codecsSpecifier = /^(?:arktype|@ark\/type)\/codecs$/
+const codecsSpecifier = /^(?:arktype|@ark\/type)\/(?:codecs|graph)$/
+const graphSpecifier = /^(?:arktype|@ark\/type)\/graph$/
 const patternsSpecifier = /^(?:arktype|@ark\/type)\/patterns$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|patterns|regex))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|graph|patterns|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g

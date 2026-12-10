@@ -319,7 +319,11 @@ export const writeImportsAhead = (
 }
 
 // entries whose exports only sites read, so a standalone build drops them
-const prunedSpecifiers: unknown[] = ["arktype", "arktype/codecs"]
+const prunedSpecifiers: unknown[] = [
+	"arktype",
+	"arktype/codecs",
+	"arktype/graph"
+]
 
 // whether a span is replaced by a folded site rather than surviving in one of
 // its kept runtime holes (accounting for nested folded sites inside holes)

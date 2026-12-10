@@ -57,6 +57,7 @@ const copyDtsTree = (
 
 const schemaSubpaths: Record<string, string> = {
 	codecs: "codecs.js",
+	graph: "graph.js",
 	config: "config.js",
 	errors: "errors.js",
 	i18n: "i18n.js",

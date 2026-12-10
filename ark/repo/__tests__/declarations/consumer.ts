@@ -31,6 +31,7 @@ import {
 	type ScopeParser
 } from "arktype"
 import { codec } from "arktype/codecs"
+import { graph, project } from "arktype/graph"
 import {
 	describeCause,
 	describeMissing,
@@ -84,6 +85,28 @@ export const EpochMs = codec("number.integer", "Date", {
 	decode: n => new Date(n),
 	encode: d => d.getTime()
 })
+export const TimestampGraph = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+export const EventWithGraph = type({ name: "string", at: TimestampGraph })
+export const EventProjected = EventWithGraph.project("iso", "ms")
+export const LiftedGraph = graph
+	.lift(EventWithGraph)
+	.vertex("json", "string.json")
+	.edge("json", "iso", {
+		to: s => JSON.parse(s),
+		from: v => JSON.stringify(v)
+	})
 
 export const types = scope({ id: "string", user: { id: "id" } })
 export const scopeCfg = types.config
@@ -155,6 +178,8 @@ export const kwFormData = keywords.FormData
 export const arkScope = ark
 export const scopeFn = scope
 export const codecFn = codec
+export const graphFn = graph
+export const projectFn = project
 export const typeFn = type
 export const typeModule = type.module
 export const typeSchema = type.schema

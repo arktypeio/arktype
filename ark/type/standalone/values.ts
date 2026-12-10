@@ -6,6 +6,7 @@ import {
 	type BaseNode,
 	type BaseRoot
 } from "@ark/schema"
+import { graphsByCarrier } from "@ark/schema/internal"
 import {
 	appendStringifiedKey,
 	cached,
@@ -278,6 +279,8 @@ export const holdsLocal = (
 		return value.includes(holeNameMarker) && !printsOnlyCells(value, cells)
 	const made = madeMorphs.get(value as never)
 	if (made) return made[1].some(arg => holdsLocal(arg, cells, seen))
+	const graph = graphsByCarrier.get(value as never)
+	if (graph) return graph.edgeMorphs().some(arg => holdsLocal(arg, cells, seen))
 	if (isHole(value)) return true
 	if (!hasDomain(value, "object") || isNode(value) || !isPlainLiteral(value))
 		return false

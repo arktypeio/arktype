@@ -18,7 +18,7 @@ const out = User(data)
 if (out instanceof type.errors) console.error(out.summary)
 ```
 
-Scopes, Modules, Generics, cyclic Types, `match`, `type.fn` and [codecs](/docs/codecs) are precompiled too. A Module becomes a plain object of its validators, and a Scope or Generic an empty object, since resolving an alias or instantiating a Generic needs arktype. A call to `define`, which returns its argument, is replaced by the argument.
+Scopes, Modules, Generics, cyclic Types, `match`, `type.fn`, [codecs](/docs/codecs) and [representation graphs](/docs/graphs) are precompiled too. A Module becomes a plain object of its validators, and a Scope or Generic an empty object, since resolving an alias or instantiating a Generic needs arktype. A call to `define`, which returns its argument, is replaced by the argument.
 
 A definition holding functions, like a narrow, a morph or a class, becomes a call to a factory passing each one where the definition was written. The factory checks at creation that each class, and each function another module supplies, is what its code was compiled for, and throws if not.
 
@@ -40,7 +40,7 @@ The build resolves an import as TypeScript does, and where that fails, a bundler
 
 The members that exist only as types, `infer`, `inferIn`, `inferOut`, `inferIntrospectableOut` and `t`, are `undefined` on a Type too, so reading one is never reported, as in `typeof User.infer.address`.
 
-Composing inside a definition is fine, since the build evaluates it: `export const Admin = User.and({ role: "'admin'" })` is precompiled to a validator of its own, as is composing the Type a call to a helper returns, like `addressOf(saved).or("undefined")`. Where the build refused the definition of `User` itself, the read is reported as ``User.and composes `User`, which can't be precompiled``, under the reasons of that definition's own report. So is [`.encode`](/docs/codecs#precompiling) wherever the build sees it read, like `const encode = (event: unknown) => Event.encode(event)`, where its module imports `arktype/codecs`.
+Composing inside a definition is fine, since the build evaluates it: `export const Admin = User.and({ role: "'admin'" })` is precompiled to a validator of its own, as is composing the Type a call to a helper returns, like `addressOf(saved).or("undefined")`. Where the build refused the definition of `User` itself, the read is reported as ``User.and composes `User`, which can't be precompiled``, under the reasons of that definition's own report. So is [`.encode`](/docs/codecs#precompiling) wherever the build sees it read, like `const encode = (event: unknown) => Event.encode(event)`, where its module imports `arktype/codecs`, and [`.project()`](/docs/graphs#precompiling) where its module imports `arktype/graph`.
 
 A validator and its members are frozen, except a Date or RegExp it holds, unless the build sets [`freeze: false`](/docs/precompile/options#freeze), as a [production build](/docs/precompile/options#production-builds) does by default.
 

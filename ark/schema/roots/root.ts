@@ -97,6 +97,10 @@ import type { Union } from "./union.ts"
 export const encodeWithoutCodecsMessage =
 	'.encode requires import "arktype/codecs"'
 
+// arktype/graph installs graph projection, so an app that doesn't project doesn't ship it
+export const projectWithoutGraphMessage =
+	'.project requires import "arktype/graph"'
+
 export interface InternalRootDeclaration extends BaseNodeDeclaration {
 	kind: RootKind
 }
@@ -553,6 +557,14 @@ export abstract class BaseRoot<
 
 	get encode(): BaseRoot {
 		return ($ark.encode ?? throwParseError(encodeWithoutCodecsMessage))(this)
+	}
+
+	project(from: string, to?: string): BaseRoot {
+		return ($ark.project ?? throwParseError(projectWithoutGraphMessage))(
+			this,
+			from,
+			to
+		)
 	}
 
 	rawPipeOnce(morph: Morph): BaseRoot {
