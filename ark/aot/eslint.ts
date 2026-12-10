@@ -214,3 +214,9 @@ export const configs: Record<string, Linter.Config> = {
 		}
 	}
 }
+
+// a published plugin is its package's default export, with its configs on it,
+// which is what tools that load a plugin by name, like oxlint's jsPlugins, read
+plugin.configs = configs
+
+export default plugin
