@@ -70,6 +70,11 @@ const schemaSubpaths: Record<string, string> = {
 	internal: "internal.js"
 }
 
+const setsSubpaths: Record<string, string> = {
+	patterns: "patterns.js",
+	"patterns/engine": "patterns/engine.js"
+}
+
 const resolveInlinedDtsTarget = (
 	specifier: string,
 	targets: Partial<Record<PackageScope, string>>
@@ -80,6 +85,8 @@ const resolveInlinedDtsTarget = (
 		if (!sub) return join(base, "index.js")
 		if (scope === "schema" && sub in schemaSubpaths)
 			return join(base, schemaSubpaths[sub])
+		if (scope === "sets" && sub in setsSubpaths)
+			return join(base, setsSubpaths[sub])
 		if (sub === "internal") return join(base, "internal.js")
 		if (sub.startsWith("internal/"))
 			return join(base, sub.slice("internal/".length).replace(/\.ts$/, ".js"))

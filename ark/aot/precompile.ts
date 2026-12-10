@@ -815,6 +815,7 @@ export class Precompiler {
 	>()
 	private inertByModule = new WeakMap<SourceModule, boolean>()
 	private namesArkById: Record<string, boolean> = Object.create(null)
+	private importsPatternsById: Record<string, boolean> = Object.create(null)
 	private valueSpecifiersById: Record<
 		string,
 		[source: string, specifiers: ReadonlySet<string> | undefined]
@@ -875,7 +876,10 @@ export class Precompiler {
 			module => this.readsOf(module),
 			// arktype throws reading .encode in a program built on it
 			module => this.mode !== "standalone" || this.importsCodecs(module),
-			module => this.mode !== "standalone" || this.importsGraph(module)
+			module => this.mode !== "standalone" || this.importsGraph(module),
+			module =>
+				this.importsPatterns(module.id) ||
+				(this.config !== undefined && this.importsPatterns(this.config))
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -2910,6 +2914,7 @@ export class Precompiler {
 		this.interpreter.forget(dropped)
 		if (files.length) {
 			this.namesArkById = Object.create(null)
+			this.importsPatternsById = Object.create(null)
 			this.componentsById = Object.create(null)
 			this.onCycleById = Object.create(null)
 			this.loadedBeforeConfigure = undefined
@@ -7559,6 +7564,13 @@ export class Precompiler {
 		return this.importsSpecifier(module.id, graphSpecifier)
 	}
 
+	private importsPatterns(id: string): boolean {
+		return (this.importsPatternsById[id] ??= this.importsSpecifier(
+			id,
+			patternsSpecifier
+		))
+	}
+
 	private importsSpecifier(id: string, specifier: RegExp): boolean {
 		return this.importClosureOf(id).some(reachedId => {
 			const reached = this.graph.moduleOf(reachedId)
@@ -7585,6 +7597,19 @@ export class Precompiler {
 		return module instanceof SourceModule ? this.importsIn(module) : []
 	}
 
+	private isErased(statement: Node, module: SourceModule): boolean {
+		return (
+			statement.type === "ImportDeclaration" ? !this.isKept(statement, module)
+			: statement.type === "ExportNamedDeclaration" ?
+				statement.exportKind === "type" ||
+				(!!statement.specifiers.length &&
+					statement.specifiers.every(
+						specifier => specifier.exportKind === "type"
+					))
+			:	isTypeOnly(statement)
+		)
+	}
+
 	private importsIn(
 		module: SourceModule
 	): [target: string, isErased: boolean][] {
@@ -7595,7 +7620,7 @@ export class Precompiler {
 			const target = this.graph.host.resolve(
 				specifier,
 				module.id,
-				() => !isTypeOnly(statement)
+				() => !this.isErased(statement, module)
 			)
 			if (target && this.graph.isFollowed(target))
 				result.push([target, isTypeOnly(statement)])
@@ -9066,10 +9091,11 @@ const isEncodingError = (e: Error) =>
 
 const codecsSpecifier = /^(?:arktype|@ark\/type)\/(?:codecs|graph)$/
 const graphSpecifier = /^(?:arktype|@ark\/type)\/graph$/
+const patternsSpecifier = /^(?:arktype|@ark\/type)\/patterns$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|graph|regex))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|graph|patterns|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g

@@ -139,7 +139,7 @@ export const parseObject = (def: object, ctx: BaseParseContext): BaseRoot => {
 						ctx.$.node("pattern", constraintInputOf("pattern", def as RegExp))
 					]
 				},
-				{ reduced: true }
+				$ark.patterns ? undefined : { reduced: true }
 			)
 		case "Function": {
 			if (hasArkKind(def, "root")) {

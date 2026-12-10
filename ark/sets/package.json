@@ -19,6 +19,12 @@
 	"types": "./out/index.d.ts",
 	"typesVersions": {
 		"*": {
+			"patterns": [
+				"./out/patterns.d.ts"
+			],
+			"patterns/engine": [
+				"./out/patterns/engine.d.ts"
+			],
 			"internal": [
 				"./out/internal.d.ts"
 			],
@@ -31,6 +37,14 @@
 		".": {
 			"ark-ts": "./index.ts",
 			"default": "./out/index.js"
+		},
+		"./patterns": {
+			"ark-ts": "./patterns.ts",
+			"default": "./out/patterns.js"
+		},
+		"./patterns/engine": {
+			"ark-ts": "./patterns/engine.ts",
+			"default": "./out/patterns/engine.js"
 		},
 		"./internal": {
 			"ark-ts": "./internal.ts",

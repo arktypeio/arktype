@@ -21,6 +21,7 @@ import {
 	type setImplementationOf
 } from "../implement.ts"
 import {
+	disjointOf,
 	intersectOrPipeNodes,
 	listsKeysAlike,
 	sameBoundUnits
@@ -101,7 +102,7 @@ export const constrainIntersection = (
 	})
 	if (result instanceof Disjoint) return result
 	return (
-		$ark.sets!.disjointOf?.(result) ??
+		disjointOf(result) ??
 		((
 			l.equals(result) && listsKeysAlike(l, result) && sameBoundUnits(l, result)
 		) ?
@@ -145,12 +146,29 @@ const intersectIntersections = (
 		if (disjoint) return disjoint
 	}
 
+	const roots: BaseRoot[] = []
+	if ($ark.patterns) {
+		const isSingle = !lBasis && !lConstraints.length
+		for (const constraints of [lConstraints, rConstraints]) {
+			for (let i = 0; i < constraints.length; i++) {
+				const c = constraints[i]
+				if (!c.is("pattern")) continue
+				const root = $ark.patterns.reducePatternToRoot(c, ctx.$)
+				if (!root) continue
+				constraints.splice(i--, 1)
+				if (root.isUnknown()) continue
+				if (isSingle && root.isNever()) return root
+				roots.push(root)
+			}
+		}
+	}
+
 	return intersectConstraints({
 		kind: "intersection",
 		baseInner,
 		l: lConstraints,
 		r: rConstraints,
-		roots: [],
+		roots,
 		ctx
 	})
 }
