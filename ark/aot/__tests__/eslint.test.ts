@@ -1,6 +1,10 @@
 import { attest, contextualize } from "@ark/attest"
 import { fromHere } from "@ark/fs"
-import { closePrecompilers, configs } from "@ark/aot/eslint"
+import eslintPlugin, {
+	closePrecompilers,
+	configs,
+	plugin
+} from "@ark/aot/eslint"
 import { Linter } from "eslint"
 import { readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -32,6 +36,13 @@ const lint = (
 		)
 
 contextualize(() => {
+	it("default-exports the plugin with its configs, for tools that load it by name", () => {
+		attest(eslintPlugin === plugin).equals(true)
+		attest(eslintPlugin.configs?.recommended === configs.recommended).equals(
+			true
+		)
+	})
+
 	it("lints TypeScript files with the recommended configuration alone", () => {
 		attest(
 			new Linter({ configType: "flat", cwd: fromHere("checked") })
