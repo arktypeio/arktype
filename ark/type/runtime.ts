@@ -1295,6 +1295,17 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	setPrototypeOf(Unread.prototype, Ctx.prototype)
 	// keeps the prototype's own constructor, still not enumerable
 	Unread.prototype.constructor = Ctx
+	// prime mutable nullable fields on Unread and ArkIssue maps once so later
+	// firstIssue writes never invalidate dependent TurboFan code mid-run
+	const seed = new Unread(0, 0, () => true)
+	seed._f = []
+	seed._1 = {
+		code: "domain",
+		path: [],
+		data: 0,
+		expected: "",
+		message: ""
+	} as never
 	return Unread as never
 }
 
@@ -1355,147 +1366,25 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
-const copyFirstPath = (p: readonly PropertyKey[]): PropertyKey[] => {
-	const n = p.length
-	if (n === 0) return []
-	if (n === 1) return [p[0]]
-	if (n === 2) return [p[0], p[1]]
-	if (n === 3) return [p[0], p[1], p[2]]
-	return p.slice()
-}
-
-const copyFirstPathWith = (
-	p: readonly PropertyKey[],
-	k: PropertyKey
-): PropertyKey[] => {
-	const n = p.length
-	if (n === 0) return [k]
-	if (n === 1) return [p[0], k]
-	if (n === 2) return [p[0], p[1], k]
-	if (n === 3) return [p[0], p[1], p[2], k]
-	const out = p.slice()
-	out.push(k)
-	return out
-}
-
-class FirstCtx implements FailureContext {
-	_p: PropertyKey[]
-	_1: ArkIssue | undefined
-	_l: ArkIssue[] | undefined
-
-	constructor() {
-		this._p = []
-		this._1 = undefined
-		this._l = undefined
-	}
-
-	get failFast(): true {
-		return true
-	}
-
-	get _(): ArkIssue[] {
-		return (this._l ??= this._1 ? [this._1] : [])
-	}
-
-	_e(
-		data: unknown,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		const issue: ArkIssue = {
-			code,
-			path: copyFirstPath(this._p),
-			data,
-			expected,
-			message
-		}
-		this._1 = issue
-		if (text) text(issue)
-		return true
-	}
-
-	_ek(
-		data: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		missing = expected
-	): true {
-		const value = (data as Record<PropertyKey, unknown>)[key]
-		const isMissing = value === undefined && !(key in (data as object))
-		this._1 = {
-			code: isMissing ? "required" : code,
-			path: copyFirstPathWith(this._p, key),
-			data: isMissing ? data : value,
-			expected: isMissing ? missing : expected,
-			message: undefined
-		}
-		return true
-	}
-
-	_ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		const issue: ArkIssue = {
-			code,
-			path: copyFirstPathWith(this._p, key),
-			data: value,
-			expected,
-			message
-		}
-		this._1 = issue
-		if (text) text(issue)
-		return true
-	}
-
-	_k(
-		apply: CompactApply,
-		data: unknown,
-		key: PropertyKey,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): boolean | undefined {
-		this._p.push(key)
-		const value = (data as Record<PropertyKey, unknown>)[key]
-		const stops =
-			(
-				value === undefined &&
-				arguments.length > 3 &&
-				!(key in (data as object))
-			) ?
-				this._e(data, "required", expected, message, text)
-			:	!apply(value, this)
-		this._p.pop()
-		return stops
-	}
-}
-
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
- * only it, walking their data until it fails.
+ * only it, walking their data until it fails. Uses ArkErrors with first-only
+ * mode so error walkers stay monomorphic on one ctx map across full and first-issue walks.
  */
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const ctx = new FirstCtx()
+	const ctx = new ArkErrors()
+	ctx._s = 1
 	unread._a(unread._d, ctx)
-	const issue: ArkIssue = ctx._1 ??
-		ctx._l?.[0] ?? {
-			code: "predicate",
-			path: [],
-			data: unread._d,
-			expected: "valid",
-			message: "is invalid"
-		}
+	const issue: ArkIssue = ctx._[0] ?? {
+		code: "predicate",
+		path: [],
+		data: unread._d,
+		expected: "valid",
+		message: "is invalid"
+	}
 	issue.message ??= messageOf(issue)
 	return (unread._1 = issue as WrittenIssue)
 }

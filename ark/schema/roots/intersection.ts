@@ -362,10 +362,11 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 									const keys = struct.props
 										.filter(p => typeof p.key === "string")
 										.map(p => `case ${js.serialize(p.key)}:`)
-									if (keys.length)
+									if (keys.length) {
 										js.block("switch (k)", () =>
 											js.line(`${keys.join(" ")} continue`)
 										)
+									}
 									js.return(false)
 								})
 								js.return(true)

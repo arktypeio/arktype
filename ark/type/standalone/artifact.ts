@@ -108,7 +108,11 @@ import {
 	rootUnitsOf,
 	unitOf
 } from "./compilers.ts"
-import { directTransformFlags, hasDirectFused, isNumericParseMorph } from "./direct.ts"
+import {
+	directTransformFlags,
+	hasDirectFused,
+	isNumericParseMorph
+} from "./direct.ts"
 import {
 	reachesFailingMorph,
 	selfTreeFastPathOf,
@@ -3174,6 +3178,41 @@ return namespace`
 				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
+				if (unreads && !this.baking.shortest) {
+					return [
+						this.emitApplier({
+							readsAllows,
+							// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
+							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
+	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+}, applyFrom = (i, data, ctx) => {
+	const p = ctx._p ?? ctx.path
+	p.push(i)
+	const ok0 = applyElement(data[i], ctx)
+	p.pop()
+	if (!ok0) return false
+	for (let j = i + 1; j < data.length; j++) {
+		if (!allowsElement(data[j])) {
+			p.push(j)
+			const ok = applyElement(data[j], ctx)
+			p.pop()
+			if (!ok) return false
+		}
+	}
+	return true
+}`,
+							apply: `(data, ...args) => {
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args, onFail${passedCtx})
+	const i = rejectedIn(data)
+	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args, onFail${passedCtx})
+}`,
+							args,
+							local
+						}),
+						args,
+						true
+					]
+				}
 				return [
 					this.emitApplier({
 						readsAllows,
@@ -3396,7 +3435,9 @@ return namespace`
 						"node",
 						...reads,
 						...(/\bTransformErrors\b/.test(apply) ?
-							[`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`]
+							[
+								`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`
+							]
 						:	[]),
 						...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
 						"_ip = runtime.inProgress",

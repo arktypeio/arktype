@@ -1436,7 +1436,11 @@ const stripUnusedProbes = (
 						const body = code
 							.slice(site.bodyStart, site.bodyEnd)
 							.replace("_$r", `d.${site.hoistKey}`)
-						edits.overwrite(site.dtCall!.start, site.dtCall!.end, `d => ${body}`)
+						edits.overwrite(
+							site.dtCall!.start,
+							site.dtCall!.end,
+							`d => ${body}`
+						)
 					} else {
 						edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
 						edits.remove(site.bodyEnd, site.dtCall!.end)
@@ -3153,8 +3157,7 @@ const directMsgFactories = new Set([
 	"dNaRejF",
 	"dNaFP",
 	"dNaFR",
-	"dMorph",
-	"dMorphP"
+	"dMorph"
 ])
 
 const runtimeMemberOf = (unit: Unit, node: Node): string | undefined => {

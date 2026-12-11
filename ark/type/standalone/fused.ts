@@ -15,7 +15,6 @@ import {
 } from "./combinators.ts"
 import { isNumericParseMorph } from "./direct.ts"
 import { isKeyword, raisesNothing } from "./sites.ts"
-import { declares } from "./units.ts"
 import { runtimePathsByValue } from "./values.ts"
 
 const isFailingMorphNode = (node: BaseNode): boolean => {
@@ -117,10 +116,12 @@ const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
 		const parts: string[] = []
 		if (node.basis) {
 			const bc =
-				node.basis.is("domain") &&
-				node.basis.domain === "number" &&
-				node.inner.min &&
-				node.inner.max ?
+				(
+					node.basis.is("domain") &&
+					node.basis.domain === "number" &&
+					node.inner.min &&
+					node.inner.max
+				) ?
 					`typeof ${v} === "number"`
 				:	inlineCondOf(node.basis, v)
 			if (!bc) return undefined
@@ -228,23 +229,33 @@ const tryInlineFusedFlatObj = (
 			!isDotAccessible(key)
 		)
 			return undefined
-		const v = `${prefix}${i}`
+		const v = i === 0 && hoist0 ? `${prefix}r0` : `${prefix}${i}`
 		const read = i === 0 && hoist0 ? `${prefix}r0` : `${dVar}.${key}`
 		if (!prop.is("optional")) {
-			if (!failsUndefined(prop.value))
-				stmts.push(`if (!(${JSON.stringify(key)} in ${dVar})) return runtime.dDis;`)
-			if (isNumericParseMorph(prop.value)) {
+			if (!failsUndefined(prop.value)) {
 				stmts.push(
-					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+					`if (!(${JSON.stringify(key)} in ${dVar})) return runtime.dDis;`
 				)
-			} else if (prop.value.tfs) {
-				return undefined
-			} else {
+			}
+			if (isNumericParseMorph(prop.value)) {
+				const mv = `${prefix}${i}`
+				stmts.push(
+					`const ${mv} = runtime.tryParseNumeric(${read}); if (${mv} !== ${mv}) return runtime.dDis;`
+				)
+				fields.push(`${key}: ${mv}`)
+			} else if (prop.value.tfs) return undefined
+			else {
 				const cond = inlineCondOf(prop.value, v)
 				if (!cond) return undefined
-				stmts.push(`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`)
+				if (i === 0 && hoist0)
+					stmts.push(`if (!(${cond})) return runtime.dDis;`)
+				else {
+					stmts.push(
+						`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`
+					)
+				}
+				fields.push(`${key}: ${v}`)
 			}
-			fields.push(`${key}: ${v}`)
 		} else if (prop.hasDef()) {
 			if (!isLiteralDefault(prop)) return undefined
 			const defLit = serializePrimitiveLit(prop.default)
@@ -258,9 +269,8 @@ const tryInlineFusedFlatObj = (
 				stmts.push(
 					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
 				)
-			} else if (prop.value.tfs) {
-				return undefined
-			} else {
+			} else if (prop.value.tfs) return undefined
+			else {
 				const cond = inlineCondOf(prop.value, v)
 				if (!cond) return undefined
 				stmts.push(
@@ -268,17 +278,12 @@ const tryInlineFusedFlatObj = (
 				)
 			}
 			fields.push(`${key}: ${v}`)
-		} else {
-			return undefined
-		}
+		} else return undefined
 	}
 	return { stmts: stmts.join(" "), lit: `{ ${fields.join(", ")} }` }
 }
 
-const emitFusedNode = (
-	node: BaseRoot,
-	b: FusedBuilder
-): string | undefined => {
+const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 	const existing = b.byNode.get(node)
 	if (existing) return existing
 	if (!node.tfs || node.hasAlias) return undefined
@@ -301,13 +306,13 @@ const emitFusedNode = (
 			const emptyRet =
 				deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"
 			const alloc =
-				deletes && failsUndefined(el) ?
-					"new Array(len)"
-				:	"Array.prototype.slice.call(d)"
+				deletes && failsUndefined(el) ? "new Array(len)" : (
+					"Array.prototype.slice.call(d)"
+				)
 			const inlined = tryInlineFusedFlatObj(el, "d[i]", "e")
-			if (inlined) {
+			if (inlined)
 				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${inlined.stmts} out[i] = ${inlined.lit}; } return out; }`
-			} else {
+			else {
 				const elFn = emitFusedNode(el, b)
 				if (!elFn) return undefined
 				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
@@ -473,9 +478,9 @@ const emitFusedDelStructure = (
 			:	`${JSON.stringify(optKey)} in d`
 		const optV = `v${optSplitIdx}`
 		let optCheck: string
-		if (isNumericParseMorph(optProp.value)) {
+		if (isNumericParseMorph(optProp.value))
 			optCheck = `const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
-		} else if (optProp.value.tfs) {
+		else if (optProp.value.tfs) {
 			const childFn = emitFusedNode(optProp.value, b)
 			if (!childFn) return undefined
 			optCheck = `const ${optV} = ${childFn}(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
@@ -503,7 +508,10 @@ const emitFusedDelStructure = (
 		if (typeof key !== "string" || key in Object.prototype) return undefined
 		const access = writeAccess(key)
 		const dot = access === `.${key}`
-		const v = `v${i}`
+		const v =
+			i === 0 && hoist0 && !isNumericParseMorph(prop.value) && !prop.value.tfs ?
+				"_r0"
+			:	`v${i}`
 		const read = i === 0 && hoist0 ? "_r0" : `d${access}`
 		const holds =
 			prop.is("optional") && prop.defaultsUndefined ?
@@ -518,12 +526,11 @@ const emitFusedDelStructure = (
 				)
 			} else if (prop.value.tfs) {
 				const inlined =
-					props.length <= 4 ?
+					props.length <= 12 ?
 						tryInlineFusedFlatObj(prop.value, read, `n${i}_`)
 					:	undefined
-				if (inlined) {
-					stmts.push(`${inlined.stmts} const ${v} = ${inlined.lit};`)
-				} else {
+				if (inlined) stmts.push(`${inlined.stmts} const ${v} = ${inlined.lit};`)
+				else {
 					const childFn = emitFusedNode(prop.value, b)
 					if (!childFn) return undefined
 					stmts.push(
@@ -533,7 +540,13 @@ const emitFusedDelStructure = (
 			} else {
 				const cond = inlineCondOf(prop.value, v)
 				if (!cond) return undefined
-				stmts.push(`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`)
+				if (i === 0 && hoist0)
+					stmts.push(`if (!(${cond})) return runtime.dDis;`)
+				else {
+					stmts.push(
+						`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`
+					)
+				}
 			}
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
@@ -555,7 +568,9 @@ const emitFusedDelStructure = (
 			} else {
 				const cond = inlineCondOf(prop.value, v)
 				if (!cond) return undefined
-				stmts.push(`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`)
+				stmts.push(
+					`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
+				)
 			}
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
@@ -598,17 +613,18 @@ const emitFusedDelStructure = (
  * so the caller falls back to the full tracked cyclic validator.
  */
 export const selfTreeFastPathOf = (root: BaseRoot): string | undefined => {
+	const target = root.is("alias") ? root.resolution : root
 	if (
-		!root.is("intersection") ||
-		root.tfs ||
-		root.preStruct.length ||
-		root.inner.predicate?.length ||
-		!root.basis ||
-		!isObjectCheck(root.basis) ||
-		!root.structure
+		!target.is("intersection") ||
+		target.tfs ||
+		target.preStruct.length ||
+		target.inner.predicate?.length ||
+		!target.basis ||
+		!isObjectCheck(target.basis) ||
+		!target.structure
 	)
 		return undefined
-	const s = root.structure
+	const s = target.structure
 	if (s.index || s.sequence || s.handlesUndeclared || !s.inOrder.length)
 		return undefined
 	let selfArrKey: string | undefined
@@ -634,7 +650,7 @@ export const selfTreeFastPathOf = (root: BaseRoot): string | undefined => {
 			!v.structure.sequence.optionals &&
 			!v.structure.sequence.defaultables &&
 			v.structure.sequence.variadic.is("alias") &&
-			v.structure.sequence.variadic.resolution === root
+			v.structure.sequence.variadic.resolution === target
 		) {
 			if (selfArrKey !== undefined) return undefined
 			selfArrKey = key

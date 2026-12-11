@@ -47,11 +47,84 @@ var findsOnRead = false
 var stopsAtFirst = false
 
 // ark/schema/shared/issues.ts
+var copyPath = p =>
+	p.length === 0 ? []
+	: p.length === 1 ? [p[0]]
+	: p.length === 2 ? [p[0], p[1]]
+	: p.length === 3 ? [p[0], p[1], p[2]]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+	: p.slice()
+var addIssue = (list, path, data, code, expected, message, text, stop) => {
+	const issue = { code, path, data, expected, message }
+	list.push(issue)
+	if (callsSiteText) text?.(issue)
+	return stopsAtFirst || (stop ? true : void 0)
+}
+var idxStr = /* @__PURE__ */ Array.from({ length: 64 }, (_, i) => `[${i}]`)
+var firstIdentMap = /* @__PURE__ */ new Map()
+var dotIdentMap = /* @__PURE__ */ new Map()
+var expMsgCache = /* @__PURE__ */ new Map()
+var expMissCache = /* @__PURE__ */ new Map()
+var segOf = (k, dot) => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return dot ? "." + k : k
+		const m = dot ? dotIdentMap : firstIdentMap
+		let v = m.get(k)
+		if (v === void 0) {
+			v =
+				identifierMatcher.test(k) ?
+					dot ? "." + k
+					:	k
+				:	`[${JSON.stringify(k)}]`
+			if (m.size < 4096) m.set(k, v)
+		}
+		return v
+	}
+	return reportsIndices && typeof k === "number" ?
+			(idxStr[k] ?? `[${k}]`)
+		:	`[${String(k)}]`
+}
+var expSuffixOf = (exp, req) => {
+	const m = req ? expMissCache : expMsgCache
+	let v = m.get(exp)
+	if (v === void 0) {
+		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
+		if (m.size < 2048) m.set(exp, v)
+	}
+	return v
+}
+var summaryOf = issues => {
+	let out = ""
+	for (let idx = 0; idx < issues.length; idx++) {
+		if (idx) out += "\n"
+		const issue = issues[idx]
+		if ((listsUnions && issue._l !== void 0) || issue.message !== void 0) {
+			out += issueLineOf(issue)
+			continue
+		}
+		const p = issue.path
+		const plen = p.length
+		if (plen) {
+			out += segOf(p[0], false)
+			for (let i = 1; i < plen; i++) out += segOf(p[i], true)
+			const exp = issue.expected
+			out +=
+				exp !== void 0 ? " " + expSuffixOf(exp, issue.code === "required")
+				: issue.code === "required" ? " is missing"
+				: " is invalid"
+		} else out += messageOf(issue)
+	}
+	return out
+}
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
 		this._ = []
 		this._p = []
+		this._s = 0
+	}
+	get failFast() {
+		return this._s ? true : void 0
 	}
 	/**
 	 * The number of issues.
@@ -72,9 +145,16 @@ var ReadIssues = class {
 	 * through _k, and a site is a function building it in every bundle
 	 */
 	_e(data, code, expected, message, text) {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
-		if (callsSiteText) text?.(this._[this._.length - 1])
-		return stopsAtFirst || void 0
+		return addIssue(
+			this._,
+			copyPath(this._p),
+			data,
+			code,
+			expected,
+			message,
+			text,
+			this._s
+		)
 	}
 	/** @internal */
 	_k(apply, data, key, expected, message, text) {
@@ -93,6 +173,8 @@ var UnreadIssues = class {
 		this._p = []
 		this._a = apply
 		this._d = data
+		this._f = void 0
+		this._s = 0
 	}
 	/** @internal each issue in the order it was added, found when first read */
 	get _() {
@@ -103,6 +185,9 @@ var UnreadIssues = class {
 		}
 		return this._f
 	}
+	get failFast() {
+		return this._s ? true : void 0
+	}
 	get count() {
 		return this._.length
 	}
@@ -110,9 +195,16 @@ var UnreadIssues = class {
 		return readsIssues ? serializableIssues(this._) : this._
 	}
 	_e(data, code, expected, message, text) {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
-		if (callsSiteText) text?.(this._[this._.length - 1])
-		return stopsAtFirst || void 0
+		return addIssue(
+			this._f ?? (this._f = []),
+			copyPath(this._p),
+			data,
+			code,
+			expected,
+			message,
+			text,
+			this._s
+		)
 	}
 	_k(apply, data, key, expected, message, text) {
 		this._p.push(key)
@@ -134,6 +226,8 @@ var Issues =
 					this._p = []
 					this._a = apply
 					this._d = data
+					this._f = void 0
+					this._s = 0
 				}
 				get _() {
 					if (!this._f) {
@@ -143,6 +237,9 @@ var Issues =
 					}
 					return this._f
 				}
+				get failFast() {
+					return this._s ? true : void 0
+				}
 				get count() {
 					return this._.length
 				}
@@ -150,9 +247,16 @@ var Issues =
 					return serializableIssues(this._)
 				}
 				_e(data, code, expected, message, text) {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
-					return stopsAtFirst || void 0
+					return addIssue(
+						this._f ?? (this._f = []),
+						copyPath(this._p),
+						data,
+						code,
+						expected,
+						message,
+						text,
+						this._s
+					)
 				}
 				_k(apply, data, key, expected, message, text) {
 					this._p.push(key)
@@ -165,11 +269,7 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -203,6 +303,10 @@ var Issues =
 				constructor() {
 					this._ = []
 					this._p = []
+					this._s = 0
+				}
+				get failFast() {
+					return this._s ? true : void 0
 				}
 				get count() {
 					return this._.length
@@ -211,9 +315,16 @@ var Issues =
 					return serializableIssues(this._)
 				}
 				_e(data, code, expected, message, text) {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
-					return stopsAtFirst || void 0
+					return addIssue(
+						this._,
+						copyPath(this._p),
+						data,
+						code,
+						expected,
+						message,
+						text,
+						this._s
+					)
 				}
 				_k(apply, data, key, expected, message, text) {
 					this._p.push(key)
@@ -226,11 +337,7 @@ var Issues =
 					return stops2
 				}
 				get summary() {
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 				summaryIn(locale) {
 					if (locale !== void 0) {
@@ -269,10 +376,7 @@ var Issues =
 	: readsSummary ?
 		class extends (findsOnRead ? UnreadIssues : ReadIssues) {
 			get summary() {
-				return this._.reduce(
-					(summary, issue, i) => summary + (i ? "\n" : "") + issueLineOf(issue),
-					""
-				)
+				return summaryOf(this._)
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -301,14 +405,10 @@ var serializableIssues = issues => {
 	return issues.toJSON ? issues : defineProperty(issues, "toJSON", issuesToJson)
 }
 var pathOf = issue => {
-	let path = ""
-	for (const k of issue.path) {
-		path +=
-			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !identifierMatcher.test(String(k)) ?
-				`[${JSON.stringify(k) ?? String(k)}]`
-			:	(path && ".") + String(k)
-	}
+	const p = issue.path
+	if (!p.length) return ""
+	let path = segOf(p[0], false)
+	for (let i = 1; i < p.length; i++) path += segOf(p[i], true)
 	return path
 }
 var identifierMatcher = /^[$_a-z][\w$]*$/i
@@ -330,35 +430,28 @@ var isLabeledIssue = (issue, message, defaultMessage) => {
 	)
 }
 var issueLineOf = issue => {
-	const defaultMessage = writesText || labelsValues ? messageOf(issue) : void 0
-	const message =
-		issue.message ??
-		(writesText || labelsValues ? defaultMessage : messageOf(issue))
+	if (listsUnions && issue._l !== void 0) return issue._l
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	return (
-		listsUnions && issue._l !== void 0 ? issue._l
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage) ?
-			labeledPathOf(issue) + message
-		: path ?
-			path +
-			((
-				writesText && // only a message other than the issue's own may read apart from its path
-				message !== defaultMessage &&
-				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage)
-			) ?
-				": "
-			:	" ") +
-			message
-		:	message
-	)
+	const msg = issue.message
+	if ((writesText || labelsValues) && msg !== void 0) {
+		const defaultMessage = messageOf(issue)
+		if (labelsValues && isLabeledIssue(issue, msg, defaultMessage))
+			return labeledPathOf(issue) + msg
+		if (
+			writesText &&
+			path &&
+			!(msg === "is invalid" && issue.expected === "valid") &&
+			!msg.startsWith(defaultMessage)
+		)
+			return path + ": " + msg
+	}
+	const message = msg ?? messageOf(issue)
+	return path ? path + " " + message : message
 }
 var messageOf = issue =>
 	issue.expected !== void 0 ?
-		"must be " +
-		issue.expected +
-		(issue.code === "required" ? " (was missing)" : "")
+		expSuffixOf(issue.expected, issue.code === "required")
 	: issue.code === "required" ? "is missing"
 	: "is invalid"
 var definedThrown
@@ -438,7 +531,7 @@ var describeValues = values => listed(values.map(printValue))
 
 // ark/type/direct.ts
 var pr = []
-var dNO = v => !(v instanceof Object || Object(v) === v)
+var dNO = v => v === null || (typeof v !== "object" && typeof v !== "function")
 var isCtx = c => !!c?._e
 var isTok = v => pr.length > 0 && pr[0][2].has(v)
 var un = f => f._ ?? f.allows ?? f
@@ -446,80 +539,246 @@ var errCount = ctx => ctx.errN ?? ctx._.length
 var pathOf2 = ctx => ctx._p ?? ctx.path
 var isStop = ctx => !!(stopsAtFirst || ctx.failFast)
 var probe = (v, target, flags = 0, ...extra) => {
-	const k = pr[0][2].get(v)
-	return k !== void 0 && !!pr[0][1].push([k, target, flags, ...extra])
+	const s = pr[0]
+	const k = s[2].get(v)
+	return k !== void 0 && !!s[1].push([k, target, flags, ...extra])
 }
 var probeK = (d, k, target, flags, ...extra) =>
 	d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
-var dF = (v, fn, msg) => pr.length > 0 && probe(v, fn, 0, msg)
+var dF = (v, fn, msg) => pr.length > 0 && pr[0][3](v, fn, 0, msg)
 var dFail = (v, fn, c, code, msg, desc = fn.m ?? fn.d) =>
 	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 var coldF = [dF]
+var dCF = coldF
 var dPure = (f, m, d) => ((f.m = m), (f.p = 1), d && (f.d = d), f)
-var dLeaf = (f, code, desc, m = desc, d) => {
+var primById = {}
+var dLeaf = (f, code, desc, m = desc, d, k, idFn) => {
 	f.e = (v, c, msg) => f(v) || !c._e(v, code, desc, msg)
+	if (k) {
+		f._k = k
+		const id = idFn && /([\w$.]+)\(0\)/.exec("" + idFn)?.[1]
+		if (id) primById[id] = k
+	}
 	return dPure(f, m, d)
 }
 var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
 var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
+var primCode = tag =>
+	tag === 3 ? "discriminant"
+	: tag === 4 || tag === 6 ? "proto"
+	: "domain"
+var primExps = [
+	"",
+	"a string",
+	"a number",
+	"boolean",
+	"an array",
+	"an object",
+	"a Date"
+]
+var arrFn
+var isPrim = (tag, v) =>
+	tag === 1 ? typeof v === "string"
+	: tag === 2 ? Number.isFinite(v)
+	: tag === 3 ? typeof v === "boolean"
+	: tag === 4 ? Array.isArray(v)
+	: tag === 6 ? dateFn(v)
+	: !dNO(v)
+var failAt = (ctx, k, v, code, exp) => {
+	const p = pathOf2(ctx)
+	if (ctx._p) {
+		ctx._.push({
+			code,
+			path:
+				p.length === 0 ? [k]
+				: p.length === 1 ? [p[0], k]
+				: p.length === 2 ? [p[0], p[1], k]
+				: p.length === 3 ? [p[0], p[1], p[2], k]
+				: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
+				: [...p, k],
+			data: v,
+			expected: exp,
+			message: void 0
+		})
+		return !!(stopsAtFirst || ctx._s)
+	}
+	p.push(k)
+	const stop = ctx._e(v, code, exp)
+	p.pop()
+	return !!stop
+}
+var failRange = (ctx, k, v, t, tag) => {
+	let code
+	let exp
+	if (tag === 7) {
+		if (typeof v !== "string") {
+			code = "domain"
+			exp = "a string"
+		} else if (v.length > t._hi) {
+			code = "maxLength"
+			exp = lenMax(t._hi, "character")
+		} else {
+			code = "minLength"
+			exp = lenMin(t._lo, "character")
+		}
+	} else if (!Number.isFinite(v)) {
+		code = "domain"
+		exp = "a number"
+	} else if (v > t._hi) {
+		code = "max"
+		exp = t._hi ? `at most ${t._hi}` : "non-positive"
+	} else {
+		code = "min"
+		exp = t._lo ? `at least ${t._lo}` : "non-negative"
+	}
+	return failAt(ctx, k, v, code, exp)
+}
+var primJson = ["null", '""', "0", "true", "[]", "{}", "null"]
 var engine = /* @__PURE__ */ (() => {
 	const plans = /* @__PURE__ */ new WeakMap()
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
+	const isObj = t =>
+		(!t.e || t._cl !== void 0) && !t.t && (t.m ?? t.d) === void 0
 	const o = fn => {
 		let out = fn._o ?? plans.get(fn)
 		if (out) return out
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
-		const box = {}
+		const pe = p === "$" ? "\\$" : p
+		const cm = /;\s*if\s*\(\s*!/.exec(src)
+		const q = src.indexOf("?")
+		const hm =
+			pe &&
+			new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(
+				src.slice(
+					0,
+					cm ? cm.index
+					: q < 0 ? 0
+					: q
+				)
+			)
+		let body =
+			cm ? src.slice(cm.index + cm[0].length)
+			: hm ? src.slice(q + 1, src.lastIndexOf(":"))
+			: src.slice(src.indexOf(":") + 1 || src.indexOf(";") + 1)
+		if (hm) {
+			body = body.replace(
+				new RegExp(`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`, "g"),
+				`${p}.${hm[2]}`
+			)
+		}
+		const seen = /* @__PURE__ */ Object.create(null)
+		const pairs = []
+		const patches = []
 		const map = /* @__PURE__ */ new Map()
+		const pOps = []
+		let hasUnk = false
 		out = []
-		if (p) {
-			for (const m of src.matchAll(
-				new RegExp(`(?<![\\w$.])${p === "$" ? "\\$" : p}\\.([\\w$]+)`, "g")
-			)) {
-				const k = m[1]
-				if (!hasOwn(box, k)) {
-					const sym = Symbol()
-					map.set(sym, k)
-					setOwnValue(box, k, sym)
-				}
-			}
-		}
-		pr.unshift([box, out, map])
-		try {
-			fn(box)
-		} finally {
-			pr.shift()
-		}
-		if (p) {
-			for (const m of src.matchAll(
+		if (pe) {
+			for (const m of body.matchAll(
 				new RegExp(
-					`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${p === "$" ? "\\$" : p}\\s*\\)`,
+					`(?:([\\w$.]+)\\(\\s*)?(?<![\\w$.])${pe}\\.([\\w$]+)(\\s*\\))?`,
 					"g"
 				)
 			)) {
-				for (let i = 0; i < out.length; i++) {
-					if (out[i][0] === m[1] && !(out[i][2] & 65))
-						out[i] = [m[1], out[i][1], out[i][2] | 1, ...out[i].slice(3)]
+				const k = m[2]
+				if (seen[k]) continue
+				seen[k] = 1
+				const tag =
+					(m[1] && m[3] ?
+						(primById[m[1]] ?? primById[m[1].replace(/^(?:_|runtime\.)/, "")])
+					:	0) ?? 0
+				pairs.push(`${JSON.stringify(k)}:${primJson[tag]}`)
+				if (tag) {
+					pOps.push([m.index, [k, 0, (tag << 9) | 128]])
+					if (tag === 6) patches.push([k, /* @__PURE__ */ new Date(0)])
+				} else {
+					hasUnk = true
+					const sym = Symbol()
+					map.set(sym, k)
+					patches.push([k, sym])
 				}
 			}
 		}
-		let pure = 1
-		for (const op of out) {
-			const t = op[1]
-			if (op[2] & 8) pure = 0
-			if (op[2] & 64) {
-				if (!(op[2] & 48 && isPure(op[3]))) pure = 0
-			} else if (!isPure(t)) pure = 0
-			else if (!(appliesValues && t.t?.a)) op[2] |= 128
+		if (
+			!pe ||
+			hasUnk ||
+			!pOps.length ||
+			/[,[]/.test(cm ? body.slice(0, body.indexOf("for")) : body)
+		) {
+			const box = pairs.length ? JSON.parse(`{${pairs.join(",")}}`) : {}
+			for (const [k, val] of patches) {
+				if (k === "__proto__") setOwnValue(box, k, val)
+				else box[k] = val
+			}
+			pr.unshift([box, out, map, probe])
+			try {
+				fn(box)
+			} finally {
+				pr.shift()
+			}
 		}
+		if (pOps.length) {
+			if (out.length) {
+				for (const op of out) {
+					const pos = body.indexOf(`${p}.${op[0]}`)
+					pOps.push([pos < 0 ? body.indexOf(`"${op[0]}"`) : pos, op])
+				}
+				pOps.sort((l, r) => l[0] - r[0])
+			}
+			out = pOps.map(e => e[1])
+		}
+		if (pe) {
+			for (const m of src.matchAll(
+				new RegExp(`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${pe}\\s*\\)`, "g")
+			)) {
+				for (const op of out) if (op[0] === m[1] && !(op[2] & 65)) op[2] |= 1
+			}
+		}
+		let pure = 1
+		const ks = (out.k = [])
+		const gs = (out.g = [])
+		const ts = (out.t = [])
+		const fs = (out.f = [])
+		for (const op of out) {
+			let f = op[2]
+			let tag = f >>> 9
+			let t = op[1]
+			if (!tag) {
+				if (f & 8) pure = 0
+				if (f & 64) {
+					if (!(f & 48 && isPure(op[3]))) pure = 0
+					if (f & 32 && op[4] === void 0 && op[5] === void 0) {
+						tag = 9
+						t = op[3]
+					}
+				} else {
+					const obj = isObj(t)
+					if (!isPure(t) && obj && !t._o && t !== fn) o(t)
+					if (!isPure(t)) pure = 0
+					else if (!(appliesValues && t.t?.a)) {
+						if (!t._el) op[2] = f |= 128
+						if (op[3] === void 0) {
+							if (t._k) tag = t._k
+							else if (!(f & 12) && obj) {
+								tag = 10
+								t = t === fn ? out : o(t)
+							}
+						}
+					}
+				}
+			}
+			ks.push(op[0])
+			gs.push(tag)
+			ts.push(t)
+			fs.push(f)
+		}
+		out.cl = fn._cl
+		out.p = pure ? 1 : void 0
 		if (Object.isExtensible(fn)) {
 			fn._o = out
 			if (pure) fn.p = 1
-		} else {
-			plans.set(fn, out)
-			if (pure) out.p = 1
-		}
+		} else plans.set(fn, out)
 		return out
 	}
 	const d = (fn, data, ctx, msg, br) => {
@@ -541,55 +800,139 @@ var engine = /* @__PURE__ */ (() => {
 			: a(fn, data, ctx, msg)
 		)
 	}
-	const a = (fn, data, ctx, msg) => {
-		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
-		const ops = o(fn)
-		for (let i = 0; i < ops.length; i++) {
-			const op = ops[i]
-			const k = op[0]
-			const t = op[1]
-			const f = op[2]
-			const v = data[k]
-			const miss = v === void 0 && !(k in data)
-			if (miss) {
-				if (f & 1) continue
-			} else if (
-				f & 128 ?
-					t(v)
-				:	!(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+	const failMiss = (ops, i, k, data, ctx) => {
+		const tag = ops.g[i]
+		return tag ?
+				failAt(
+					ctx,
+					k,
+					data,
+					"required",
+					tag <= 6 ? primExps[tag]
+					: tag === 9 ? "an array"
+					: (ops.t[i].m ?? ops.t[i].d ?? "an object")
+				)
+			:	!checkSlow(ops, i, k, data, ctx, true)
+	}
+	const checkSlow = (ops, i, k, v, ctx, miss) => {
+		const f = ops.f[i]
+		const t = ops.t[i]
+		if (miss) {
+			if (f & 1) return true
+		} else if (f & 128 && t(v)) return true
+		const op = ops[i]
+		const p = pathOf2(ctx)
+		const m = f & 12 ? op[4] : op[3]
+		p.push(k)
+		const ok =
+			f & 64 ? t(v, ctx, void 0, miss, op)
+			: miss ? !ctx._e(v, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+			: t.e && !t.t ? t.e(v, ctx, m)
+			: d(t, v, ctx, m, 1)
+		p.pop()
+		return ok
+	}
+	const checkTag = (tag, t, k, v, ctx) => {
+		if (tag <= 6)
+			return isPrim(tag, v) || !failAt(ctx, k, v, primCode(tag), primExps[tag])
+		if (tag === 7) {
+			return (
+				(typeof v === "string" && v.length <= t._hi && v.length >= t._lo) ||
+				!failRange(ctx, k, v, t, 7)
 			)
+		}
+		if (tag === 8) {
+			return (
+				(typeof v === "number" && v <= t._hi && v >= t._lo) ||
+				!failRange(ctx, k, v, t, 8)
+			)
+		}
+		const p = pathOf2(ctx)
+		p.push(k)
+		const ok = arrFn(v, t, ctx)
+		p.pop()
+		return ok
+	}
+	const ao = (ops, data, ctx, msg, removed) => {
+		if (!(data instanceof Object) && dNO(data))
+			return !ctx._e(data, "domain", "an object", msg)
+		const { k: ks, g: gs, t: ts, f: fs } = ops
+		const len = ks.length
+		const p = pathOf2(ctx)
+		let i = 0
+		for (const k in data) {
+			if (i < len && k !== ks[i]) {
+				while (i < len && k !== ks[i] && !(ks[i] in data)) {
+					if (!(fs[i] & 1) && failMiss(ops, i, ks[i], data, ctx)) return false
+					i++
+				}
+				if (i < len && k !== ks[i]) break
+			}
+			if (i < len) {
+				const v = data[k]
+				const tag = gs[i++]
+				if (
+					tag === 1 ? typeof v === "string"
+					: tag === 2 ? Number.isFinite(v)
+					: tag === 3 && typeof v === "boolean"
+				)
+					continue
+				if (tag === 10) {
+					const t = ts[i - 1]
+					p.push(k)
+					const ok = ao(t, v, ctx, void 0, t.cl)
+					p.pop()
+					if (!ok) return false
+				} else if (
+					tag ?
+						!checkTag(tag, ts[i - 1], k, v, ctx)
+					:	!checkSlow(ops, i - 1, k, v, ctx, false)
+				)
+					return false
+			} else if (removed !== void 0) {
+				if (hasOwn(data, k) && failAt(ctx, k, data[k], "undeclared", removed))
+					return false
+			} else break
+		}
+		if (i === len) return true
+		for (; i < len; i++) {
+			const k = ks[i]
+			const v = data[k]
+			if (v === void 0 && !(k in data)) {
+				if (!(fs[i] & 1) && failMiss(ops, i, k, data, ctx)) return false
 				continue
-			const path = pathOf2(ctx)
-			path.push(k)
-			const ok =
-				f & 64 ? t(miss ? data : v, ctx, void 0, miss, op)
-				: miss ?
-					!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
-				:	d(t, v, ctx, f & 12 ? op[4] : op[3], 1)
-			path.pop()
-			if (!ok) return false
+			}
+			const tag = gs[i]
+			if (tag === 10) {
+				const t = ts[i]
+				p.push(k)
+				const ok = ao(t, v, ctx, void 0, t.cl)
+				p.pop()
+				if (!ok) return false
+			} else if (
+				tag ?
+					!checkTag(tag, ts[i], k, v, ctx)
+				:	!checkSlow(ops, i, k, v, ctx, false)
+			)
+				return false
+		}
+		if (removed !== void 0) {
+			for (const k in data) {
+				if (ks.includes(k) || !hasOwn(data, k)) continue
+				if (failAt(ctx, k, data[k], "undeclared", removed)) return false
+			}
 		}
 		return true
 	}
-	return { o, a, d, p: isPure }
+	const a = (fn, data, ctx, msg, removed) => ao(o(fn), data, ctx, msg, removed)
+	return { o, a, ao, d, p: isPure, i: isObj }
 })()
 var dClosed = (fn, desc = 1) => {
 	const removed = desc === 1 ? "removed" : desc
-	let keySet
-	fn.e = (data, ctx, msg) => {
-		if (!engine.a(fn, data, ctx, msg)) return false
-		if (dNO(data)) return true
-		keySet ??= new Set(engine.o(fn).map(op => op[0]))
-		for (const k in data) {
-			if (keySet.has(k) || !hasOwn(data, k)) continue
-			const path = pathOf2(ctx)
-			path.push(k)
-			const stops2 = ctx._e(data[k], "undeclared", removed)
-			path.pop()
-			if (stops2) return false
-		}
-		return true
-	}
+	let ops
+	fn._cl = removed
+	fn.e = (data, ctx, msg) =>
+		engine.ao(ops ?? (ops = engine.o(fn)), data, ctx, msg, removed)
 	return fn
 }
 var dErrors = (check, data, onFail, Ctx = Issues) => {
@@ -601,13 +944,22 @@ var dErrors = (check, data, onFail, Ctx = Issues) => {
 var dS = /* @__PURE__ */ dLeaf(
 	(v, m) => typeof v === "string" || coldF[0](v, dS, m),
 	"domain",
-	"a string"
+	"a string",
+	void 0,
+	void 0,
+	1,
+	() => dS(0)
 )
 var dB = /* @__PURE__ */ dLeaf(
 	(v, m) => typeof v === "boolean" || coldF[0](v, dB, m),
 	"discriminant",
-	"boolean"
+	"boolean",
+	void 0,
+	void 0,
+	3,
+	() => dB(0)
 )
+var dateFn
 var dCheck = (code, description, test, missDesc) => {
 	const f = (v, m) => (isTok(v) ? probe(v, f, 0, m) : !!test(v))
 	return dLeaf(f, code, description, missDesc)
@@ -623,17 +975,23 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
 	const hi = max ?? Infinity
 	const lo = min ?? 0
-	const t = typeof test === "function" ? test : test && (s => test.test(s))
+	const isFn = typeof test === "function"
+	const noLen = max === void 0 && min === void 0
+	const t = isFn ? test : test && (s => test.test(s))
 	const f =
-		t ?
+		noLen && isFn ?
+			(v, m) => (typeof v === "string" ? !!test(v) : !!coldF[0](v, f, m))
+		: noLen && test ?
+			(v, m) => (typeof v === "string" ? test.test(v) : !!coldF[0](v, f, m))
+		: t ?
 			(v, m) =>
 				typeof v === "string" ?
-					v.length <= hi && v.length >= lo && t(v)
-				:	coldF[0](v, f, m)
+					v.length <= hi && v.length >= lo && !!t(v)
+				:	!!coldF[0](v, f, m)
 		:	(v, m) =>
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo
-				:	coldF[0](v, f, m)
+				:	!!coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
@@ -644,11 +1002,16 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 			ok = !c._e(v, "minLength", lenMin(min, "character"), m)
 		return ok
 	}
+	if (!t && bDesc === "a string") {
+		f._k = 7
+		f._hi = hi
+		f._lo = lo
+	}
 	return dPure(f, missDesc === 1 ? desc : (missDesc ?? "a string"))
 }
 var dSR = dStr
 var dU = (value, description = printValue(value)) => {
-	const f = (v, m) => v === value || coldF[0](v, f, m)
+	const f = (v, m) => v === value || !!coldF[0](v, f, m)
 	return dLeaf(f, "unit", description)
 }
 var dUs = (
@@ -656,7 +1019,11 @@ var dUs = (
 	code = "discriminant",
 	description = describeValues(values)
 ) => {
-	const f = (v, m) => values.includes(v) || coldF[0](v, f, m)
+	const [a, b] = values
+	const f =
+		values.length === 2 ?
+			(v, m) => v === a || v === b || !!coldF[0](v, f, m)
+		:	(v, m) => values.includes(v) || !!coldF[0](v, f, m)
 	return dLeaf(f, code, description)
 }
 var dOpt = (d, k, fn, m) =>
@@ -682,16 +1049,46 @@ var arrCheck = (d, c, ctx, max, min, msg, key = c) => {
 		for (let i2 = 0; i2 < len; i2++) if (!c(d[i2])) return dAt(d, i2, c)
 		return true
 	}
-	const canSkip = !(appliesValues && c.t?.a)
-	let i =
-		canSkip && d === failArr && key === failKey && engine.p(c) ? failIdx : 0
+	const pure = !(appliesValues && c.t?.a) && engine.p(c)
+	const hit = pure && d === failArr && key === failKey
+	let i = hit ? failIdx : 0
+	const start = i
 	failArr = failKey = void 0
+	const ktag = !c.t ? c._k : void 0
+	if (ktag && ktag <= 8) {
+		if (ktag <= 6) {
+			for (; i < len; i++) {
+				const v = d[i]
+				if (
+					!isPrim(ktag, v) &&
+					failAt(ctx, i, v, primCode(ktag), primExps[ktag])
+				)
+					return false
+			}
+		} else {
+			const lo = c._lo
+			const hi = c._hi
+			for (; i < len; i++) {
+				const v = d[i]
+				const ok =
+					ktag === 7 ?
+						typeof v === "string" && v.length <= hi && v.length >= lo
+					:	typeof v === "number" && v <= hi && v >= lo
+				if (!ok && failRange(ctx, i, v, c, ktag)) return false
+			}
+		}
+		return true
+	}
 	const path = pathOf2(ctx)
+	const ops = engine.i(c) ? (c._o ?? engine.o(c)) : void 0
 	for (; i < len; i++) {
 		const v = d[i]
-		if (canSkip && engine.p(c) && c(v)) continue
+		if (pure && !(hit && i === start) && c(v)) continue
 		path.push(i)
-		const ok = engine.d(c, v, ctx, void 0, 1)
+		const ok =
+			ops ? engine.ao(ops, v, ctx, void 0, c._cl)
+			: c.e && !c.t ? c.e(v, ctx)
+			: engine.d(c, v, ctx, void 0, 1)
 		path.pop()
 		if (!ok) return false
 	}
@@ -702,7 +1099,7 @@ var arrOpErr = (v, ctx, msg, miss, op) =>
 		!ctx._e(v, "required", "an array", msg)
 	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
 var dOptA = (d, k, el, max, min) =>
-	pr.length && probeK(d, k, arrOpErr, 97, el, max, min) ?
+	pr.length && ((arrFn = arrCheck), probeK(d, k, arrOpErr, 97, el, max, min)) ?
 		true
 	:	!(k in d) || arrCheck(d[k], el, void 0, max, min)
 var dRec = val => {
@@ -889,16 +1286,10 @@ var union1b507ay1r7vryq = /* @__PURE__ */ (() => {
 	)
 	return [union1b507ay1r7vryqAllows]
 })()
-var intersectionoub1so0l068nu = /* @__PURE__ */ ((
-	_dNO,
-	_dF,
-	_dOpt,
-	_dB,
-	_hasOwn
-) => {
-	const intersectionoub1so0l068nuAllows = /* @__PURE__ */ dClosed(
+var intersectiondwv81p03dt2n0 = /* @__PURE__ */ ((_dNO, _dCF, _dOpt, _dB) => {
+	const intersectiondwv81p03dt2n0Allows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!(
 				_dOpt(d, "assert", _dB) &&
 				_dOpt(d, "meta", _dB) &&
@@ -913,7 +1304,8 @@ var intersectionoub1so0l068nu = /* @__PURE__ */ ((
 				_dOpt(d, "~standard.jsonSchema", _dB)
 			))
 				return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "assert":
 					case "meta":
@@ -926,44 +1318,44 @@ var intersectionoub1so0l068nu = /* @__PURE__ */ ((
 					case "toJSON":
 					case "toJsonSchema":
 					case "~standard.jsonSchema":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	return [intersectionoub1so0l068nuAllows]
-})(dNO, dF, dOpt, dB, hasOwn)
+	return [intersectiondwv81p03dt2n0Allows]
+})(dNO, dCF, dOpt, dB)
 var unionis1fix0xqqvx0 = [/* @__PURE__ */ dUs(["all", "first", "none"])]
 var union1cwjybh0b65bdp = [/* @__PURE__ */ dUs(["always", false, true])]
 var unionb8h75q1rtflk7 = [/* @__PURE__ */ dUs(["size", "speed"])]
-var intersection15ao8of0pn08cu = /* @__PURE__ */ ((
+var intersection101dboa05hq46u = /* @__PURE__ */ ((
 	[unionb8h75q1rtflk7Allows],
 	_dNO,
-	_dF,
-	_dOpt,
-	_hasOwn
+	_dCF,
+	_dOpt
 ) => {
-	const intersection1atp2c508j94zmAllows = /* @__PURE__ */ dClosed(
+	const intersection1uvqei51xg6qspAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!_dOpt(d, "optimize", unionb8h75q1rtflk7Allows)) return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "optimize":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	const intersection15ao8of0pn08cuAllows = /* @__PURE__ */ dRec(
-		intersection1atp2c508j94zmAllows
+	const intersection101dboa05hq46uAllows = /* @__PURE__ */ dRec(
+		intersection1uvqei51xg6qspAllows
 	)
-	return [intersection15ao8of0pn08cuAllows]
-})(unionb8h75q1rtflk7, dNO, dF, dOpt, hasOwn)
+	return [intersection101dboa05hq46uAllows]
+})(unionb8h75q1rtflk7, dNO, dCF, dOpt)
 var intersectionelgucs0wiu7ed = /* @__PURE__ */ (() => {
 	const intersection1in9ssw0kzyfm7Allows = /* @__PURE__ */ dSR(void 0, 1)
 	const intersectionelgucs0wiu7edAllows = /* @__PURE__ */ dRec(
@@ -1015,15 +1407,15 @@ var intersectionfll4no1jjnvxo = /* @__PURE__ */ (() => {
 	)
 	return [intersectionfll4no1jjnvxoAllows]
 })()
-var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
+var intersection1h6sf631qzejgz = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersectionoub1so0l068nuAllows],
+	[intersectiondwv81p03dt2n0Allows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection15ao8of0pn08cuAllows],
+	[intersection101dboa05hq46uAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1031,27 +1423,26 @@ var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
 	[unionlye5i7004wy9aAllows],
 	[intersectionfll4no1jjnvxoAllows],
 	_dNO,
-	_dF,
+	_dCF,
 	_dOpt,
 	_dB,
 	_dOptA,
-	_dS,
-	_hasOwn
+	_dS
 ) => {
 	const unionvjz4oo181flpwAllows = /* @__PURE__ */ dUs(["large", false, true])
-	const intersection1lihkzm0tvm2olAllows = /* @__PURE__ */ dClosed(
+	const intersection1h6sf631qzejgzAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersectionoub1so0l068nuAllows) &&
+				_dOpt(d, "members", intersectiondwv81p03dt2n0Allows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection15ao8of0pn08cuAllows) &&
+				_dOpt(d, "strategies", intersection101dboa05hq46uAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1072,7 +1463,8 @@ var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
 				_dOpt(d, "defers", unionvjz4oo181flpwAllows)
 			))
 				return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1101,23 +1493,23 @@ var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
 					case "inline":
 					case "declare":
 					case "defers":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	return [intersection1lihkzm0tvm2olAllows]
+	return [intersection1h6sf631qzejgzAllows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersectionoub1so0l068nu,
+	intersectiondwv81p03dt2n0,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection15ao8of0pn08cu,
+	intersection101dboa05hq46u,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1125,12 +1517,11 @@ var intersection1lihkzm0tvm2ol = /* @__PURE__ */ ((
 	unionlye5i7004wy9a,
 	intersectionfll4no1jjnvxo,
 	dNO,
-	dF,
+	dCF,
 	dOpt,
 	dB,
 	dOptA,
-	dS,
-	hasOwn
+	dS
 )
 var create15r7lpw136bc2a = ([allows], id, holes = []) => {
 	const validator = (data, pipedFromCtx, onFail) =>
@@ -1145,15 +1536,15 @@ var create15r7lpw136bc2a = ([allows], id, holes = []) => {
 	validator.withContext = freeze(context => withContextOf2(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
-var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
+var intersection1r2g6sh1jydn99 = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersectionoub1so0l068nuAllows],
+	[intersectiondwv81p03dt2n0Allows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection15ao8of0pn08cuAllows],
+	[intersection101dboa05hq46uAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1161,26 +1552,25 @@ var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
 	[unionlye5i7004wy9aAllows],
 	[intersectionfll4no1jjnvxoAllows],
 	_dNO,
-	_dF,
+	_dCF,
 	_dOpt,
 	_dB,
 	_dOptA,
-	_dS,
-	_hasOwn
+	_dS
 ) => {
-	const intersection18tzxmu0vicvf6Allows = /* @__PURE__ */ dClosed(
+	const intersection1r2g6sh1jydn99Allows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersectionoub1so0l068nuAllows) &&
+				_dOpt(d, "members", intersectiondwv81p03dt2n0Allows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection15ao8of0pn08cuAllows) &&
+				_dOpt(d, "strategies", intersection101dboa05hq46uAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1197,7 +1587,8 @@ var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
 				_dOpt(d, "dependencies", intersectionfll4no1jjnvxoAllows)
 			))
 				return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1222,23 +1613,23 @@ var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
 					case "tsconfig":
 					case "checker":
 					case "dependencies":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	return [intersection18tzxmu0vicvf6Allows]
+	return [intersection1r2g6sh1jydn99Allows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersectionoub1so0l068nu,
+	intersectiondwv81p03dt2n0,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection15ao8of0pn08cu,
+	intersection101dboa05hq46u,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1246,79 +1637,78 @@ var intersection18tzxmu0vicvf6 = /* @__PURE__ */ ((
 	unionlye5i7004wy9a,
 	intersectionfll4no1jjnvxo,
 	dNO,
-	dF,
+	dCF,
 	dOpt,
 	dB,
 	dOptA,
-	dS,
-	hasOwn
+	dS
 )
-var intersection1f0t0qc1kb94a2 = /* @__PURE__ */ ((
-	[intersection18tzxmu0vicvf6Allows],
+var intersection1ilennw11enh2g = /* @__PURE__ */ ((
+	[intersection1r2g6sh1jydn99Allows],
 	_dNO,
-	_dF,
+	_dCF,
 	_dOpt,
-	_dS,
-	_hasOwn
+	_dS
 ) => {
-	const intersection1f0t0qc1kb94a2Allows = /* @__PURE__ */ dClosed(
+	const intersection1ilennw11enh2gAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!(
 				_dOpt(d, "$schema", _dS) &&
-				_dOpt(d, "precompile", intersection18tzxmu0vicvf6Allows)
+				_dOpt(d, "precompile", intersection1r2g6sh1jydn99Allows)
 			))
 				return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "$schema":
 					case "precompile":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	return [intersection1f0t0qc1kb94a2Allows]
-})(intersection18tzxmu0vicvf6, dNO, dF, dOpt, dS, hasOwn)
-var intersectionixvun919bx0gz = /* @__PURE__ */ ((
-	[intersection18tzxmu0vicvf6Allows],
+	return [intersection1ilennw11enh2gAllows]
+})(intersection1r2g6sh1jydn99, dNO, dCF, dOpt, dS)
+var intersection1nm0g181m1tm1r = /* @__PURE__ */ ((
+	[intersection1r2g6sh1jydn99Allows],
 	_dNO,
-	_dF,
-	_dOpt,
-	_hasOwn
+	_dCF,
+	_dOpt
 ) => {
 	const unit4zvsui0k8q6ceAllows = /* @__PURE__ */ dU(true)
-	const intersectionixvun919bx0gzAllows = /* @__PURE__ */ dClosed(
+	const intersection1nm0g181m1tm1rAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dF(d, _$d)
+			if (_dNO(d)) return _dCF[0](d, _$d)
 			if (!(
-				_dOpt(d, "precompile", intersection18tzxmu0vicvf6Allows) &&
+				_dOpt(d, "precompile", intersection1r2g6sh1jydn99Allows) &&
 				_dOpt(d, "aot", unit4zvsui0k8q6ceAllows)
 			))
 				return false
-			for (const k in d)
+			for (const k in d) {
+				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "precompile":
 					case "aot":
-						break
-					default:
-						if (_hasOwn(d, k)) return false
+						continue
 				}
+				return false
+			}
 			return true
 		}
 	)
-	return [intersectionixvun919bx0gzAllows]
-})(intersection18tzxmu0vicvf6, dNO, dF, dOpt, hasOwn)
+	return [intersection1nm0g181m1tm1rAllows]
+})(intersection1r2g6sh1jydn99, dNO, dCF, dOpt)
 var created0
 var created1
 var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("t9mp2j1yx1h7c", () =>
-					create15r7lpw136bc2a(intersection1lihkzm0tvm2ol, "t45nmg12")
+				const validator0 = interned("1mio4w41fw436c", () =>
+					create15r7lpw136bc2a(intersection1h6sf631qzejgz, "awz78g12")
 				)
 				return validator0
 			})())
@@ -1327,8 +1717,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("10ck38g1ry2dap", () =>
-					create15r7lpw136bc2a(intersection1f0t0qc1kb94a2, "526qbs0d")
+				const validator0 = interned("1m9odeo1eagqvq", () =>
+					create15r7lpw136bc2a(intersection1ilennw11enh2g, "1e44k7s0")
 				)
 				return validator0
 			})())
@@ -1337,8 +1727,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("124ibta0m3lfis", () =>
-					create15r7lpw136bc2a(intersectionixvun919bx0gz, "vewsbp0m")
+				const validator0 = interned("ou46gu0p9314i", () =>
+					create15r7lpw136bc2a(intersection1nm0g181m1tm1r, "1gucyse0")
 				)
 				return validator0
 			})())

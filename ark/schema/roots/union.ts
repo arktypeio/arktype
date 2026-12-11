@@ -598,21 +598,25 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 			} else if (v === true) caseResult = "true"
 			else if (js.trav !== "Apply") {
 				const inlineBranch =
-					!js.shortest &&
-					!fallback &&
-					v.is("intersection") &&
-					!v.basis &&
-					!v.preStruct.length &&
-					!v.inner.predicate &&
-					!v.tfs &&
-					!v.hasAlias &&
-					v.structure &&
-					!v.structure.index &&
-					!v.structure.sequence &&
-					!v.structure.undeclared &&
-					v.structure.allowsProps.length > 0 &&
-					v.structure.allowsProps.length <= 4 ?
-						v.structure.allowsProps.map(p => `(${js.condition(p)})`).join(" && ")
+					(
+						!js.shortest &&
+						!fallback &&
+						v.is("intersection") &&
+						!v.basis &&
+						!v.preStruct.length &&
+						!v.inner.predicate &&
+						!v.tfs &&
+						!v.hasAlias &&
+						v.structure &&
+						!v.structure.index &&
+						!v.structure.sequence &&
+						!v.structure.undeclared &&
+						v.structure.allowsProps.length > 0 &&
+						v.structure.allowsProps.length <= 4
+					) ?
+						v.structure.allowsProps
+							.map(p => `(${js.condition(p)})`)
+							.join(" && ")
 					:	undefined
 				caseResult =
 					fallback && k !== "default" ?

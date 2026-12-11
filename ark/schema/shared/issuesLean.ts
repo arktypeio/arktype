@@ -136,7 +136,7 @@ const pushE = (
 	}
 	ctx._.push(issue)
 	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || undefined
+	return stopsAtFirst || (ctx._s ? true : undefined)
 }
 
 const pushVal = (
@@ -157,7 +157,7 @@ const pushVal = (
 	}
 	ctx._.push(issue)
 	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || undefined
+	return stopsAtFirst || (ctx._s ? true : undefined)
 }
 
 class ReadIssues implements FailureContext {
@@ -165,6 +165,12 @@ class ReadIssues implements FailureContext {
 	_: ArkIssue[] = []
 	/** @internal the path a fused traversal is at */
 	_p: PropertyKey[] = []
+	/** @internal 1 when stopping on the first failure */
+	_s = 0
+
+	get failFast(): true | undefined {
+		return this._s ? true : undefined
+	}
 
 	/**
 	 * The number of issues.
@@ -189,18 +195,6 @@ class ReadIssues implements FailureContext {
 		text?: SiteContext["text"]
 	): true | undefined {
 		return pushE(this, data, code, expected, message, text)
-	}
-
-	/** @internal */
-	_ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true | undefined {
-		return pushVal(this, value, key, code, expected, message, text)
 	}
 
 	/** @internal */
@@ -236,10 +230,19 @@ export const failsKey = (
 	expected?: string,
 	missing = expected
 ): boolean | undefined => {
-	if (ctx._ek) return ctx._ek(data, key, code, expected, missing)
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
-	path.push(key)
 	const value = (data as Keyed)[key]
+	if ((ctx as ReadIssues)._p) {
+		const isMissing = value === undefined && !(key in (data as object))
+		return pushVal(
+			ctx as ReadIssues,
+			isMissing ? data : value,
+			key,
+			isMissing ? "required" : code,
+			isMissing ? missing : expected
+		)
+	}
+	const path = (ctx as ContextPath).path!
+	path.push(key)
 	const stops =
 		value === undefined && !(key in (data as object)) ?
 			ctx._e(data, "required", missing)
@@ -258,8 +261,9 @@ export const failsVal = (
 	text?: SiteContext["text"]
 ): boolean | undefined => {
 	const value = (data as Keyed)[key]
-	if (ctx._ev) return ctx._ev(value, key, code, expected, message, text)
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	if ((ctx as ReadIssues)._p)
+		return pushVal(ctx as ReadIssues, value, key, code, expected, message, text)
+	const path = (ctx as ContextPath).path!
 	path.push(key)
 	const stops = ctx._e(value, code, expected, message, text)
 	path.pop()
@@ -296,6 +300,11 @@ const Issues: new () => Issues = (
 		class ArkErrors implements FailureContext {
 			_: ArkIssue[] = []
 			_p: PropertyKey[] = []
+			_s = 0
+
+			get failFast(): true | undefined {
+				return this._s ? true : undefined
+			}
 
 			get count(): number {
 				return this._.length
@@ -313,17 +322,6 @@ const Issues: new () => Issues = (
 				text?: SiteContext["text"]
 			): true | undefined {
 				return pushE(this, data, code, expected, message, text)
-			}
-
-			_ev(
-				value: unknown,
-				key: PropertyKey,
-				code: ArkErrorCode,
-				expected?: string,
-				message?: string,
-				text?: SiteContext["text"]
-			): true | undefined {
-				return pushVal(this, value, key, code, expected, message, text)
 			}
 
 			_k(
@@ -449,31 +447,9 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 }
 
 export class FirstIssues extends Issues {
-	override get failFast(): true {
-		return true
-	}
-
-	override _e(
-		data: unknown,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		pushE(this, data, code, expected, message, text)
-		return true
-	}
-
-	override _ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		pushVal(this, value, key, code, expected, message, text)
-		return true
+	constructor() {
+		super()
+		this._s = 1
 	}
 }
 

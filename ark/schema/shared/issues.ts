@@ -125,21 +125,6 @@ export interface FailureContext {
 		key: PropertyKey,
 		...missing: MissingText
 	): boolean | undefined
-	_ek?(
-		data: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		missing?: string
-	): boolean | undefined
-	_ev?(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): boolean | undefined
 }
 
 const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
@@ -148,7 +133,6 @@ const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
 	: p.length === 2 ? [p[0], p[1]]
 	: p.length === 3 ? [p[0], p[1], p[2]]
 	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
-	: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
 	: p.slice()
 
 const copyPathWith = (
@@ -162,68 +146,20 @@ const copyPathWith = (
 	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
 	: [...p, k]
 
-const pushE = (
+const addIssue = (
 	list: ArkIssue[],
-	path: readonly PropertyKey[],
+	path: PropertyKey[],
 	data: unknown,
 	code: ArkErrorCode,
 	expected?: string,
 	message?: string,
-	text?: SiteContext["text"]
+	text?: SiteContext["text"],
+	stop?: number
 ): true | undefined => {
-	const issue: ArkIssue = {
-		code,
-		path: copyPath(path),
-		data,
-		expected,
-		message
-	}
+	const issue: ArkIssue = { code, path, data, expected, message }
 	list.push(issue)
 	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || undefined
-}
-
-const pushEk = (
-	list: ArkIssue[],
-	path: readonly PropertyKey[],
-	data: unknown,
-	key: PropertyKey,
-	code: ArkErrorCode,
-	expected?: string,
-	missing = expected
-): true | undefined => {
-	const value = (data as Keyed)[key]
-	const isMissing = value === undefined && !(key in (data as object))
-	list.push({
-		code: isMissing ? "required" : code,
-		path: copyPathWith(path, key),
-		data: isMissing ? data : value,
-		expected: isMissing ? missing : expected,
-		message: undefined
-	})
-	return stopsAtFirst || undefined
-}
-
-const pushEv = (
-	list: ArkIssue[],
-	path: readonly PropertyKey[],
-	value: unknown,
-	key: PropertyKey,
-	code: ArkErrorCode,
-	expected?: string,
-	message?: string,
-	text?: SiteContext["text"]
-): true | undefined => {
-	const issue: ArkIssue = {
-		code,
-		path: copyPathWith(path, key),
-		data: value,
-		expected,
-		message
-	}
-	list.push(issue)
-	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || undefined
+	return stopsAtFirst || (stop ? true : undefined)
 }
 
 /**
@@ -274,7 +210,7 @@ const expSuffixOf = (exp: string, req: boolean): string => {
 	const m = req ? expMissCache : expMsgCache
 	let v = m.get(exp)
 	if (v === undefined) {
-		v = req ? ` must be ${exp} (was missing)` : ` must be ${exp}`
+		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
 		if (m.size < 2048) m.set(exp, v)
 	}
 	return v
@@ -299,7 +235,7 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 			for (let i = 1; i < plen; i++) out += segOf(p[i], true)
 			const exp = issue.expected
 			out +=
-				exp !== undefined ? expSuffixOf(exp, issue.code === "required")
+				exp !== undefined ? " " + expSuffixOf(exp, issue.code === "required")
 				: issue.code === "required" ? " is missing"
 				: " is invalid"
 		} else out += messageOf(issue)
@@ -313,11 +249,18 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	declare _: ArkIssue[]
 	/** @internal the path a fused traversal is at */
 	declare _p: PropertyKey[]
+	/** @internal 1 when stopping on the first failure */
+	declare _s: number
 
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
 		this._ = []
 		this._p = []
+		this._s = 0
+	}
+
+	get failFast(): true | undefined {
+		return this._s ? true : undefined
 	}
 
 	/**
@@ -347,30 +290,16 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		return pushE(this._, this._p, data, code, expected, message, text)
-	}
-
-	/** @internal */
-	_ek(
-		data: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		missing = expected
-	): true | undefined {
-		return pushEk(this._, this._p, data, key, code, expected, missing)
-	}
-
-	/** @internal */
-	_ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true | undefined {
-		return pushEv(this._, this._p, value, key, code, expected, message, text)
+		return addIssue(
+			this._,
+			copyPath(this._p),
+			data,
+			code,
+			expected,
+			message,
+			text,
+			this._s
+		)
 	}
 
 	/** @internal */
@@ -417,12 +346,15 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	declare _d: unknown
 	/** @internal its issues, once found or added to */
 	declare _f: ArkIssue[] | undefined
+	/** @internal 1 when stopping on the first failure */
+	declare _s: number
 
 	constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 		this._p = []
 		this._a = apply
 		this._d = data
 		this._f = undefined
+		this._s = 0
 	}
 
 	/** @internal each issue in the order it was added, found when first read */
@@ -434,6 +366,10 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 				this._e(this._d, "predicate", "valid", "is invalid")
 		}
 		return this._f
+	}
+
+	get failFast(): true | undefined {
+		return this._s ? true : undefined
 	}
 
 	get count(): number {
@@ -451,52 +387,15 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		return pushE(
+		return addIssue(
 			this._f ?? (this._f = []),
-			this._p,
+			copyPath(this._p),
 			data,
 			code,
 			expected,
 			message,
-			text
-		)
-	}
-
-	_ek(
-		data: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		missing = expected
-	): true | undefined {
-		return pushEk(
-			this._f ?? (this._f = []),
-			this._p,
-			data,
-			key,
-			code,
-			expected,
-			missing
-		)
-	}
-
-	_ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true | undefined {
-		return pushEv(
-			this._f ?? (this._f = []),
-			this._p,
-			value,
-			key,
-			code,
-			expected,
-			message,
-			text
+			text,
+			this._s
 		)
 	}
 
@@ -543,12 +442,23 @@ export const failsKey = (
 	expected?: string,
 	missing = expected
 ): boolean | undefined => {
-	if (ctx._ek) return ctx._ek(data, key, code, expected, missing)
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
-	path.push(key)
 	const value = (data as Keyed)[key]
+	const isMissing = value === undefined && !(key in (data as object))
+	const p = (ctx as Issues)._p
+	if (p) {
+		;(ctx as Issues)._.push({
+			code: isMissing ? "required" : code,
+			path: copyPathWith(p, key),
+			data: isMissing ? data : value,
+			expected: isMissing ? missing : expected,
+			message: undefined
+		})
+		return stopsAtFirst || ((ctx as Issues)._s ? true : undefined)
+	}
+	const path = (ctx as ContextPath).path!
+	path.push(key)
 	const stops =
-		value === undefined && !(key in (data as object)) ?
+		isMissing ?
 			ctx._e(data, "required", missing)
 		:	ctx._e(value, code, expected)
 	path.pop()
@@ -570,8 +480,19 @@ export const failsVal = (
 	text?: SiteContext["text"]
 ): boolean | undefined => {
 	const value = (data as Keyed)[key]
-	if (ctx._ev) return ctx._ev(value, key, code, expected, message, text)
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	if ((ctx as Issues)._p) {
+		return addIssue(
+			(ctx as Issues)._,
+			copyPathWith((ctx as Issues)._p, key),
+			value,
+			code,
+			expected,
+			message,
+			text,
+			(ctx as Issues)._s
+		)
+	}
+	const path = (ctx as ContextPath).path!
 	path.push(key)
 	const stops = ctx._e(value, code, expected, message, text)
 	path.pop()
@@ -633,12 +554,14 @@ const Issues: IssuesClass = (
 				declare _a: CompactApply | undefined
 				declare _d: unknown
 				declare _f: ArkIssue[] | undefined
+				declare _s: number
 
 				constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 					this._p = []
 					this._a = apply
 					this._d = data
 					this._f = undefined
+					this._s = 0
 				}
 
 				get _(): ArkIssue[] {
@@ -648,6 +571,10 @@ const Issues: IssuesClass = (
 							this._e(this._d, "predicate", "valid", "is invalid")
 					}
 					return this._f
+				}
+
+				get failFast(): true | undefined {
+					return this._s ? true : undefined
 				}
 
 				get count(): number {
@@ -665,52 +592,15 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					return pushE(
+					return addIssue(
 						this._f ?? (this._f = []),
-						this._p,
+						copyPath(this._p),
 						data,
 						code,
 						expected,
 						message,
-						text
-					)
-				}
-
-				_ek(
-					data: unknown,
-					key: PropertyKey,
-					code: ArkErrorCode,
-					expected?: string,
-					missing = expected
-				): true | undefined {
-					return pushEk(
-						this._f ?? (this._f = []),
-						this._p,
-						data,
-						key,
-						code,
-						expected,
-						missing
-					)
-				}
-
-				_ev(
-					value: unknown,
-					key: PropertyKey,
-					code: ArkErrorCode,
-					expected?: string,
-					message?: string,
-					text?: SiteContext["text"]
-				): true | undefined {
-					return pushEv(
-						this._f ?? (this._f = []),
-						this._p,
-						value,
-						key,
-						code,
-						expected,
-						message,
-						text
+						text,
+						this._s
 					)
 				}
 
@@ -776,10 +666,16 @@ const Issues: IssuesClass = (
 		:	class ArkIssues implements StandardSchemaV1.FailureResult, FailureContext {
 				declare _: ArkIssue[]
 				declare _p: PropertyKey[]
+				declare _s: number
 
 				constructor() {
 					this._ = []
 					this._p = []
+					this._s = 0
+				}
+
+				get failFast(): true | undefined {
+					return this._s ? true : undefined
 				}
 
 				get count(): number {
@@ -797,36 +693,15 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					return pushE(this._, this._p, data, code, expected, message, text)
-				}
-
-				_ek(
-					data: unknown,
-					key: PropertyKey,
-					code: ArkErrorCode,
-					expected?: string,
-					missing = expected
-				): true | undefined {
-					return pushEk(this._, this._p, data, key, code, expected, missing)
-				}
-
-				_ev(
-					value: unknown,
-					key: PropertyKey,
-					code: ArkErrorCode,
-					expected?: string,
-					message?: string,
-					text?: SiteContext["text"]
-				): true | undefined {
-					return pushEv(
+					return addIssue(
 						this._,
-						this._p,
-						value,
-						key,
+						copyPath(this._p),
+						data,
 						code,
 						expected,
 						message,
-						text
+						text,
+						this._s
 					)
 				}
 
@@ -1004,43 +879,9 @@ declare namespace Issues {
 export { Issues as ArkErrors }
 
 export class FirstIssues extends Issues {
-	// read from the prototype, so no errors object lists it among its own keys
-	override get failFast(): true {
-		return true
-	}
-
-	override _e(
-		data: unknown,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		pushE(this._, this._p, data, code, expected, message, text)
-		return true
-	}
-
-	override _ek(
-		data: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		missing = expected
-	): true {
-		pushEk(this._, this._p, data, key, code, expected, missing)
-		return true
-	}
-
-	override _ev(
-		value: unknown,
-		key: PropertyKey,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		pushEv(this._, this._p, value, key, code, expected, message, text)
-		return true
+	constructor() {
+		super()
+		this._s = 1
 	}
 }
 
@@ -1285,7 +1126,7 @@ export const messageOf = (issue: {
 	readonly expected?: string | undefined
 }): string =>
 	issue.expected !== undefined ?
-		expSuffixOf(issue.expected, issue.code === "required").slice(1)
+		expSuffixOf(issue.expected, issue.code === "required")
 	: issue.code === "required" ? "is missing"
 	: "is invalid"
 

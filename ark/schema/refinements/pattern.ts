@@ -227,9 +227,8 @@ const fixedAsciiCond = (
 				parts.length === 1 ?
 					parts[0]
 				:	e => `(${parts.map(p => p(e)).join(" || ")})`
-		} else if ("^$.*+?(){}|".includes(ch)) {
-			return
-		} else {
+		} else if ("^$.*+?(){}|".includes(ch)) return
+		else {
 			const code = ch.charCodeAt(0)
 			if (code >= 128) return
 			i++

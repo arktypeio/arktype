@@ -1165,9 +1165,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 		if (needsDirect) js.const("_p", "ctx._p ?? ctx.path").line("let _v")
 		for (const plan of plans) {
-			if (plan.kind === "expr") {
-				js.if(`!(${plan.expr})`, () => js.return(false))
-			} else if (plan.kind === "reqDirect") {
+			if (plan.kind === "expr") js.if(`!(${plan.expr})`, () => js.return(false))
+			else if (plan.kind === "reqDirect") {
 				const access = `data${js.prop(plan.prop.key)}`
 				js.line(`_v = ${access}`)
 				js.if(`_v === undefined && !(${plan.key} in data)`, () =>
@@ -1185,8 +1184,13 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				)
 			} else if (plan.kind === "reqBy") {
 				const access = `data${js.prop(plan.prop.key)}`
-				js.if(`${plan.key} in data`, () => {
-					js.line(`_v = ${access}`)
+				js.line(`_v = ${access}`)
+				js.if(`_v === undefined && !(${plan.key} in data)`, () =>
+					js.if(
+						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
+						() => js.return(false)
+					)
+				).else(() =>
 					js.if(`!${plan.allows}(_v, ctx)`, () =>
 						js
 							.line(`_p.push(${plan.key})`)
@@ -1195,16 +1199,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 							)
 							.line("_p.pop()")
 					)
-				}).else(() =>
-					js.if(
-						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
-						() => js.return(false)
-					)
 				)
 			} else if (plan.kind === "opt") {
 				const access = `data${js.prop(plan.prop.key)}`
-				js.if(`${plan.key} in data`, () => {
-					js.line(`_v = ${access}`)
+				js.line(`_v = ${access}`)
+				js.if(`_v !== undefined || ${plan.key} in data`, () => {
 					const run = () =>
 						js
 							.line(`_p.push(${plan.key})`)
@@ -1215,9 +1214,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					if (plan.allows) js.if(`!${plan.allows}(_v, ctx)`, run)
 					else run()
 				})
-			} else {
-				js.check(plan.prop)
-			}
+			} else js.check(plan.prop)
 		}
 
 		if (this.sequence) js.check(this.sequence)
@@ -1233,9 +1230,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					this.jsEntry(js, "symbol")
 				)
 			}
-		} else if (this.undeclared === "reject") {
+		} else if (this.undeclared === "reject")
 			js.forIn("data", () => this.jsEntry(js, "string"))
-		}
 
 		js.return(true)
 	}

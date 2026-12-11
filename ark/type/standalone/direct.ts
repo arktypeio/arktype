@@ -843,9 +843,7 @@ const writeDirectDelFused = (
 	const props = structure.inOrder
 	const p0 = props[0]
 	const hoist0 =
-		!!p0 &&
-		!p0.is("optional") &&
-		writeAccess(p0.key as string).startsWith(".")
+		!!p0 && !p0.is("optional") && writeAccess(p0.key as string).startsWith(".")
 	const stmts: string[] = [
 		"if (d == null) return runtime.dDis;",
 		hoist0 ?
@@ -1307,7 +1305,7 @@ const writeDirectMorph = (js: DirectCompiler, node: MorphNode): string => {
 	const steps = node.travMorphs.slice(node.head ? 1 : 0)
 	if (isPureKeywordMorph(node)) {
 		return writeCall(
-			"dMorphP",
+			"dMorph",
 			node.head ? readDirectInit(js, node.head) : "0",
 			js.ref(steps[0]),
 			isNumericParseMorph(node) ? "runtime.dNumParse" : undefined
@@ -1484,7 +1482,9 @@ const writeDirectShape = (
 				"dArrLF",
 				loop,
 				elRef,
-				deletes ? "1" : fusedArr ? "void 0" : undefined,
+				deletes ? "1"
+				: fusedArr ? "void 0"
+				: undefined,
 				fusedArr
 			)
 		}
