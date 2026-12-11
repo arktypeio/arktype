@@ -733,10 +733,10 @@ export const dSay = ((check: DirectCheck, msg: string): DirectCheck => {
 // leaf primitive checks (each keeps its own function identity so TurboFan inlines monomorphically)
 
 export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
-	v => {
+	(v, ...m) => {
 		if (typeof v === "string") return true
 		if (!pr.length) return false
-		return coldF[0](v, dS)
+		return coldF[0](v, dS, m[0])
 	},
 	"domain",
 	"a string",
@@ -745,10 +745,10 @@ export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
-	v => {
+	(v, ...m) => {
 		if (Number.isFinite(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, dN)
+		return coldF[0](v, dN, m[0])
 	},
 	"domain",
 	"a number",
@@ -757,10 +757,10 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
-	v => {
+	(v, ...m) => {
 		if (typeof v === "boolean") return true
 		if (!pr.length) return false
-		return coldF[0](v, dB)
+		return coldF[0](v, dB, m[0])
 	},
 	"discriminant",
 	"boolean",
@@ -769,10 +769,10 @@ export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
-	v => {
+	(v, ...m) => {
 		if (!dNO(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, dO)
+		return coldF[0](v, dO, m[0])
 	},
 	"domain",
 	"an object"
@@ -780,10 +780,10 @@ export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
 
 export const dA: DirectCheck = /* @__PURE__ */ (() => {
 	const f = dLeaf(
-		v => {
+		(v, ...m) => {
 			if (Array.isArray(v)) return true
 			if (!pr.length) return false
-			return coldF[0](v, f)
+			return coldF[0](v, f, m[0])
 		},
 		"proto",
 		"an array"
@@ -793,10 +793,10 @@ export const dA: DirectCheck = /* @__PURE__ */ (() => {
 })()
 
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
-	const f: DirectCheck = v => {
+	const f: DirectCheck = (v, ...m) => {
 		if (v instanceof Date && isValidDate(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, f)
+		return coldF[0](v, f, m[0])
 	}
 	return dLeaf(f, "proto", "a Date")
 })()
@@ -2274,10 +2274,14 @@ export const dUnion = ((
 	let checkers: Checker[] | undefined
 	const f: DirectCheck =
 		bs.length === 2 ?
-			(v, m) => a(v) || b(v) || (pr.length > 0 && coldF[0](v, f, m))
+			(v, m) =>
+				!pr.length ? a(v) || b(v)
+				: isTok(v) ? probe(v, f, 0, m)
+				: a(v) || b(v)
 		:	(v, m) => {
+				if (pr.length && isTok(v)) return probe(v, f, 0, m)
 				for (let i = 0; i < bs.length; i++) if (bs[i](v)) return true
-				return pr.length > 0 && coldF[0](v, f, m)
+				return false
 			}
 	f.e = (v, c, msg) => {
 		for (let i = 0; i < bs.length; i++) {
