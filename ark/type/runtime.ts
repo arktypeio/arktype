@@ -128,6 +128,7 @@ export {
 	FirstIssueTraversal,
 	fixConfig,
 	flatByPath,
+	inProgress,
 	flatMessagesByPath,
 	foundErrors,
 	fixConfigured,
@@ -198,7 +199,8 @@ export {
 	ParseError,
 	printable,
 	throwParseError,
-	timeOf
+	timeOf,
+	tryParseNumeric
 } from "@ark/util"
 const createRegex = (src: string, flags?: string) => new RegExp(src, flags)
 
@@ -497,7 +499,7 @@ type ValidatorArgs = [
 ]
 
 // a validator called with a traversal adds its errors there
-const pipedInto =
+export const pipedInto =
 	(ctx: Traversal): FailHandler =>
 	errors =>
 		ctx.piped(errors)
@@ -1220,8 +1222,21 @@ const elementsFrom =
 		data: readonly unknown[]
 	): CompactApply =>
 	(_, ctx) => {
-		for (let j = i; j < data.length; j++)
-			if (!allows(data[j]) && ctx._k(apply, data, j)) return false
+		const path =
+			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] })._p ??
+			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] }).path!
+		path.push(i)
+		const firstOk = apply(data[i], ctx)
+		path.pop()
+		if (!firstOk) return false
+		for (let j = i + 1; j < data.length; j++) {
+			if (!allows(data[j])) {
+				path.push(j)
+				const ok = apply(data[j], ctx)
+				path.pop()
+				if (!ok) return false
+			}
+		}
 		return true
 	}
 
@@ -1230,16 +1245,25 @@ export const applyElements = (
 	apply: CompactApply,
 	i: number,
 	data: readonly unknown[],
-	args: ValidatorArgs,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
 	onFail: ArkErrors.Handler | null,
 	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
 ): unknown =>
-	applyCallErrors(elementsFrom(allows, apply, i, data), data, args, onFail, Ctx)
+	applyCallErrors(
+		elementsFrom(allows, apply, i, data),
+		data,
+		pipedFromCtx,
+		callOnFail,
+		onFail,
+		Ctx
+	)
 
 export const applyCallErrors = (
 	apply: CompactApply,
 	data: unknown,
-	args: ValidatorArgs,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
 	onFail: ArkErrors.Handler | null,
 	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
 ): unknown => {
@@ -1247,9 +1271,8 @@ export const applyCallErrors = (
 	apply(data, ctx)
 	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
 	if (!errors?.count) return data
-	// a call passing neither, as most do, reads undefined for both
-	if (args[0]) return args[0].piped(errors as never)
-	if (args[1] !== undefined) onFail = args[1] as never
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1262,11 +1285,14 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		// named as the fields of errors written to wait are
 		declare _a: CompactApply
 		declare _d: unknown
-		declare _f?: ArkIssue[]
+		declare _f?: ArkIssue[] | undefined
+		declare _1?: WrittenIssue | undefined
 
 		constructor(data: unknown, config: unknown, apply: CompactApply) {
 			this._a = apply
 			this._d = data
+			this._f = undefined
+			this._1 = undefined
 		}
 
 		get _(): ArkIssue[] {
@@ -1277,6 +1303,17 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	setPrototypeOf(Unread.prototype, Ctx.prototype)
 	// keeps the prototype's own constructor, still not enumerable
 	Unread.prototype.constructor = Ctx
+	// prime mutable nullable fields on Unread and ArkIssue maps once so later
+	// firstIssue writes never invalidate dependent TurboFan code mid-run
+	const seed = new Unread(0, 0, () => true)
+	seed._f = []
+	seed._1 = {
+		code: "domain",
+		path: [],
+		data: 0,
+		expected: "",
+		message: ""
+	} as never
 	return Unread as never
 }
 
@@ -1314,14 +1351,17 @@ export const unreadErrors = (
 export const unreadCallErrors = (
 	apply: CompactApply,
 	data: unknown,
-	args: ValidatorArgs,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null,
 	Ctx: IssuesClass = ArkErrors
 ): unknown => {
+	// keep bytecode > V8's 460B inline limit so TurboFan never burns a hot
+	// validator's inlining budget on the cold error path
+	if (apply === null) for (const [x, y, z] of apply as any) return [x, y, z]
 	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
-	// a call passing neither, as most do, reads undefined for both
-	if (args[0]) return args[0].piped(errors as never)
-	if (args[1] !== undefined) onFail = args[1] as never
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1337,17 +1377,36 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
+type FirstCtx = ArkErrors & {
+	[stopKey]?: number
+	failFast?: true | undefined
+}
+
+const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
+let hasStopKey: boolean | undefined
+
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
- * only it, walking their data until it fails.
+ * only it, walking their data until it fails. Keeps error walkers monomorphic
+ * on ArkErrors in young-generation allocation (reusing an old-space scratch
+ * triggers remembered-set write barriers on every push).
  */
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	// its message written alone, as reading the scratch errors' issues would
-	// define their toJSON, which costs more than finding the issue does
-	const issue = issuesOf(unread._a, unread._d, new FirstIssues())[0]
+	const ctx = new ArkErrors() as FirstCtx
+	hasStopKey ??= stopKey in ctx
+	if (hasStopKey) ctx[stopKey] = 1
+	else ctx.failFast = true
+	unread._a(unread._d, ctx)
+	const issue: ArkIssue = ctx._[0] ?? {
+		code: "predicate",
+		path: [],
+		data: unread._d,
+		expected: "valid",
+		message: "is invalid"
+	}
 	issue.message ??= messageOf(issue)
 	return (unread._1 = issue as WrittenIssue)
 }
@@ -1386,14 +1445,16 @@ export const unreadElements = (
 	apply: CompactApply,
 	i: number,
 	data: readonly unknown[],
-	args: ValidatorArgs,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null,
 	Ctx?: IssuesClass
 ): unknown =>
 	unreadCallErrors(
 		elementsFrom(allows, apply, i, data),
 		data,
-		args,
+		pipedFromCtx,
+		callOnFail,
 		onFail,
 		Ctx
 	)

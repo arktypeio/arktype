@@ -174,7 +174,8 @@ export abstract class BaseProp<
 					this.value.isBasis() ? `!${js.error(this, key)}`
 					: site ? `!${js.failsSite(site, "data", key)}`
 					: `!${js.failsIn(`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`)}`
-				return condition ? `${condition} || ${fails}` : fails
+				if (condition) return `${condition} || ${fails}`
+				return fails
 			}
 			// a value whose predicates read ctx is checked at its key's path
 			if (this.value.allowsCtx && this.value.checksCtx) return

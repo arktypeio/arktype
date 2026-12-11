@@ -338,6 +338,46 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		// a key is read before data is checked to be an object, in a switch
 		// rejecting what none can be read from
 		if (read && !js.shortest) {
+			const struct = this.structure!
+			const inlineStrict =
+				this.children.length === 2 &&
+				struct.undeclared === "reject" &&
+				!struct.index &&
+				!struct.sequence &&
+				!struct.tfs &&
+				!(js.jsonInput && struct.countsKeys)
+			if (inlineStrict) {
+				js.block("switch (data)", () =>
+					js
+						.line("case null: case undefined: break")
+						.line("default:")
+						.line(`data${js.prop(read.key)}`)
+						.if(
+							[
+								objectCondition,
+								...struct.allowsProps.map(p => `(${js.condition(p)})`)
+							].join(" && "),
+							() =>
+								js
+									.forIn("data", () => {
+										const isOwn =
+											"Object.prototype.hasOwnProperty.call(data, k)"
+										js.line(`if (!${isOwn}) continue`)
+										const keys = struct.props
+											.filter(p => typeof p.key === "string")
+											.map(p => `case ${js.serialize(p.key)}:`)
+										if (keys.length) {
+											js.block("switch (k)", () =>
+												js.line(`${keys.join(" ")} continue`)
+											)
+										}
+										return js.return(false)
+									})
+									.return(true)
+						)
+				).return(js.rejection(this))
+				return
+			}
 			js.block("switch (data)", () =>
 				js
 					.line("case null: case undefined: break")
@@ -433,6 +473,8 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		if (!predicates) {
 			const sequence = this.inlinedSequence
 			if (sequence) sequence.compile(js)
+			else if (js.directKeyApply && structure && !structure.sharesTfs)
+				structure.compileDirectApply(js)
 			else js.return(js.inv(structure!))
 			return
 		}

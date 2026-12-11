@@ -382,6 +382,9 @@ export abstract class NodeCompiler extends CompiledFunction<
 		return opts?.bind ? `${base}.bind(${opts?.bind})` : base
 	}
 
+	get directKeyApply(): boolean {
+		return false
+	}
 	// overridden to rename nodes in emitted code
 	nameOf(id: NodeId): string {
 		return id

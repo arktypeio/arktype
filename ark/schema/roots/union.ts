@@ -515,6 +515,12 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 	}
 
 	jsCond(js: NodeCompiler, data: string): string | undefined {
+		if (
+			this.isBoolean &&
+			this.branches[0].is("unit") &&
+			this.branches[1].is("unit")
+		)
+			return `typeof ${data} === "boolean"`
 		if (this.branches.length > maxInlinedBranches) return
 		const conditions: string[] = []
 		for (const branch of this.branches) {
@@ -591,10 +597,31 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 				} else caseResult = caseTf
 			} else if (v === true) caseResult = "true"
 			else if (js.trav !== "Apply") {
+				const inlineBranch =
+					(
+						js.directKeyApply &&
+						!fallback &&
+						v.is("intersection") &&
+						!v.basis &&
+						!v.preStruct.length &&
+						!v.inner.predicate &&
+						!v.tfs &&
+						!v.hasAlias &&
+						v.structure &&
+						!v.structure.index &&
+						!v.structure.sequence &&
+						!v.structure.undeclared &&
+						v.structure.allowsProps.length > 0 &&
+						v.structure.allowsProps.length <= 4
+					) ?
+						v.structure.allowsProps
+							.map(p => `(${js.condition(p)})`)
+							.join(" && ")
+					:	undefined
 				caseResult =
 					fallback && k !== "default" ?
 						`(${jsAllowsInBranch(js, v)}) || (${ownEnumGuard} && ${fallbackAllows})`
-					:	js.inv(v)
+					:	(inlineBranch ?? js.inv(v))
 			} else if (k === "default") {
 				caseResult =
 					js.defaultFails?.(this, v) ??

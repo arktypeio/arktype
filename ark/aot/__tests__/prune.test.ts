@@ -2401,7 +2401,7 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		}
 
 		it("sizes them where they're compiled for speed with optimize unset", async () => {
-			attest(await timesFrom({})).snap("1.1")
+			attest(await timesFrom({})).snap("1.6")
 		})
 
 		it("doesn't under the smallest preset, which writes them as checkers", async () => {
@@ -2437,7 +2437,7 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		it("writes them for size where a browser loads the bundle, as optimize: size would", async () => {
 			const [warnings, js] = await built({})
 			attest(warnings).snap([
-				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.6 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 			])
 			const [setWarnings, setJs] = await built({
 				optimize: "size",
@@ -4344,11 +4344,11 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 		})
 
 		it("shares what a program of many chunks writes often before writing a unit into the site reading it once", async () => {
-			// twelve pages, each loaded by import() as a chunk of its own, of a
+			// twenty-four pages, each loaded by import() as a chunk of its own, of a
 			// Type of eight non-empty strings and one optional: enough to be
 			// written as Direct checkers
 			const files: Record<string, string> = { "/main.ts": "" }
-			for (let i = 0; i < 12; i++) {
+			for (let i = 0; i < 24; i++) {
 				const keys = Array.from(
 					{ length: 8 },
 					(_, k) => `k${i}_${k}: "string > 0"`
@@ -4375,7 +4375,7 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 					}
 				})
 			).snap([
-				'import "arktype"\nimport { #0 as $ark_#0 } from "~arktype/#1-#2"\n\nimport * as $ark_runtime from "arktype/runtime"\nimport { #3Allows as $ark_#3Allows } from "~arktype/#4-#5"\nimport { #6Allows as $ark_#6Allows } from "~arktype/#4-#5"\n\nexport const P0 = /* @__PURE__ */ $ark_#0(function _$d(d) { return $ark_runtime.dNO(d) ? $ark_runtime.dF(d, _$d) : $ark_#3Allows(d.k0_0) && $ark_#3Allows(d.k0_1) && $ark_#3Allows(d.k0_2) && $ark_#3Allows(d.k0_3) && $ark_#3Allows(d.k0_4) && $ark_#3Allows(d.k0_5) && $ark_#3Allows(d.k0_6) && $ark_#3Allows(d.k0_7) && $ark_runtime.dHas(d, "note", $ark_#6Allows, $ark_#6Allows) })\n',
+				'import "arktype"\nimport { #0 as $ark_#0 } from "~arktype/#1-#2"\n\nimport { #3Allows as $ark_#3Allows } from "~arktype/#4-#5"\nimport * as $ark_runtime from "arktype/runtime"\nimport { #6Allows as $ark_#6Allows } from "~arktype/#4-#5"\n\nexport const P0 = /* @__PURE__ */ $ark_#0(function _$d(d) { let _$r; return d != null && (_$r = d.k0_0, d instanceof Object || Object(d) === d) ? $ark_#3Allows(_$r) && $ark_#3Allows(d.k0_1) && $ark_#3Allows(d.k0_2) && $ark_#3Allows(d.k0_3) && $ark_#3Allows(d.k0_4) && $ark_#3Allows(d.k0_5) && $ark_#3Allows(d.k0_6) && $ark_#3Allows(d.k0_7) && $ark_runtime.dHas(d, "note", $ark_#6Allows, $ark_#6Allows) : $ark_runtime.dF(d, _$d) })\n',
 				'// ~arktype/#1-#2\nimport { precompiledForArktype_$version as precompiledForArktype_$version } from "arktype/runtime"\nimport { #0 as #0 } from "~arktype/#4-#5"\n() => precompiledForArktype_$version;\nexport { #0 }',
 				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.emptyMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
 			])
@@ -6631,7 +6631,7 @@ export const shown = type({ shown: "string" })
 						return warnings
 					}
 					attest(await warningsOf({ target: "web" })).equals([
-						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.6 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 					])
 					// a server's are left compiled
 					attest(await warningsOf({ target: "node" })).equals([])

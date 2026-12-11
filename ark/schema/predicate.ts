@@ -106,6 +106,14 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 		if (!valid && ctx.errN === errN) ctx.nodeError(this.errorCtx, data)
 	}
 
+	override jsCond(js: NodeCompiler, data: string): string | undefined {
+		if (js.trav !== "Allows" || this.allowsCtx || this.says !== undefined)
+			return undefined
+		return returnsReports.has(this.predicate) ?
+				`${js.ref(this.predicate)}(${data}, ${js.ref(silentCtx)})`
+			:	`${js.ref(this.predicate)}(${data})`
+	}
+
 	compile(js: NodeCompiler): void {
 		const condition = `${js.ref(this.predicate)}(data, ctx${this.says ? `, ${JSON.stringify(this.says)}` : ""})`
 		if (js.trav === "Allows") {

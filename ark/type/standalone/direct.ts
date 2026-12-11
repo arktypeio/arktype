@@ -11,7 +11,12 @@ import {
 	type StructureNode,
 	type UnionNode
 } from "@ark/schema"
-import { returnsReports, testsOrRejects } from "@ark/util"
+import {
+	isDotAccessible,
+	numericStringMatcher,
+	returnsReports,
+	testsOrRejects
+} from "@ark/util"
 import * as runtime from "../runtimeExports.ts"
 import {
 	arrayLengthDescriptionOf,
@@ -80,6 +85,14 @@ const constantDirectOf = (
 	if (node.is("domain") || node.is("proto")) {
 		const site = checkOf(node)
 		if (!site || site.message !== undefined) return
+		if (
+			node.is("proto") &&
+			node.proto === Date &&
+			!node.dateAllowsInvalid &&
+			site.code === "proto" &&
+			site.description === "a Date"
+		)
+			return "runtime.dDate"
 		const condition = node.jsCond?.(js, "data")
 		const constant = condition ? constantDirectChecks[condition] : undefined
 		if (!constant) return
@@ -372,6 +385,70 @@ export const isPureKeywordMorph = (node: BaseNode): boolean => {
 		!madeMorphs.has(step as never) &&
 		isKeyword(step)
 	)
+}
+
+export const isNumericParseMorph = (node: BaseNode): boolean => {
+	if (!node.is("morph") || !node.head || node.head.tfs) return false
+	const steps = node.travMorphs.slice(1)
+	if (steps.length !== 1 || steps[0] !== runtime.parseNumeric) return false
+	const head = node.head
+	return !!(
+		head.is("intersection") &&
+		!head.structure &&
+		head.basis?.is("domain") &&
+		head.basis.domain === "string" &&
+		head.preStruct.length === 1 &&
+		head.preStruct[0].is("pattern") &&
+		head.preStruct[0].instance.source === numericStringMatcher.source &&
+		head.inner.predicate?.length === 1 &&
+		head.inner.predicate[0].predicate === runtime.parsesFinite
+	)
+}
+
+const canFuseDelStructure = (structure: StructureNode): boolean =>
+	structure.handlesUndeclared === "delete" &&
+	!structure.index &&
+	!structure.sequence &&
+	directTransformFlags(structure) === 0 &&
+	structure.inOrder.every(prop => {
+		const k = prop.key
+		if (typeof k !== "string" || k in Object.prototype) return false
+		if (prop.is("optional") && prop.hasDef() && !isLiteralDefault(prop))
+			return false
+		if (!prop.value.tfs && inlineNarrowOf(prop.value)) return false
+		return !prop.value.tfs || hasDirectFused(prop.value)
+	})
+
+export const hasDirectFused = (node: BaseNode): boolean => {
+	if (!isDirect(node) || !node.tfs || directTransformFlags(node) !== 0)
+		return false
+	if (saidByNode.has(node)) return false
+	if (isNumericParseMorph(node)) return true
+	if (node.is("intersection")) {
+		if (isArrayShape(node)) {
+			const rules = rulesOf(
+				node.preStruct,
+				["maxLength", "minLength"],
+				arrayLengthDescriptionOf
+			)!
+			if (rules[0] !== undefined || rules[1] !== undefined) return false
+			const el = node.structure!.sequence!.variadic!
+			const deletes = node.structure!.handlesUndeclared === "delete"
+			return el.tfs ? hasDirectFused(el) : deletes
+		}
+		if (
+			node.structure &&
+			!node.preStruct.length &&
+			!node.inner.predicate?.length &&
+			(!node.basis ||
+				((node.structure.props.length ||
+					node.structure.index ||
+					!node.structure.sequence) &&
+					isObjectCheck(node.basis)))
+		)
+			return canFuseDelStructure(node.structure)
+	}
+	return false
 }
 
 // bit 1: t.m (morph or non-literal default), bit 2: t.c (reads ctx)
@@ -687,7 +764,7 @@ const writeDirectProp = (
 		// reads the key as optional from !("k" in d), and the check is the
 		// value's own call, which TurboFan inlines where dOpt's call it reads
 		// at every key stays megamorphic (parse defaults 27ns, 9ns inlined)
-		if (deletes && read.startsWith("d."))
+		if (deletes && read.startsWith("d.") && failsUndefined(prop.value))
 			return `(!(${keyLit} in d) || ${readDirectHot(js, prop.value)}(${read}))`
 		return `runtime.dOpt(d, ${keyLit}, ${readDirectHot(js, prop.value)})`
 	}
@@ -728,7 +805,9 @@ const writeDirectProp = (
 			if (arr) {
 				reachRootsOf(js, arr.element)
 				const elRef = readDirectHot(js, arr.element)
-				return `runtime.dAr(${formatInlineArgs(read, elRef, ...arr.rules)})`
+				return arr.rules.some(r => r !== undefined) ?
+						`runtime.dArB(${formatInlineArgs(read, elRef, ...arr.rules)})`
+					:	`runtime.dAr(${read}, ${elRef})`
 			}
 		}
 		return `${readDirectHot(js, prop.value)}(${read})`
@@ -755,6 +834,215 @@ const writeDirectHeld = (
 	return failing ?
 			`v.transformed(${ref}.t, ${read}, ${JSON.stringify(prop.key)})`
 		:	`${ref}.t(${read})`
+}
+
+const writeFusedCheck = (
+	js: DirectCompiler,
+	node: BaseRoot,
+	v: string
+): string => {
+	const ref = readDirectHot(js, node)
+	return (
+		ref === "runtime.dS" ? `typeof ${v} !== "string"`
+		: ref === "runtime.dN" ? `!Number.isFinite(${v})`
+		: ref === "runtime.dB" ? `typeof ${v} !== "boolean"`
+		: `!${ref}(${v})`
+	)
+}
+
+const writeDirectDelFused = (
+	js: DirectCompiler,
+	structure: StructureNode
+): string => {
+	const props = structure.inOrder
+	const p0 = props[0]
+	const hoist0 =
+		!!p0 && !p0.is("optional") && writeAccess(p0.key as string).startsWith(".")
+	const stmts: string[] = [
+		"if (d == null) return runtime.dDis;",
+		hoist0 ?
+			`const _r0 = d${writeAccess(p0.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
+		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
+	]
+	const literal: string[] = []
+	const writes: string[] = []
+	let lastNonOptIdx = -1
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		if (!prop.is("optional") || prop.hasDef()) lastNonOptIdx = i
+	}
+	let optSplitIdx = -1
+	let optBeforeLast = 0
+	for (let i = 0; i < lastNonOptIdx; i++) {
+		const prop = props[i]
+		if (prop.is("optional") && !prop.hasDef()) {
+			optBeforeLast++
+			if (optSplitIdx === -1) optSplitIdx = i
+		}
+	}
+	const canSplitSingleOpt =
+		optBeforeLast === 1 &&
+		props.every(p => writeAccess(p.key as string) === `.${p.key as string}`)
+	if (canSplitSingleOpt) {
+		const preLit: string[] = []
+		const postLit: string[] = []
+		const tailWrites: string[] = []
+		let optProp!: Prop.Node
+		let optIdx = -1
+		for (let i = 0; i < props.length; i++) {
+			const prop = props[i]
+			const key = prop.key as string
+			const v = `v${i}`
+			const read = i === 0 && hoist0 ? "_r0" : `d.${key}`
+			if (i === optSplitIdx) {
+				optProp = prop
+				optIdx = i
+				continue
+			}
+			if (i > lastNonOptIdx) {
+				const holds = writeDirectHolds(prop)
+				if (isNumericParseMorph(prop.value)) {
+					tailWrites.push(
+						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else {
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				}
+				continue
+			}
+			if (!prop.is("optional")) {
+				if (!failsUndefined(prop.value))
+					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					stmts.push(
+						`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+					)
+				} else {
+					stmts.push(
+						`const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis;`
+					)
+				}
+			} else {
+				const holds = writeDirectHolds(prop)
+				const defLit = writeLiteral(js, prop.default)
+				stmts.push(`let ${v} = ${defLit};`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					stmts.push(
+						`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+					)
+				} else {
+					stmts.push(
+						`if (${holds}) { ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; }`
+					)
+				}
+			}
+			if (i < optSplitIdx) preLit.push(`${key}: ${v}`)
+			else postLit.push(`${key}: ${v}`)
+		}
+		const optKey = optProp.key as string
+		const optHolds = writeDirectHolds(optProp)
+		const optV = `v${optIdx}`
+		const optRead = `d.${optKey}`
+		const optCheck =
+			isNumericParseMorph(optProp.value) ?
+				`const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
+			: optProp.value.tfs ?
+				`const ${optV} = ${readDirectHot(js, optProp.value)}.f(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
+			:	`const ${optV} = ${optRead}; if (${writeFusedCheck(js, optProp.value, optV)}) return runtime.dDis;`
+		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
+		const withoutOpt = [...preLit, ...postLit].join(", ")
+		const finish =
+			tailWrites.length ?
+				`let r; if (${optHolds}) { ${optCheck} r = { ${withOpt} }; } else { r = { ${withoutOpt} }; } ${tailWrites.join(" ")} return r;`
+			:	`if (${optHolds}) { ${optCheck} return { ${withOpt} }; } return { ${withoutOpt} };`
+		return `d => { ${stmts.join(" ")} ${finish} }`
+	}
+	let hasOptNoDef = false
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		const key = prop.key as string
+		const access = writeAccess(key)
+		const dot = access === `.${key}`
+		const v = `v${i}`
+		const read = i === 0 && hoist0 ? "_r0" : `d${access}`
+		if (!prop.is("optional")) {
+			if (!failsUndefined(prop.value))
+				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				stmts.push(
+					`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+				)
+			} else {
+				stmts.push(
+					`const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis;`
+				)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else if (prop.hasDef()) {
+			const holds = writeDirectHolds(prop)
+			const defLit = writeLiteral(js, prop.default)
+			stmts.push(`let ${v} = ${defLit};`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				stmts.push(
+					`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+				)
+			} else {
+				stmts.push(
+					`if (${holds}) { ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; }`
+				)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else {
+			hasOptNoDef = true
+			const holds = writeDirectHolds(prop)
+			if (isNumericParseMorph(prop.value)) {
+				writes.push(
+					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				writes.push(
+					`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else {
+				writes.push(
+					`if (${holds}) { const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; r${access} = ${v}; }`
+				)
+			}
+		}
+	}
+	if (!writes.length)
+		return `d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
+	return `d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
 }
 
 const writeDirectDelFn = (
@@ -912,13 +1200,48 @@ const writeDirectStructure = (
 		removed && removed.description !== "removed" ?
 			JSON.stringify(removed.description)
 		:	undefined
+	// hoist the first required dot-accessible property read before `instanceof Object`
+	// so V8 folds `instanceof Object` with CheckMaps(d) while still reading the key once
+	let hoistKey: string | undefined
+	let checks = propChecks
+	if (propChecks.length) {
+		const first = structure.inOrder[0]
+		if (
+			first.is("required") &&
+			typeof first.key === "string" &&
+			isDotAccessible(first.key) &&
+			!propChecks[0].includes(" in d") &&
+			!propChecks[0].startsWith("runtime.dReq(")
+		) {
+			const dot = `d.${first.key}`
+			const idx = propChecks[0].indexOf(dot)
+			if (
+				idx !== -1 &&
+				propChecks[0].lastIndexOf(dot) === idx &&
+				(idx === 0 || !/[\w$.]/.test(propChecks[0][idx - 1])) &&
+				!/[\w$]/.test(propChecks[0][idx + dot.length] ?? "")
+			) {
+				hoistKey = first.key
+				checks = [
+					propChecks[0].slice(0, idx) +
+						"_$r" +
+						propChecks[0].slice(idx + dot.length),
+					...propChecks.slice(1)
+				]
+			}
+		}
+	}
 	const raw =
 		removed ?
 			keys.length ?
-				`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} break; default: if (runtime.hasOwn(d, k)) return false } return true }`
+				hoistKey ?
+					`function _$d(d) { let _$r; if (d == null || (_$r = d.${hoistKey}, !(d instanceof Object || Object(d) === d))) return runtime.dF(d, _$d); if (!(${checks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
+				:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
 			:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); for (const k in d) if (runtime.hasOwn(d, k)) return false; return true }`
 		: propChecks.length ?
-			`function _$d(d) { return runtime.dNO(d) ? runtime.dF(d, _$d) : ${propChecks.join(" && ")} }`
+			hoistKey ?
+				`function _$d(d) { let _$r; return d != null && (_$r = d.${hoistKey}, d instanceof Object || Object(d) === d) ? ${checks.join(" && ")} : runtime.dF(d, _$d) }`
+			:	`function _$d(d) { return runtime.dNO(d) ? runtime.dF(d, _$d) : ${propChecks.join(" && ")} }`
 		:	undefined
 	if (!structure.tfs && !deletes) {
 		return removed ?
@@ -949,6 +1272,15 @@ const writeDirectStructure = (
 			spec,
 			`[${held.join(", ")}]`,
 			writes.length ? `[${writes.join(", ")}]` : undefined
+		)
+	}
+	if (canFuseDelStructure(structure)) {
+		return writeCall(
+			"dDel",
+			check,
+			writeDirectDelFused(js, structure),
+			keysList,
+			spec
 		)
 	}
 	const writeFn = writeDirectDelFn(
@@ -988,9 +1320,10 @@ const writeDirectMorph = (js: DirectCompiler, node: MorphNode): string => {
 	const steps = node.travMorphs.slice(node.head ? 1 : 0)
 	if (isPureKeywordMorph(node)) {
 		return writeCall(
-			"dMorphP",
+			"dMorph",
 			node.head ? readDirectInit(js, node.head) : "0",
-			js.ref(steps[0])
+			js.ref(steps[0]),
+			isNumericParseMorph(node) ? "runtime.dNumParse" : undefined
 		)
 	}
 	return writeCall(
@@ -1154,9 +1487,21 @@ const writeDirectShape = (
 		if (rules[0] === undefined && rules[1] === undefined) {
 			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
+			const fusedArr =
+				element.tfs && hasDirectFused(element) ?
+					`d => { if (!Array.isArray(d)) return runtime.dDis; const len = d.length; if (!len) return ${deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"}; const out = ${deletes && failsUndefined(element) ? "new Array(len)" : "Array.prototype.slice.call(d)"}; const ef = ${elRef}.f; for (let i = 0; i < len; i++) { const v = ef(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
+				:	undefined
 			if (!directTransformFlags(element) && !deletes)
-				return writeCall("dArrLT", loop, elRef)
-			return writeCall("dArrLF", loop, elRef, deletes ? "1" : undefined)
+				return writeCall("dArrLT", loop, elRef, fusedArr)
+			return writeCall(
+				"dArrLF",
+				loop,
+				elRef,
+				deletes ? "1"
+				: fusedArr ? "void 0"
+				: undefined,
+				fusedArr
+			)
 		}
 		if (!element.tfs && !deletes)
 			return writeCall("dArr", elRef, ...writeRules(rules))

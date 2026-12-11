@@ -108,7 +108,16 @@ import {
 	rootUnitsOf,
 	unitOf
 } from "./compilers.ts"
-import { directTransformFlags } from "./direct.ts"
+import {
+	directTransformFlags,
+	hasDirectFused,
+	isNumericParseMorph
+} from "./direct.ts"
+import {
+	reachesFailingMorph,
+	selfTreeFastPathOf,
+	writeDefaultFused
+} from "./fused.ts"
 import {
 	bindingsOf,
 	contentKeyOf,
@@ -192,7 +201,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dOpt|dDef|dDefF|dAr|dOptA|dAt|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
@@ -3051,6 +3060,8 @@ return namespace`
 			checks && this.baking.detailsErrors && !root.hasAlias
 		const hasFailingMorph =
 			root.hasMorph && (!direct || directTransformFlags(root) !== 0)
+		const pureDefaultMorph =
+			!direct && root.hasMorph && !reachesFailingMorph(root)
 		const callbacks =
 			hasFailingMorph ||
 			declares(
@@ -3125,7 +3136,7 @@ return namespace`
 			!root.hasAlias &&
 			(strategy === "allows" ||
 				(strategy === "transform" &&
-					!hasFailingMorph &&
+					(!hasFailingMorph || pureDefaultMorph) &&
 					(checks || !(root.is("union") && !root.discriminant))))
 		const tfs = strategy === "transform" && !checks
 		const [flat, traversals] =
@@ -3167,6 +3178,41 @@ return namespace`
 				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
+				if (unreads && !this.baking.shortest) {
+					return [
+						this.emitApplier({
+							readsAllows,
+							// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
+							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
+	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+}, applyFrom = (i, data, ctx) => {
+	const p = ctx._p ?? ctx.path
+	p.push(i)
+	const ok0 = applyElement(data[i], ctx)
+	p.pop()
+	if (!ok0) return false
+	for (let j = i + 1; j < data.length; j++) {
+		if (!allowsElement(data[j])) {
+			p.push(j)
+			const ok = applyElement(data[j], ctx)
+			p.pop()
+			if (!ok) return false
+		}
+	}
+	return true
+}`,
+							apply: `(data, ...args) => {
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
+	const i = rejectedIn(data)
+	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args[0], args[1], onFail${passedCtx})
+}`,
+							args,
+							local
+						}),
+						args,
+						true
+					]
+				}
 				return [
 					this.emitApplier({
 						readsAllows,
@@ -3175,9 +3221,9 @@ return namespace`
 	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
 }`,
 						apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${callErrors}(apply, data, args, onFail${passedCtx})
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args, onFail${passedCtx})
+	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args[0], args[1], onFail${passedCtx})
 }`,
 						args,
 						local
@@ -3197,12 +3243,56 @@ return namespace`
 						:	""
 					const failExpr =
 						!reportsIssues ?
-							`runtime.dCallApply(${apply}, data, args, ${unconfigured ? "null" : "onFail"}, ${Ctx})`
-						:	`runtime.${runsNarrow ? "dCallApply" : "dCallErrors"}(${apply}, data, args${
+							`runtime.dCallApply(${apply}, data, args[0], args[1], ${unconfigured ? "null" : "onFail"}, ${Ctx})`
+						:	`runtime.${runsNarrow ? "dCallApply" : "dCallErrors"}(${apply}, data, args[0], args[1]${
 								unconfigured ?
 									directCtx && `, null${directCtx}`
 								:	`, onFail${directCtx}`
 							})`
+					if (
+						!root.tfs &&
+						!this.baking.defers &&
+						isVariadicArray(root) &&
+						reportsIssues &&
+						!runsNarrow
+					) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0; i < data.length; i++) if (!el(data[i])) return i }`,
+								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args[0], args[1]${
+									unconfigured ?
+										directCtx && `, null${directCtx}`
+									:	`, onFail${directCtx}`
+								}) }`,
+								args: parts,
+								local,
+								ownsCalls: true
+							}),
+							parts,
+							true
+						]
+					}
+					if (
+						root.tfs &&
+						!hasFailingMorph &&
+						!this.baking.defers &&
+						!writesInPlace(root, this.baking.mutatesInput) &&
+						hasDirectFused(root)
+					) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, fused = allows.f, _dDis = runtime.dDis`,
+								apply: `(data, ...args) => { const out = fused(data); return out !== _dDis ? out : allows(data) ? ${valid} : ${failExpr} }`,
+								args: parts,
+								local,
+								ownsCalls: true
+							}),
+							parts,
+							true
+						]
+					}
 					return [
 						this.emitApplier({
 							readsAllows,
@@ -3216,11 +3306,52 @@ return namespace`
 						true
 					]
 				}
+				if (
+					tfs &&
+					(!hasFailingMorph || pureDefaultMorph) &&
+					!writesInPlace(root, this.baking.mutatesInput) &&
+					!runsNarrow &&
+					!declares(
+						root,
+						node => node.is("predicate") && !raisesNothing(node.predicate)
+					)
+				) {
+					const failCall = `${callErrors}(${apply}, data, args[0], args[1]${
+						unconfigured ? passedCtx && ", null" : ", onFail"
+					}${passedCtx})`
+					if (isNumericParseMorph(root)) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `{ 1: ${apply} }${unconfigured ? "" : ", onFail"}, _tryNum = runtime.tryParseNumeric`,
+								apply: `(data, ...args) => { const out = _tryNum(data); return out === out ? out : ${failCall} }`,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
+					const fused = writeDefaultFused(root)
+					if (fused) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, fused = ${fused}, _dDis = runtime.dDis`,
+								apply: `(data, ...args) => { const out = fused(data); return out !== _dDis ? out : allows(data) ? ${valid} : ${failCall} }`,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
+				}
 				return [
 					this.emitApplier({
 						readsAllows,
 						params: `${pattern}${unconfigured ? "" : ", onFail"}`,
-						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args${
+						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args[0], args[1]${
 							unconfigured ? passedCtx && ", null" : ", onFail"
 						}${passedCtx})`,
 						args: parts,
@@ -3287,6 +3418,41 @@ return namespace`
 			this.headUnitOf(root).names[root.id],
 			refOf
 		)
+		const selfTree =
+			(
+				asValidator &&
+				root.hasAlias &&
+				strategy === "allows" &&
+				!root.checksCtx &&
+				!runsNarrow
+			) ?
+				selfTreeFastPathOf(root)
+			:	undefined
+		if (selfTree) {
+			return [
+				{
+					params: [
+						"node",
+						...reads,
+						...(/\bTransformErrors\b/.test(apply) ?
+							[
+								`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`
+							]
+						:	[]),
+						...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
+						"_ip = runtime.inProgress",
+						"_av = runtime.aliasVisits",
+						`fastTree = ${selfTree}`
+					].join(", "),
+					apply: `((fallback => (data, onFail) => (!_ip.definitions && !_ip.resolutions && !_av.count && fastTree(data)) ? data : fallback(data, onFail))(${apply}))`,
+					args: shape,
+					local: !refOf("Traversal").startsWith("runtime."),
+					ownsCalls: true
+				},
+				`${shape}.allows`,
+				false
+			]
+		}
 		// read as defaults, since minifiers inline a call that only takes node
 		return [
 			{
@@ -3384,7 +3550,7 @@ return namespace`
 					params: `${params}${unconfigured ? "" : ", onFail"}`,
 					apply:
 						pipes ?
-							`(data, ...args) => ${allows}(data) ? ${valid} : invalidCall(data, args${unconfigured ? "" : ", onFail"})`
+							`(data, ...args) => ${allows}(data) ? ${valid} : invalidCall(data, args[0], args[1]${unconfigured ? "" : ", onFail"})`
 						:	`(data, _, onFail) => ${allows}(data) ? ${valid} : ${invalid}`,
 					failure: pipes ? "invalidCall" : "invalid",
 					args: parts

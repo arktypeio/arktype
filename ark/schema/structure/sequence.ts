@@ -16,7 +16,12 @@ import type { MaxLengthNode } from "../refinements/maxLength.ts"
 import type { MinLengthNode } from "../refinements/minLength.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
-import type { NodeCompiler } from "../shared/compile.ts"
+import {
+	isDecidedByAllows,
+	isRefinedBasis,
+	isRefinedPattern,
+	type NodeCompiler
+} from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
 import {
 	defaultValueSerializer,
@@ -30,6 +35,7 @@ import { copyOf } from "../shared/transform.ts"
 import {
 	applyValue,
 	computeDefaultValueMorph,
+	rejects,
 	transform,
 	travKey,
 	type AliasDepth,
@@ -442,11 +448,59 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		// (e.g. inside a union branch) so we don't traverse an element whose
 		// basis has already failed - see
 		// https://github.com/arktypeio/arktype/issues/1458
-		this.jsElements(js, (keyExpr, node) =>
-			js.travKey(keyExpr, `data[${keyExpr}]`, node)
-		)
+		if (js.trav === "Apply" && js.directKeyApply) {
+			js.const("_p", "ctx._p ?? ctx.path")
+			this.jsElements(js, (keyExpr, node) =>
+				this.jsDirectApplyElement(js, keyExpr, node)
+			)
+		} else {
+			this.jsElements(js, (keyExpr, node) =>
+				js.travKey(keyExpr, `data[${keyExpr}]`, node)
+			)
+		}
 
 		js.return(true)
+	}
+
+	private jsDirectApplyElement(
+		js: NodeCompiler,
+		keyExpr: string,
+		node: BaseRoot
+	): NodeCompiler {
+		const valExpr = `data[${keyExpr}]`
+		if (
+			node.hasMorph ||
+			node.hasAlias ||
+			(node.tfs && node.allowsCtx && node.checksCtx)
+		)
+			return js.travKey(keyExpr, valExpr, node)
+		const checksAllowsFirst =
+			node.tfs ||
+			((js.loopDepth > 0 || (node.is("union") && !node.discriminant)) &&
+				isDecidedByAllows(node))
+		const cond =
+			node.is("union") && !checksAllowsFirst ?
+				undefined
+			:	node.jsCond?.(js, valExpr)
+		if (cond !== undefined && !node.is("union"))
+			return js.travKey(keyExpr, valExpr, node)
+		if (checksAllowsFirst && isRefinedBasis(node))
+			return js.travKey(keyExpr, valExpr, node)
+		const apply = js.traversal(node, "Apply")
+		const runApply = (arg: string) =>
+			js
+				.line(`_p.push(${keyExpr})`)
+				.if(`!${apply}(${arg}, ctx)`, () => js.line("_p.pop()").return(false))
+				.line("_p.pop()")
+		if (!checksAllowsFirst) return runApply(valExpr)
+		const elem = `_e${js.loopDepth}`
+		js.const(elem, valExpr)
+		const guard =
+			isRefinedPattern(node) ?
+				`${js.ref(rejects)}(${js.traversal(node, "Allows")}, ${elem})`
+			: cond === undefined ? `!${js.allows(node, elem)}`
+			: `!(${node.jsCond!(js, elem)})`
+		return js.if(guard, () => runApply(elem))
 	}
 
 	private jsTf(js: NodeCompiler): void {

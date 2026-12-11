@@ -127,6 +127,35 @@ export interface FailureContext {
 	): boolean | undefined
 }
 
+const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
+	p.length === 0 ? []
+	: p.length === 1 ? [p[0]]
+	: p.slice()
+
+const copyPathWith = (
+	p: readonly PropertyKey[],
+	k: PropertyKey
+): PropertyKey[] =>
+	p.length === 0 ? [k]
+	: p.length === 1 ? [p[0], k]
+	: [...p, k]
+
+const addIssue = (
+	list: ArkIssue[],
+	path: PropertyKey[],
+	data: unknown,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"],
+	stop?: number
+): true | undefined => {
+	const issue: ArkIssue = { code, path, data, expected, message }
+	list.push(issue)
+	if (callsSiteText) text?.(issue)
+	return stopsAtFirst || (stop ? true : undefined)
+}
+
 /**
  * where arktype's own compiled code reports failures: _at fails a site, whose
  * contexts its traversal builds errors from, at a key where it's passed one,
@@ -145,17 +174,71 @@ export interface SiteFailureContext {
 	): boolean | undefined
 }
 
+const dotCache = /* @__PURE__ */ new Map<string, string>()
+
+const segOf = (k: PropertyKey, dot: boolean): string => {
+	if (reportsIndices && typeof k === "number") return `[${k}]`
+	if (typeof k === "string") {
+		if (bracketsKeys) {
+			let s = dotCache.get(k)
+			if (s === undefined) {
+				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+				if (dotCache.size < 256) dotCache.set(k, s)
+			}
+			return (
+				dot ? s
+				: s.charCodeAt(0) === 46 ? k
+				: s
+			)
+		}
+		return dot ? "." + k : k
+	}
+	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
+}
+
+const summaryOf = (issues: readonly ArkIssue[]): string => {
+	let out = ""
+	for (let idx = 0; idx < issues.length; idx++) {
+		if (idx) out += "\n"
+		const issue = issues[idx]
+		if (
+			(listsUnions && issue._l !== undefined) ||
+			issue.message !== undefined
+		) {
+			out += issueLineOf(issue)
+			continue
+		}
+		const p = issue.path
+		if (p.length) {
+			out += segOf(p[0], false)
+			for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
+			out += " " + messageOf(issue)
+		} else out += messageOf(issue)
+	}
+	return out
+}
+
+/** @internal symbol key for first-only stop flag, kept off own string keys */
+const stopKey: unique symbol = Symbol.for("ark.s") as never
+
 // what a program's code reads of its errors, as no bundler drops a class's members
 class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	/** @internal each issue in the order it was added */
 	declare _: ArkIssue[]
 	/** @internal the path a fused traversal is at */
 	declare _p: PropertyKey[]
+	/** @internal 1 when stopping on the first failure */
+	declare [stopKey]: number
 
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
 		this._ = []
 		this._p = []
+		this[stopKey] = 0
+	}
+
+	get failFast(): true | undefined {
+		return this[stopKey] ? true : undefined
 	}
 
 	/**
@@ -185,12 +268,16 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
-		// called on the issue once it's added, so errors whose build found no
-		// site calling one hold no name for it
-		if (callsSiteText) text?.(this._[this._.length - 1])
-		// only errors stopping at the first issue stop at this one
-		return stopsAtFirst || undefined
+		return addIssue(
+			this._,
+			copyPath(this._p),
+			data,
+			code,
+			expected,
+			message,
+			text,
+			this[stopKey]
+		)
 	}
 
 	/** @internal */
@@ -237,11 +324,15 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	declare _d: unknown
 	/** @internal its issues, once found or added to */
 	declare _f: ArkIssue[] | undefined
+	/** @internal 1 when stopping on the first failure */
+	declare [stopKey]: number
 
 	constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 		this._p = []
 		this._a = apply
 		this._d = data
+		this._f = undefined
+		this[stopKey] = 0
 	}
 
 	/** @internal each issue in the order it was added, found when first read */
@@ -253,6 +344,10 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 				this._e(this._d, "predicate", "valid", "is invalid")
 		}
 		return this._f
+	}
+
+	get failFast(): true | undefined {
+		return this[stopKey] ? true : undefined
 	}
 
 	get count(): number {
@@ -270,9 +365,16 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
-		if (callsSiteText) text?.(this._[this._.length - 1])
-		return stopsAtFirst || undefined
+		return addIssue(
+			this._f ?? (this._f = []),
+			copyPath(this._p),
+			data,
+			code,
+			expected,
+			message,
+			text,
+			this[stopKey]
+		)
 	}
 
 	_k(
@@ -318,11 +420,23 @@ export const failsKey = (
 	expected?: string,
 	missing = expected
 ): boolean | undefined => {
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
-	path.push(key)
 	const value = (data as Keyed)[key]
+	const isMissing = value === undefined && !(key in (data as object))
+	const p = (ctx as Issues)._p
+	if (p) {
+		;(ctx as Issues)._.push({
+			code: isMissing ? "required" : code,
+			path: copyPathWith(p, key),
+			data: isMissing ? data : value,
+			expected: isMissing ? missing : expected,
+			message: undefined
+		})
+		return stopsAtFirst || ((ctx as Issues)[stopKey] ? true : undefined)
+	}
+	const path = (ctx as ContextPath).path!
+	path.push(key)
 	const stops =
-		value === undefined && !(key in (data as object)) ?
+		isMissing ?
 			ctx._e(data, "required", missing)
 		:	ctx._e(value, code, expected)
 	path.pop()
@@ -343,9 +457,22 @@ export const failsVal = (
 	message?: string,
 	text?: SiteContext["text"]
 ): boolean | undefined => {
-	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
+	const value = (data as Keyed)[key]
+	if ((ctx as Issues)._p) {
+		return addIssue(
+			(ctx as Issues)._,
+			copyPathWith((ctx as Issues)._p, key),
+			value,
+			code,
+			expected,
+			message,
+			text,
+			(ctx as Issues)[stopKey]
+		)
+	}
+	const path = (ctx as ContextPath).path!
 	path.push(key)
-	const stops = ctx._e((data as Keyed)[key], code, expected, message, text)
+	const stops = ctx._e(value, code, expected, message, text)
 	path.pop()
 	return stops
 }
@@ -405,11 +532,14 @@ const Issues: IssuesClass = (
 				declare _a: CompactApply | undefined
 				declare _d: unknown
 				declare _f: ArkIssue[] | undefined
+				declare [stopKey]: number
 
 				constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 					this._p = []
 					this._a = apply
 					this._d = data
+					this._f = undefined
+					this[stopKey] = 0
 				}
 
 				get _(): ArkIssue[] {
@@ -419,6 +549,10 @@ const Issues: IssuesClass = (
 							this._e(this._d, "predicate", "valid", "is invalid")
 					}
 					return this._f
+				}
+
+				get failFast(): true | undefined {
+					return this[stopKey] ? true : undefined
 				}
 
 				get count(): number {
@@ -436,9 +570,16 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
-					return stopsAtFirst || undefined
+					return addIssue(
+						this._f ?? (this._f = []),
+						copyPath(this._p),
+						data,
+						code,
+						expected,
+						message,
+						text,
+						this[stopKey]
+					)
 				}
 
 				_k(
@@ -465,12 +606,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					// each line added to the last, as join copies what it joins
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -508,10 +644,16 @@ const Issues: IssuesClass = (
 		:	class ArkIssues implements StandardSchemaV1.FailureResult, FailureContext {
 				declare _: ArkIssue[]
 				declare _p: PropertyKey[]
+				declare [stopKey]: number
 
 				constructor() {
 					this._ = []
 					this._p = []
+					this[stopKey] = 0
+				}
+
+				get failFast(): true | undefined {
+					return this[stopKey] ? true : undefined
 				}
 
 				get count(): number {
@@ -529,9 +671,16 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
-					return stopsAtFirst || undefined
+					return addIssue(
+						this._,
+						copyPath(this._p),
+						data,
+						code,
+						expected,
+						message,
+						text,
+						this[stopKey]
+					)
 				}
 
 				_k(
@@ -558,12 +707,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					// each line added to the last, as join copies what it joins
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -609,11 +753,7 @@ const Issues: IssuesClass = (
 			ReadIssues
 		)) as typeof ReadIssues) {
 			get summary(): string {
-				// each line added to the last, as join copies what it joins
-				return this._.reduce(
-					(summary, issue, i) => summary + (i ? "\n" : "") + issueLineOf(issue),
-					""
-				)
+				return summaryOf(this._)
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -655,8 +795,6 @@ interface Issues extends ReadIssues {
 	 * Each issue, as `issues` holds them.
 	 */
 	[Symbol.iterator](): IterableIterator<this["issues"][number]>
-	/** @internal set by a build asking for only the first issue */
-	failFast?: true
 	/** @internal arktype's errors, which copy their contexts when merged */
 	_merge?(merged: Issues, prefix: array<PropertyKey>): void
 	/** @internal arktype's errors, grouped by path */
@@ -717,20 +855,9 @@ declare namespace Issues {
 export { Issues as ArkErrors }
 
 export class FirstIssues extends Issues {
-	// read from the prototype, so no errors object lists it among its own keys
-	override get failFast(): true {
-		return true
-	}
-
-	override _e(
-		data: unknown,
-		code: ArkErrorCode,
-		expected?: string,
-		message?: string,
-		text?: SiteContext["text"]
-	): true {
-		super._e(data, code, expected, message, text)
-		return true
+	constructor() {
+		super()
+		this[stopKey] = 1
 	}
 }
 
@@ -874,14 +1001,10 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
-	let path = ""
-	for (const k of issue.path) {
-		path +=
-			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !identifierMatcher.test(String(k)) ?
-				`[${JSON.stringify(k) ?? String(k)}]`
-			:	(path && ".") + String(k)
-	}
+	const p = issue.path
+	if (!p.length) return ""
+	let path = segOf(p[0], false)
+	for (let i = 1; i < p.length; i++) path += segOf(p[i], true)
 	return path
 }
 
@@ -936,34 +1059,27 @@ const isLabeledIssue = (
 
 /** @internal formats a standalone issue as its line in `errors.summary` */
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage =
-		writesText || labelsValues ? messageOf(issue) : undefined
-	const message =
-		issue.message ??
-		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
+	if (listsUnions && (issue as ArkIssue)._l !== undefined)
+		return (issue as ArkIssue)._l!
 	// every key of a build holding neither an index nor a key to bracket is an
 	// identifier, so its path is its keys joined, and it holds no pathOf
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	return (
-		listsUnions && (issue as ArkIssue)._l !== undefined ?
-			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
-			labeledPathOf(issue) + message
-		: path ?
-			path +
-			((
-				writesText &&
-				// only a message other than the issue's own may read apart from its path
-				message !== defaultMessage &&
-				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage!)
-			) ?
-				": "
-			:	" ") +
-			message
-		:	message
-	)
+	const msg = issue.message
+	if ((writesText || labelsValues) && msg !== undefined) {
+		const defaultMessage = messageOf(issue)
+		if (labelsValues && isLabeledIssue(issue, msg, defaultMessage))
+			return labeledPathOf(issue) + msg
+		if (
+			writesText &&
+			path &&
+			!(msg === "is invalid" && issue.expected === "valid") &&
+			!msg.startsWith(defaultMessage)
+		)
+			return path + ": " + msg
+	}
+	const message = msg ?? messageOf(issue)
+	return path ? path + " " + message : message
 }
 
 /**
@@ -986,9 +1102,9 @@ export const messageOf = (issue: {
 	readonly expected?: string | undefined
 }): string =>
 	issue.expected !== undefined ?
-		"must be " +
-		issue.expected +
-		(issue.code === "required" ? " (was missing)" : "")
+		issue.code === "required" ?
+			`must be ${issue.expected} (was missing)`
+		:	`must be ${issue.expected}`
 	: issue.code === "required" ? "is missing"
 	: "is invalid"
 

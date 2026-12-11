@@ -413,7 +413,10 @@ const containerRuntimeCallees = new Set([
 const pureCommentRe = /\/\* @__PURE__ \*\/ /g
 
 const openProbeHeaderRe =
-	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*dF\(d, _\$d\) : ([\S\s]+) }$/
+	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*(?:dCF\[0\]|dF)\(d, _\$d\) : ([\S\s]+) }$/
+
+const hoistProbeHeaderRe =
+	/^function _\$d\(d\) { let _\$r; return d != null && \(_\$r = d\.([\w$]+), d instanceof Object \|\| (?:![\w$.]*dNO\(d\)|Object\(d\) === d)\) \? ([\S\s]+) : [\w$.]*(?:dCF\[0\]|dF)\(d, _\$d\) }$/
 
 const openArrowHeaderRe = /^d => ![\w$.]*dNO\(d\) && ([\S\s]+)$/
 
@@ -424,11 +427,16 @@ const normalizeDeclText = (
 	declared: ReadonlyMap<string, Declared>
 ): string => {
 	let s = src.replace(pureCommentRe, "")
-	const openProbe = openProbeHeaderRe.exec(s)
-	if (openProbe) s = `d => ${openProbe[1]}`
+	const hoistProbe = hoistProbeHeaderRe.exec(s)
+	if (hoistProbe)
+		s = `d => ${hoistProbe[2].replace("_$r", `d.${hoistProbe[1]}`)}`
 	else {
-		const openArrow = openArrowHeaderRe.exec(s)
-		if (openArrow) s = `d => ${openArrow[1]}`
+		const openProbe = openProbeHeaderRe.exec(s)
+		if (openProbe) s = `d => ${openProbe[1]}`
+		else {
+			const openArrow = openArrowHeaderRe.exec(s)
+			if (openArrow) s = `d => ${openArrow[1]}`
+		}
 	}
 	return s.replace(declTokenRe, token =>
 		token[0] === '"' || !declared.has(token) || token.startsWith("create") ?
@@ -606,6 +614,7 @@ interface CreateObjSite {
 	selfExpr: string | undefined
 	dNOExpr: string
 	dFExpr: string | undefined
+	hoistKey?: string | undefined
 }
 
 interface BaseCreatorInfo {
@@ -1065,7 +1074,8 @@ const stripUnusedProbes = (
 		needs: boolean,
 		selfExpr: string | undefined,
 		dNOExpr: string,
-		dFExpr: string | undefined
+		dFExpr: string | undefined,
+		hoistKey?: string
 	): boolean => {
 		if (
 			!isComplete ||
@@ -1122,7 +1132,8 @@ const stripUnusedProbes = (
 			needs,
 			selfExpr,
 			dNOExpr,
-			dFExpr
+			dFExpr,
+			hoistKey
 		})
 		return true
 	}
@@ -1226,8 +1237,40 @@ const stripUnusedProbes = (
 			needs = true
 
 		const src = code.slice(node.start, node.end)
+		const hoistOpenMatch =
+			/^(function _\$d\(d\) { let _\$r; return d != null && \(_\$r = d\.([\w$]+), d instanceof Object \|\| (?:!([\w$.]*dNO)\(d\)|Object\(d\) === d)\) \? )([\S\s]+)( : ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) })$/.exec(
+				src
+			)
+		if (hoistOpenMatch) {
+			const [, prefix, hoistKey, dNOExpr, body, suffix, dFExpr] = hoistOpenMatch
+			const bodyStart = node.start + prefix.length
+			const bodyEnd = node.end - suffix.length
+			if (
+				tryRecordCreateObj(
+					node,
+					bodyStart,
+					bodyEnd,
+					isOnlyDT,
+					needs,
+					selfExpr,
+					dNOExpr ?? `${defaultRt}.dNO`,
+					dFExpr,
+					hoistKey
+				)
+			)
+				return true
+			if (!needs && isObjKCaseValue(cur)) {
+				edits.overwrite(
+					node.start,
+					node.end,
+					`d => ${body.replace("_$r", `d.${hoistKey}`)}`
+				)
+				changed = true
+			}
+			return true
+		}
 		const openMatch =
-			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*dF)\(d, _\$d\) : )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) : )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (openMatch) {
@@ -1265,7 +1308,7 @@ const stripUnusedProbes = (
 		}
 		if (needs && !selfExpr) return true
 		const closedMatch =
-			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (closedMatch) {
@@ -1282,7 +1325,7 @@ const stripUnusedProbes = (
 			return true
 		}
 		const arrMatch =
-			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*d(?:F|CF\[0\]))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (arrMatch) {
@@ -1296,9 +1339,9 @@ const stripUnusedProbes = (
 			) {
 				const arrMember = rtMember(arrCall.callee)
 				if (
-					arrMember === "dArrL" ||
-					arrMember === "dArrLT" ||
-					arrMember === "dArrLF"
+					(arrMember === "dArrL" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLT" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLF" && arrCall.arguments.length <= 3)
 				) {
 					edits.overwrite(
 						arrCall.callee.property.start,
@@ -1339,7 +1382,7 @@ const stripUnusedProbes = (
 			if (sites.length < 4) {
 				// fallback: strip deferred FunctionExpression sites normally
 				for (const site of sites) {
-					if (site.fnNode.type === "FunctionExpression") {
+					if (site.fnNode.type === "FunctionExpression" && !site.hoistKey) {
 						if (site.needs && !site.selfExpr) continue
 						edits.overwrite(
 							site.fnNode.start,
@@ -1397,8 +1440,19 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
-					edits.remove(site.bodyEnd, site.dtCall!.end)
+					if (site.hoistKey) {
+						const body = code
+							.slice(site.bodyStart, site.bodyEnd)
+							.replace("_$r", `d.${site.hoistKey}`)
+						edits.overwrite(
+							site.dtCall!.start,
+							site.dtCall!.end,
+							`d => ${body}`
+						)
+					} else {
+						edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
+						edits.remove(site.bodyEnd, site.dtCall!.end)
+					}
 				} else {
 					vName = variants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1413,9 +1467,16 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
-					if (site.bodyEnd < site.fnNode.end)
-						edits.remove(site.bodyEnd, site.fnNode.end)
+					if (site.hoistKey) {
+						const body = code
+							.slice(site.bodyStart, site.bodyEnd)
+							.replace("_$r", `d.${site.hoistKey}`)
+						edits.overwrite(site.fnNode.start, site.fnNode.end, `d => ${body}`)
+					} else {
+						edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+						if (site.bodyEnd < site.fnNode.end)
+							edits.remove(site.bodyEnd, site.fnNode.end)
+					}
 				}
 			}
 			edits.appendRight(base.declEnd, variantDecls.join(""))
@@ -3104,8 +3165,7 @@ const directMsgFactories = new Set([
 	"dNaRejF",
 	"dNaFP",
 	"dNaFR",
-	"dMorph",
-	"dMorphP"
+	"dMorph"
 ])
 
 const runtimeMemberOf = (unit: Unit, node: Node): string | undefined => {

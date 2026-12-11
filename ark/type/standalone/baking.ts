@@ -334,12 +334,10 @@ export const failureSources = {
 	return onFail ? onFail(errors) : errors`
 	],
 	invalidCall: [
-		"data, args, onFail",
+		"data, piped, callOnFail, onFail",
 		(created: string) => `\t${created}
-	if (args.length) {
-		if (args[0]) return runtime.pipedIntoUndetailed(args[0], errors)
-		if (args[1] !== undefined) onFail = args[1]
-	}
+	if (piped) return runtime.pipedIntoUndetailed(piped, errors)
+	if (callOnFail !== undefined) onFail = callOnFail
 	return onFail ? onFail(errors) : errors`
 	],
 	applyInvalid: [

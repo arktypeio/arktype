@@ -30,12 +30,22 @@ type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
 
+const summaryOf = (issues: readonly ArkIssue[]): string => {
+	let out = ""
+	for (let i = 0; i < issues.length; i++)
+		out += (i ? "\n" : "") + issueLineOf(issues[i])
+	return out
+}
+
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
+
 class ReadIssues implements FailureContext {
 	/** @internal each issue in the order it was added */
 	_: ArkIssue[] = []
 	/** @internal the path a fused traversal is at */
 	_p: PropertyKey[] = []
+	/** @internal set by a build or firstIssue asking for only the first issue */
+	failFast: true | undefined = undefined
 
 	/**
 	 * The number of issues.
@@ -62,7 +72,7 @@ class ReadIssues implements FailureContext {
 		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return stopsAtFirst || undefined
+		return stopsAtFirst || this.failFast
 	}
 
 	/** @internal */
@@ -138,6 +148,7 @@ const Issues: new () => Issues = (
 		class ArkErrors implements FailureContext {
 			_: ArkIssue[] = []
 			_p: PropertyKey[] = []
+			failFast: true | undefined = undefined
 
 			get count(): number {
 				return this._.length
@@ -156,7 +167,7 @@ const Issues: new () => Issues = (
 			): true | undefined {
 				this._.push({ code, path: this._p.slice(), data, expected, message })
 				if (callsSiteText) text?.(this._[this._.length - 1])
-				return stopsAtFirst || undefined
+				return stopsAtFirst || this.failFast
 			}
 
 			_k(
@@ -175,7 +186,7 @@ const Issues: new () => Issues = (
 			}
 
 			get summary(): string {
-				return this._.map(issueLineOf).join("\n")
+				return summaryOf(this._)
 			}
 
 			summaryIn(locale?: unknown): string {
@@ -214,7 +225,7 @@ const Issues: new () => Issues = (
 	: readsSummary ?
 		class extends ReadIssues {
 			get summary(): string {
-				return this._.map(issueLineOf).join("\n")
+				return summaryOf(this._)
 			}
 		}
 	:	ReadIssues) as never
@@ -235,8 +246,6 @@ interface Issues extends ReadIssues {
 	toJSON(): readonly unknown[]
 	toString(): string
 	[Symbol.iterator](): IterableIterator<this["issues"][number]>
-	/** @internal set by a build asking for only the first issue */
-	failFast?: true
 	/** @internal arktype's errors, which copy their contexts when merged */
 	_merge?(merged: Issues, prefix: array<PropertyKey>): void
 }
@@ -275,14 +284,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 }
 
 export class FirstIssues extends Issues {
-	override get failFast(): true {
-		return true
-	}
-
-	override _e(...failure: Parameters<Issues["_e"]>): true {
-		super._e(...failure)
-		return true
-	}
+	override failFast = true as const
 }
 
 export const issueAt = (
@@ -459,19 +461,20 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	if ((writesText || labelsValues) && issue.message !== undefined) {
+	const msg = issue.message
+	if ((writesText || labelsValues) && msg !== undefined) {
 		const defaultMessage = messageOf(issue)
-		if (labelsValues && isLabeledIssue(issue, issue.message, defaultMessage))
-			return labeledPathOf(issue) + issue.message
+		if (labelsValues && isLabeledIssue(issue, msg, defaultMessage))
+			return labeledPathOf(issue) + msg
 		if (
 			writesText &&
 			path &&
-			!(issue.message === "is invalid" && issue.expected === "valid") &&
-			!issue.message.startsWith(defaultMessage)
+			!(msg === "is invalid" && issue.expected === "valid") &&
+			!msg.startsWith(defaultMessage)
 		)
-			return path + ": " + issue.message
+			return path + ": " + msg
 	}
-	const message = issue.message ?? messageOf(issue)
+	const message = msg ?? messageOf(issue)
 	return path ? path + " " + message : message
 }
 
