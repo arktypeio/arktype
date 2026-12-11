@@ -69,8 +69,6 @@ export interface DirectCheck {
 	/** range bounds for inline engine.a dispatch */
 	_lo?: number | undefined
 	_hi?: number | undefined
-	/** 1 when both bounds are finite (skip Number.isFinite) */
-	_bd?: 1 | undefined
 	/** element check for dArrL loops */
 	_el?: DirectCheck | undefined
 }
@@ -267,6 +265,40 @@ const withCtxMsg = <t>(ctx: any, msg: string | undefined, fn: () => t): t => {
 }
 
 // single self-contained engine factory so runtimeCyclesOf sees zero top-level cycles
+const primCodes: readonly ArkErrorCode[] = [
+	"domain",
+	"domain",
+	"domain",
+	"discriminant",
+	"proto",
+	"domain",
+	"proto"
+]
+const primExps = [
+	"",
+	"a string",
+	"a number",
+	"boolean",
+	"an array",
+	"an object",
+	"a Date"
+]
+
+const failAt = (
+	ctx: any,
+	k: PropertyKey,
+	v: unknown,
+	code: ArkErrorCode,
+	exp: string
+): boolean => {
+	if (ctx._ev) return !!ctx._ev(v, k, code, exp)
+	const p = pathOf(ctx)
+	p.push(k)
+	const stop = ctx._e(v, code, exp)
+	p.pop()
+	return !!stop
+}
+
 const engine = /* @__PURE__ */ (() => {
 	// each fn's ops, with p set where every op is pure for a frozen fn, which
 	// can't carry fn.p (what the error walk reads first)
@@ -500,38 +532,22 @@ const engine = /* @__PURE__ */ (() => {
 	// for..in LoadFieldByIndex when keys arrive in declared order, falling back
 	// to indexed access on any mismatch or missing key. When `removed` is set
 	// (dClosed), rejects trailing own undeclared keys in the same single pass
-	const primCodes: readonly ArkErrorCode[] = [
-		"domain",
-		"domain",
-		"domain",
-		"discriminant",
-		"proto",
-		"domain",
-		"proto"
-	]
-	const primExps = [
-		"",
-		"a string",
-		"a number",
-		"boolean",
-		"an array",
-		"an object",
-		"a Date"
-	]
-
-	const failAt = (
-		ctx: any,
+	const failMiss = (
+		ops: ObjPlan,
+		i: number,
 		k: string,
-		v: unknown,
-		code: ArkErrorCode,
-		exp: string
+		data: any,
+		ctx: any
 	): boolean => {
-		if (ctx._ev) return !!ctx._ev(v, k, code, exp)
-		const p = pathOf(ctx)
-		p.push(k)
-		const stop = ctx._e(v, code, exp)
-		p.pop()
-		return !!stop
+		const tag = ops.g[i]
+		if (!tag) return !checkSlow(ops, i, k, data, ctx, true)
+		const t = ops.t[i]
+		const exp =
+			tag <= 6 ? primExps[tag]
+			: tag === 9 ? "an array"
+			: tag === 10 ? "an object"
+			: (t.m ?? t.d ?? "an object")
+		return failAt(ctx, k, data, "required", exp)
 	}
 
 	const checkSlow = (
@@ -586,19 +602,39 @@ const engine = /* @__PURE__ */ (() => {
 				: !dNO(v)) || !failAt(ctx, k, v, primCodes[tag], primExps[tag])
 			)
 		}
-		if (
-			tag === 7 ?
-				typeof v === "string" && v.length <= t._hi && v.length >= t._lo
-			: tag === 8 ? Number.isFinite(v) && v <= t._hi && v >= t._lo
-			: false
-		)
-			return true
+		if (tag === 7) {
+			if (typeof v !== "string") return !failAt(ctx, k, v, "domain", "a string")
+			if (v.length <= t._hi && v.length >= t._lo) return true
+			return !failAt(
+				ctx,
+				k,
+				v,
+				v.length > t._hi ? "maxLength" : "minLength",
+				v.length > t._hi ?
+					lenMax(t._hi, "character")
+				:	lenMin(t._lo, "character")
+			)
+		}
+		if (tag === 8) {
+			if (!Number.isFinite(v)) return !failAt(ctx, k, v, "domain", "a number")
+			if (v <= t._hi && v >= t._lo) return true
+			return !failAt(
+				ctx,
+				k,
+				v,
+				v > t._hi ? "max" : "min",
+				v > t._hi ?
+					t._hi ? `at most ${t._hi}`
+					:	"non-positive"
+				: t._lo ? `at least ${t._lo}`
+				: "non-negative"
+			)
+		}
 		const p = pathOf(ctx)
 		p.push(k)
 		const ok =
 			tag === 9 ? arrCheck(v, t, ctx)
-			: tag === 10 ? ao(t._o ?? o(t), v, ctx, undefined, t._cl)
-			: t.e(v, ctx)
+			:	ao(t._o ?? o(t), v, ctx, undefined, t._cl)
 		p.pop()
 		return ok
 	}
@@ -619,23 +655,14 @@ const engine = /* @__PURE__ */ (() => {
 			const k = ks[i]
 			const v = data[k]
 			const miss = v === undefined && !(k in data)
-			const tag = gs[i]
-			if (tag) {
-				if (miss) {
-					if (fs[i] & 1) continue
-					const t = ts[i]
-					const exp =
-						tag <= 6 ? primExps[tag]
-						: tag === 9 ? "an array"
-						: tag === 10 ? "an object"
-						: (t.m ?? t.d ?? "an object")
-					if (failAt(ctx, k, data, "required", exp)) return false
-					continue
-				}
-				if (!checkTag(tag, ts[i], k, v, ctx)) return false
+			if (miss) {
+				if (fs[i] & 1) continue
+				if (failMiss(ops, i, k, data, ctx)) return false
 				continue
 			}
-			if (!checkSlow(ops, i, k, miss ? data : v, ctx, miss)) return false
+			const tag = gs[i]
+			if (tag ? !checkTag(tag, ts[i], k, v, ctx) : !checkSlow(ops, i, k, v, ctx, false))
+				return false
 		}
 		if (removed !== undefined) {
 			const set = len > 12 ? new Set(ks) : undefined
@@ -659,14 +686,28 @@ const engine = /* @__PURE__ */ (() => {
 		const ks = ops.k
 		const gs = ops.g
 		const ts = ops.t
+		const fs = ops.f
 		const len = ks.length
 		let i = 0
 		for (const k in data) {
 			if (i < len) {
-				if (k !== ks[i]) break
+				if (k !== ks[i]) {
+					while (i < len && k !== ks[i] && !(ks[i] in data)) {
+						if (!(fs[i] & 1) && failMiss(ops, i, ks[i], data, ctx)) return false
+						i++
+					}
+					if (i >= len) {
+						if (removed !== undefined) {
+							if (!hasOwn(data, k)) continue
+							if (failAt(ctx, k, data[k], "undeclared", removed)) return false
+							continue
+						}
+						break
+					}
+					if (k !== ks[i]) break
+				}
 				const v = data[k]
-				const tag = gs[i]
-				const t = ts[i++]
+				const tag = gs[i++]
 				if (tag === 1) {
 					if (typeof v === "string") continue
 					if (failAt(ctx, k, v, "domain", "a string")) return false
@@ -677,34 +718,56 @@ const engine = /* @__PURE__ */ (() => {
 					if (typeof v === "boolean") continue
 					if (failAt(ctx, k, v, "discriminant", "boolean")) return false
 				} else if (tag === 7) {
-					if (typeof v === "string" && v.length <= t._hi && v.length >= t._lo)
-						continue
-					const p = pathOf(ctx)
-					p.push(k)
-					const ok = t.e(v, ctx)
-					p.pop()
-					if (!ok) return false
+					const t = ts[i - 1]
+					if (typeof v === "string") {
+						if (v.length <= t._hi && v.length >= t._lo) continue
+						if (
+							failAt(
+								ctx,
+								k,
+								v,
+								v.length > t._hi ? "maxLength" : "minLength",
+								v.length > t._hi ?
+									lenMax(t._hi, "character")
+								:	lenMin(t._lo, "character")
+							)
+						)
+							return false
+					} else if (failAt(ctx, k, v, "domain", "a string")) return false
 				} else if (tag === 8) {
-					if (Number.isFinite(v) && v <= t._hi && v >= t._lo) continue
-					const p = pathOf(ctx)
-					p.push(k)
-					const ok = t.e(v, ctx)
-					p.pop()
-					if (!ok) return false
+					const t = ts[i - 1]
+					if (Number.isFinite(v)) {
+						if (v <= t._hi && v >= t._lo) continue
+						if (
+							failAt(
+								ctx,
+								k,
+								v,
+								v > t._hi ? "max" : "min",
+								v > t._hi ?
+									t._hi ? `at most ${t._hi}`
+									:	"non-positive"
+								: t._lo ? `at least ${t._lo}`
+								: "non-negative"
+							)
+						)
+							return false
+					} else if (failAt(ctx, k, v, "domain", "a number")) return false
 				} else if (tag === 9) {
 					const p = pathOf(ctx)
 					p.push(k)
-					const ok = arrCheck(v, t, ctx)
+					const ok = arrCheck(v, ts[i - 1], ctx)
 					p.pop()
 					if (!ok) return false
 				} else if (tag === 10) {
+					const t = ts[i - 1]
 					const p = pathOf(ctx)
 					p.push(k)
 					const ok = ao(t._o ?? o(t), v, ctx, undefined, t._cl)
 					p.pop()
 					if (!ok) return false
 				} else if (tag) {
-					if (!checkTag(tag, t, k, v, ctx)) return false
+					if (!checkTag(tag, ts[i - 1], k, v, ctx)) return false
 				} else if (!checkSlow(ops, i - 1, k, v, ctx, false)) return false
 			} else if (removed !== undefined) {
 				if (!hasOwn(data, k)) continue
@@ -1097,7 +1160,7 @@ const dStr = (
 			ok = !c._e(v, "minLength", lenMin(min!, "character"), m)
 		return ok
 	}
-	if (!t) {
+	if (!t && bDesc === "a string") {
 		f._k = 7
 		f._hi = hi
 		f._lo = lo
@@ -1207,7 +1270,6 @@ export const dNR = ((
 		f._k = 8
 		f._hi = hi
 		f._lo = lo
-		if (least !== undefined && most !== undefined) f._bd = 1
 	}
 	return dPure(f, missDesc)
 }) satisfies Fn
@@ -1400,6 +1462,23 @@ const arrCheck = (
 	let i = hit ? failIdx : 0
 	const start = i
 	failArr = failKey = undefined
+	const ktag = !c.t ? c._k : undefined
+	if (ktag && ktag <= 6) {
+		for (; i < len; i++) {
+			const v = d[i]
+			if (
+				ktag === 1 ? typeof v === "string"
+				: ktag === 2 ? Number.isFinite(v)
+				: ktag === 3 ? typeof v === "boolean"
+				: ktag === 4 ? Array.isArray(v)
+				: ktag === 6 ? dateFn!(v)
+				: !dNO(v)
+			)
+				continue
+			if (failAt(ctx, i, v, primCodes[ktag], primExps[ktag])) return false
+		}
+		return true
+	}
 	const path = pathOf(ctx)
 	const isObj =
 		(!c.e || (c as any)._cl !== undefined) && !c.t && (c.m ?? c.d) === undefined

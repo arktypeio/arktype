@@ -1379,16 +1379,25 @@ export const lineOf = (issue: ReadableIssue): string => {
 // what an issue says where no message is configured for it, naming no path.
 // An undeclared key's site says what's expected. Only a missing key's says
 // what the value was, since writing any other value would ship a printer
+const msgCache = /* @__PURE__ */ new Map<string, string>()
+const msgMissCache = /* @__PURE__ */ new Map<string, string>()
+
 export const messageOf = (issue: {
 	readonly code?: ArkErrorCode | undefined
 	readonly expected?: string | undefined
-}): string =>
-	issue.expected !== undefined ?
-		"must be " +
-		issue.expected +
-		(issue.code === "required" ? " (was missing)" : "")
-	: issue.code === "required" ? "is missing"
-	: "is invalid"
+}): string => {
+	const exp = issue.expected
+	if (exp === undefined)
+		return issue.code === "required" ? "is missing" : "is invalid"
+	const req = issue.code === "required"
+	const m = req ? msgMissCache : msgCache
+	let v = m.get(exp)
+	if (v === undefined) {
+		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
+		if (m.size < 2048) m.set(exp, v)
+	}
+	return v
+}
 
 interface ThrownIssues extends Error {
 	readonly name: "TraversalError"

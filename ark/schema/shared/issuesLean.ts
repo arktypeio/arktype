@@ -40,14 +40,25 @@ const firstIdentMap = /* @__PURE__ */ new Map<string, string>()
 const dotIdentMap = /* @__PURE__ */ new Map<string, string>()
 const expMsgCache = /* @__PURE__ */ new Map<string, string>()
 const expMissCache = /* @__PURE__ */ new Map<string, string>()
+const msgCache = /* @__PURE__ */ new Map<string, string>()
+const msgMissCache = /* @__PURE__ */ new Map<string, string>()
 
-const cachedKey = (k: string, first: boolean): string => {
-	if (!bracketsKeys) return first ? k : "." + k
-	const m = first ? firstIdentMap : dotIdentMap
-	let v = m.get(k)
+const firstKeyOf = (k: string): string => {
+	if (!bracketsKeys) return k
+	let v = firstIdentMap.get(k)
 	if (v === undefined) {
-		v = identMatcher.test(k) ? (first ? k : "." + k) : `[${JSON.stringify(k)}]`
-		if (m.size < 4096) m.set(k, v)
+		v = identMatcher.test(k) ? k : `[${JSON.stringify(k)}]`
+		if (firstIdentMap.size < 4096) firstIdentMap.set(k, v)
+	}
+	return v
+}
+
+const dotKeyOf = (k: string): string => {
+	if (!bracketsKeys) return "." + k
+	let v = dotIdentMap.get(k)
+	if (v === undefined) {
+		v = identMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+		if (dotIdentMap.size < 4096) dotIdentMap.set(k, v)
 	}
 	return v
 }
@@ -79,13 +90,13 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 		if (plen) {
 			const k0 = p[0]
 			out +=
-				typeof k0 === "string" ? cachedKey(k0, true)
+				typeof k0 === "string" ? firstKeyOf(k0)
 				: reportsIndices && typeof k0 === "number" ? (idxStr[k0] ?? `[${k0}]`)
 				: `[${String(k0)}]`
 			for (let i = 1; i < plen; i++) {
 				const k = p[i]
 				out +=
-					typeof k === "string" ? cachedKey(k, false)
+					typeof k === "string" ? dotKeyOf(k)
 					: reportsIndices && typeof k === "number" ? (idxStr[k] ?? `[${k}]`)
 					: `[${String(k)}]`
 			}
@@ -605,15 +616,6 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 	})
 
 const identMatcher = /^[$_a-z][\w$]*$/i
-const identCache = /* @__PURE__ */ new Set<string>()
-const isIdent = (k: string): boolean => {
-	if (identCache.has(k)) return true
-	if (identMatcher.test(k)) {
-		if (identCache.size < 4096) identCache.add(k)
-		return true
-	}
-	return false
-}
 
 // the path as issues.ts writes it
 export const pathOf = (issue: {
@@ -622,19 +624,12 @@ export const pathOf = (issue: {
 	const p = issue.path
 	const len = p.length
 	if (len === 0) return ""
-	if (len === 1) {
-		const k = p[0]
-		if (reportsIndices && typeof k === "number") return `[${k}]`
-		if (typeof k === "string")
-			return !bracketsKeys || isIdent(k) ? k : `[${JSON.stringify(k)}]`
-		return `[${String(k)}]`
-	}
 	let path = ""
 	for (let i = 0; i < len; i++) {
 		const k = p[i]
-		if (reportsIndices && typeof k === "number") path += `[${k}]`
+		if (reportsIndices && typeof k === "number") path += idxStr[k] ?? `[${k}]`
 		else if (typeof k === "string") {
-			if (bracketsKeys && !isIdent(k)) path += `[${JSON.stringify(k)}]`
+			if (bracketsKeys && !identMatcher.test(k)) path += `[${JSON.stringify(k)}]`
 			else path = path ? `${path}.${k}` : k
 		} else path += `[${String(k)}]`
 	}
@@ -712,13 +707,19 @@ export const lineOf = (issue: ReadableIssue): string => {
 export const messageOf = (issue: {
 	readonly code?: ArkErrorCode | undefined
 	readonly expected?: string | undefined
-}): string =>
-	issue.expected !== undefined ?
-		"must be " +
-		issue.expected +
-		(issue.code === "required" ? " (was missing)" : "")
-	: issue.code === "required" ? "is missing"
-	: "is invalid"
+}): string => {
+	const exp = issue.expected
+	if (exp === undefined)
+		return issue.code === "required" ? "is missing" : "is invalid"
+	const req = issue.code === "required"
+	const m = req ? msgMissCache : msgCache
+	let v = m.get(exp)
+	if (v === undefined) {
+		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
+		if (m.size < 2048) m.set(exp, v)
+	}
+	return v
+}
 
 interface ThrownIssues extends Error {
 	readonly name: "TraversalError"
