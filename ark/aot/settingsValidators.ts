@@ -57,16 +57,24 @@ var addIssue = (list, path, data, code, expected, message, text, stop) => {
 	if (callsSiteText) text?.(issue)
 	return stopsAtFirst || (stop ? true : void 0)
 }
-var segOf = (k, dot) =>
-	!reportsIndices && !bracketsKeys ?
-		dot ? "." + k
-		:	k
-	: typeof k === "string" ?
-		bracketsKeys && !identifierMatcher.test(k) ? `[${JSON.stringify(k)}]`
-		: dot ? "." + k
-		: k
-	: reportsIndices && typeof k === "number" ? `[${k}]`
-	: `[${String(k)}]`
+var dotCache = /* @__PURE__ */ new Map()
+var segOf = (k, dot) => {
+	if (reportsIndices && typeof k === "number") return `[${k}]`
+	if (typeof k === "string") {
+		if (!bracketsKeys) return dot ? "." + k : k
+		let s = dotCache.get(k)
+		if (s === void 0) {
+			s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+			if (dotCache.size < 256) dotCache.set(k, s)
+		}
+		return (
+			dot ? s
+			: s.charCodeAt(0) === 46 ? k
+			: s
+		)
+	}
+	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
+}
 var summaryOf = issues => {
 	let out = ""
 	for (let idx = 0; idx < issues.length; idx++) {
@@ -502,29 +510,32 @@ var listed = printed => {
 var describeValues = values => listed(values.map(printValue))
 
 // ark/type/direct.ts
-var pr = []
-var probing = false
+var pr = /* @__PURE__ */ (() => {
+	const a = [null]
+	a.pop()
+	return a
+})()
 var dNO = v =>
 	!(v instanceof Object) &&
 	(v === null || (typeof v !== "object" && typeof v !== "function"))
 var isCtx = c => !!c?._e
-var isTok = v => probing && pr[0][2].has(v)
+var isTok = v =>
+	pr.length > 0 && (v === void 0 ? pr[0][4].length > 0 : pr[0][2].has(v))
 var un = f => f._ ?? f.allows ?? f
 var errCount = ctx => ctx.errN ?? ctx._.length
 var pathOf2 = ctx => ctx._p ?? ctx.path
 var isStop = ctx => !!(stopsAtFirst || ctx.failFast)
 var probe = (v, target, flags = 0, ...extra) => {
 	const s = pr[0]
-	const k = s[2].get(v)
+	const k = v === void 0 ? s[4][s[5]++] : s[2].get(v)
 	return k !== void 0 && !!s[1].push([k, target, flags, ...extra])
 }
 var probeK = (d, k, target, flags, ...extra) =>
 	d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
-var dF = (v, fn, msg) => probing && pr[0][3](v, fn, 0, msg)
+var dF = (v, fn, msg) => pr.length > 0 && pr[0][3](v, fn, 0, msg)
 var dFail = (v, fn, c, code, msg, desc = fn.m ?? fn.d) =>
-	isCtx(c) ? !c._e(v, code, desc, msg) : probing && probe(v, fn, 0, c)
+	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 var coldF = [dF]
-var dCF = coldF
 var dPure = (f, m, d) => ((f.m = m), (f.p = 1), d && (f.d = d), f)
 var primById = {}
 var isK = (k, v) =>
@@ -543,21 +554,48 @@ var dLeaf = (f, code, desc, k, idFn, m = desc) => {
 var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
 var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
 var primJson = ["null", '""', "0", "true"]
+var primDesc = ["", "a string", "a number", "boolean"]
 var engine = /* @__PURE__ */ (() => {
 	const plans = /* @__PURE__ */ new WeakMap()
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
+	const isObj = t => !t.e && !t.t && (t.m ?? t.d) === void 0
 	const o = fn => {
 		let out = fn._o ?? plans.get(fn)
 		if (out) return out
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
+		const cm = /;\s*if\s*\(\s*!/.exec(src)
+		const q = src.indexOf("?")
+		const hm =
+			pe &&
+			new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(
+				src.slice(
+					0,
+					cm ? cm.index
+					: q < 0 ? 0
+					: q
+				)
+			)
+		const forM = /\bfor\s*\(/.exec(src)
+		let head =
+			cm ? src.slice(cm.index + cm[0].length, forM ? forM.index : void 0)
+			: hm ? src.slice(q + 1, src.lastIndexOf(":"))
+			: forM ? src.slice(0, forM.index)
+			: src
+		if (hm) {
+			head = head.replace(
+				new RegExp(`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`, "g"),
+				`${p}.${hm[2]}`
+			)
+		}
 		const pairs = []
 		const map = /* @__PURE__ */ new Map()
 		const slots = {}
+		const unk = []
 		out = []
 		if (pe) {
-			for (const m of src.matchAll(
+			for (const m of head.matchAll(
 				new RegExp(
 					`(?:([\\w$.]+)\\(\\s*)?(?<![\\w$.])${pe}\\.([\\w$]+)(\\s*\\))?|,\\s*["']([\\w$]+)["']\\s*,`,
 					"g"
@@ -572,27 +610,36 @@ var engine = /* @__PURE__ */ (() => {
 				slots[k] = out.length
 				if (prim) {
 					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k]}`)
-					out.push([k, prim, 128])
+					out.push([k, prim, 128 | (prim._k << 9)])
 				} else {
 					out.push(0)
 					if (m[2]) {
 						pairs.push(`${JSON.stringify(k)}:null`)
-						map.set(Symbol(), k)
+						unk.push(k)
 					}
 				}
 			}
 		}
-		if (!pe || map.size || !out.length || /[,[]/.test(src.split(/[:;]/)[1])) {
+		if (!pe || unk.length || !out.length || /["'[]/.test(head)) {
 			const box = pairs.length ? JSON.parse(`{${pairs}}`) : {}
-			for (const [sym, k] of map) setOwnValue(box, k, sym)
+			for (const k of unk) setOwnValue(box, k, void 0)
 			const found = []
-			pr.unshift([box, found, map, probe])
-			probing = true
+			const st = [box, found, map, probe, unk, 0]
+			pr.unshift(st)
 			try {
 				fn(box)
+				if (st[5] !== unk.length) {
+					found.length = 0
+					st[4] = []
+					for (const k of unk) {
+						const sym = Symbol()
+						map.set(sym, k)
+						setOwnValue(box, k, sym)
+					}
+					fn(box)
+				}
 			} finally {
 				pr.shift()
-				probing = pr.length > 0
 			}
 			for (const op of found) {
 				if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
@@ -607,21 +654,28 @@ var engine = /* @__PURE__ */ (() => {
 				for (const op of out) if (op[0] === m[1] && !(op[2] & 65)) op[2] |= 1
 			}
 		}
+		if (Object.isExtensible(fn)) fn._o = out
+		else plans.set(fn, out)
 		let pure = 1
 		for (const op of out) {
 			const t = op[1]
 			if (op[2] & 8) pure = 0
 			if (op[2] & 64) {
-				if (!(op[2] & 48 && isPure(op[3]))) pure = 0
-			} else if (!isPure(t)) pure = 0
-			else if (!(appliesValues && t.t?.a) && !t._el) op[2] |= 128
+				const ch = op[3]
+				if (op[2] & 48) {
+					if (!isPure(ch) && isObj(ch) && !ch._o && !plans.has(ch)) o(ch)
+					if (!isPure(ch)) pure = 0
+				} else pure = 0
+			} else {
+				if (!isPure(t) && isObj(t) && !t._o && !plans.has(t)) o(t)
+				if (!isPure(t)) pure = 0
+				else if (!(appliesValues && t.t?.a) && !t._el)
+					op[2] |= 128 | ((t._k ?? 0) << 9)
+			}
 		}
-		if (Object.isExtensible(fn)) {
-			fn._o = out
-			if (pure) fn.p = 1
-		} else {
-			plans.set(fn, out)
-			if (pure) out.p = 1
+		if (pure) {
+			if (Object.isExtensible(fn)) fn.p = 1
+			else out.p = 1
 		}
 		return out
 	}
@@ -644,50 +698,98 @@ var engine = /* @__PURE__ */ (() => {
 			: a(fn, data, ctx, msg)
 		)
 	}
-	const ao = (ops, data, ctx, msg) => {
+	const failOp = (op, k, data, v, miss, ktag, ctx, path) => {
+		const t = op[1]
+		const f = op[2]
+		path.push(k)
+		const m = f & 12 ? op[4] : op[3]
+		const ok =
+			f & 64 ? t(miss ? data : v, ctx, void 0, miss, op)
+			: miss ?
+				!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+			: ktag ?
+				!ctx._e(v, ktag === 3 ? "discriminant" : "domain", primDesc[ktag], m)
+			: !t.t && t.e ? t.e(v, ctx, m)
+			: !t.t && t._o ? !!ao(t._o, v, ctx, m)
+			: d(t, v, ctx, m, 1)
+		path.pop()
+		return ok
+	}
+	const ao = (ops, data, ctx, msg, removed) => {
 		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
 		const path = pathOf2(ctx)
-		for (let i = 0; i < ops.length; i++) {
+		const len = ops.length
+		let i = 0
+		for (const k in data) {
+			if (i < len && k !== ops[i][0]) {
+				while (i < len && k !== ops[i][0] && !(ops[i][0] in data)) {
+					const op2 = ops[i++]
+					if (
+						!(op2[2] & 1) &&
+						!failOp(op2, op2[0], data, void 0, true, 0, ctx, path)
+					)
+						return false
+				}
+				if (i < len && k !== ops[i][0]) break
+			}
+			if (i >= len) {
+				if (!removed) break
+				if (!hasOwn(data, k)) continue
+				path.push(k)
+				const stop = ctx._e(data[k], "undeclared", removed)
+				path.pop()
+				if (stop) return false
+				continue
+			}
+			const op = ops[i++]
+			const t = op[1]
+			const f = op[2]
+			const ktag = f >> 9
+			const v = data[k]
+			if (
+				ktag ? isK(ktag, v)
+				: f & 128 && !t._s ? t(v)
+				: !(f & 64) && !t._s && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+			)
+				continue
+			if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
+		}
+		if (i === len) return true
+		for (; i < len; i++) {
 			const op = ops[i]
 			const k = op[0]
 			const t = op[1]
 			const f = op[2]
 			const v = data[k]
 			const miss = v === void 0 && !(k in data)
-			const ktag = !miss && f & 128 ? t._k : 0
+			const ktag = f >> 9
 			if (miss) {
 				if (f & 1) continue
 			} else if (
 				ktag ? isK(ktag, v)
-				: f & 128 ? t(v)
-				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+				: f & 128 && !t._s ? t(v)
+				: !(f & 64) && !t._s && isPure(t) && !(appliesValues && t.t?.a) && t(v)
 			)
 				continue
-			path.push(k)
-			const m = f & 12 ? op[4] : op[3]
-			const ok =
-				f & 64 ? t(miss ? data : v, ctx, void 0, miss, op)
-				: miss ?
-					!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
-				: t.e && !t.t ? t.e(v, ctx, m)
-				: d(t, v, ctx, m, 1)
-			path.pop()
-			if (!ok) return false
+			if (!failOp(op, k, data, v, miss, ktag, ctx, path)) return false
 		}
-		return true
+		return removed ? 2 : true
 	}
-	const a = (fn, data, ctx, msg) => ao(o(fn), data, ctx, msg)
+	const a = (fn, data, ctx, msg) => !!ao(o(fn), data, ctx, msg)
 	return { o, a, ao, d, p: isPure }
 })()
 var dClosed = (fn, desc = 1) => {
 	const removed = desc === 1 ? "removed" : desc
 	let ops
+	let ks
 	fn.e = (data, ctx, msg) => {
 		const list = (ops ??= engine.o(fn))
-		if (!engine.ao(list, data, ctx, msg)) return false
+		const res = engine.ao(list, data, ctx, msg, removed)
+		if (res !== 2) return res
+		const keys = (ks ??= new Set(list.map(op => op[0])))
 		const path = pathOf2(ctx)
 		for (const k in data) {
-			if (!hasOwn(data, k) || list.some(op => op[0] === k)) continue
+			if (!hasOwn(data, k) || keys.has(k)) continue
 			path.push(k)
 			const stop = ctx._e(data[k], "undeclared", removed)
 			path.pop()
@@ -704,10 +806,10 @@ var dErrors = (check, data, onFail, Ctx = Issues) => {
 	return onFail ? onFail(errors) : errors
 }
 var dS = /* @__PURE__ */ dLeaf(
-	(v, m) => {
+	v => {
 		if (typeof v === "string") return true
-		if (!probing) return false
-		return coldF[0](v, dS, m)
+		if (!pr.length) return false
+		return coldF[0](v, dS)
 	},
 	"domain",
 	"a string",
@@ -715,10 +817,10 @@ var dS = /* @__PURE__ */ dLeaf(
 	() => dS
 )
 var dB = /* @__PURE__ */ dLeaf(
-	(v, m) => {
+	v => {
 		if (typeof v === "boolean") return true
-		if (!probing) return false
-		return coldF[0](v, dB, m)
+		if (!pr.length) return false
+		return coldF[0](v, dB)
 	},
 	"discriminant",
 	"boolean",
@@ -740,37 +842,42 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
 	const hi = max ?? Infinity
 	const lo = min ?? 0
-	const t = typeof test === "function" ? test : test && (s => test.test(s))
+	const isFn = typeof test === "function"
+	const noLen = max === void 0 && min === void 0
+	const t = isFn ? test : test && (s => test.test(s))
 	const f =
-		t ?
-			(v, m) => {
-				if (typeof v === "string")
-					return v.length <= hi && v.length >= lo && !!t(v)
-				if (!probing) return false
-				return coldF[0](v, f, m)
-			}
-		:	(v, m) => {
-				if (typeof v === "string") return v.length <= hi && v.length >= lo
-				if (!probing) return false
-				return coldF[0](v, f, m)
-			}
+		noLen && test && !isFn ?
+			(v, m) =>
+				typeof v === "string" ?
+					test.test(v)
+				:	pr.length > 0 && coldF[0](v, f, m)
+		: t ?
+			(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo && !!t(v)
+				:	pr.length > 0 && coldF[0](v, f, m)
+		:	(v, m) =>
+				typeof v === "string" ?
+					v.length <= hi && v.length >= lo
+				:	pr.length > 0 && coldF[0](v, f, m)
+	const maxD = max !== void 0 ? lenMax(max, "character") : ""
+	const minD = min !== void 0 ? lenMin(min, "character") : ""
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
 		if (t && !t(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
-		if (ok && v.length > hi)
-			ok = !c._e(v, "maxLength", lenMax(max, "character"), m)
-		if (ok && v.length < lo)
-			ok = !c._e(v, "minLength", lenMin(min, "character"), m)
+		if (ok && v.length > hi) ok = !c._e(v, "maxLength", maxD, m)
+		if (ok && v.length < lo) ok = !c._e(v, "minLength", minD, m)
 		return ok
 	}
+	if (isFn) f._s = 1
 	return dPure(f, missDesc === 1 ? desc : (missDesc ?? "a string"))
 }
 var dSR = dStr
 var dU = (value, description = printValue(value)) => {
 	const f = (v, m) => {
 		if (v === value) return true
-		if (!probing) return false
+		if (!pr.length) return false
 		return coldF[0](v, f, m)
 	}
 	return dLeaf(f, "unit", description)
@@ -785,18 +892,18 @@ var dUs = (
 		values.length === 2 ?
 			(v, m) => {
 				if (v === a || v === b) return true
-				if (!probing) return false
+				if (!pr.length) return false
 				return coldF[0](v, f, m)
 			}
 		:	(v, m) => {
 				if (values.includes(v)) return true
-				if (!probing) return false
+				if (!pr.length) return false
 				return coldF[0](v, f, m)
 			}
 	return dLeaf(f, code, description)
 }
 var dOpt = (d, k, fn, m) =>
-	probing && probeK(d, k, fn, 1, m) ? true : !(k in d) || fn(d[k])
+	pr.length > 0 && probeK(d, k, fn, 1, m) ? true : !(k in d) || fn(d[k])
 var failArr
 var failKey
 var failIdx = 0
@@ -821,15 +928,26 @@ var arrCheck = (d, c, ctx, max, min, msg, key = c) => {
 	const pure = !(appliesValues && c.t?.a) && engine.p(c)
 	const hit = pure && d === failArr && key === failKey
 	let i = hit ? failIdx : 0
-	const start = i
 	failArr = failKey = void 0
 	const path = pathOf2(ctx)
 	const ktag = !c.t ? c._k : 0
+	const ce = !c.t ? c.e : void 0
+	const co = !c.t ? c._o : void 0
+	if (pure && !hit && !ktag) {
+		for (; i < len; i++) if (!c(d[i])) break
+		if (i === len) return true
+	}
+	const firstFail = i
 	for (; i < len; i++) {
 		const v = d[i]
-		if (ktag ? isK(ktag, v) : pure && !(hit && i === start) && c(v)) continue
+		if (ktag ? isK(ktag, v) : pure && len > 2 && i !== firstFail && c(v))
+			continue
 		path.push(i)
-		const ok = c.e && !c.t ? c.e(v, ctx) : engine.d(c, v, ctx, void 0, 1)
+		const ok =
+			ktag ? !ctx._e(v, ktag === 3 ? "discriminant" : "domain", c.m)
+			: ce ? ce(v, ctx)
+			: co ? !!engine.ao(co, v, ctx)
+			: engine.d(c, v, ctx, void 0, 1)
 		path.pop()
 		if (!ok) return false
 	}
@@ -840,9 +958,9 @@ var arrOpErr = (v, ctx, msg, miss, op) =>
 		!ctx._e(v, "required", "an array", msg)
 	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
 var dOptA = (d, k, el, max, min) =>
-	probing && probeK(d, k, arrOpErr, 97, el, max, min) ? true : (
-		!(k in d) || arrCheck(d[k], el, void 0, max, min)
-	)
+	pr.length > 0 && probeK(d, k, arrOpErr, 97, el, max, min) ?
+		true
+	:	!(k in d) || arrCheck(d[k], el, void 0, max, min)
 var dRec = val => {
 	const c = un(val)
 	const f = (d, ctx, msg) => {
@@ -957,7 +1075,6 @@ var dDom = (cases, description, fails) => {
 var freeze = /* @__PURE__ */ (() => Object.freeze)()
 var withContextOf2 = (validator, context) =>
 	readsContext ? withContextOf(validator, context) : validator
-var stopKey2 = Symbol.for("ark.s")
 var checkedDefaultOf = ([id, holes]) => {
 	let table = checkedDefaults.next(id)
 	for (const hole of holes) table = table.next(hole)
@@ -1028,10 +1145,10 @@ var union1b507ay1r7vryq = /* @__PURE__ */ (() => {
 	)
 	return [union1b507ay1r7vryqAllows]
 })()
-var intersectiondwv81p03dt2n0 = /* @__PURE__ */ ((_dNO, _dCF, _dOpt, _dB) => {
-	const intersectiondwv81p03dt2n0Allows = /* @__PURE__ */ dClosed(
+var intersection1eshgd9058bhfj = /* @__PURE__ */ ((_dNO, _dF, _dOpt, _dB) => {
+	const intersection1eshgd9058bhfjAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "assert", _dB) &&
 				_dOpt(d, "meta", _dB) &&
@@ -1067,20 +1184,20 @@ var intersectiondwv81p03dt2n0 = /* @__PURE__ */ ((_dNO, _dCF, _dOpt, _dB) => {
 			return true
 		}
 	)
-	return [intersectiondwv81p03dt2n0Allows]
-})(dNO, dCF, dOpt, dB)
+	return [intersection1eshgd9058bhfjAllows]
+})(dNO, dF, dOpt, dB)
 var unionis1fix0xqqvx0 = [/* @__PURE__ */ dUs(["all", "first", "none"])]
 var union1cwjybh0b65bdp = [/* @__PURE__ */ dUs(["always", false, true])]
 var unionb8h75q1rtflk7 = [/* @__PURE__ */ dUs(["size", "speed"])]
-var intersection101dboa05hq46u = /* @__PURE__ */ ((
+var intersection8tsutd103ezwp = /* @__PURE__ */ ((
 	[unionb8h75q1rtflk7Allows],
 	_dNO,
-	_dCF,
+	_dF,
 	_dOpt
 ) => {
-	const intersection1uvqei51xg6qspAllows = /* @__PURE__ */ dClosed(
+	const intersection1pynut417gz9ghAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!_dOpt(d, "optimize", unionb8h75q1rtflk7Allows)) return false
 			for (const k in d) {
 				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
@@ -1093,11 +1210,11 @@ var intersection101dboa05hq46u = /* @__PURE__ */ ((
 			return true
 		}
 	)
-	const intersection101dboa05hq46uAllows = /* @__PURE__ */ dRec(
-		intersection1uvqei51xg6qspAllows
+	const intersection8tsutd103ezwpAllows = /* @__PURE__ */ dRec(
+		intersection1pynut417gz9ghAllows
 	)
-	return [intersection101dboa05hq46uAllows]
-})(unionb8h75q1rtflk7, dNO, dCF, dOpt)
+	return [intersection8tsutd103ezwpAllows]
+})(unionb8h75q1rtflk7, dNO, dF, dOpt)
 var intersectionelgucs0wiu7ed = /* @__PURE__ */ (() => {
 	const intersection1in9ssw0kzyfm7Allows = /* @__PURE__ */ dSR(void 0, 1)
 	const intersectionelgucs0wiu7edAllows = /* @__PURE__ */ dRec(
@@ -1149,15 +1266,15 @@ var intersectionfll4no1jjnvxo = /* @__PURE__ */ (() => {
 	)
 	return [intersectionfll4no1jjnvxoAllows]
 })()
-var intersection1h6sf631qzejgz = /* @__PURE__ */ ((
+var intersectionyjk2kx1d169p2 = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersectiondwv81p03dt2n0Allows],
+	[intersection1eshgd9058bhfjAllows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection101dboa05hq46uAllows],
+	[intersection8tsutd103ezwpAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1165,26 +1282,26 @@ var intersection1h6sf631qzejgz = /* @__PURE__ */ ((
 	[unionlye5i7004wy9aAllows],
 	[intersectionfll4no1jjnvxoAllows],
 	_dNO,
-	_dCF,
+	_dF,
 	_dOpt,
 	_dB,
 	_dOptA,
 	_dS
 ) => {
 	const unionvjz4oo181flpwAllows = /* @__PURE__ */ dUs(["large", false, true])
-	const intersection1h6sf631qzejgzAllows = /* @__PURE__ */ dClosed(
+	const intersectionyjk2kx1d169p2Allows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersectiondwv81p03dt2n0Allows) &&
+				_dOpt(d, "members", intersection1eshgd9058bhfjAllows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection101dboa05hq46uAllows) &&
+				_dOpt(d, "strategies", intersection8tsutd103ezwpAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1242,16 +1359,16 @@ var intersection1h6sf631qzejgz = /* @__PURE__ */ ((
 			return true
 		}
 	)
-	return [intersection1h6sf631qzejgzAllows]
+	return [intersectionyjk2kx1d169p2Allows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersectiondwv81p03dt2n0,
+	intersection1eshgd9058bhfj,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection101dboa05hq46u,
+	intersection8tsutd103ezwp,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1259,7 +1376,7 @@ var intersection1h6sf631qzejgz = /* @__PURE__ */ ((
 	unionlye5i7004wy9a,
 	intersectionfll4no1jjnvxo,
 	dNO,
-	dCF,
+	dF,
 	dOpt,
 	dB,
 	dOptA,
@@ -1278,15 +1395,15 @@ var create15r7lpw136bc2a = ([allows], id, holes = []) => {
 	validator.withContext = freeze(context => withContextOf2(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
-var intersection1r2g6sh1jydn99 = /* @__PURE__ */ ((
+var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersectiondwv81p03dt2n0Allows],
+	[intersection1eshgd9058bhfjAllows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection101dboa05hq46uAllows],
+	[intersection8tsutd103ezwpAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1294,25 +1411,25 @@ var intersection1r2g6sh1jydn99 = /* @__PURE__ */ ((
 	[unionlye5i7004wy9aAllows],
 	[intersectionfll4no1jjnvxoAllows],
 	_dNO,
-	_dCF,
+	_dF,
 	_dOpt,
 	_dB,
 	_dOptA,
 	_dS
 ) => {
-	const intersection1r2g6sh1jydn99Allows = /* @__PURE__ */ dClosed(
+	const intersection1qcez9r1dhipjoAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersectiondwv81p03dt2n0Allows) &&
+				_dOpt(d, "members", intersection1eshgd9058bhfjAllows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection101dboa05hq46uAllows) &&
+				_dOpt(d, "strategies", intersection8tsutd103ezwpAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1362,16 +1479,16 @@ var intersection1r2g6sh1jydn99 = /* @__PURE__ */ ((
 			return true
 		}
 	)
-	return [intersection1r2g6sh1jydn99Allows]
+	return [intersection1qcez9r1dhipjoAllows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersectiondwv81p03dt2n0,
+	intersection1eshgd9058bhfj,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection101dboa05hq46u,
+	intersection8tsutd103ezwp,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1379,25 +1496,25 @@ var intersection1r2g6sh1jydn99 = /* @__PURE__ */ ((
 	unionlye5i7004wy9a,
 	intersectionfll4no1jjnvxo,
 	dNO,
-	dCF,
+	dF,
 	dOpt,
 	dB,
 	dOptA,
 	dS
 )
-var intersection1ilennw11enh2g = /* @__PURE__ */ ((
-	[intersection1r2g6sh1jydn99Allows],
+var intersection16vh4z70btijqa = /* @__PURE__ */ ((
+	[intersection1qcez9r1dhipjoAllows],
 	_dNO,
-	_dCF,
+	_dF,
 	_dOpt,
 	_dS
 ) => {
-	const intersection1ilennw11enh2gAllows = /* @__PURE__ */ dClosed(
+	const intersection16vh4z70btijqaAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "$schema", _dS) &&
-				_dOpt(d, "precompile", intersection1r2g6sh1jydn99Allows)
+				_dOpt(d, "precompile", intersection1qcez9r1dhipjoAllows)
 			))
 				return false
 			for (const k in d) {
@@ -1412,20 +1529,20 @@ var intersection1ilennw11enh2g = /* @__PURE__ */ ((
 			return true
 		}
 	)
-	return [intersection1ilennw11enh2gAllows]
-})(intersection1r2g6sh1jydn99, dNO, dCF, dOpt, dS)
-var intersection1nm0g181m1tm1r = /* @__PURE__ */ ((
-	[intersection1r2g6sh1jydn99Allows],
+	return [intersection16vh4z70btijqaAllows]
+})(intersection1qcez9r1dhipjo, dNO, dF, dOpt, dS)
+var intersection1n4et5y1wlli6g = /* @__PURE__ */ ((
+	[intersection1qcez9r1dhipjoAllows],
 	_dNO,
-	_dCF,
+	_dF,
 	_dOpt
 ) => {
 	const unit4zvsui0k8q6ceAllows = /* @__PURE__ */ dU(true)
-	const intersection1nm0g181m1tm1rAllows = /* @__PURE__ */ dClosed(
+	const intersection1n4et5y1wlli6gAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
-			if (_dNO(d)) return _dCF[0](d, _$d)
+			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
-				_dOpt(d, "precompile", intersection1r2g6sh1jydn99Allows) &&
+				_dOpt(d, "precompile", intersection1qcez9r1dhipjoAllows) &&
 				_dOpt(d, "aot", unit4zvsui0k8q6ceAllows)
 			))
 				return false
@@ -1441,8 +1558,8 @@ var intersection1nm0g181m1tm1r = /* @__PURE__ */ ((
 			return true
 		}
 	)
-	return [intersection1nm0g181m1tm1rAllows]
-})(intersection1r2g6sh1jydn99, dNO, dCF, dOpt)
+	return [intersection1n4et5y1wlli6gAllows]
+})(intersection1qcez9r1dhipjo, dNO, dF, dOpt)
 var created0
 var created1
 var created2
@@ -1450,7 +1567,7 @@ var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
 				const validator0 = interned("1mio4w41fw436c", () =>
-					create15r7lpw136bc2a(intersection1h6sf631qzejgz, "awz78g12")
+					create15r7lpw136bc2a(intersectionyjk2kx1d169p2, "awz78g12")
 				)
 				return validator0
 			})())
@@ -1460,7 +1577,7 @@ var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
 				const validator0 = interned("1m9odeo1eagqvq", () =>
-					create15r7lpw136bc2a(intersection1ilennw11enh2g, "1e44k7s0")
+					create15r7lpw136bc2a(intersection16vh4z70btijqa, "1e44k7s0")
 				)
 				return validator0
 			})())
@@ -1470,7 +1587,7 @@ var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
 				const validator0 = interned("ou46gu0p9314i", () =>
-					create15r7lpw136bc2a(intersection1nm0g181m1tm1r, "1gucyse0")
+					create15r7lpw136bc2a(intersection1n4et5y1wlli6g, "1gucyse0")
 				)
 				return validator0
 			})())

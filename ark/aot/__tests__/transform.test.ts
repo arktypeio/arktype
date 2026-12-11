@@ -243,7 +243,7 @@ export const nameOf = () => $ark#6()`)
 							config: false
 						}
 					).modules
-				).some(module => module.includes("runtime.dNO("))
+				).some(module => module.includes("runtime.dF("))
 			attest([
 				checks(
 					`export const Login = type({ email: "string.email", password: "8 <= string <= 64" })`
@@ -284,8 +284,10 @@ ${Array.from({ length: 64 }, (_, i) => `export const T${i} = type({ id${i}: "str
 			).join("\n")
 			// a morph reading its ctx can't be checkers, so its input Moltar is compiled with it
 			attest([
-				/runtime\.dNO\(/.test(modules),
-				/runtime\.dNO\([^\n]*deeplyNested/.test(modules)
+				/runtime\.dF\(/.test(modules),
+				/runtime\.dF\([^\n]*deeplyNested|deeplyNested[^\n]*runtime\.dF\(/.test(
+					modules
+				)
 			]).equals([true, false])
 		})
 

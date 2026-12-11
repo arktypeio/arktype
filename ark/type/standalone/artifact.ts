@@ -201,7 +201,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dCF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
@@ -3202,9 +3202,9 @@ return namespace`
 	return true
 }`,
 							apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${callErrors}(apply, data, args, onFail${passedCtx})
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args, onFail${passedCtx})
+	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args[0], args[1], onFail${passedCtx})
 }`,
 							args,
 							local
@@ -3221,9 +3221,9 @@ return namespace`
 	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
 }`,
 						apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${callErrors}(apply, data, args, onFail${passedCtx})
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args, onFail${passedCtx})
+	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args[0], args[1], onFail${passedCtx})
 }`,
 						args,
 						local
@@ -3243,8 +3243,8 @@ return namespace`
 						:	""
 					const failExpr =
 						!reportsIssues ?
-							`runtime.dCallApply(${apply}, data, args, ${unconfigured ? "null" : "onFail"}, ${Ctx})`
-						:	`runtime.${runsNarrow ? "dCallApply" : "dCallErrors"}(${apply}, data, args${
+							`runtime.dCallApply(${apply}, data, args[0], args[1], ${unconfigured ? "null" : "onFail"}, ${Ctx})`
+						:	`runtime.${runsNarrow ? "dCallApply" : "dCallErrors"}(${apply}, data, args[0], args[1]${
 								unconfigured ?
 									directCtx && `, null${directCtx}`
 								:	`, onFail${directCtx}`
@@ -3260,7 +3260,7 @@ return namespace`
 							this.emitApplier({
 								readsAllows,
 								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0; i < data.length; i++) if (!el(data[i])) return i }`,
-								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args${
+								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args[0], args[1]${
 									unconfigured ?
 										directCtx && `, null${directCtx}`
 									:	`, onFail${directCtx}`
@@ -3316,7 +3316,7 @@ return namespace`
 						node => node.is("predicate") && !raisesNothing(node.predicate)
 					)
 				) {
-					const failCall = `${callErrors}(${apply}, data, args${
+					const failCall = `${callErrors}(${apply}, data, args[0], args[1]${
 						unconfigured ? passedCtx && ", null" : ", onFail"
 					}${passedCtx})`
 					if (isNumericParseMorph(root)) {
@@ -3351,7 +3351,7 @@ return namespace`
 					this.emitApplier({
 						readsAllows,
 						params: `${pattern}${unconfigured ? "" : ", onFail"}`,
-						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args${
+						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args[0], args[1]${
 							unconfigured ? passedCtx && ", null" : ", onFail"
 						}${passedCtx})`,
 						args: parts,
@@ -3550,7 +3550,7 @@ return namespace`
 					params: `${params}${unconfigured ? "" : ", onFail"}`,
 					apply:
 						pipes ?
-							`(data, ...args) => ${allows}(data) ? ${valid} : invalidCall(data, args${unconfigured ? "" : ", onFail"})`
+							`(data, ...args) => ${allows}(data) ? ${valid} : invalidCall(data, args[0], args[1]${unconfigured ? "" : ", onFail"})`
 						:	`(data, _, onFail) => ${allows}(data) ? ${valid} : ${invalid}`,
 					failure: pipes ? "invalidCall" : "invalid",
 					args: parts

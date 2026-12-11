@@ -1245,16 +1245,25 @@ export const applyElements = (
 	apply: CompactApply,
 	i: number,
 	data: readonly unknown[],
-	args: ValidatorArgs,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
 	onFail: ArkErrors.Handler | null,
 	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
 ): unknown =>
-	applyCallErrors(elementsFrom(allows, apply, i, data), data, args, onFail, Ctx)
+	applyCallErrors(
+		elementsFrom(allows, apply, i, data),
+		data,
+		pipedFromCtx,
+		callOnFail,
+		onFail,
+		Ctx
+	)
 
 export const applyCallErrors = (
 	apply: CompactApply,
 	data: unknown,
-	args: ValidatorArgs,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
 	onFail: ArkErrors.Handler | null,
 	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
 ): unknown => {
@@ -1262,9 +1271,8 @@ export const applyCallErrors = (
 	apply(data, ctx)
 	const errors = ctx instanceof ArkErrors ? ctx : ctx._errors
 	if (!errors?.count) return data
-	// a call passing neither, as most do, reads undefined for both
-	if (args[0]) return args[0].piped(errors as never)
-	if (args[1] !== undefined) onFail = args[1] as never
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1343,14 +1351,17 @@ export const unreadErrors = (
 export const unreadCallErrors = (
 	apply: CompactApply,
 	data: unknown,
-	args: ValidatorArgs,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null,
 	Ctx: IssuesClass = ArkErrors
 ): unknown => {
+	// keep bytecode > V8's 460B inline limit so TurboFan never burns a hot
+	// validator's inlining budget on the cold error path
+	if (apply === null) for (const [x, y, z] of apply as any) return [x, y, z]
 	const errors = new (findsOnRead ? Ctx : unreadOf(Ctx))(data, 0, apply)
-	// a call passing neither, as most do, reads undefined for both
-	if (args[0]) return args[0].piped(errors as never)
-	if (args[1] !== undefined) onFail = args[1] as never
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1371,7 +1382,7 @@ type FirstCtx = ArkErrors & {
 	failFast?: true | undefined
 }
 
-const stopKey: unique symbol = Symbol.for("ark.s") as never
+const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
 let hasStopKey: boolean | undefined
 
 /**
@@ -1434,14 +1445,16 @@ export const unreadElements = (
 	apply: CompactApply,
 	i: number,
 	data: readonly unknown[],
-	args: ValidatorArgs,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null,
 	Ctx?: IssuesClass
 ): unknown =>
 	unreadCallErrors(
 		elementsFrom(allows, apply, i, data),
 		data,
-		args,
+		pipedFromCtx,
+		callOnFail,
 		onFail,
 		Ctx
 	)
