@@ -898,7 +898,7 @@ export const assertReportsIssues = (units: readonly RootUnit[]): void => {
 		if (unitsReportingIssues.has(unit)) continue
 		for (const [name, source] of unit.members) {
 			for (const [, member] of withoutStrings(
-				source.replaceAll("ctx._p ?? ctx.path", "ctx._p")
+				source.replace(/ctx\._p \?\? ctx\.path/g, "ctx._p")
 			).matchAll(ctxReads)) {
 				if (member in issues) continue
 				throwInternalError(`${name} reads ctx.${member}, which ArkErrors lack`)

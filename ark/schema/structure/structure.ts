@@ -1211,8 +1211,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 								js.line("_p.pop()").return(false)
 							)
 							.line("_p.pop()")
-					if (plan.allows) js.if(`!${plan.allows}(_v, ctx)`, run)
-					else run()
+					return plan.allows ? js.if(`!${plan.allows}(_v, ctx)`, run) : run()
 				})
 			} else js.check(plan.prop)
 		}

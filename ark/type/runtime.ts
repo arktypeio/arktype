@@ -1224,7 +1224,7 @@ const elementsFrom =
 	(_, ctx) => {
 		const path =
 			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] })._p ??
-			(ctx as { path: PropertyKey[] }).path
+			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] }).path!
 		path.push(i)
 		const firstOk = apply(data[i], ctx)
 		path.pop()
@@ -1277,8 +1277,8 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		// named as the fields of errors written to wait are
 		declare _a: CompactApply
 		declare _d: unknown
-		declare _f?: ArkIssue[]
-		declare _1?: WrittenIssue
+		declare _f?: ArkIssue[] | undefined
+		declare _1?: WrittenIssue | undefined
 
 		constructor(data: unknown, config: unknown, apply: CompactApply) {
 			this._a = apply

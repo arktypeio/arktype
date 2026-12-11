@@ -392,7 +392,7 @@ export const isNumericParseMorph = (node: BaseNode): boolean => {
 	const steps = node.travMorphs.slice(1)
 	if (steps.length !== 1 || steps[0] !== runtime.parseNumeric) return false
 	const head = node.head
-	return (
+	return !!(
 		head.is("intersection") &&
 		!head.structure &&
 		head.basis?.is("domain") &&

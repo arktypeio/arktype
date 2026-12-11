@@ -369,9 +369,11 @@ const engine = /* @__PURE__ */ (() => {
 	const isObj = (t: any): boolean =>
 		(!t.e || t._cl !== undefined) && !t.t && (t.m ?? t.d) === undefined
 
+	const asPlan = (ops: ObjOp[]): ObjPlan => ops as never
+
 	const o = (fn: DirectCheck): ObjPlan => {
-		let out = (fn._o ?? plans.get(fn)) as ObjPlan | undefined
-		if (out) return out
+		const cached = (fn._o ?? plans.get(fn)) as ObjPlan | undefined
+		if (cached) return cached
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
@@ -403,7 +405,7 @@ const engine = /* @__PURE__ */ (() => {
 		const map = new Map<symbol, string>()
 		const pOps: [number, ObjOp][] = []
 		let hasUnk = false
-		out = [] as never
+		let out = asPlan([])
 		if (pe) {
 			for (const m of body.matchAll(
 				new RegExp(
@@ -458,7 +460,7 @@ const engine = /* @__PURE__ */ (() => {
 				}
 				pOps.sort((l, r) => l[0] - r[0])
 			}
-			out = pOps.map(e => e[1]) as never
+			out = asPlan(pOps.map(e => e[1]))
 		}
 		if (pe) {
 			for (const m of src.matchAll(
@@ -507,7 +509,7 @@ const engine = /* @__PURE__ */ (() => {
 			fs.push(f)
 		}
 		out.cl = (fn as any)._cl
-		out.p = pure ? 1 : undefined
+		if (pure) out.p = 1
 		if (Object.isExtensible(fn)) {
 			fn._o = out
 			if (pure) fn.p = 1
@@ -1053,10 +1055,10 @@ const dStr = (
 	const noLen = max === undefined && min === undefined
 	const t = isFn ? test : test && ((s: string) => test.test(s))
 	const f: DirectCheck =
-		noLen && isFn ?
+		noLen && typeof test === "function" ?
 			(v, m) =>
 				typeof v === "string" ? !!test(v) : pr.length > 0 && coldF[0](v, f, m)
-		: noLen && test ?
+		: noLen && test && typeof test !== "function" ?
 			(v, m) =>
 				typeof v === "string" ?
 					test.test(v)

@@ -3277,7 +3277,7 @@ return namespace`
 						root.tfs &&
 						!hasFailingMorph &&
 						!this.baking.defers &&
-						!this.baking.inPlace &&
+						!writesInPlace(root, this.baking.mutatesInput) &&
 						hasDirectFused(root)
 					) {
 						return [
@@ -3309,7 +3309,7 @@ return namespace`
 				if (
 					tfs &&
 					(!hasFailingMorph || pureDefaultMorph) &&
-					!this.baking.inPlace &&
+					!writesInPlace(root, this.baking.mutatesInput) &&
 					!runsNarrow &&
 					!declares(
 						root,

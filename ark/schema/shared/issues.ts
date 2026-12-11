@@ -817,8 +817,6 @@ interface Issues extends ReadIssues {
 	 * Each issue, as `issues` holds them.
 	 */
 	[Symbol.iterator](): IterableIterator<this["issues"][number]>
-	/** @internal set by a build asking for only the first issue */
-	failFast?: true
 	/** @internal arktype's errors, which copy their contexts when merged */
 	_merge?(merged: Issues, prefix: array<PropertyKey>): void
 	/** @internal arktype's errors, grouped by path */

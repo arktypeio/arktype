@@ -76,11 +76,8 @@ const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
 		const d = node.domain
 		if (d === "string") return `typeof ${v} === "string"`
 		if (d === "number") return `Number.isFinite(${v})`
-		if (d === "boolean") return `typeof ${v} === "boolean"`
 		if (d === "bigint") return `typeof ${v} === "bigint"`
 		if (d === "symbol") return `typeof ${v} === "symbol"`
-		if (d === "undefined") return `${v} === void 0`
-		if (d === "null") return `${v} === null`
 		if (d === "object")
 			return `${v} !== null && (typeof ${v} === "object" || typeof ${v} === "function")`
 		return undefined

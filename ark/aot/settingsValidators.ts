@@ -639,9 +639,10 @@ var engine = /* @__PURE__ */ (() => {
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
 	const isObj = t =>
 		(!t.e || t._cl !== void 0) && !t.t && (t.m ?? t.d) === void 0
+	const asPlan = ops => ops
 	const o = fn => {
-		let out = fn._o ?? plans.get(fn)
-		if (out) return out
+		const cached = fn._o ?? plans.get(fn)
+		if (cached) return cached
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
@@ -673,7 +674,7 @@ var engine = /* @__PURE__ */ (() => {
 		const map = /* @__PURE__ */ new Map()
 		const pOps = []
 		let hasUnk = false
-		out = []
+		let out = asPlan([])
 		if (pe) {
 			for (const m of body.matchAll(
 				new RegExp(
@@ -726,7 +727,7 @@ var engine = /* @__PURE__ */ (() => {
 				}
 				pOps.sort((l, r) => l[0] - r[0])
 			}
-			out = pOps.map(e => e[1])
+			out = asPlan(pOps.map(e => e[1]))
 		}
 		if (pe) {
 			for (const m of src.matchAll(
@@ -774,7 +775,7 @@ var engine = /* @__PURE__ */ (() => {
 			fs.push(f)
 		}
 		out.cl = fn._cl
-		out.p = pure ? 1 : void 0
+		if (pure) out.p = 1
 		if (Object.isExtensible(fn)) {
 			fn._o = out
 			if (pure) fn.p = 1
@@ -942,7 +943,7 @@ var dErrors = (check, data, onFail, Ctx = Issues) => {
 	return onFail ? onFail(errors) : errors
 }
 var dS = /* @__PURE__ */ dLeaf(
-	(v, m) => typeof v === "string" || coldF[0](v, dS, m),
+	(v, m) => typeof v === "string" || (pr.length > 0 && coldF[0](v, dS, m)),
 	"domain",
 	"a string",
 	void 0,
@@ -951,7 +952,7 @@ var dS = /* @__PURE__ */ dLeaf(
 	() => dS(0)
 )
 var dB = /* @__PURE__ */ dLeaf(
-	(v, m) => typeof v === "boolean" || coldF[0](v, dB, m),
+	(v, m) => typeof v === "boolean" || (pr.length > 0 && coldF[0](v, dB, m)),
 	"discriminant",
 	"boolean",
 	void 0,
@@ -979,19 +980,23 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 	const noLen = max === void 0 && min === void 0
 	const t = isFn ? test : test && (s => test.test(s))
 	const f =
-		noLen && isFn ?
-			(v, m) => (typeof v === "string" ? !!test(v) : !!coldF[0](v, f, m))
-		: noLen && test ?
-			(v, m) => (typeof v === "string" ? test.test(v) : !!coldF[0](v, f, m))
+		noLen && typeof test === "function" ?
+			(v, m) =>
+				typeof v === "string" ? !!test(v) : pr.length > 0 && coldF[0](v, f, m)
+		: noLen && test && typeof test !== "function" ?
+			(v, m) =>
+				typeof v === "string" ?
+					test.test(v)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		: t ?
 			(v, m) =>
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo && !!t(v)
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		:	(v, m) =>
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
@@ -1011,7 +1016,7 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 }
 var dSR = dStr
 var dU = (value, description = printValue(value)) => {
-	const f = (v, m) => v === value || !!coldF[0](v, f, m)
+	const f = (v, m) => v === value || (pr.length > 0 && coldF[0](v, f, m))
 	return dLeaf(f, "unit", description)
 }
 var dUs = (
@@ -1022,8 +1027,8 @@ var dUs = (
 	const [a, b] = values
 	const f =
 		values.length === 2 ?
-			(v, m) => v === a || v === b || !!coldF[0](v, f, m)
-		:	(v, m) => values.includes(v) || !!coldF[0](v, f, m)
+			(v, m) => v === a || v === b || (pr.length > 0 && coldF[0](v, f, m))
+		:	(v, m) => values.includes(v) || (pr.length > 0 && coldF[0](v, f, m))
 	return dLeaf(f, code, description)
 }
 var dOpt = (d, k, fn, m) =>

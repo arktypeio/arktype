@@ -346,8 +346,9 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				!struct.sequence &&
 				!struct.tfs
 			if (inlineStrict) {
-				js.block("switch (data)", () => {
-					js.line("case null: case undefined: break")
+				js.block("switch (data)", () =>
+					js
+						.line("case null: case undefined: break")
 						.line("default:")
 						.line(`data${js.prop(read.key)}`)
 						.if(
@@ -355,24 +356,25 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 								objectCondition,
 								...struct.allowsProps.map(p => `(${js.condition(p)})`)
 							].join(" && "),
-							() => {
-								js.forIn("data", () => {
-									const isOwn = "Object.prototype.hasOwnProperty.call(data, k)"
-									js.line(`if (!${isOwn}) continue`)
-									const keys = struct.props
-										.filter(p => typeof p.key === "string")
-										.map(p => `case ${js.serialize(p.key)}:`)
-									if (keys.length) {
-										js.block("switch (k)", () =>
-											js.line(`${keys.join(" ")} continue`)
-										)
-									}
-									js.return(false)
-								})
-								js.return(true)
-							}
+							() =>
+								js
+									.forIn("data", () => {
+										const isOwn =
+											"Object.prototype.hasOwnProperty.call(data, k)"
+										js.line(`if (!${isOwn}) continue`)
+										const keys = struct.props
+											.filter(p => typeof p.key === "string")
+											.map(p => `case ${js.serialize(p.key)}:`)
+										if (keys.length) {
+											js.block("switch (k)", () =>
+												js.line(`${keys.join(" ")} continue`)
+											)
+										}
+										return js.return(false)
+									})
+									.return(true)
 						)
-				}).return(js.rejection(this))
+				).return(js.rejection(this))
 				return
 			}
 			js.block("switch (data)", () =>
