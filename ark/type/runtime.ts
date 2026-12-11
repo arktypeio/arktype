@@ -1366,6 +1366,8 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
+const stopKey: unique symbol = Symbol.for("ark.s") as never
+
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
  * only it, walking their data until it fails. Uses ArkErrors with first-only
@@ -1376,7 +1378,7 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
 	const ctx = new ArkErrors()
-	ctx._s = 1
+	;(ctx as ArkErrors & { [stopKey]: number })[stopKey] = 1
 	unread._a(unread._d, ctx)
 	const issue: ArkIssue = ctx._[0] ?? {
 		code: "predicate",

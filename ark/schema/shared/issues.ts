@@ -243,6 +243,9 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 	return out
 }
 
+/** @internal symbol key for first-only stop flag, kept off own string keys */
+const stopKey: unique symbol = Symbol.for("ark.s") as never
+
 // what a program's code reads of its errors, as no bundler drops a class's members
 class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	/** @internal each issue in the order it was added */
@@ -250,17 +253,17 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	/** @internal the path a fused traversal is at */
 	declare _p: PropertyKey[]
 	/** @internal 1 when stopping on the first failure */
-	declare _s: number
+	declare [stopKey]: number
 
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
 		this._ = []
 		this._p = []
-		this._s = 0
+		this[stopKey] = 0
 	}
 
 	get failFast(): true | undefined {
-		return this._s ? true : undefined
+		return this[stopKey] ? true : undefined
 	}
 
 	/**
@@ -298,7 +301,7 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 			expected,
 			message,
 			text,
-			this._s
+			this[stopKey]
 		)
 	}
 
@@ -347,14 +350,14 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	/** @internal its issues, once found or added to */
 	declare _f: ArkIssue[] | undefined
 	/** @internal 1 when stopping on the first failure */
-	declare _s: number
+	declare [stopKey]: number
 
 	constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 		this._p = []
 		this._a = apply
 		this._d = data
 		this._f = undefined
-		this._s = 0
+		this[stopKey] = 0
 	}
 
 	/** @internal each issue in the order it was added, found when first read */
@@ -369,7 +372,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	}
 
 	get failFast(): true | undefined {
-		return this._s ? true : undefined
+		return this[stopKey] ? true : undefined
 	}
 
 	get count(): number {
@@ -395,7 +398,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 			expected,
 			message,
 			text,
-			this._s
+			this[stopKey]
 		)
 	}
 
@@ -453,7 +456,7 @@ export const failsKey = (
 			expected: isMissing ? missing : expected,
 			message: undefined
 		})
-		return stopsAtFirst || ((ctx as Issues)._s ? true : undefined)
+		return stopsAtFirst || ((ctx as Issues)[stopKey] ? true : undefined)
 	}
 	const path = (ctx as ContextPath).path!
 	path.push(key)
@@ -489,7 +492,7 @@ export const failsVal = (
 			expected,
 			message,
 			text,
-			(ctx as Issues)._s
+			(ctx as Issues)[stopKey]
 		)
 	}
 	const path = (ctx as ContextPath).path!
@@ -554,14 +557,14 @@ const Issues: IssuesClass = (
 				declare _a: CompactApply | undefined
 				declare _d: unknown
 				declare _f: ArkIssue[] | undefined
-				declare _s: number
+				declare [stopKey]: number
 
 				constructor(data?: unknown, config?: unknown, apply?: CompactApply) {
 					this._p = []
 					this._a = apply
 					this._d = data
 					this._f = undefined
-					this._s = 0
+					this[stopKey] = 0
 				}
 
 				get _(): ArkIssue[] {
@@ -574,7 +577,7 @@ const Issues: IssuesClass = (
 				}
 
 				get failFast(): true | undefined {
-					return this._s ? true : undefined
+					return this[stopKey] ? true : undefined
 				}
 
 				get count(): number {
@@ -600,7 +603,7 @@ const Issues: IssuesClass = (
 						expected,
 						message,
 						text,
-						this._s
+						this[stopKey]
 					)
 				}
 
@@ -666,16 +669,16 @@ const Issues: IssuesClass = (
 		:	class ArkIssues implements StandardSchemaV1.FailureResult, FailureContext {
 				declare _: ArkIssue[]
 				declare _p: PropertyKey[]
-				declare _s: number
+				declare [stopKey]: number
 
 				constructor() {
 					this._ = []
 					this._p = []
-					this._s = 0
+					this[stopKey] = 0
 				}
 
 				get failFast(): true | undefined {
-					return this._s ? true : undefined
+					return this[stopKey] ? true : undefined
 				}
 
 				get count(): number {
@@ -701,7 +704,7 @@ const Issues: IssuesClass = (
 						expected,
 						message,
 						text,
-						this._s
+						this[stopKey]
 					)
 				}
 
@@ -879,7 +882,7 @@ export { Issues as ArkErrors }
 export class FirstIssues extends Issues {
 	constructor() {
 		super()
-		this._s = 1
+		this[stopKey] = 1
 	}
 }
 

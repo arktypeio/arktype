@@ -344,7 +344,8 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				struct.undeclared === "reject" &&
 				!struct.index &&
 				!struct.sequence &&
-				!struct.tfs
+				!struct.tfs &&
+				!(js.jsonInput && struct.countsKeys)
 			if (inlineStrict) {
 				js.block("switch (data)", () =>
 					js

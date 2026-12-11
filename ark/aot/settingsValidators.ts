@@ -116,15 +116,16 @@ var summaryOf = issues => {
 	}
 	return out
 }
+var stopKey = Symbol.for("ark.s")
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
 		this._ = []
 		this._p = []
-		this._s = 0
+		this[stopKey] = 0
 	}
 	get failFast() {
-		return this._s ? true : void 0
+		return this[stopKey] ? true : void 0
 	}
 	/**
 	 * The number of issues.
@@ -153,7 +154,7 @@ var ReadIssues = class {
 			expected,
 			message,
 			text,
-			this._s
+			this[stopKey]
 		)
 	}
 	/** @internal */
@@ -174,7 +175,7 @@ var UnreadIssues = class {
 		this._a = apply
 		this._d = data
 		this._f = void 0
-		this._s = 0
+		this[stopKey] = 0
 	}
 	/** @internal each issue in the order it was added, found when first read */
 	get _() {
@@ -186,7 +187,7 @@ var UnreadIssues = class {
 		return this._f
 	}
 	get failFast() {
-		return this._s ? true : void 0
+		return this[stopKey] ? true : void 0
 	}
 	get count() {
 		return this._.length
@@ -203,7 +204,7 @@ var UnreadIssues = class {
 			expected,
 			message,
 			text,
-			this._s
+			this[stopKey]
 		)
 	}
 	_k(apply, data, key, expected, message, text) {
@@ -227,7 +228,7 @@ var Issues =
 					this._a = apply
 					this._d = data
 					this._f = void 0
-					this._s = 0
+					this[stopKey] = 0
 				}
 				get _() {
 					if (!this._f) {
@@ -238,7 +239,7 @@ var Issues =
 					return this._f
 				}
 				get failFast() {
-					return this._s ? true : void 0
+					return this[stopKey] ? true : void 0
 				}
 				get count() {
 					return this._.length
@@ -255,7 +256,7 @@ var Issues =
 						expected,
 						message,
 						text,
-						this._s
+						this[stopKey]
 					)
 				}
 				_k(apply, data, key, expected, message, text) {
@@ -303,10 +304,10 @@ var Issues =
 				constructor() {
 					this._ = []
 					this._p = []
-					this._s = 0
+					this[stopKey] = 0
 				}
 				get failFast() {
-					return this._s ? true : void 0
+					return this[stopKey] ? true : void 0
 				}
 				get count() {
 					return this._.length
@@ -323,7 +324,7 @@ var Issues =
 						expected,
 						message,
 						text,
-						this._s
+						this[stopKey]
 					)
 				}
 				_k(apply, data, key, expected, message, text) {
@@ -1221,6 +1222,7 @@ var dDom = (cases, description, fails) => {
 var freeze = /* @__PURE__ */ (() => Object.freeze)()
 var withContextOf2 = (validator, context) =>
 	readsContext ? withContextOf(validator, context) : validator
+var stopKey2 = Symbol.for("ark.s")
 var checkedDefaultOf = ([id, holes]) => {
 	let table = checkedDefaults.next(id)
 	for (const hole of holes) table = table.next(hole)

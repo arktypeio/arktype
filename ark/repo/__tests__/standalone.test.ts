@@ -275,11 +275,11 @@ contextualize(() => {
 				{ T: type({ name: "1 <= string <= 100", "tags?": "string[]" }) },
 				{ optimize: "size" }
 			)
-			attest(code.match(/(?:runtime\.|_)(dSR|dNO|dF|dOptA)\(/g)).equals([
+			attest(code.match(/(?:runtime\.|_)(dSR|dNO|dCF\[0\]|dOptA)\(/g)).equals([
 				"runtime.dSR(",
 				"_dNO(",
-				"_dF(",
-				"_dOptA("
+				"_dOptA(",
+				"_dCF[0]("
 			])
 		})
 
@@ -384,8 +384,8 @@ c must be a number`)
 			)
 			// each written as a shape, not an intersection or a domains call
 			attest(
-				code.match(/(?:runtime\.|_)(dSR|dNR|dAr|dNu|dInt|dDom)\(/g)
-			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dAr("])
+				code.match(/(?:runtime\.|_)(dSR|dNR|dArB?|dNu|dInt|dDom)\(/g)
+			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dArB("])
 			const { T: Shaped } = await load(
 				{ T },
 				{ optimize: "size", shapes: true }
@@ -573,7 +573,7 @@ custom must be more than 5 seconds`)
 	it("literals reading as the code around them", async () => {
 		const Gated = type({ b: "string > 3" })
 		// a leaf's Apply is named for its content, so a key can name it
-		const apply = /\._k\((\w+Apply), data, "b"/.exec(
+		const apply = /!(\w+Apply)\(_v, ctx\)/.exec(
 			precompileStandalone({ Gated }).code
 		)![1]
 		const gate = `, xR1)!ctx._k(${apply}, data, `
@@ -928,7 +928,7 @@ custom must be more than 5 seconds`)
 				readsOf(() => items.summary)
 			],
 			firstItem: runtime.firstIssue(items).message
-		}).snap({ reads: [0, 2], itemReads: [2, 8], firstItem: "must be a string" })
+		}).snap({ reads: [0, 2], itemReads: [0, 6], firstItem: "must be a string" })
 		const first = runtime.firstIssue(errors)
 		attest(first).snap({
 			code: "domain",

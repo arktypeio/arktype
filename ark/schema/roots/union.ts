@@ -599,7 +599,7 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 			else if (js.trav !== "Apply") {
 				const inlineBranch =
 					(
-						!js.shortest &&
+						js.directKeyApply &&
 						!fallback &&
 						v.is("intersection") &&
 						!v.basis &&

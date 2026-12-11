@@ -119,6 +119,9 @@ const copyPathWith = (
 	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
 	: [...p, k]
 
+/** @internal symbol key for first-only stop flag, kept off own string keys */
+const stopKey: unique symbol = Symbol.for("ark.s") as never
+
 const pushE = (
 	ctx: ReadIssues,
 	data: unknown,
@@ -136,7 +139,7 @@ const pushE = (
 	}
 	ctx._.push(issue)
 	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || (ctx._s ? true : undefined)
+	return stopsAtFirst || (ctx[stopKey] ? true : undefined)
 }
 
 const pushVal = (
@@ -157,19 +160,25 @@ const pushVal = (
 	}
 	ctx._.push(issue)
 	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || (ctx._s ? true : undefined)
+	return stopsAtFirst || (ctx[stopKey] ? true : undefined)
 }
 
 class ReadIssues implements FailureContext {
 	/** @internal each issue in the order it was added */
-	_: ArkIssue[] = []
+	declare _: ArkIssue[]
 	/** @internal the path a fused traversal is at */
-	_p: PropertyKey[] = []
+	declare _p: PropertyKey[]
 	/** @internal 1 when stopping on the first failure */
-	_s = 0
+	declare [stopKey]: number
+
+	constructor() {
+		this._ = []
+		this._p = []
+		this[stopKey] = 0
+	}
 
 	get failFast(): true | undefined {
-		return this._s ? true : undefined
+		return this[stopKey] ? true : undefined
 	}
 
 	/**
@@ -298,12 +307,18 @@ export const missingTextOf = (missing: SiteContext | undefined): MissingText =>
 const Issues: new () => Issues = (
 	readsErrors ?
 		class ArkErrors implements FailureContext {
-			_: ArkIssue[] = []
-			_p: PropertyKey[] = []
-			_s = 0
+			declare _: ArkIssue[]
+			declare _p: PropertyKey[]
+			declare [stopKey]: number
+
+			constructor() {
+				this._ = []
+				this._p = []
+				this[stopKey] = 0
+			}
 
 			get failFast(): true | undefined {
-				return this._s ? true : undefined
+				return this[stopKey] ? true : undefined
 			}
 
 			get count(): number {
@@ -447,7 +462,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 export class FirstIssues extends Issues {
 	constructor() {
 		super()
-		this._s = 1
+		this[stopKey] = 1
 	}
 }
 
