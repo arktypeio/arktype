@@ -1377,8 +1377,9 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const ctx = new ArkErrors()
-	;(ctx as ArkErrors & { [stopKey]: number })[stopKey] = 1
+	let ctx = new ArkErrors()
+	if (stopKey in ctx) (ctx as ArkErrors & { [stopKey]: number })[stopKey] = 1
+	else ctx = new FirstIssues()
 	unread._a(unread._d, ctx)
 	const issue: ArkIssue = ctx._[0] ?? {
 		code: "predicate",

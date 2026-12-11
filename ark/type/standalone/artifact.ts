@@ -201,7 +201,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dCF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dCF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters

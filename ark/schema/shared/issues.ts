@@ -130,9 +130,6 @@ export interface FailureContext {
 const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
 	p.length === 0 ? []
 	: p.length === 1 ? [p[0]]
-	: p.length === 2 ? [p[0], p[1]]
-	: p.length === 3 ? [p[0], p[1], p[2]]
-	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
 	: p.slice()
 
 const copyPathWith = (
@@ -141,9 +138,6 @@ const copyPathWith = (
 ): PropertyKey[] =>
 	p.length === 0 ? [k]
 	: p.length === 1 ? [p[0], k]
-	: p.length === 2 ? [p[0], p[1], k]
-	: p.length === 3 ? [p[0], p[1], p[2], k]
-	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
 	: [...p, k]
 
 const addIssue = (
@@ -180,46 +174,16 @@ export interface SiteFailureContext {
 	): boolean | undefined
 }
 
-const idxStr = /* @__PURE__ */ Array.from({ length: 64 }, (_, i) => `[${i}]`)
-const firstIdentMap = /* @__PURE__ */ new Map<string, string>()
-const dotIdentMap = /* @__PURE__ */ new Map<string, string>()
-const expMsgCache = /* @__PURE__ */ new Map<string, string>()
-const expMissCache = /* @__PURE__ */ new Map<string, string>()
-
-const segOf = (k: PropertyKey, dot: boolean): string => {
-	if (!reportsIndices && !bracketsKeys)
-		return dot ? "." + (k as string) : (k as string)
-	else if (typeof k === "string") {
-		if (bracketsKeys) {
-			const m = dot ? dotIdentMap : firstIdentMap
-			let v = m.get(k)
-			if (v === undefined) {
-				v =
-					identifierMatcher.test(k) ?
-						dot ? "." + k
-						:	k
-					:	`[${JSON.stringify(k)}]`
-				if (m.size < 4096) m.set(k, v)
-			}
-			return v
-		}
-		return dot ? "." + k : k
-	} else {
-		return reportsIndices && typeof k === "number" ?
-				(idxStr[k] ?? `[${k}]`)
-			:	`[${String(k)}]`
-	}
-}
-
-const expSuffixOf = (exp: string, req: boolean): string => {
-	const m = req ? expMissCache : expMsgCache
-	let v = m.get(exp)
-	if (v === undefined) {
-		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
-		if (m.size < 2048) m.set(exp, v)
-	}
-	return v
-}
+const segOf = (k: PropertyKey, dot: boolean): string =>
+	!reportsIndices && !bracketsKeys ?
+		dot ? "." + (k as string)
+		:	(k as string)
+	: typeof k === "string" ?
+		bracketsKeys && !identifierMatcher.test(k) ? `[${JSON.stringify(k)}]`
+		: dot ? "." + k
+		: k
+	: reportsIndices && typeof k === "number" ? `[${k}]`
+	: `[${String(k)}]`
 
 const summaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
@@ -234,15 +198,10 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 			continue
 		}
 		const p = issue.path
-		const plen = p.length
-		if (plen) {
+		if (p.length) {
 			out += segOf(p[0], false)
-			for (let i = 1; i < plen; i++) out += segOf(p[i], true)
-			const exp = issue.expected
-			out +=
-				exp !== undefined ? " " + expSuffixOf(exp, issue.code === "required")
-				: issue.code === "required" ? " is missing"
-				: " is invalid"
+			for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
+			out += " " + messageOf(issue)
 		} else out += messageOf(issue)
 	}
 	return out
@@ -1132,7 +1091,9 @@ export const messageOf = (issue: {
 	readonly expected?: string | undefined
 }): string =>
 	issue.expected !== undefined ?
-		expSuffixOf(issue.expected, issue.code === "required")
+		issue.code === "required" ?
+			`must be ${issue.expected} (was missing)`
+		:	`must be ${issue.expected}`
 	: issue.code === "required" ? "is missing"
 	: "is invalid"
 
