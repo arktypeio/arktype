@@ -1273,8 +1273,6 @@ export const applyCallErrors = (
 // prototype the errors', built with what finds them as the class itself is
 // where a build wrote it to
 const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
-	let collectCtx: ArkErrors | undefined
-	let collectBusy = false
 	class Unread {
 		// named as the fields of errors written to wait are
 		declare _a: CompactApply
@@ -1290,17 +1288,7 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		}
 
 		get _(): ArkIssue[] {
-			if (this._f) return this._f
-			if (collectBusy) return (this._f = issuesOf(this._a, this._d, new Ctx()))
-			collectBusy = true
-			const ctx = (collectCtx ??= new Ctx())
-			ctx._ = []
-			ctx._p.length = 0
-			try {
-				return (this._f = issuesOf(this._a, this._d, ctx))
-			} finally {
-				collectBusy = false
-			}
+			return (this._f ??= issuesOf(this._a, this._d, new Ctx()))
 		}
 	}
 	// a Ctx, built without the fields its constructor sets
@@ -1490,9 +1478,6 @@ class FirstCtx implements FailureContext {
 	}
 }
 
-let sharedFirstCtx: FirstCtx | undefined
-let firstBusy = false
-
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
  * only it, walking their data until it fails.
@@ -1501,30 +1486,18 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const reuse = !firstBusy
-	let ctx: FirstCtx
-	if (reuse) {
-		firstBusy = true
-		ctx = sharedFirstCtx ??= new FirstCtx()
-		ctx._p.length = 0
-		ctx._1 = undefined
-		ctx._l = undefined
-	} else ctx = new FirstCtx()
-	try {
-		unread._a(unread._d, ctx)
-		const issue: ArkIssue = ctx._1 ??
-			ctx._l?.[0] ?? {
-				code: "predicate",
-				path: [],
-				data: unread._d,
-				expected: "valid",
-				message: "is invalid"
-			}
-		issue.message ??= messageOf(issue)
-		return (unread._1 = issue as WrittenIssue)
-	} finally {
-		if (reuse) firstBusy = false
-	}
+	const ctx = new FirstCtx()
+	unread._a(unread._d, ctx)
+	const issue: ArkIssue = ctx._1 ??
+		ctx._l?.[0] ?? {
+			code: "predicate",
+			path: [],
+			data: unread._d,
+			expected: "valid",
+			message: "is invalid"
+		}
+	issue.message ??= messageOf(issue)
+	return (unread._1 = issue as WrittenIssue)
 }
 
 // errors "none"'s failure, its one issue built once read
