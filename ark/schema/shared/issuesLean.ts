@@ -40,27 +40,25 @@ const firstIdentMap = /* @__PURE__ */ new Map<string, string>()
 const dotIdentMap = /* @__PURE__ */ new Map<string, string>()
 const expMsgCache = /* @__PURE__ */ new Map<string, string>()
 const expMissCache = /* @__PURE__ */ new Map<string, string>()
-const msgCache = /* @__PURE__ */ new Map<string, string>()
-const msgMissCache = /* @__PURE__ */ new Map<string, string>()
 
-const firstKeyOf = (k: string): string => {
-	if (!bracketsKeys) return k
-	let v = firstIdentMap.get(k)
-	if (v === undefined) {
-		v = identMatcher.test(k) ? k : `[${JSON.stringify(k)}]`
-		if (firstIdentMap.size < 4096) firstIdentMap.set(k, v)
+const segOf = (k: PropertyKey, dot: boolean): string => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return dot ? "." + k : k
+		const m = dot ? dotIdentMap : firstIdentMap
+		let v = m.get(k)
+		if (v === undefined) {
+			v =
+				identMatcher.test(k) ?
+					dot ? "." + k
+					:	k
+				:	`[${JSON.stringify(k)}]`
+			if (m.size < 4096) m.set(k, v)
+		}
+		return v
 	}
-	return v
-}
-
-const dotKeyOf = (k: string): string => {
-	if (!bracketsKeys) return "." + k
-	let v = dotIdentMap.get(k)
-	if (v === undefined) {
-		v = identMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-		if (dotIdentMap.size < 4096) dotIdentMap.set(k, v)
-	}
-	return v
+	return reportsIndices && typeof k === "number" ?
+			(idxStr[k] ?? `[${k}]`)
+		:	`[${String(k)}]`
 }
 
 const expSuffixOf = (exp: string, req: boolean): string => {
@@ -88,18 +86,8 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 		const p = issue.path
 		const plen = p.length
 		if (plen) {
-			const k0 = p[0]
-			out +=
-				typeof k0 === "string" ? firstKeyOf(k0)
-				: reportsIndices && typeof k0 === "number" ? (idxStr[k0] ?? `[${k0}]`)
-				: `[${String(k0)}]`
-			for (let i = 1; i < plen; i++) {
-				const k = p[i]
-				out +=
-					typeof k === "string" ? dotKeyOf(k)
-					: reportsIndices && typeof k === "number" ? (idxStr[k] ?? `[${k}]`)
-					: `[${String(k)}]`
-			}
+			out += segOf(p[0], false)
+			for (let i = 1; i < plen; i++) out += segOf(p[i], true)
 			const exp = issue.expected
 			out +=
 				exp !== undefined ? expSuffixOf(exp, issue.code === "required")
@@ -111,27 +99,44 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 }
 
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
-const copyPath = (p: readonly PropertyKey[]): PropertyKey[] => {
-	const n = p.length
-	return n === 0 ? []
-		: n === 1 ? [p[0]]
-		: n === 2 ? [p[0], p[1]]
-		: n === 3 ? [p[0], p[1], p[2]]
-		: n === 4 ? [p[0], p[1], p[2], p[3]]
-		: p.slice()
-}
+const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
+	p.length === 0 ? []
+	: p.length === 1 ? [p[0]]
+	: p.length === 2 ? [p[0], p[1]]
+	: p.length === 3 ? [p[0], p[1], p[2]]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+	: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
+	: p.slice()
 
 const copyPathWith = (
 	p: readonly PropertyKey[],
 	k: PropertyKey
-): PropertyKey[] => {
-	const n = p.length
-	return n === 0 ? [k]
-		: n === 1 ? [p[0], k]
-		: n === 2 ? [p[0], p[1], k]
-		: n === 3 ? [p[0], p[1], p[2], k]
-		: n === 4 ? [p[0], p[1], p[2], p[3], k]
-		: [...p, k]
+): PropertyKey[] =>
+	p.length === 0 ? [k]
+	: p.length === 1 ? [p[0], k]
+	: p.length === 2 ? [p[0], p[1], k]
+	: p.length === 3 ? [p[0], p[1], p[2], k]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
+	: [...p, k]
+
+const pushE = (
+	ctx: ReadIssues,
+	data: unknown,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): true | undefined => {
+	const issue: ArkIssue = {
+		code,
+		path: copyPath(ctx._p),
+		data,
+		expected,
+		message
+	}
+	ctx._.push(issue)
+	if (callsSiteText) text?.(issue)
+	return stopsAtFirst || undefined
 }
 
 const pushVal = (
@@ -183,17 +188,7 @@ class ReadIssues implements FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		const issue: ArkIssue = {
-			code,
-			path: copyPath(this._p),
-			data,
-			expected,
-			message
-		}
-		this._.push(issue)
-		if (callsSiteText) text?.(issue)
-		// only errors stopping at the first issue stop at this one
-		return stopsAtFirst || undefined
+		return pushE(this, data, code, expected, message, text)
 	}
 
 	/** @internal */
@@ -317,16 +312,7 @@ const Issues: new () => Issues = (
 				message?: string,
 				text?: SiteContext["text"]
 			): true | undefined {
-				const issue: ArkIssue = {
-					code,
-					path: copyPath(this._p),
-					data,
-					expected,
-					message
-				}
-				this._.push(issue)
-				if (callsSiteText) text?.(issue)
-				return stopsAtFirst || undefined
+				return pushE(this, data, code, expected, message, text)
 			}
 
 			_ev(
@@ -474,15 +460,7 @@ export class FirstIssues extends Issues {
 		message?: string,
 		text?: SiteContext["text"]
 	): true {
-		const issue: ArkIssue = {
-			code,
-			path: copyPath(this._p),
-			data,
-			expected,
-			message
-		}
-		this._.push(issue)
-		if (callsSiteText) text?.(issue)
+		pushE(this, data, code, expected, message, text)
 		return true
 	}
 
@@ -622,17 +600,9 @@ export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
 	const p = issue.path
-	const len = p.length
-	if (len === 0) return ""
-	let path = ""
-	for (let i = 0; i < len; i++) {
-		const k = p[i]
-		if (reportsIndices && typeof k === "number") path += idxStr[k] ?? `[${k}]`
-		else if (typeof k === "string") {
-			if (bracketsKeys && !identMatcher.test(k)) path += `[${JSON.stringify(k)}]`
-			else path = path ? `${path}.${k}` : k
-		} else path += `[${String(k)}]`
-	}
+	if (!p.length) return ""
+	let path = segOf(p[0], false)
+	for (let i = 1; i < p.length; i++) path += segOf(p[i], true)
 	return path
 }
 
@@ -707,19 +677,11 @@ export const lineOf = (issue: ReadableIssue): string => {
 export const messageOf = (issue: {
 	readonly code?: ArkErrorCode | undefined
 	readonly expected?: string | undefined
-}): string => {
-	const exp = issue.expected
-	if (exp === undefined)
-		return issue.code === "required" ? "is missing" : "is invalid"
-	const req = issue.code === "required"
-	const m = req ? msgMissCache : msgCache
-	let v = m.get(exp)
-	if (v === undefined) {
-		v = req ? `must be ${exp} (was missing)` : `must be ${exp}`
-		if (m.size < 2048) m.set(exp, v)
-	}
-	return v
-}
+}): string =>
+	issue.expected !== undefined ?
+		expSuffixOf(issue.expected, issue.code === "required").slice(1)
+	: issue.code === "required" ? "is missing"
+	: "is invalid"
 
 interface ThrownIssues extends Error {
 	readonly name: "TraversalError"
