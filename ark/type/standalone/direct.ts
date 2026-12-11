@@ -726,32 +726,6 @@ const formatInlineArgs = (...args: (string | undefined)[]): string => {
 	return args.map(arg => arg ?? "void 0").join(", ")
 }
 
-const inlinePrimCond = (node: BaseRoot, expr: string): string | undefined => {
-	if (node.is("domain")) {
-		const site = checkOf(node)
-		if (!site || site.message !== undefined || site.code !== "domain")
-			return undefined
-		if (node.domain === "string" && site.description === "a string")
-			return `typeof ${expr} === "string"`
-		if (node.domain === "number" && site.description === "a number")
-			return `Number.isFinite(${expr})`
-	} else if (
-		node.is("union") &&
-		node.branches.length === 2 &&
-		node.branches.every(b => b.is("unit") && typeof b.unit === "boolean")
-	) {
-		const site = discriminantSiteOf(node)
-		if (
-			site &&
-			site.message === undefined &&
-			site.code === "discriminant" &&
-			site.description === "boolean"
-		)
-			return `typeof ${expr} === "boolean"`
-	}
-	return undefined
-}
-
 const writeDirectProp = (
 	js: DirectCompiler,
 	prop: Prop.Node,
@@ -785,13 +759,8 @@ const writeDirectProp = (
 		// reads the key as optional from !("k" in d), and the check is the
 		// value's own call, which TurboFan inlines where dOpt's call it reads
 		// at every key stays megamorphic (parse defaults 27ns, 9ns inlined)
-		if (deletes && read.startsWith("d.") && failsUndefined(prop.value)) {
-			const prim =
-				!saidByNode.has(prop.value) ?
-					inlinePrimCond(prop.value, read)
-				:	undefined
-			return `(!(${keyLit} in d) || ${prim ?? `${readDirectHot(js, prop.value)}(${read})`})`
-		}
+		if (deletes && read.startsWith("d.") && failsUndefined(prop.value))
+			return `(!(${keyLit} in d) || ${readDirectHot(js, prop.value)}(${read}))`
 		return `runtime.dOpt(d, ${keyLit}, ${readDirectHot(js, prop.value)})`
 	}
 	const missing = missingOf(prop)!
@@ -826,18 +795,14 @@ const writeDirectProp = (
 			said.message === missing.message
 	if (matchesMiss) {
 		if (narrow) return writeInlineNarrowCall(js, read, narrow)
-		if (!said) {
-			const prim = inlinePrimCond(prop.value, read)
-			if (prim) return prim
-			if (!deletes) {
-				const arr = inlineArrayOf(prop.value, recordable)
-				if (arr) {
-					reachRootsOf(js, arr.element)
-					const elRef = readDirectHot(js, arr.element)
-					return arr.rules.some(r => r !== undefined) ?
-							`runtime.dArB(${formatInlineArgs(read, elRef, ...arr.rules)})`
-						:	`runtime.dAr(${read}, ${elRef})`
-				}
+		if (!said && !deletes) {
+			const arr = inlineArrayOf(prop.value, recordable)
+			if (arr) {
+				reachRootsOf(js, arr.element)
+				const elRef = readDirectHot(js, arr.element)
+				return arr.rules.some(r => r !== undefined) ?
+						`runtime.dArB(${formatInlineArgs(read, elRef, ...arr.rules)})`
+					:	`runtime.dAr(${read}, ${elRef})`
 			}
 		}
 		return `${readDirectHot(js, prop.value)}(${read})`
@@ -929,9 +894,8 @@ const writeDirectDelFused = (
 						`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
 					)
 				} else {
-					const prim = inlinePrimCond(prop.value, v)
 					tailWrites.push(
-						`if (${holds}) { const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; r.${key} = ${v}; }`
+						`if (${holds}) { const ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis; r.${key} = ${v}; }`
 					)
 				}
 				continue
@@ -949,9 +913,8 @@ const writeDirectDelFused = (
 						`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
 					)
 				} else {
-					const prim = inlinePrimCond(prop.value, v)
 					stmts.push(
-						`const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis;`
+						`const ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis;`
 					)
 				}
 			} else {
@@ -968,9 +931,8 @@ const writeDirectDelFused = (
 						`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
 					)
 				} else {
-					const prim = inlinePrimCond(prop.value, v)
 					stmts.push(
-						`if (${holds}) { ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; }`
+						`if (${holds}) { ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis; }`
 					)
 				}
 			}
@@ -981,13 +943,12 @@ const writeDirectDelFused = (
 		const optHolds = writeDirectHolds(optProp)
 		const optV = `v${optIdx}`
 		const optRead = `d.${optKey}`
-		const optPrim = inlinePrimCond(optProp.value, optV)
 		const optCheck =
 			isNumericParseMorph(optProp.value) ?
 				`const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
 			: optProp.value.tfs ?
 				`const ${optV} = ${readDirectHot(js, optProp.value)}.f(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
-			:	`const ${optV} = ${optRead}; if (!(${optPrim ?? `${readDirectHot(js, optProp.value)}(${optV})`})) return runtime.dDis;`
+			:	`const ${optV} = ${optRead}; if (!${readDirectHot(js, optProp.value)}(${optV})) return runtime.dDis;`
 		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
 		const withoutOpt = [...preLit, ...postLit].join(", ")
 		const finish =
@@ -1017,9 +978,8 @@ const writeDirectDelFused = (
 					`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
 				)
 			} else {
-				const prim = inlinePrimCond(prop.value, v)
 				stmts.push(
-					`const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis;`
+					`const ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis;`
 				)
 			}
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
@@ -1038,9 +998,8 @@ const writeDirectDelFused = (
 					`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
 				)
 			} else {
-				const prim = inlinePrimCond(prop.value, v)
 				stmts.push(
-					`if (${holds}) { ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; }`
+					`if (${holds}) { ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis; }`
 				)
 			}
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
@@ -1058,9 +1017,8 @@ const writeDirectDelFused = (
 					`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
 				)
 			} else {
-				const prim = inlinePrimCond(prop.value, v)
 				writes.push(
-					`if (${holds}) { const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; r${access} = ${v}; }`
+					`if (${holds}) { const ${v} = ${read}; if (!${readDirectHot(js, prop.value)}(${v})) return runtime.dDis; r${access} = ${v}; }`
 				)
 			}
 		}

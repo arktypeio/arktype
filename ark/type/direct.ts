@@ -221,7 +221,7 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	f
 )
 
-const primById = new Map<string, number>([["Number.isFinite", 2]])
+const primById = new Map<string, number>()
 
 // a leaf: its hot path takes only data (and the message a linked call
 // passes), so TurboFan inlines it whole, and failing calls never reach it
@@ -353,18 +353,6 @@ const engine = /* @__PURE__ */ (() => {
 				const tag = lookupPrim(m[1])
 				if (tag !== undefined && !primKeyTag.has(k)) {
 					primKeyTag.set(k, tag)
-					keyPos.set(k, bodyStart + m.index!)
-				}
-			}
-			for (const m of body.matchAll(
-				new RegExp(
-					`(?:typeof\\s+${pe}\\.([\\w$]+)\\s*===?\\s*["'](string|boolean)["']|["'](string|boolean)["']\\s*===?\\s*typeof\\s+${pe}\\.([\\w$]+))`,
-					"g"
-				)
-			)) {
-				const k = m[1] ?? m[4]
-				if (!primKeyTag.has(k)) {
-					primKeyTag.set(k, (m[2] ?? m[3]) === "string" ? 1 : 3)
 					keyPos.set(k, bodyStart + m.index!)
 				}
 			}
@@ -585,6 +573,23 @@ const engine = /* @__PURE__ */ (() => {
 		return ok
 	}
 
+	const failRange = (
+		ctx: any,
+		k: string,
+		v: any,
+		t: any,
+		tag: number
+	): boolean =>
+		tag === 7 ?
+			typeof v !== "string" ? failAt(ctx, k, v, "domain", "a string")
+			: v.length > t._hi ?
+				failAt(ctx, k, v, "maxLength", lenMax(t._hi, "character"))
+			:	failAt(ctx, k, v, "minLength", lenMin(t._lo, "character"))
+		: !Number.isFinite(v) ? failAt(ctx, k, v, "domain", "a number")
+		: v > t._hi ?
+			failAt(ctx, k, v, "max", t._hi ? `at most ${t._hi}` : "non-positive")
+		:	failAt(ctx, k, v, "min", t._lo ? `at least ${t._lo}` : "non-negative")
+
 	const checkTag = (
 		tag: number,
 		t: any,
@@ -602,34 +607,16 @@ const engine = /* @__PURE__ */ (() => {
 				: !dNO(v)) || !failAt(ctx, k, v, primCodes[tag], primExps[tag])
 			)
 		}
-		if (tag === 7) {
-			if (typeof v !== "string") return !failAt(ctx, k, v, "domain", "a string")
-			if (v.length <= t._hi && v.length >= t._lo) return true
-			return !failAt(
-				ctx,
-				k,
-				v,
-				v.length > t._hi ? "maxLength" : "minLength",
-				v.length > t._hi ?
-					lenMax(t._hi, "character")
-				:	lenMin(t._lo, "character")
+		if (tag === 7)
+			return (
+				(typeof v === "string" && v.length <= t._hi && v.length >= t._lo) ||
+				!failRange(ctx, k, v, t, 7)
 			)
-		}
-		if (tag === 8) {
-			if (!Number.isFinite(v)) return !failAt(ctx, k, v, "domain", "a number")
-			if (v <= t._hi && v >= t._lo) return true
-			return !failAt(
-				ctx,
-				k,
-				v,
-				v > t._hi ? "max" : "min",
-				v > t._hi ?
-					t._hi ? `at most ${t._hi}`
-					:	"non-positive"
-				: t._lo ? `at least ${t._lo}`
-				: "non-negative"
+		if (tag === 8)
+			return (
+				(Number.isFinite(v) && v <= t._hi && v >= t._lo) ||
+				!failRange(ctx, k, v, t, 8)
 			)
-		}
 		const p = pathOf(ctx)
 		p.push(k)
 		const ok =
@@ -719,40 +706,13 @@ const engine = /* @__PURE__ */ (() => {
 					if (failAt(ctx, k, v, "discriminant", "boolean")) return false
 				} else if (tag === 7) {
 					const t = ts[i - 1]
-					if (typeof v === "string") {
-						if (v.length <= t._hi && v.length >= t._lo) continue
-						if (
-							failAt(
-								ctx,
-								k,
-								v,
-								v.length > t._hi ? "maxLength" : "minLength",
-								v.length > t._hi ?
-									lenMax(t._hi, "character")
-								:	lenMin(t._lo, "character")
-							)
-						)
-							return false
-					} else if (failAt(ctx, k, v, "domain", "a string")) return false
+					if (typeof v === "string" && v.length <= t._hi && v.length >= t._lo)
+						continue
+					if (failRange(ctx, k, v, t, 7)) return false
 				} else if (tag === 8) {
 					const t = ts[i - 1]
-					if (Number.isFinite(v)) {
-						if (v <= t._hi && v >= t._lo) continue
-						if (
-							failAt(
-								ctx,
-								k,
-								v,
-								v > t._hi ? "max" : "min",
-								v > t._hi ?
-									t._hi ? `at most ${t._hi}`
-									:	"non-positive"
-								: t._lo ? `at least ${t._lo}`
-								: "non-negative"
-							)
-						)
-							return false
-					} else if (failAt(ctx, k, v, "domain", "a number")) return false
+					if (Number.isFinite(v) && v <= t._hi && v >= t._lo) continue
+					if (failRange(ctx, k, v, t, 8)) return false
 				} else if (tag === 9) {
 					const p = pathOf(ctx)
 					p.push(k)
