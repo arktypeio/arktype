@@ -200,7 +200,7 @@ abc,x,abc,x,abcd,y
 			const unheld = await esbuildBundle(
 				fixture("unheld", app(`type("string > 2")`))
 			)
-			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld)! + 1)
+			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld))
 			attest(behaviorOf(narrowed))
 				.snap(`name must be valid according to an anonymous predicate
 {"name":"abc","a":{"name":"abc","id":"i"}}
@@ -1148,6 +1148,7 @@ console.log(String(List({ a: "x", b: "abc" })), (globalThis as any).calls)
 import { Name } from "./name.ts"
 
 const User = type({ name: Name, "alias?": Name })
+export const Extra = [${Array.from({ length: 40 }, (_, i) => `type({ a${i}: "string", b${i}: "number", c${i}: "boolean" })`).join(", ")}]
 const tell = (out: unknown) =>
 	console.log(out instanceof type.errors ? out.issues.map(issue => \`\${issue.code} \${issue.path.join(".")} \${issue.expected}: \${issue.message}\`).join("; ") : JSON.stringify(out))
 

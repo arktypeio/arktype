@@ -301,7 +301,7 @@ const failAt = (
 			expected: exp,
 			message: undefined
 		})
-		return !!(stopsAtFirst || ctx._s)
+		return isStop(ctx)
 	}
 	p.push(k)
 	const stop = ctx._e(v, code, exp)

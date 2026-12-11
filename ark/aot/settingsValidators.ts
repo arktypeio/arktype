@@ -66,23 +66,27 @@ var dotIdentMap = /* @__PURE__ */ new Map()
 var expMsgCache = /* @__PURE__ */ new Map()
 var expMissCache = /* @__PURE__ */ new Map()
 var segOf = (k, dot) => {
-	if (typeof k === "string") {
-		if (!bracketsKeys) return dot ? "." + k : k
-		const m = dot ? dotIdentMap : firstIdentMap
-		let v = m.get(k)
-		if (v === void 0) {
-			v =
-				identifierMatcher.test(k) ?
-					dot ? "." + k
-					:	k
-				:	`[${JSON.stringify(k)}]`
-			if (m.size < 4096) m.set(k, v)
+	if (!reportsIndices && !bracketsKeys) return dot ? "." + k : k
+	else if (typeof k === "string") {
+		if (bracketsKeys) {
+			const m = dot ? dotIdentMap : firstIdentMap
+			let v = m.get(k)
+			if (v === void 0) {
+				v =
+					identifierMatcher.test(k) ?
+						dot ? "." + k
+						:	k
+					:	`[${JSON.stringify(k)}]`
+				if (m.size < 4096) m.set(k, v)
+			}
+			return v
 		}
-		return v
+		return dot ? "." + k : k
+	} else {
+		return reportsIndices && typeof k === "number" ?
+				(idxStr[k] ?? `[${k}]`)
+			:	`[${String(k)}]`
 	}
-	return reportsIndices && typeof k === "number" ?
-			(idxStr[k] ?? `[${k}]`)
-		:	`[${String(k)}]`
 }
 var expSuffixOf = (exp, req) => {
 	const m = req ? expMissCache : expMsgCache
@@ -601,7 +605,7 @@ var failAt = (ctx, k, v, code, exp) => {
 			expected: exp,
 			message: void 0
 		})
-		return !!(stopsAtFirst || ctx._s)
+		return isStop(ctx)
 	}
 	p.push(k)
 	const stop = ctx._e(v, code, exp)

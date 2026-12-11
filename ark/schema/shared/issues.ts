@@ -187,23 +187,28 @@ const expMsgCache = /* @__PURE__ */ new Map<string, string>()
 const expMissCache = /* @__PURE__ */ new Map<string, string>()
 
 const segOf = (k: PropertyKey, dot: boolean): string => {
-	if (typeof k === "string") {
-		if (!bracketsKeys) return dot ? "." + k : k
-		const m = dot ? dotIdentMap : firstIdentMap
-		let v = m.get(k)
-		if (v === undefined) {
-			v =
-				identifierMatcher.test(k) ?
-					dot ? "." + k
-					:	k
-				:	`[${JSON.stringify(k)}]`
-			if (m.size < 4096) m.set(k, v)
+	if (!reportsIndices && !bracketsKeys)
+		return dot ? "." + (k as string) : (k as string)
+	else if (typeof k === "string") {
+		if (bracketsKeys) {
+			const m = dot ? dotIdentMap : firstIdentMap
+			let v = m.get(k)
+			if (v === undefined) {
+				v =
+					identifierMatcher.test(k) ?
+						dot ? "." + k
+						:	k
+					:	`[${JSON.stringify(k)}]`
+				if (m.size < 4096) m.set(k, v)
+			}
+			return v
 		}
-		return v
+		return dot ? "." + k : k
+	} else {
+		return reportsIndices && typeof k === "number" ?
+				(idxStr[k] ?? `[${k}]`)
+			:	`[${String(k)}]`
 	}
-	return reportsIndices && typeof k === "number" ?
-			(idxStr[k] ?? `[${k}]`)
-		:	`[${String(k)}]`
 }
 
 const expSuffixOf = (exp: string, req: boolean): string => {

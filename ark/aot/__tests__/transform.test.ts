@@ -250,7 +250,7 @@ export const nameOf = () => $ark#6()`)
 				),
 				checks(
 					Array.from(
-						{ length: 12 },
+						{ length: 40 },
 						(_, i) =>
 							`export const T${i} = type({ a${i}: "string", b${i}: "number", c${i}: "boolean" })`
 					).join("\n")
@@ -277,7 +277,7 @@ export const Trimmed = type({
 export const User = type({ name: "string", age: "number", tags: "string[]" })
 export const Team = type({ id: "string", lead: User, members: User.array() })
 export const Item = type({ sku: "string", price: { amount: "number", currency: "string" } })
-${Array.from({ length: 16 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
+${Array.from({ length: 64 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
 					{},
 					{ preset: "smallest", creationChecks: "none", config: false }
 				).modules

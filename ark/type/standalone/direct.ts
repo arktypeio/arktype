@@ -1196,7 +1196,8 @@ const writeDirectStructure = (
 			first.is("required") &&
 			typeof first.key === "string" &&
 			isDotAccessible(first.key) &&
-			!propChecks[0].includes(" in d")
+			!propChecks[0].includes(" in d") &&
+			!propChecks[0].startsWith("runtime.dReq(")
 		) {
 			const dot = `d.${first.key}`
 			const idx = propChecks[0].indexOf(dot)
