@@ -206,13 +206,16 @@ const tryInlineFusedFlatObj = (
 	const props = s.inOrder
 	if (props.length > 8) return undefined
 	const dVar = `${prefix}d`
-	const touchProp = props.find(
-		p => !p.is("optional") && typeof p.key === "string" && isDotAccessible(p.key)
-	)
+	const p0 = props[0]
+	const hoist0 =
+		!!p0 &&
+		!p0.is("optional") &&
+		typeof p0.key === "string" &&
+		isDotAccessible(p0.key)
 	const stmts: string[] = [
 		`const ${dVar} = ${srcExpr}; if (${dVar} == null) return runtime.dDis;`,
-		touchProp ?
-			`${dVar}.${touchProp.key as string}; if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
+		hoist0 ?
+			`const ${prefix}r0 = ${dVar}.${p0.key as string}; if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
 		:	`if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
 	]
 	const fields: string[] = []
@@ -226,7 +229,7 @@ const tryInlineFusedFlatObj = (
 		)
 			return undefined
 		const v = `${prefix}${i}`
-		const read = `${dVar}.${key}`
+		const read = i === 0 && hoist0 ? `${prefix}r0` : `${dVar}.${key}`
 		if (!prop.is("optional")) {
 			if (!failsUndefined(prop.value))
 				stmts.push(`if (!(${JSON.stringify(key)} in ${dVar})) return runtime.dDis;`)
@@ -342,20 +345,16 @@ const emitFusedDelStructure = (
 	)
 		return undefined
 	const props = structure.inOrder
-	const touchProp =
-		props.find(
-			prop =>
-				!prop.is("optional") &&
-				typeof prop.key === "string" &&
-				isDotAccessible(prop.key)
-		) ??
-		props.find(
-			prop => typeof prop.key === "string" && isDotAccessible(prop.key)
-		)
+	const p0 = props[0]
+	const hoist0 =
+		!!p0 &&
+		!p0.is("optional") &&
+		typeof p0.key === "string" &&
+		isDotAccessible(p0.key)
 	const stmts: string[] = [
 		"if (d == null) return runtime.dDis;",
-		touchProp ?
-			`d${writeAccess(touchProp.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
+		hoist0 ?
+			`const _r0 = d${writeAccess(p0.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
 		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
 	]
 	const literal: string[] = []
@@ -391,7 +390,7 @@ const emitFusedDelStructure = (
 			const prop = props[i]
 			const key = prop.key as string
 			const v = `v${i}`
-			const read = `d.${key}`
+			const read = i === 0 && hoist0 ? "_r0" : `d.${key}`
 			if (i === optSplitIdx) {
 				optProp = prop
 				continue
@@ -505,7 +504,7 @@ const emitFusedDelStructure = (
 		const access = writeAccess(key)
 		const dot = access === `.${key}`
 		const v = `v${i}`
-		const read = `d${access}`
+		const read = i === 0 && hoist0 ? "_r0" : `d${access}`
 		const holds =
 			prop.is("optional") && prop.defaultsUndefined ?
 				`${read} !== void 0`
