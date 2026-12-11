@@ -134,13 +134,7 @@ type ObjOp = readonly [
 	...extra: any[]
 ]
 
-type ProbeState = [
-	box: any,
-	ops: ObjOp[],
-	map: Map<symbol, string>,
-	unkKeys: string[],
-	unkPos: number
-]
+type ProbeState = [box: any, ops: ObjOp[], map: Map<symbol, string>]
 
 // sentinel returned by fused single-pass validate+transform on invalid or non-plain input
 export const dDis: unique symbol = /* @__PURE__ */ Symbol()
@@ -154,17 +148,12 @@ export const dNumParse = (v: unknown): unknown => {
 const pr: ProbeState[] = []
 
 export const dNO = (v: unknown): boolean =>
-	!(
-		v instanceof Object ||
-		(typeof v === "object" && v !== null) ||
-		typeof v === "function"
-	)
+	v === null || (typeof v !== "object" && typeof v !== "function")
 
 const isCtx = (c: unknown): c is any => !!(c as any)?._e
 
 const isTok = (v: unknown): boolean =>
-	pr.length > 0 &&
-	(v === undefined ? pr[0][4] < pr[0][3].length : pr[0][2].has(v as symbol))
+	pr.length > 0 && pr[0][2].has(v as symbol)
 
 const un = (f: any): DirectCheck => f._ ?? f.allows ?? f
 
@@ -182,7 +171,7 @@ const probe = (
 	...extra: any[]
 ): boolean => {
 	const s = pr[0]
-	const k = v === undefined ? s[3][s[4]++] : s[2].get(v as symbol)
+	const k = s[2].get(v as symbol)
 	return k !== undefined && !!s[1].push([k, target, flags, ...extra])
 }
 
@@ -221,8 +210,6 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	f
 )
 
-const primById = new Map<string, number>()
-
 // a leaf: its hot path takes only data (and the message a linked call
 // passes), so TurboFan inlines it whole, and failing calls never reach it
 // with a ctx to widen its feedback. .e reports its failure into a ctx
@@ -232,17 +219,10 @@ const dLeaf = (
 	desc: string,
 	m: string = desc,
 	d?: string,
-	k?: number,
-	idFn?: () => unknown
+	k?: number
 ): DirectCheck => {
 	f.e = (v, c, msg) => f(v) || !c._e(v, code, desc, msg)
-	if (k) {
-		f._k = k
-		if (idFn) {
-			const id = /([\w$.]+)\(0\)/.exec("" + idFn)?.[1]
-			if (id) primById.set(id, k)
-		}
-	}
+	if (k) f._k = k
 	return dPure(f, m, d)
 }
 
@@ -320,99 +300,32 @@ const engine = /* @__PURE__ */ (() => {
 	// once an error walk had probed them (measured 2026-12-05). Kept on fn as
 	// _o, as a WeakMap lookup at each object an error walk enters cost more
 	// than the walk's own checks did
-	const lookupPrim = (c: string): number | undefined =>
-		primById.get(c) ?? primById.get(c.replace(/^(?:_|runtime\.)/, ""))
-
 	const o = (fn: DirectCheck): ObjPlan => {
-		if (fn._o) return fn._o as ObjPlan
-		let out = plans.get(fn)
+		let out = (fn._o ?? plans.get(fn)) as ObjPlan | undefined
 		if (out) return out
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
-		const closedMatch = /;\s*if\s*\(\s*!/.exec(src)
-		const colon = src.indexOf(":")
-		const semi = src.indexOf(";")
-		const bodyStart =
-			closedMatch ? closedMatch.index + closedMatch[0].length
-			: colon !== -1 && (semi === -1 || colon < semi) ? colon + 1
-			: semi !== -1 ? semi + 1
-			: 0
-		const body = src.slice(bodyStart)
 		const box: any = {}
 		const map = new Map<symbol, string>()
-		const unkKeys: string[] = []
-		const primKeyTag = new Map<string, number>()
-		const keyPos = new Map<string, number>()
 		out = [] as unknown as ObjPlan
 		if (pe) {
-			for (const m of body.matchAll(
-				new RegExp(`(?<![\\w$.])([\\w$.]+)\\(\\s*${pe}\\.([\\w$]+)\\s*\\)`, "g")
-			)) {
-				const k = m[2]
-				const tag = lookupPrim(m[1])
-				if (tag !== undefined && !primKeyTag.has(k)) {
-					primKeyTag.set(k, tag)
-					keyPos.set(k, bodyStart + m.index!)
-				}
-			}
-			for (const m of body.matchAll(
+			for (const m of src.matchAll(
 				new RegExp(`(?<![\\w$.])${pe}\\.([\\w$]+)`, "g")
 			)) {
 				const k = m[1]
 				if (!hasOwn(box, k)) {
-					const tag = primKeyTag.get(k)
-					if (tag !== undefined) {
-						setOwnValue(
-							box,
-							k,
-							tag === 1 ? ""
-							: tag === 2 ? 0
-							: tag === 3 ? true
-							: tag === 4 ? []
-							: tag === 6 ? new Date(0)
-							: {}
-						)
-					} else {
-						setOwnValue(box, k, undefined)
-						unkKeys.push(k)
-					}
+					const sym = Symbol()
+					map.set(sym, k)
+					setOwnValue(box, k, sym)
 				}
 			}
 		}
-		const cutIdx = closedMatch ? body.indexOf("for") : -1
-		const bodyBeforeFail = cutIdx > 0 ? body.slice(0, cutIdx) : body
-		// skip calling fn(box) when every key is a known primitive so fn's LoadICs never see box
-		if (
-			!pe ||
-			unkKeys.length > 0 ||
-			bodyBeforeFail.includes(",") ||
-			bodyBeforeFail.includes("[") ||
-			!primKeyTag.size
-		) {
-			pr.unshift([box, out, map, unkKeys, 0])
-			try {
-				fn(box)
-			} finally {
-				pr.shift()
-			}
-		}
-		if (primKeyTag.size && pe) {
-			const ordered: [pos: number, op: ObjOp][] = []
-			for (let i = 0; i < out.length; i++) {
-				const op = out[i]
-				const ek = JSON.stringify(op[0])
-					.slice(1, -1)
-					.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-				const m = new RegExp(
-					`(?:(?<![\\w$.])${pe}\\.${ek}(?![\\w$])|${pe}\\s*,\\s*["']${ek}["'])`
-				).exec(body)
-				ordered.push([m ? bodyStart + m.index : bodyStart + i, op])
-			}
-			for (const [k, tag] of primKeyTag)
-				ordered.push([keyPos.get(k)!, [k, 0 as never, (tag << 9) | 128]])
-			ordered.sort((l, r) => l[0] - r[0])
-			out = ordered.map(entry => entry[1]) as unknown as ObjPlan
+		pr.unshift([box, out, map])
+		try {
+			fn(box)
+		} finally {
+			pr.shift()
 		}
 		if (pe) {
 			for (const m of src.matchAll(
@@ -431,41 +344,37 @@ const engine = /* @__PURE__ */ (() => {
 		const fs: number[] = []
 		for (const op of out as any[]) {
 			let f: number = op[2]
-			let tag = f >>> 9
+			let tag = 0
 			let t: any = op[1]
-			if (tag >= 1 && tag <= 6) {
-				if (op[3] !== undefined) tag = 0
+			if (f & 8) pure = 0
+			if (f & 64) {
+				if (!(f & 48 && isPure(op[3]))) pure = 0
+				if (t === arrOpErr && op[4] === undefined && op[5] === undefined) {
+					tag = 9
+					t = op[3]
+				}
 			} else {
-				if (f & 8) pure = 0
-				if (f & 64) {
-					if (!(f & 48 && isPure(op[3]))) pure = 0
-					if (t === arrOpErr && op[4] === undefined && op[5] === undefined) {
-						tag = 9
-						t = op[3]
-					}
-				} else {
-					if (
-						!isPure(t) &&
+				if (
+					!isPure(t) &&
+					(!t.e || t._cl !== undefined) &&
+					!t.t &&
+					(t.m ?? t.d) === undefined &&
+					!t._o &&
+					t !== fn
+				)
+					o(t)
+				if (!isPure(t)) pure = 0
+				else if (!(appliesValues && t.t?.a)) {
+					op[2] = f |= 128
+					if (op[3] === undefined && t._k) tag = t._k
+					else if (
+						!(f & 12) &&
+						op[3] === undefined &&
 						(!t.e || t._cl !== undefined) &&
 						!t.t &&
-						(t.m ?? t.d) === undefined &&
-						!t._o &&
-						t !== fn
+						(t.m ?? t.d) === undefined
 					)
-						o(t)
-					if (!isPure(t)) pure = 0
-					else if (!(appliesValues && t.t?.a)) {
-						op[2] = f |= 128
-						if (op[3] === undefined && t._k) tag = t._k
-						else if (
-							!(f & 12) &&
-							op[3] === undefined &&
-							(!t.e || t._cl !== undefined) &&
-							!t.t &&
-							(t.m ?? t.d) === undefined
-						)
-							tag = 10
-					}
+						tag = 10
 				}
 			}
 			ks.push(op[0])
@@ -962,8 +871,7 @@ export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
 	"a string",
 	undefined,
 	undefined,
-	1,
-	() => dS(0)
+	1
 )
 
 export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -972,8 +880,7 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 	"a number",
 	undefined,
 	undefined,
-	2,
-	() => dN(0)
+	2
 )
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -982,8 +889,7 @@ export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 	"boolean",
 	undefined,
 	undefined,
-	3,
-	() => dB(0)
+	3
 )
 
 export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -992,8 +898,7 @@ export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
 	"an object",
 	undefined,
 	undefined,
-	5,
-	() => dO(0)
+	5
 )
 
 export const dA: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -1002,8 +907,7 @@ export const dA: DirectCheck = /* @__PURE__ */ dLeaf(
 	"an array",
 	"an array",
 	"an array",
-	4,
-	() => dA(0)
+	4
 )
 
 let dateFn: ((v: unknown) => boolean) | undefined
@@ -1011,7 +915,7 @@ let dateFn: ((v: unknown) => boolean) | undefined
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
 	dateFn = v => v instanceof Date && isValidDate(v)
 	const f: DirectCheck = (v, m) => dateFn!(v) || coldF[0](v, f, m)
-	return dLeaf(f, "proto", "a Date", undefined, undefined, 6, () => dDate(0))
+	return dLeaf(f, "proto", "a Date", undefined, undefined, 6)
 })()
 
 // a probe's token is a symbol, which % throws on
