@@ -35,23 +35,21 @@ type ContextPath = {
 	path?: PropertyKey[]
 }
 
+const idxStr = /* @__PURE__ */ Array.from({ length: 64 }, (_, i) => `[${i}]`)
 const firstIdentMap = /* @__PURE__ */ new Map<string, string>()
 const dotIdentMap = /* @__PURE__ */ new Map<string, string>()
 const expMsgCache = /* @__PURE__ */ new Map<string, string>()
 const expMissCache = /* @__PURE__ */ new Map<string, string>()
 
-const segOf = (k: PropertyKey, first: boolean): string => {
-	if (typeof k === "string") {
-		if (!bracketsKeys) return first ? k : "." + k
-		const m = first ? firstIdentMap : dotIdentMap
-		let v = m.get(k)
-		if (v === undefined) {
-			v = identMatcher.test(k) ? (first ? k : "." + k) : `[${JSON.stringify(k)}]`
-			if (m.size < 4096) m.set(k, v)
-		}
-		return v
+const cachedKey = (k: string, first: boolean): string => {
+	if (!bracketsKeys) return first ? k : "." + k
+	const m = first ? firstIdentMap : dotIdentMap
+	let v = m.get(k)
+	if (v === undefined) {
+		v = identMatcher.test(k) ? (first ? k : "." + k) : `[${JSON.stringify(k)}]`
+		if (m.size < 4096) m.set(k, v)
 	}
-	return reportsIndices && typeof k === "number" ? `[${k}]` : `[${String(k)}]`
+	return v
 }
 
 const expSuffixOf = (exp: string, req: boolean): string => {
@@ -79,8 +77,18 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 		const p = issue.path
 		const plen = p.length
 		if (plen) {
-			out += segOf(p[0], true)
-			for (let i = 1; i < plen; i++) out += segOf(p[i], false)
+			const k0 = p[0]
+			out +=
+				typeof k0 === "string" ? cachedKey(k0, true)
+				: reportsIndices && typeof k0 === "number" ? (idxStr[k0] ?? `[${k0}]`)
+				: `[${String(k0)}]`
+			for (let i = 1; i < plen; i++) {
+				const k = p[i]
+				out +=
+					typeof k === "string" ? cachedKey(k, false)
+					: reportsIndices && typeof k === "number" ? (idxStr[k] ?? `[${k}]`)
+					: `[${String(k)}]`
+			}
 			const exp = issue.expected
 			out +=
 				exp !== undefined ? expSuffixOf(exp, issue.code === "required")

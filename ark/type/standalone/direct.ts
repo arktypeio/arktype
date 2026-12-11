@@ -871,9 +871,16 @@ const writeDirectDelFused = (
 	structure: StructureNode
 ): string => {
 	const props = structure.inOrder
+	const p0 = props[0]
+	const hoist0 =
+		!!p0 &&
+		!p0.is("optional") &&
+		writeAccess(p0.key as string).startsWith(".")
 	const stmts: string[] = [
 		"if (d == null) return runtime.dDis;",
-		"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
+		hoist0 ?
+			`const _r0 = d${writeAccess(p0.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
+		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
 	]
 	const literal: string[] = []
 	const writes: string[] = []
@@ -904,7 +911,7 @@ const writeDirectDelFused = (
 			const prop = props[i]
 			const key = prop.key as string
 			const v = `v${i}`
-			const read = `d.${key}`
+			const read = i === 0 && hoist0 ? "_r0" : `d.${key}`
 			if (i === optSplitIdx) {
 				optProp = prop
 				optIdx = i
@@ -996,7 +1003,7 @@ const writeDirectDelFused = (
 		const access = writeAccess(key)
 		const dot = access === `.${key}`
 		const v = `v${i}`
-		const read = `d${access}`
+		const read = i === 0 && hoist0 ? "_r0" : `d${access}`
 		if (!prop.is("optional")) {
 			if (!failsUndefined(prop.value))
 				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
