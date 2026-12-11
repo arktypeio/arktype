@@ -1366,20 +1366,28 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
+type FirstCtx = ArkErrors & {
+	[stopKey]?: number
+	failFast?: true | undefined
+}
+
 const stopKey: unique symbol = Symbol.for("ark.s") as never
+let hasStopKey: boolean | undefined
 
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
- * only it, walking their data until it fails. Uses ArkErrors with first-only
- * mode so error walkers stay monomorphic on one ctx map across full and first-issue walks.
+ * only it, walking their data until it fails. Keeps error walkers monomorphic
+ * on ArkErrors in young-generation allocation (reusing an old-space scratch
+ * triggers remembered-set write barriers on every push).
  */
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	let ctx = new ArkErrors()
-	if (stopKey in ctx) (ctx as ArkErrors & { [stopKey]: number })[stopKey] = 1
-	else ctx = new FirstIssues()
+	const ctx = new ArkErrors() as FirstCtx
+	hasStopKey ??= stopKey in ctx
+	if (hasStopKey) ctx[stopKey] = 1
+	else ctx.failFast = true
 	unread._a(unread._d, ctx)
 	const issue: ArkIssue = ctx._[0] ?? {
 		code: "predicate",

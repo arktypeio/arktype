@@ -30,6 +30,13 @@ type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
 
+const summaryOf = (issues: readonly ArkIssue[]): string => {
+	let out = ""
+	for (let i = 0; i < issues.length; i++)
+		out += (i ? "\n" : "") + issueLineOf(issues[i])
+	return out
+}
+
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
 
 class ReadIssues implements FailureContext {
@@ -37,6 +44,8 @@ class ReadIssues implements FailureContext {
 	_: ArkIssue[] = []
 	/** @internal the path a fused traversal is at */
 	_p: PropertyKey[] = []
+	/** @internal set by a build or firstIssue asking for only the first issue */
+	failFast: true | undefined = undefined
 
 	/**
 	 * The number of issues.
@@ -60,10 +69,20 @@ class ReadIssues implements FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
+		const p = this._p
+		this._.push({
+			code,
+			path:
+				p.length === 1 ? [p[0]]
+				: p.length ? p.slice()
+				: [],
+			data,
+			expected,
+			message
+		})
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
-		return stopsAtFirst || undefined
+		return stopsAtFirst || this.failFast
 	}
 
 	/** @internal */
@@ -139,6 +158,7 @@ const Issues: new () => Issues = (
 		class ArkErrors implements FailureContext {
 			_: ArkIssue[] = []
 			_p: PropertyKey[] = []
+			failFast: true | undefined = undefined
 
 			get count(): number {
 				return this._.length
@@ -155,9 +175,19 @@ const Issues: new () => Issues = (
 				message?: string,
 				text?: SiteContext["text"]
 			): true | undefined {
-				this._.push({ code, path: this._p.slice(), data, expected, message })
+				const p = this._p
+				this._.push({
+					code,
+					path:
+						p.length === 1 ? [p[0]]
+						: p.length ? p.slice()
+						: [],
+					data,
+					expected,
+					message
+				})
 				if (callsSiteText) text?.(this._[this._.length - 1])
-				return stopsAtFirst || undefined
+				return stopsAtFirst || this.failFast
 			}
 
 			_k(
@@ -176,7 +206,7 @@ const Issues: new () => Issues = (
 			}
 
 			get summary(): string {
-				return this._.map(issueLineOf).join("\n")
+				return summaryOf(this._)
 			}
 
 			summaryIn(locale?: unknown): string {
@@ -215,7 +245,7 @@ const Issues: new () => Issues = (
 	: readsSummary ?
 		class extends ReadIssues {
 			get summary(): string {
-				return this._.map(issueLineOf).join("\n")
+				return summaryOf(this._)
 			}
 		}
 	:	ReadIssues) as never
@@ -236,8 +266,6 @@ interface Issues extends ReadIssues {
 	toJSON(): readonly unknown[]
 	toString(): string
 	[Symbol.iterator](): IterableIterator<this["issues"][number]>
-	/** @internal set by a build asking for only the first issue */
-	failFast?: true
 	/** @internal arktype's errors, which copy their contexts when merged */
 	_merge?(merged: Issues, prefix: array<PropertyKey>): void
 }
@@ -276,14 +304,7 @@ const serializableIssues = (issues: ArkIssue[]): readonly WrittenIssue[] => {
 }
 
 export class FirstIssues extends Issues {
-	override get failFast(): true {
-		return true
-	}
-
-	override _e(...failure: Parameters<Issues["_e"]>): true {
-		super._e(...failure)
-		return true
-	}
+	override failFast = true as const
 }
 
 export const issueAt = (
@@ -408,13 +429,18 @@ const identMatcher = /^[$_a-z][\w$]*$/i
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
+	const p = issue.path
 	let path = ""
-	for (const k of issue.path) {
+	for (let i = 0; i < p.length; i++) {
+		const k = p[i]
 		path +=
 			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !identMatcher.test(String(k)) ?
-				`[${JSON.stringify(k) ?? String(k)}]`
-			:	(path && ".") + String(k)
+			: typeof k === "string" ?
+				bracketsKeys && !identMatcher.test(k) ?
+					`[${JSON.stringify(k)}]`
+				:	(path && ".") + k
+			: bracketsKeys ? `[${String(k)}]`
+			: (path && ".") + String(k)
 	}
 	return path
 }

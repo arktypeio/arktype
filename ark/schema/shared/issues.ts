@@ -174,16 +174,25 @@ export interface SiteFailureContext {
 	): boolean | undefined
 }
 
-const segOf = (k: PropertyKey, dot: boolean): string =>
-	!reportsIndices && !bracketsKeys ?
-		dot ? "." + (k as string)
-		:	(k as string)
-	: typeof k === "string" ?
-		bracketsKeys && !identifierMatcher.test(k) ? `[${JSON.stringify(k)}]`
-		: dot ? "." + k
-		: k
-	: reportsIndices && typeof k === "number" ? `[${k}]`
-	: `[${String(k)}]`
+const dotCache = /* @__PURE__ */ new Map<string, string>()
+
+const segOf = (k: PropertyKey, dot: boolean): string => {
+	if (reportsIndices && typeof k === "number") return `[${k}]`
+	if (typeof k === "string") {
+		if (!bracketsKeys) return dot ? "." + k : k
+		let s = dotCache.get(k)
+		if (s === undefined) {
+			s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+			if (dotCache.size < 256) dotCache.set(k, s)
+		}
+		return (
+			dot ? s
+			: s.charCodeAt(0) === 46 ? k
+			: s
+		)
+	}
+	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
+}
 
 const summaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
