@@ -733,10 +733,10 @@ export const dSay = ((check: DirectCheck, msg: string): DirectCheck => {
 // leaf primitive checks (each keeps its own function identity so TurboFan inlines monomorphically)
 
 export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (typeof v === "string") return true
 		if (!pr.length) return false
-		return coldF[0](v, dS, m[0])
+		return coldF[0](v, dS, m)
 	},
 	"domain",
 	"a string",
@@ -745,10 +745,10 @@ export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (Number.isFinite(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, dN, m[0])
+		return coldF[0](v, dN, m)
 	},
 	"domain",
 	"a number",
@@ -757,10 +757,10 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (typeof v === "boolean") return true
 		if (!pr.length) return false
-		return coldF[0](v, dB, m[0])
+		return coldF[0](v, dB, m)
 	},
 	"discriminant",
 	"boolean",
@@ -769,10 +769,10 @@ export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (!dNO(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, dO, m[0])
+		return coldF[0](v, dO, m)
 	},
 	"domain",
 	"an object"
@@ -780,10 +780,10 @@ export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
 
 export const dA: DirectCheck = /* @__PURE__ */ (() => {
 	const f = dLeaf(
-		(v, ...m) => {
+		(v, m) => {
 			if (Array.isArray(v)) return true
 			if (!pr.length) return false
-			return coldF[0](v, f, m[0])
+			return coldF[0](v, f, m)
 		},
 		"proto",
 		"an array"
@@ -793,10 +793,10 @@ export const dA: DirectCheck = /* @__PURE__ */ (() => {
 })()
 
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
-	const f: DirectCheck = (v, ...m) => {
+	const f: DirectCheck = (v, m) => {
 		if (v instanceof Date && isValidDate(v)) return true
 		if (!pr.length) return false
-		return coldF[0](v, f, m[0])
+		return coldF[0](v, f, m)
 	}
 	return dLeaf(f, "proto", "a Date")
 })()

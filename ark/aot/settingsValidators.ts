@@ -808,10 +808,10 @@ var dErrors = (check, data, onFail, Ctx = Issues) => {
 	return onFail ? onFail(errors) : errors
 }
 var dS = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (typeof v === "string") return true
 		if (!pr.length) return false
-		return coldF[0](v, dS, m[0])
+		return coldF[0](v, dS, m)
 	},
 	"domain",
 	"a string",
@@ -819,10 +819,10 @@ var dS = /* @__PURE__ */ dLeaf(
 	() => dS
 )
 var dB = /* @__PURE__ */ dLeaf(
-	(v, ...m) => {
+	(v, m) => {
 		if (typeof v === "boolean") return true
 		if (!pr.length) return false
-		return coldF[0](v, dB, m[0])
+		return coldF[0](v, dB, m)
 	},
 	"discriminant",
 	"boolean",
