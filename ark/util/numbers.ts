@@ -106,6 +106,33 @@ export const isNumericString = (s: string): boolean => {
 	return (code === 45 || code === 46) && isNumericTail(s, 0, code)
 }
 
+const parseNumericSlow = (v: string): number => {
+	if (!isNumericString(v)) return NaN
+	const parsed = Number(v)
+	return Number.isFinite(parsed) ? parsed : NaN
+}
+
+// single-pass validate + parse for string.numeric.parse; returns finite number or NaN
+export const tryParseNumeric = (v: unknown): number => {
+	if (typeof v !== "string") return NaN
+	const len = v.length
+	const code = v.charCodeAt(0)
+	if (len === 1) {
+		const d = code - 48
+		return d >= 0 && d <= 9 ? d : NaN
+	}
+	if (code > 48 && code <= 57 && len <= 15) {
+		let n = code - 48
+		for (let i = 1; i < len; i++) {
+			const d = v.charCodeAt(i) - 48
+			if (d >>> 0 > 9) return parseNumericSlow(v)
+			n = n * 10 + d
+		}
+		return n
+	}
+	return len ? parseNumericSlow(v) : NaN
+}
+
 export const numberLikeMatcher = /^-?\d*\.?\d*$/
 const isNumberLike = (s: string) => s.length !== 0 && numberLikeMatcher.test(s)
 

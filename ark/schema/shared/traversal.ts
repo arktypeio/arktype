@@ -941,7 +941,7 @@ const makeSticky = (pattern: RegExp): RegExp => {
 		atom = body.slice(0, brace)
 		min = +body.slice(brace + 1, -2)
 	}
-	// unrolling 16x lets V8 Irregexp check bounds once per 16 chars instead of
+	// unrolling lets V8 Irregexp check bounds once per 16-64 chars instead of
 	// every char; fall back when min > minStickyLength, u-flag needs code-point
 	// count > 1, or atom is large
 	if (min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32)
@@ -949,15 +949,24 @@ const makeSticky = (pattern: RegExp): RegExp => {
 	return new RegExp(`(?:${atom.repeat(16)})*${atom}*`, flags)
 }
 
+let lastStickyPat: RegExp | undefined
+let lastStickyRe: RegExp | undefined
+
 export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
 	if (data.length < minStickyLength) return pattern.test(data)
-	let sticky = stickyCopies.get(pattern)
-	if (!sticky) {
-		sticky = makeSticky(pattern)
-		stickyCopies.set(pattern, sticky)
+	let sticky: RegExp | undefined
+	if (pattern === lastStickyPat) sticky = lastStickyRe
+	else {
+		sticky = stickyCopies.get(pattern)
+		if (!sticky) {
+			sticky = makeSticky(pattern)
+			stickyCopies.set(pattern, sticky)
+		}
+		lastStickyPat = pattern
+		lastStickyRe = sticky
 	}
-	sticky.lastIndex = 0
-	return sticky.test(data) && sticky.lastIndex === data.length
+	sticky!.lastIndex = 0
+	return sticky!.test(data) && sticky!.lastIndex === data.length
 }
 
 // a morph that returns ctx.errors has already added them
@@ -1201,10 +1210,17 @@ export const maxAliasVisits = 1000
 let continuation: InternalTraversal | undefined
 let continuationConfig: ResolvedConfig
 
+export { inProgress }
+
 // shared by every root's Allows, which passes an alias depth in place of ctx
 export const aliasVisits = {
 	count: 0,
 	tracked: false,
+	cfg: undefined as ResolvedConfig | undefined,
+	clear: (): void => {
+		aliasVisits.tracked = false
+		continuation = undefined
+	},
 	// data past the depth bound may be cyclic, so every path past it continues one tracked traversal
 	exceed: (data: unknown): InternalTraversal | false => {
 		// a path past the bound costs the visits it took to reach it
@@ -1214,7 +1230,10 @@ export const aliasVisits = {
 			return false
 		}
 		aliasVisits.tracked = true
-		return (continuation ??= new InternalTraversal(data, continuationConfig))
+		return (continuation ??= new InternalTraversal(
+			data,
+			continuationConfig ?? aliasVisits.cfg!
+		))
 	}
 }
 

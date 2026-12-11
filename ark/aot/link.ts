@@ -413,7 +413,7 @@ const containerRuntimeCallees = new Set([
 const pureCommentRe = /\/\* @__PURE__ \*\/ /g
 
 const openProbeHeaderRe =
-	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*dF\(d, _\$d\) : ([\S\s]+) }$/
+	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*(?:dCF\[0\]|dF)\(d, _\$d\) : ([\S\s]+) }$/
 
 const openArrowHeaderRe = /^d => ![\w$.]*dNO\(d\) && ([\S\s]+)$/
 
@@ -1227,7 +1227,7 @@ const stripUnusedProbes = (
 
 		const src = code.slice(node.start, node.end)
 		const openMatch =
-			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*dF)\(d, _\$d\) : )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) : )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (openMatch) {
@@ -1265,7 +1265,7 @@ const stripUnusedProbes = (
 		}
 		if (needs && !selfExpr) return true
 		const closedMatch =
-			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (closedMatch) {
@@ -1282,7 +1282,7 @@ const stripUnusedProbes = (
 			return true
 		}
 		const arrMatch =
-			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*d(?:F|CF\[0\]))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (arrMatch) {
@@ -1296,9 +1296,9 @@ const stripUnusedProbes = (
 			) {
 				const arrMember = rtMember(arrCall.callee)
 				if (
-					arrMember === "dArrL" ||
-					arrMember === "dArrLT" ||
-					arrMember === "dArrLF"
+					(arrMember === "dArrL" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLT" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLF" && arrCall.arguments.length <= 3)
 				) {
 					edits.overwrite(
 						arrCall.callee.property.start,

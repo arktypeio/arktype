@@ -1048,6 +1048,198 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		return js.return(true)
 	}
 
+	/** writes a direct monomorphic Apply for speed builds, avoiding megamorphic ctx._k */
+	compileDirectApply(js: NodeCompiler): void {
+		const props = this.propsOf(js)
+		type DirectPropPlan =
+			| { kind: "expr"; expr: string }
+			| {
+					kind: "reqDirect"
+					prop: Prop.Node
+					key: string
+					apply: string
+					expected: string
+			  }
+			| {
+					kind: "reqBy"
+					prop: Prop.Node
+					key: string
+					allows: string
+					apply: string
+					expected: string
+			  }
+			| {
+					kind: "opt"
+					prop: Prop.Node
+					key: string
+					allows?: string
+					apply: string
+			  }
+			| { kind: "fallback"; prop: Prop.Node }
+
+		const plans: DirectPropPlan[] = []
+		let needsDirect = false
+		for (const prop of props) {
+			const expr = prop.jsExpression(js)
+			if (expr === undefined) {
+				plans.push({ kind: "fallback", prop })
+				continue
+			}
+			const reqDirect =
+				/^!ctx\._k\(([\w$]+), data, ("(?:[^"\\]|\\.)*"|[\w$]+), ("(?:[^"\\]|\\.)*")\)$/.exec(
+					expr
+				)
+			if (reqDirect) {
+				needsDirect = true
+				plans.push({
+					kind: "reqDirect",
+					prop,
+					apply: reqDirect[1],
+					key: reqDirect[2],
+					expected: reqDirect[3]
+				})
+				continue
+			}
+			const reqBy =
+				/^!runtime\.reqKeyBy\(ctx, ([\w$]+), ([\w$]+), data, ("(?:[^"\\]|\\.)*"|[\w$]+), ("(?:[^"\\]|\\.)*")\)$/.exec(
+					expr
+				)
+			if (reqBy) {
+				needsDirect = true
+				plans.push({
+					kind: "reqBy",
+					prop,
+					allows: reqBy[1],
+					apply: reqBy[2],
+					key: reqBy[3],
+					expected: reqBy[4]
+				})
+				continue
+			}
+			const optBy =
+				/^!runtime\.optKeyBy\(ctx, ([\w$]+), ([\w$]+), data, ("(?:[^"\\]|\\.)*"|[\w$]+)\)$/.exec(
+					expr
+				)
+			if (optBy) {
+				needsDirect = true
+				plans.push({
+					kind: "opt",
+					prop,
+					allows: optBy[1],
+					apply: optBy[2],
+					key: optBy[3]
+				})
+				continue
+			}
+			const opt =
+				/^!runtime\.optKey\(ctx, ([\w$]+), data, ("(?:[^"\\]|\\.)*"|[\w$]+)\)$/.exec(
+					expr
+				)
+			if (opt) {
+				needsDirect = true
+				plans.push({
+					kind: "opt",
+					prop,
+					apply: opt[1],
+					key: opt[2]
+				})
+				continue
+			}
+			plans.push({ kind: "expr", expr })
+		}
+
+		if (
+			!needsDirect &&
+			!this.sequence &&
+			!this.index &&
+			this.undeclared !== "reject" &&
+			plans.every(p => p.kind === "expr")
+		) {
+			const conj =
+				plans
+					.map(p => `(${(p as { kind: "expr"; expr: string }).expr})`)
+					.join(" && ") || "true"
+			js.return(conj)
+			return
+		}
+
+		if (needsDirect) js.const("_p", "ctx._p ?? ctx.path").line("let _v")
+		for (const plan of plans) {
+			if (plan.kind === "expr") {
+				js.if(`!(${plan.expr})`, () => js.return(false))
+			} else if (plan.kind === "reqDirect") {
+				const access = `data${js.prop(plan.prop.key)}`
+				js.line(`_v = ${access}`)
+				js.if(`_v === undefined && !(${plan.key} in data)`, () =>
+					js.if(
+						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
+						() => js.return(false)
+					)
+				).else(() =>
+					js
+						.line(`_p.push(${plan.key})`)
+						.if(`!${plan.apply}(_v, ctx)`, () =>
+							js.line("_p.pop()").return(false)
+						)
+						.line("_p.pop()")
+				)
+			} else if (plan.kind === "reqBy") {
+				const access = `data${js.prop(plan.prop.key)}`
+				js.if(`${plan.key} in data`, () => {
+					js.line(`_v = ${access}`)
+					js.if(`!${plan.allows}(_v, ctx)`, () =>
+						js
+							.line(`_p.push(${plan.key})`)
+							.if(`!${plan.apply}(_v, ctx)`, () =>
+								js.line("_p.pop()").return(false)
+							)
+							.line("_p.pop()")
+					)
+				}).else(() =>
+					js.if(
+						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
+						() => js.return(false)
+					)
+				)
+			} else if (plan.kind === "opt") {
+				const access = `data${js.prop(plan.prop.key)}`
+				js.if(`${plan.key} in data`, () => {
+					js.line(`_v = ${access}`)
+					const run = () =>
+						js
+							.line(`_p.push(${plan.key})`)
+							.if(`!${plan.apply}(_v, ctx)`, () =>
+								js.line("_p.pop()").return(false)
+							)
+							.line("_p.pop()")
+					if (plan.allows) js.if(`!${plan.allows}(_v, ctx)`, run)
+					else run()
+				})
+			} else {
+				js.check(plan.prop)
+			}
+		}
+
+		if (this.sequence) js.check(this.sequence)
+
+		if (this.index) {
+			js.const("keys", "Object.keys(data)")
+				.const("isArray", "Array.isArray(data)")
+				.for("i < keys.length", () =>
+					this.jsEntry(js.const("k", "keys[i]"), "string")
+				)
+			if (this.indexSyms) {
+				js.loop("for (const k of Object.getOwnPropertySymbols(data))", () =>
+					this.jsEntry(js, "symbol")
+				)
+			}
+		} else if (this.undeclared === "reject") {
+			js.forIn("data", () => this.jsEntry(js, "string"))
+		}
+
+		js.return(true)
+	}
+
 	// not where it declares a key Object.prototype has, which `in` finds even unheld
 	get countsKeys(): boolean {
 		return (
@@ -1589,8 +1781,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		if (this.undeclared === "reject" && keyDomain === "string") {
 			// for...in also reaches inherited keys, which aren't undeclared
 			const isOwn = "Object.prototype.hasOwnProperty.call(data, k)"
-			const skipsInherited =
-				!this.index && !this.sequence && js.trav === "Allows"
+			const skipsInherited = !this.index && !this.sequence
 			if (skipsInherited) js.line(`if (!${isOwn}) continue`)
 			const props = this.props.filter(prop => typeof prop.key === keyDomain)
 			if (props.length) compileDeclaredKeySwitch(js, props)

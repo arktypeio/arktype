@@ -81,6 +81,9 @@ class StandaloneCompiler extends TraversalCompiler {
 	// named for its content as compiled, before the size forms that follow from it
 	readonly naming: boolean = this.link.unit === undefined
 	protected readonly forSize: boolean = false
+	override get directKeyApply(): boolean {
+		return !this.forSize && !this.shortest
+	}
 
 	// A site written from literals fails as them: its code, what it expects
 	// and its message, passed to the ctx where it fails, so a bundle holds no
@@ -894,7 +897,9 @@ export const assertReportsIssues = (units: readonly RootUnit[]): void => {
 	for (const unit of units) {
 		if (unitsReportingIssues.has(unit)) continue
 		for (const [name, source] of unit.members) {
-			for (const [, member] of withoutStrings(source).matchAll(ctxReads)) {
+			for (const [, member] of withoutStrings(
+				source.replaceAll("ctx._p ?? ctx.path", "ctx._p")
+			).matchAll(ctxReads)) {
 				if (member in issues) continue
 				throwInternalError(`${name} reads ctx.${member}, which ArkErrors lack`)
 			}

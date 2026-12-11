@@ -1,0 +1,677 @@
+import {
+	hasArkKind,
+	madeMorphs,
+	type BaseNode,
+	type BaseRoot,
+	type IntersectionNode,
+	type StructureNode
+} from "@ark/schema"
+import { isDotAccessible } from "@ark/util"
+import {
+	failsUndefined,
+	isLiteralDefault,
+	isObjectCheck,
+	writeAccess
+} from "./combinators.ts"
+import { isNumericParseMorph } from "./direct.ts"
+import { isKeyword, raisesNothing } from "./sites.ts"
+import { declares } from "./units.ts"
+import { runtimePathsByValue } from "./values.ts"
+
+const isFailingMorphNode = (node: BaseNode): boolean => {
+	if (node.is("optional") && node.hasDef()) return !isLiteralDefault(node)
+	if (node.is("sequence") && node.defaultables?.length) return true
+	if (!node.is("morph")) return false
+	if (node.head?.tfs) return true
+	const steps = node.travMorphs.slice(node.head ? 1 : 0)
+	if (steps.length !== 1) return true
+	const step = steps[0]
+	return (
+		hasArkKind(step, "root") ||
+		madeMorphs.has(step as never) ||
+		!isKeyword(step) ||
+		!node.contextFree[node.head ? 1 : 0]
+	)
+}
+
+// true when any morph or default in root can fail after Allows passes (or reads ctx / recurses)
+export const reachesFailingMorph = (root: BaseRoot): boolean => {
+	if (!root.hasMorph) return false
+	if (root.hasAlias) return true
+	return (
+		isFailingMorphNode(root) ||
+		root.selectReferences(isFailingMorphNode).length > 0
+	)
+}
+
+const serializePrimitiveLit = (v: unknown): string | undefined => {
+	if (v === undefined) return "void 0"
+	if (v === null || typeof v === "boolean" || typeof v === "string")
+		return JSON.stringify(v)
+	if (typeof v === "number") {
+		if (Number.isNaN(v)) return undefined
+		return Object.is(v, -0) ? "-0" : `${v}`
+	}
+	if (typeof v === "bigint") return `${v}n`
+	return undefined
+}
+
+const isVariadicArrayNode = (node: IntersectionNode): boolean =>
+	!!node.basis?.is("proto") &&
+	node.basis.proto === Array &&
+	!!node.structure?.sequence?.variadic &&
+	!node.structure.props.length &&
+	!node.structure.index &&
+	!node.structure.sequence.prefix &&
+	!node.structure.sequence.optionals &&
+	!node.structure.sequence.defaultables &&
+	!node.inner.predicate?.length &&
+	node.preStruct.every(c => c.is("minLength") || c.is("maxLength"))
+
+const runtimeExprFor = (value: unknown): string | undefined =>
+	runtimePathsByValue.get(value)
+
+const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
+	if (node.tfs || node.hasAlias) return undefined
+	if (node.is("domain")) {
+		const d = node.domain
+		if (d === "string") return `typeof ${v} === "string"`
+		if (d === "number") return `Number.isFinite(${v})`
+		if (d === "boolean") return `typeof ${v} === "boolean"`
+		if (d === "bigint") return `typeof ${v} === "bigint"`
+		if (d === "symbol") return `typeof ${v} === "symbol"`
+		if (d === "undefined") return `${v} === void 0`
+		if (d === "null") return `${v} === null`
+		if (d === "object")
+			return `${v} !== null && (typeof ${v} === "object" || typeof ${v} === "function")`
+		return undefined
+	}
+	if (node.is("proto")) {
+		if (node.proto === Array) return `Array.isArray(${v})`
+		if (node.proto === Date)
+			return `${v} instanceof Date && runtime.isValidDate(${v})`
+		return undefined
+	}
+	if (node.is("unit")) {
+		if (typeof node.unit === "number" && Object.is(node.unit, -0))
+			return undefined
+		const lit = serializePrimitiveLit(node.unit)
+		return lit !== undefined ? `${v} === ${lit}` : undefined
+	}
+	if (node.is("union")) {
+		if (
+			node.branches.length === 2 &&
+			node.branches.every(b => b.is("unit") && typeof b.unit === "boolean")
+		)
+			return `typeof ${v} === "boolean"`
+		const parts: string[] = []
+		for (const branch of node.branches) {
+			const c = inlineCondOf(branch, v)
+			if (!c) return undefined
+			parts.push(c)
+		}
+		return `(${parts.join(" || ")})`
+	}
+	if (node.is("intersection")) {
+		if (node.structure) return undefined
+		const parts: string[] = []
+		if (node.basis) {
+			const bc =
+				node.basis.is("domain") &&
+				node.basis.domain === "number" &&
+				node.inner.min &&
+				node.inner.max ?
+					`typeof ${v} === "number"`
+				:	inlineCondOf(node.basis, v)
+			if (!bc) return undefined
+			parts.push(bc)
+		}
+		for (const child of node.preStruct) {
+			if (child.is("min")) {
+				const { rule, exclusive } = child.inner as {
+					rule: number
+					exclusive?: true
+				}
+				parts.push(`${v} ${exclusive ? ">" : ">="} ${rule}`)
+			} else if (child.is("max")) {
+				const { rule, exclusive } = child.inner as {
+					rule: number
+					exclusive?: true
+				}
+				parts.push(`${v} ${exclusive ? "<" : "<="} ${rule}`)
+			} else if (child.is("minLength")) {
+				const { rule, exclusive } = child.inner as {
+					rule: number
+					exclusive?: true
+				}
+				parts.push(`${v}.length ${exclusive ? ">" : ">="} ${rule}`)
+			} else if (child.is("maxLength")) {
+				const { rule, exclusive } = child.inner as {
+					rule: number
+					exclusive?: true
+				}
+				parts.push(`${v}.length ${exclusive ? "<" : "<="} ${rule}`)
+			} else if (child.is("exactLength")) {
+				const { rule } = child.inner as { rule: number }
+				parts.push(`${v}.length === ${rule}`)
+			} else if (child.is("divisor")) {
+				const { rule } = child.inner as { rule: number }
+				parts.push(`${v} % ${rule} === 0`)
+			} else if (child.is("pattern")) {
+				const re = child.instance
+				if (re.global || re.sticky) return undefined
+				parts.push(`${re.toString()}.test(${v})`)
+			} else return undefined
+		}
+		if (node.inner.predicate) {
+			for (const pred of node.inner.predicate) {
+				if (!isKeyword(pred.predicate) || !raisesNothing(pred.predicate))
+					return undefined
+				const ref = runtimeExprFor(pred.predicate)
+				if (!ref) return undefined
+				parts.push(`${ref}(${v})`)
+			}
+		}
+		return parts.length ? `(${parts.join(" && ")})` : "true"
+	}
+	return undefined
+}
+
+type FusedBuilder = {
+	fns: string[]
+	byNode: Map<BaseRoot, string>
+}
+
+// inline a simple flat fused object (required or defaulted-literal props only,
+// dot-accessible keys, no nested arrays/objects) directly into a parent or loop
+// to avoid a function call and dDis sentinel check per element/nested object
+const tryInlineFusedFlatObj = (
+	node: BaseRoot,
+	srcExpr: string,
+	prefix: string
+): { stmts: string; lit: string } | undefined => {
+	if (
+		!node.tfs ||
+		node.hasAlias ||
+		!node.is("intersection") ||
+		!node.structure ||
+		node.preStruct.length ||
+		node.inner.predicate?.length ||
+		(node.basis && !isObjectCheck(node.basis))
+	)
+		return undefined
+	const s = node.structure
+	if (s.handlesUndeclared !== "delete" || s.index || s.sequence)
+		return undefined
+	const props = s.inOrder
+	if (props.length > 8) return undefined
+	const dVar = `${prefix}d`
+	const touchProp = props.find(
+		p => !p.is("optional") && typeof p.key === "string" && isDotAccessible(p.key)
+	)
+	const stmts: string[] = [
+		`const ${dVar} = ${srcExpr}; if (${dVar} == null) return runtime.dDis;`,
+		touchProp ?
+			`${dVar}.${touchProp.key as string}; if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
+		:	`if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
+	]
+	const fields: string[] = []
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		const key = prop.key
+		if (
+			typeof key !== "string" ||
+			key in Object.prototype ||
+			!isDotAccessible(key)
+		)
+			return undefined
+		const v = `${prefix}${i}`
+		const read = `${dVar}.${key}`
+		if (!prop.is("optional")) {
+			if (!failsUndefined(prop.value))
+				stmts.push(`if (!(${JSON.stringify(key)} in ${dVar})) return runtime.dDis;`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+				)
+			} else if (prop.value.tfs) {
+				return undefined
+			} else {
+				const cond = inlineCondOf(prop.value, v)
+				if (!cond) return undefined
+				stmts.push(`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`)
+			}
+			fields.push(`${key}: ${v}`)
+		} else if (prop.hasDef()) {
+			if (!isLiteralDefault(prop)) return undefined
+			const defLit = serializePrimitiveLit(prop.default)
+			if (defLit === undefined) return undefined
+			const holds =
+				prop.defaultsUndefined ?
+					`${read} !== void 0`
+				:	`${JSON.stringify(key)} in ${dVar}`
+			stmts.push(`let ${v} = ${defLit};`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+				)
+			} else if (prop.value.tfs) {
+				return undefined
+			} else {
+				const cond = inlineCondOf(prop.value, v)
+				if (!cond) return undefined
+				stmts.push(
+					`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
+				)
+			}
+			fields.push(`${key}: ${v}`)
+		} else {
+			return undefined
+		}
+	}
+	return { stmts: stmts.join(" "), lit: `{ ${fields.join(", ")} }` }
+}
+
+const emitFusedNode = (
+	node: BaseRoot,
+	b: FusedBuilder
+): string | undefined => {
+	const existing = b.byNode.get(node)
+	if (existing) return existing
+	if (!node.tfs || node.hasAlias) return undefined
+	if (isNumericParseMorph(node)) return "runtime.dNumParse"
+	if (!node.is("intersection")) return undefined
+	if (isVariadicArrayNode(node)) {
+		const el = node.structure!.sequence!.variadic!
+		const deletes = node.structure!.handlesUndeclared === "delete"
+		const lenChecks: string[] = []
+		for (const c of node.preStruct) {
+			const { rule, exclusive } = c.inner as { rule: number; exclusive?: true }
+			if (c.is("minLength"))
+				lenChecks.push(`d.length ${exclusive ? "<=" : "<"} ${rule}`)
+			else if (c.is("maxLength"))
+				lenChecks.push(`d.length ${exclusive ? ">=" : ">"} ${rule}`)
+		}
+		const guard = `!Array.isArray(d)${lenChecks.length ? ` || ${lenChecks.join(" || ")}` : ""}`
+		let body: string
+		if (el.tfs) {
+			const emptyRet =
+				deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"
+			const alloc =
+				deletes && failsUndefined(el) ?
+					"new Array(len)"
+				:	"Array.prototype.slice.call(d)"
+			const inlined = tryInlineFusedFlatObj(el, "d[i]", "e")
+			if (inlined) {
+				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${inlined.stmts} out[i] = ${inlined.lit}; } return out; }`
+			} else {
+				const elFn = emitFusedNode(el, b)
+				if (!elFn) return undefined
+				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
+			}
+		} else {
+			if (!deletes) return undefined
+			const elCond = inlineCondOf(el, "e")
+			if (!elCond) return undefined
+			body = `d => { if (${guard} || !runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
+		}
+		const name = `f${b.fns.length}`
+		b.fns.push(`const ${name} = ${body}`)
+		b.byNode.set(node, name)
+		return name
+	}
+	if (
+		!node.structure ||
+		node.preStruct.length ||
+		node.inner.predicate?.length ||
+		(node.basis && !isObjectCheck(node.basis))
+	)
+		return undefined
+	return emitFusedDelStructure(node, node.structure, b)
+}
+
+const emitFusedDelStructure = (
+	node: BaseRoot,
+	structure: StructureNode,
+	b: FusedBuilder
+): string | undefined => {
+	if (
+		structure.handlesUndeclared !== "delete" ||
+		structure.index ||
+		structure.sequence
+	)
+		return undefined
+	const props = structure.inOrder
+	const touchProp =
+		props.find(
+			prop =>
+				!prop.is("optional") &&
+				typeof prop.key === "string" &&
+				isDotAccessible(prop.key)
+		) ??
+		props.find(
+			prop => typeof prop.key === "string" && isDotAccessible(prop.key)
+		)
+	const stmts: string[] = [
+		"if (d == null) return runtime.dDis;",
+		touchProp ?
+			`d${writeAccess(touchProp.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
+		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
+	]
+	const literal: string[] = []
+	const writes: string[] = []
+	let lastNonOptIdx = -1
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		if (!prop.is("optional") || prop.hasDef()) lastNonOptIdx = i
+	}
+	let optSplitIdx = -1
+	let optBeforeLast = 0
+	for (let i = 0; i < lastNonOptIdx; i++) {
+		const prop = props[i]
+		if (prop.is("optional") && !prop.hasDef()) {
+			optBeforeLast++
+			if (optSplitIdx === -1) optSplitIdx = i
+		}
+	}
+	const canSplitSingleOpt =
+		optBeforeLast === 1 &&
+		props.every(
+			p =>
+				typeof p.key === "string" &&
+				!(p.key in Object.prototype) &&
+				writeAccess(p.key) === `.${p.key}`
+		)
+	if (canSplitSingleOpt) {
+		const preLit: string[] = []
+		const postLit: string[] = []
+		const tailWrites: string[] = []
+		let optProp!: (typeof props)[number]
+		for (let i = 0; i < props.length; i++) {
+			const prop = props[i]
+			const key = prop.key as string
+			const v = `v${i}`
+			const read = `d.${key}`
+			if (i === optSplitIdx) {
+				optProp = prop
+				continue
+			}
+			const holds =
+				prop.is("optional") && prop.defaultsUndefined ?
+					`${read} !== void 0`
+				:	`${JSON.stringify(key)} in d`
+			if (i > lastNonOptIdx) {
+				if (isNumericParseMorph(prop.value)) {
+					tailWrites.push(
+						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else if (prop.value.tfs) {
+					const childFn = emitFusedNode(prop.value, b)
+					if (!childFn) return undefined
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else {
+					const cond = inlineCondOf(prop.value, v)
+					if (!cond) return undefined
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${read}; if (!(${cond})) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				}
+				continue
+			}
+			if (!prop.is("optional")) {
+				if (!failsUndefined(prop.value))
+					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+					)
+				} else if (prop.value.tfs) {
+					const childFn = emitFusedNode(prop.value, b)
+					if (!childFn) return undefined
+					stmts.push(
+						`const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+					)
+				} else {
+					const cond = inlineCondOf(prop.value, v)
+					if (!cond) return undefined
+					stmts.push(
+						`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`
+					)
+				}
+			} else {
+				if (!isLiteralDefault(prop)) return undefined
+				const defLit = serializePrimitiveLit(prop.default)
+				if (defLit === undefined) return undefined
+				stmts.push(`let ${v} = ${defLit};`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+					)
+				} else if (prop.value.tfs) {
+					const childFn = emitFusedNode(prop.value, b)
+					if (!childFn) return undefined
+					stmts.push(
+						`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+					)
+				} else {
+					const cond = inlineCondOf(prop.value, v)
+					if (!cond) return undefined
+					stmts.push(
+						`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
+					)
+				}
+			}
+			if (i < optSplitIdx) preLit.push(`${key}: ${v}`)
+			else postLit.push(`${key}: ${v}`)
+		}
+		const optKey = optProp.key as string
+		const optRead = `d.${optKey}`
+		const optHolds =
+			optProp.is("optional") && optProp.defaultsUndefined ?
+				`${optRead} !== void 0`
+			:	`${JSON.stringify(optKey)} in d`
+		const optV = `v${optSplitIdx}`
+		let optCheck: string
+		if (isNumericParseMorph(optProp.value)) {
+			optCheck = `const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
+		} else if (optProp.value.tfs) {
+			const childFn = emitFusedNode(optProp.value, b)
+			if (!childFn) return undefined
+			optCheck = `const ${optV} = ${childFn}(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
+		} else {
+			const cond = inlineCondOf(optProp.value, optV)
+			if (!cond) return undefined
+			optCheck = `const ${optV} = ${optRead}; if (!(${cond})) return runtime.dDis;`
+		}
+		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
+		const withoutOpt = [...preLit, ...postLit].join(", ")
+		const finish =
+			tailWrites.length ?
+				`let r; if (${optHolds}) { ${optCheck} r = { ${withOpt} }; } else { r = { ${withoutOpt} }; } ${tailWrites.join(" ")} return r;`
+			:	`if (${optHolds}) { ${optCheck} return { ${withOpt} }; } return { ${withoutOpt} };`
+		const body = `d => { ${stmts.join(" ")} ${finish} }`
+		const name = `f${b.fns.length}`
+		b.fns.push(`const ${name} = ${body}`)
+		b.byNode.set(node, name)
+		return name
+	}
+	let hasOptNoDef = false
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		const key = prop.key
+		if (typeof key !== "string" || key in Object.prototype) return undefined
+		const access = writeAccess(key)
+		const dot = access === `.${key}`
+		const v = `v${i}`
+		const read = `d${access}`
+		const holds =
+			prop.is("optional") && prop.defaultsUndefined ?
+				`${read} !== void 0`
+			:	`${JSON.stringify(key)} in d`
+		if (!prop.is("optional")) {
+			if (!failsUndefined(prop.value))
+				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+				)
+			} else if (prop.value.tfs) {
+				const inlined =
+					props.length <= 4 ?
+						tryInlineFusedFlatObj(prop.value, read, `n${i}_`)
+					:	undefined
+				if (inlined) {
+					stmts.push(`${inlined.stmts} const ${v} = ${inlined.lit};`)
+				} else {
+					const childFn = emitFusedNode(prop.value, b)
+					if (!childFn) return undefined
+					stmts.push(
+						`const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+					)
+				}
+			} else {
+				const cond = inlineCondOf(prop.value, v)
+				if (!cond) return undefined
+				stmts.push(`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else if (prop.hasDef()) {
+			if (!isLiteralDefault(prop)) return undefined
+			const defLit = serializePrimitiveLit(prop.default)
+			if (defLit === undefined) return undefined
+			stmts.push(`let ${v} = ${defLit};`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+				)
+			} else if (prop.value.tfs) {
+				const childFn = emitFusedNode(prop.value, b)
+				if (!childFn) return undefined
+				stmts.push(
+					`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+				)
+			} else {
+				const cond = inlineCondOf(prop.value, v)
+				if (!cond) return undefined
+				stmts.push(`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else {
+			hasOptNoDef = true
+			if (isNumericParseMorph(prop.value)) {
+				writes.push(
+					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else if (prop.value.tfs) {
+				const childFn = emitFusedNode(prop.value, b)
+				if (!childFn) return undefined
+				writes.push(
+					`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else {
+				const cond = inlineCondOf(prop.value, v)
+				if (!cond) return undefined
+				writes.push(
+					`if (${holds}) { const ${v} = ${read}; if (!(${cond})) return runtime.dDis; r${access} = ${v}; }`
+				)
+			}
+		}
+	}
+	const build =
+		!writes.length ?
+			`return { ${literal.join(", ")} };`
+		:	`const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r;`
+	const body = `d => { ${stmts.join(" ")} ${build} }`
+	const name = `f${b.fns.length}`
+	b.fns.push(`const ${name} = ${body}`)
+	b.byNode.set(node, name)
+	return name
+}
+
+/**
+ * unrolled-leaf fast validator for pure self-recursive tree schemas of the form
+ * `{ ...inlineProps, children: Self[] }` (no transforms, no undeclared handling,
+ * no ctx predicates). Returns false on cycles/DAGs > 1000 visits or depth >= 64
+ * so the caller falls back to the full tracked cyclic validator.
+ */
+export const selfTreeFastPathOf = (root: BaseRoot): string | undefined => {
+	if (
+		!root.is("intersection") ||
+		root.tfs ||
+		root.preStruct.length ||
+		root.inner.predicate?.length ||
+		!root.basis ||
+		!isObjectCheck(root.basis) ||
+		!root.structure
+	)
+		return undefined
+	const s = root.structure
+	if (s.index || s.sequence || s.handlesUndeclared || !s.inOrder.length)
+		return undefined
+	let selfArrKey: string | undefined
+	const scalarChecks: string[] = []
+	let touchKey: string | undefined
+	for (const prop of s.inOrder) {
+		if (prop.is("optional")) return undefined
+		const key = prop.key
+		if (typeof key !== "string" || !isDotAccessible(key)) return undefined
+		const v = prop.value
+		if (
+			v.is("intersection") &&
+			v.basis?.is("proto") &&
+			v.basis.proto === Array &&
+			!v.preStruct.length &&
+			!v.inner.predicate?.length &&
+			v.structure &&
+			!v.structure.props.length &&
+			!v.structure.index &&
+			!v.structure.handlesUndeclared &&
+			v.structure.sequence?.variadic &&
+			!v.structure.sequence.prefix &&
+			!v.structure.sequence.optionals &&
+			!v.structure.sequence.defaultables &&
+			v.structure.sequence.variadic.is("alias") &&
+			v.structure.sequence.variadic.resolution === root
+		) {
+			if (selfArrKey !== undefined) return undefined
+			selfArrKey = key
+			continue
+		}
+		if (!failsUndefined(v)) return undefined
+		const cond = inlineCondOf(v, `c.${key}`)
+		if (!cond) return undefined
+		touchKey ??= key
+		scalarChecks.push(`(${cond})`)
+	}
+	if (!selfArrKey) return undefined
+	const touch = touchKey ?? selfArrKey
+	const checkC =
+		scalarChecks.length ?
+			`((c instanceof Object || Object(c) === c) && ${scalarChecks.join(" && ")})`
+		:	`(c instanceof Object || Object(c) === c)`
+	return `(() => { let n = 0; const walk = (ch, depth) => { const len = ch.length; if (len === 0) return true; const next = depth + 1; if (depth >= 64 || (n += len) > 1000) return false; for (let i = 0; i < len; i++) { const c = ch[i]; switch (c) { case null: case undefined: return false } c.${touch}; if (!${checkC}) return false; const g = c.${selfArrKey}; if (!Array.isArray(g)) return false; if (g.length > 0 && !walk(g, next)) return false; } return true; }; return c => { n = 0; switch (c) { case null: case undefined: return false } c.${touch}; if (!${checkC}) return false; const ch = c.${selfArrKey}; return Array.isArray(ch) && walk(ch, 0); }; })()`
+}
+
+/** single-pass validate + transform function expression for pure transforming roots in speed builds */
+export const writeDefaultFused = (root: BaseRoot): string | undefined => {
+	const b: FusedBuilder = { fns: [], byNode: new Map() }
+	const entry = emitFusedNode(root, b)
+	if (!entry) return undefined
+	if (!b.fns.length) return entry
+	const body = b.fns.join("\n")
+	const lifted = new Set<string>()
+	for (const [, name] of body.matchAll(/\bruntime\.([A-Za-z_$][\w$]*)\b/g))
+		lifted.add(name)
+	if (!lifted.size && b.fns.length === 1)
+		return b.fns[0].slice(`const ${entry} = `.length)
+	const locals = [...lifted].map(name => `const _${name} = runtime.${name}`)
+	const rewritten = body.replace(
+		/\bruntime\.([A-Za-z_$][\w$]*)\b/g,
+		(_, name: string) => `_${name}`
+	)
+	return `(() => {\n${[...locals, rewritten].join("\n")}\nreturn ${entry}\n})()`
+}

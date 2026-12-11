@@ -108,7 +108,12 @@ import {
 	rootUnitsOf,
 	unitOf
 } from "./compilers.ts"
-import { directTransformFlags } from "./direct.ts"
+import { directTransformFlags, hasDirectFused, isNumericParseMorph } from "./direct.ts"
+import {
+	reachesFailingMorph,
+	selfTreeFastPathOf,
+	writeDefaultFused
+} from "./fused.ts"
 import {
 	bindingsOf,
 	contentKeyOf,
@@ -192,7 +197,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dOpt|dDef|dDefF|dAr|dOptA|dAt|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dCF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
@@ -3051,6 +3056,8 @@ return namespace`
 			checks && this.baking.detailsErrors && !root.hasAlias
 		const hasFailingMorph =
 			root.hasMorph && (!direct || directTransformFlags(root) !== 0)
+		const pureDefaultMorph =
+			!direct && root.hasMorph && !reachesFailingMorph(root)
 		const callbacks =
 			hasFailingMorph ||
 			declares(
@@ -3125,7 +3132,7 @@ return namespace`
 			!root.hasAlias &&
 			(strategy === "allows" ||
 				(strategy === "transform" &&
-					!hasFailingMorph &&
+					(!hasFailingMorph || pureDefaultMorph) &&
 					(checks || !(root.is("union") && !root.discriminant))))
 		const tfs = strategy === "transform" && !checks
 		const [flat, traversals] =
@@ -3203,6 +3210,50 @@ return namespace`
 									directCtx && `, null${directCtx}`
 								:	`, onFail${directCtx}`
 							})`
+					if (
+						!root.tfs &&
+						!this.baking.defers &&
+						isVariadicArray(root) &&
+						reportsIssues &&
+						!runsNarrow
+					) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0; i < data.length; i++) if (!el(data[i])) return i }`,
+								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args${
+									unconfigured ?
+										directCtx && `, null${directCtx}`
+									:	`, onFail${directCtx}`
+								}) }`,
+								args: parts,
+								local,
+								ownsCalls: true
+							}),
+							parts,
+							true
+						]
+					}
+					if (
+						root.tfs &&
+						!hasFailingMorph &&
+						!this.baking.defers &&
+						!this.baking.inPlace &&
+						hasDirectFused(root)
+					) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, fused = allows.f, _dDis = runtime.dDis`,
+								apply: `(data, ...args) => { const out = fused(data); return out !== _dDis ? out : allows(data) ? ${valid} : ${failExpr} }`,
+								args: parts,
+								local,
+								ownsCalls: true
+							}),
+							parts,
+							true
+						]
+					}
 					return [
 						this.emitApplier({
 							readsAllows,
@@ -3215,6 +3266,47 @@ return namespace`
 						parts,
 						true
 					]
+				}
+				if (
+					tfs &&
+					(!hasFailingMorph || pureDefaultMorph) &&
+					!this.baking.inPlace &&
+					!runsNarrow &&
+					!declares(
+						root,
+						node => node.is("predicate") && !raisesNothing(node.predicate)
+					)
+				) {
+					const failCall = `${callErrors}(${apply}, data, args${
+						unconfigured ? passedCtx && ", null" : ", onFail"
+					}${passedCtx})`
+					if (isNumericParseMorph(root)) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `{ 1: ${apply} }${unconfigured ? "" : ", onFail"}, _tryNum = runtime.tryParseNumeric`,
+								apply: `(data, ...args) => { const out = _tryNum(data); return out === out ? out : ${failCall} }`,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
+					const fused = writeDefaultFused(root)
+					if (fused) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, fused = ${fused}, _dDis = runtime.dDis`,
+								apply: `(data, ...args) => { const out = fused(data); return out !== _dDis ? out : allows(data) ? ${valid} : ${failCall} }`,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
 				}
 				return [
 					this.emitApplier({
@@ -3287,6 +3379,39 @@ return namespace`
 			this.headUnitOf(root).names[root.id],
 			refOf
 		)
+		const selfTree =
+			(
+				asValidator &&
+				root.hasAlias &&
+				strategy === "allows" &&
+				!root.checksCtx &&
+				!runsNarrow
+			) ?
+				selfTreeFastPathOf(root)
+			:	undefined
+		if (selfTree) {
+			return [
+				{
+					params: [
+						"node",
+						...reads,
+						...(/\bTransformErrors\b/.test(apply) ?
+							[`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`]
+						:	[]),
+						...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
+						"_ip = runtime.inProgress",
+						"_av = runtime.aliasVisits",
+						`fastTree = ${selfTree}`
+					].join(", "),
+					apply: `((fallback => (data, onFail) => (!_ip.definitions && !_ip.resolutions && !_av.count && fastTree(data)) ? data : fallback(data, onFail))(${apply}))`,
+					args: shape,
+					local: !refOf("Traversal").startsWith("runtime."),
+					ownsCalls: true
+				},
+				`${shape}.allows`,
+				false
+			]
+		}
 		// read as defaults, since minifiers inline a call that only takes node
 		return [
 			{

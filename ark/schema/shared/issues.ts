@@ -125,6 +125,47 @@ export interface FailureContext {
 		key: PropertyKey,
 		...missing: MissingText
 	): boolean | undefined
+	_ek?(
+		data: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		missing?: string
+	): boolean | undefined
+	_ev?(
+		value: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): boolean | undefined
+}
+
+const copyPath = (p: readonly PropertyKey[]): PropertyKey[] => {
+	const n = p.length
+	if (n === 0) return []
+	if (n === 1) return [p[0]]
+	if (n === 2) return [p[0], p[1]]
+	if (n === 3) return [p[0], p[1], p[2]]
+	if (n === 4) return [p[0], p[1], p[2], p[3]]
+	if (n === 5) return [p[0], p[1], p[2], p[3], p[4]]
+	return p.slice()
+}
+
+const copyPathWith = (
+	p: readonly PropertyKey[],
+	k: PropertyKey
+): PropertyKey[] => {
+	const n = p.length
+	if (n === 0) return [k]
+	if (n === 1) return [p[0], k]
+	if (n === 2) return [p[0], p[1], k]
+	if (n === 3) return [p[0], p[1], p[2], k]
+	if (n === 4) return [p[0], p[1], p[2], p[3], k]
+	const out = p.slice()
+	out.push(k)
+	return out
 }
 
 /**
@@ -143,6 +184,120 @@ export interface SiteFailureContext {
 		missing?: FailureSite,
 		value?: unknown
 	): boolean | undefined
+}
+
+const idxStr = /* @__PURE__ */ Array.from({ length: 128 }, (_, i) => `[${i}]`)
+const firstIdentMap = /* @__PURE__ */ new Map<string, string>()
+const dotIdentMap = /* @__PURE__ */ new Map<string, string>()
+const expMsgCache = /* @__PURE__ */ new Map<string, string>()
+const expMissCache = /* @__PURE__ */ new Map<string, string>()
+
+const firstKeyOf = (k: string): string => {
+	if (!bracketsKeys) return k
+	let v = firstIdentMap.get(k)
+	if (v !== undefined) return v
+	v = identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`
+	if (firstIdentMap.size < 4096) firstIdentMap.set(k, v)
+	return v
+}
+
+const dotKeyOf = (k: string): string => {
+	if (!bracketsKeys) return "." + k
+	let v = dotIdentMap.get(k)
+	if (v !== undefined) return v
+	v = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+	if (dotIdentMap.size < 4096) dotIdentMap.set(k, v)
+	return v
+}
+
+const expSuffixOf = (exp: string, req: boolean): string => {
+	const m = req ? expMissCache : expMsgCache
+	let v = m.get(exp)
+	if (v === undefined) {
+		v = req ? ` must be ${exp} (was missing)` : ` must be ${exp}`
+		if (m.size < 2048) m.set(exp, v)
+	}
+	return v
+}
+
+const summaryOf = (issues: readonly ArkIssue[]): string => {
+	const len = issues.length
+	if (len === 0) return ""
+	if (len === 1) {
+		const issue = issues[0]
+		if (
+			(listsUnions && issue._l !== undefined) ||
+			issue.message !== undefined
+		)
+			return issueLineOf(issue)
+		const p = issue.path
+		const plen = p.length
+		if (plen === 0) return messageOf(issue)
+		const k0 = p[0]
+		const head =
+			typeof k0 === "string" ? firstKeyOf(k0)
+			: reportsIndices && typeof k0 === "number" ? (idxStr[k0] ?? `[${k0}]`)
+			: `[${String(k0)}]`
+		const exp = issue.expected
+		const tail =
+			exp !== undefined ? expSuffixOf(exp, issue.code === "required")
+			: issue.code === "required" ? " is missing"
+			: " is invalid"
+		if (plen === 1) return head + tail
+		if (plen === 2) {
+			const k1 = p[1]
+			const seg1 =
+				typeof k1 === "string" ? dotKeyOf(k1)
+				: reportsIndices && typeof k1 === "number" ? (idxStr[k1] ?? `[${k1}]`)
+				: `[${String(k1)}]`
+			return head + seg1 + tail
+		}
+		let out = head
+		for (let i = 1; i < plen; i++) {
+			const k = p[i]
+			if (typeof k === "string") out += dotKeyOf(k)
+			else if (reportsIndices && typeof k === "number")
+				out += idxStr[k] ?? `[${k}]`
+			else out += `[${String(k)}]`
+		}
+		return out + tail
+	}
+	let out = ""
+	for (let idx = 0; idx < len; idx++) {
+		if (idx > 0) out += "\n"
+		const issue = issues[idx]
+		if (
+			(listsUnions && issue._l !== undefined) ||
+			issue.message !== undefined
+		) {
+			out += issueLineOf(issue)
+			continue
+		}
+		const p = issue.path
+		const plen = p.length
+		if (plen > 0) {
+			const k0 = p[0]
+			if (typeof k0 === "string") out += firstKeyOf(k0)
+			else if (reportsIndices && typeof k0 === "number")
+				out += idxStr[k0] ?? `[${k0}]`
+			else out += `[${String(k0)}]`
+			for (let i = 1; i < plen; i++) {
+				const k = p[i]
+				if (typeof k === "string") out += dotKeyOf(k)
+				else if (reportsIndices && typeof k === "number")
+					out += idxStr[k] ?? `[${k}]`
+				else out += `[${String(k)}]`
+			}
+			const exp = issue.expected
+			out +=
+				exp !== undefined ? expSuffixOf(exp, issue.code === "required")
+				: issue.code === "required" ? " is missing"
+				: " is invalid"
+		} else {
+			out += messageOf(issue)
+		}
+	}
+	return out
 }
 
 // what a program's code reads of its errors, as no bundler drops a class's members
@@ -185,11 +340,59 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
+		const issue: ArkIssue = {
+			code,
+			path: copyPath(this._p),
+			data,
+			expected,
+			message
+		}
+		this._.push(issue)
 		// called on the issue once it's added, so errors whose build found no
 		// site calling one hold no name for it
-		if (callsSiteText) text?.(this._[this._.length - 1])
+		if (callsSiteText) text?.(issue)
 		// only errors stopping at the first issue stop at this one
+		return stopsAtFirst || undefined
+	}
+
+	/** @internal */
+	_ek(
+		data: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		missing = expected
+	): true | undefined {
+		const value = (data as Keyed)[key]
+		const isMissing = value === undefined && !(key in (data as object))
+		this._.push({
+			code: isMissing ? "required" : code,
+			path: copyPathWith(this._p, key),
+			data: isMissing ? data : value,
+			expected: isMissing ? missing : expected,
+			message: undefined
+		})
+		return stopsAtFirst || undefined
+	}
+
+	/** @internal */
+	_ev(
+		value: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): true | undefined {
+		const issue: ArkIssue = {
+			code,
+			path: copyPathWith(this._p, key),
+			data: value,
+			expected,
+			message
+		}
+		this._.push(issue)
+		if (callsSiteText) text?.(issue)
 		return stopsAtFirst || undefined
 	}
 
@@ -242,6 +445,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		this._p = []
 		this._a = apply
 		this._d = data
+		this._f = undefined
 	}
 
 	/** @internal each issue in the order it was added, found when first read */
@@ -270,8 +474,57 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		this._.push({ code, path: this._p.slice(), data, expected, message })
-		if (callsSiteText) text?.(this._[this._.length - 1])
+		const f = this._f ?? (this._f = [])
+		const issue: ArkIssue = {
+			code,
+			path: copyPath(this._p),
+			data,
+			expected,
+			message
+		}
+		f.push(issue)
+		if (callsSiteText) text?.(issue)
+		return stopsAtFirst || undefined
+	}
+
+	_ek(
+		data: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		missing = expected
+	): true | undefined {
+		const f = this._f ?? (this._f = [])
+		const value = (data as Keyed)[key]
+		const isMissing = value === undefined && !(key in (data as object))
+		f.push({
+			code: isMissing ? "required" : code,
+			path: copyPathWith(this._p, key),
+			data: isMissing ? data : value,
+			expected: isMissing ? missing : expected,
+			message: undefined
+		})
+		return stopsAtFirst || undefined
+	}
+
+	_ev(
+		value: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): true | undefined {
+		const f = this._f ?? (this._f = [])
+		const issue: ArkIssue = {
+			code,
+			path: copyPathWith(this._p, key),
+			data: value,
+			expected,
+			message
+		}
+		f.push(issue)
+		if (callsSiteText) text?.(issue)
 		return stopsAtFirst || undefined
 	}
 
@@ -318,6 +571,7 @@ export const failsKey = (
 	expected?: string,
 	missing = expected
 ): boolean | undefined => {
+	if (ctx._ek) return ctx._ek(data, key, code, expected, missing)
 	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
 	path.push(key)
 	const value = (data as Keyed)[key]
@@ -343,9 +597,11 @@ export const failsVal = (
 	message?: string,
 	text?: SiteContext["text"]
 ): boolean | undefined => {
+	const value = (data as Keyed)[key]
+	if (ctx._ev) return ctx._ev(value, key, code, expected, message, text)
 	const path = (ctx as ContextPath)._p ?? (ctx as ContextPath).path!
 	path.push(key)
-	const stops = ctx._e((data as Keyed)[key], code, expected, message, text)
+	const stops = ctx._e(value, code, expected, message, text)
 	path.pop()
 	return stops
 }
@@ -410,6 +666,7 @@ const Issues: IssuesClass = (
 					this._p = []
 					this._a = apply
 					this._d = data
+					this._f = undefined
 				}
 
 				get _(): ArkIssue[] {
@@ -436,8 +693,57 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
+					const f = this._f ?? (this._f = [])
+					const issue: ArkIssue = {
+						code,
+						path: copyPath(this._p),
+						data,
+						expected,
+						message
+					}
+					f.push(issue)
+					if (callsSiteText) text?.(issue)
+					return stopsAtFirst || undefined
+				}
+
+				_ek(
+					data: unknown,
+					key: PropertyKey,
+					code: ArkErrorCode,
+					expected?: string,
+					missing = expected
+				): true | undefined {
+					const f = this._f ?? (this._f = [])
+					const value = (data as Keyed)[key]
+					const isMissing = value === undefined && !(key in (data as object))
+					f.push({
+						code: isMissing ? "required" : code,
+						path: copyPathWith(this._p, key),
+						data: isMissing ? data : value,
+						expected: isMissing ? missing : expected,
+						message: undefined
+					})
+					return stopsAtFirst || undefined
+				}
+
+				_ev(
+					value: unknown,
+					key: PropertyKey,
+					code: ArkErrorCode,
+					expected?: string,
+					message?: string,
+					text?: SiteContext["text"]
+				): true | undefined {
+					const f = this._f ?? (this._f = [])
+					const issue: ArkIssue = {
+						code,
+						path: copyPathWith(this._p, key),
+						data: value,
+						expected,
+						message
+					}
+					f.push(issue)
+					if (callsSiteText) text?.(issue)
 					return stopsAtFirst || undefined
 				}
 
@@ -465,12 +771,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					// each line added to the last, as join copies what it joins
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -529,8 +830,54 @@ const Issues: IssuesClass = (
 					message?: string,
 					text?: SiteContext["text"]
 				): true | undefined {
-					this._.push({ code, path: this._p.slice(), data, expected, message })
-					if (callsSiteText) text?.(this._[this._.length - 1])
+					const issue: ArkIssue = {
+						code,
+						path: copyPath(this._p),
+						data,
+						expected,
+						message
+					}
+					this._.push(issue)
+					if (callsSiteText) text?.(issue)
+					return stopsAtFirst || undefined
+				}
+
+				_ek(
+					data: unknown,
+					key: PropertyKey,
+					code: ArkErrorCode,
+					expected?: string,
+					missing = expected
+				): true | undefined {
+					const value = (data as Keyed)[key]
+					const isMissing = value === undefined && !(key in (data as object))
+					this._.push({
+						code: isMissing ? "required" : code,
+						path: copyPathWith(this._p, key),
+						data: isMissing ? data : value,
+						expected: isMissing ? missing : expected,
+						message: undefined
+					})
+					return stopsAtFirst || undefined
+				}
+
+				_ev(
+					value: unknown,
+					key: PropertyKey,
+					code: ArkErrorCode,
+					expected?: string,
+					message?: string,
+					text?: SiteContext["text"]
+				): true | undefined {
+					const issue: ArkIssue = {
+						code,
+						path: copyPathWith(this._p, key),
+						data: value,
+						expected,
+						message
+					}
+					this._.push(issue)
+					if (callsSiteText) text?.(issue)
 					return stopsAtFirst || undefined
 				}
 
@@ -558,12 +905,7 @@ const Issues: IssuesClass = (
 				}
 
 				get summary(): string {
-					// each line added to the last, as join copies what it joins
-					return this._.reduce(
-						(summary, issue, i) =>
-							summary + (i ? "\n" : "") + issueLineOf(issue),
-						""
-					)
+					return summaryOf(this._)
 				}
 
 				summaryIn(locale?: unknown): string {
@@ -609,11 +951,7 @@ const Issues: IssuesClass = (
 			ReadIssues
 		)) as typeof ReadIssues) {
 			get summary(): string {
-				// each line added to the last, as join copies what it joins
-				return this._.reduce(
-					(summary, issue, i) => summary + (i ? "\n" : "") + issueLineOf(issue),
-					""
-				)
+				return summaryOf(this._)
 			}
 		}
 	: findsOnRead ? UnreadIssues
@@ -729,7 +1067,54 @@ export class FirstIssues extends Issues {
 		message?: string,
 		text?: SiteContext["text"]
 	): true {
-		super._e(data, code, expected, message, text)
+		const issue: ArkIssue = {
+			code,
+			path: copyPath(this._p),
+			data,
+			expected,
+			message
+		}
+		this._.push(issue)
+		if (callsSiteText) text?.(issue)
+		return true
+	}
+
+	override _ek(
+		data: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		missing = expected
+	): true {
+		const value = (data as Keyed)[key]
+		const isMissing = value === undefined && !(key in (data as object))
+		this._.push({
+			code: isMissing ? "required" : code,
+			path: copyPathWith(this._p, key),
+			data: isMissing ? data : value,
+			expected: isMissing ? missing : expected,
+			message: undefined
+		})
+		return true
+	}
+
+	override _ev(
+		value: unknown,
+		key: PropertyKey,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
+	): true {
+		const issue: ArkIssue = {
+			code,
+			path: copyPathWith(this._p, key),
+			data: value,
+			expected,
+			message
+		}
+		this._.push(issue)
+		if (callsSiteText) text?.(issue)
 		return true
 	}
 }
@@ -874,19 +1259,39 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
+	const p = issue.path
+	const len = p.length
+	if (len === 0) return ""
+	if (len === 1) {
+		const k = p[0]
+		if (reportsIndices && typeof k === "number") return `[${k}]`
+		if (typeof k === "string")
+			return !bracketsKeys || isIdent(k) ? k : `[${JSON.stringify(k)}]`
+		return `[${String(k)}]`
+	}
 	let path = ""
-	for (const k of issue.path) {
-		path +=
-			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !identifierMatcher.test(String(k)) ?
-				`[${JSON.stringify(k) ?? String(k)}]`
-			:	(path && ".") + String(k)
+	for (let i = 0; i < len; i++) {
+		const k = p[i]
+		if (reportsIndices && typeof k === "number") path += `[${k}]`
+		else if (typeof k === "string") {
+			if (bracketsKeys && !isIdent(k)) path += `[${JSON.stringify(k)}]`
+			else path = path ? `${path}.${k}` : k
+		} else path += `[${String(k)}]`
 	}
 	return path
 }
 
 // one RegExp, as a literal in the loop creates one for each key
 const identifierMatcher = /^[$_a-z][\w$]*$/i
+const identCache = /* @__PURE__ */ new Set<string>()
+const isIdent = (k: string): boolean => {
+	if (identCache.has(k)) return true
+	if (identifierMatcher.test(k)) {
+		if (identCache.size < 4096) identCache.add(k)
+		return true
+	}
+	return false
+}
 
 /** an issue `lineOf` can format: an `ArkError`, standalone `ArkIssue`, or `PathedIssue` */
 export interface ReadableIssue {
@@ -936,34 +1341,27 @@ const isLabeledIssue = (
 
 /** @internal formats a standalone issue as its line in `errors.summary` */
 export const issueLineOf = (issue: ReadableIssue): string => {
-	const defaultMessage =
-		writesText || labelsValues ? messageOf(issue) : undefined
-	const message =
-		issue.message ??
-		(writesText || labelsValues ? defaultMessage! : messageOf(issue))
+	if (listsUnions && (issue as ArkIssue)._l !== undefined)
+		return (issue as ArkIssue)._l!
 	// every key of a build holding neither an index nor a key to bracket is an
 	// identifier, so its path is its keys joined, and it holds no pathOf
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	return (
-		listsUnions && (issue as ArkIssue)._l !== undefined ?
-			(issue as ArkIssue)._l!
-		: labelsValues && isLabeledIssue(issue, message, defaultMessage!) ?
-			labeledPathOf(issue) + message
-		: path ?
-			path +
-			((
-				writesText &&
-				// only a message other than the issue's own may read apart from its path
-				message !== defaultMessage &&
-				!(message === "is invalid" && issue.expected === "valid") &&
-				!message.startsWith(defaultMessage!)
-			) ?
-				": "
-			:	" ") +
-			message
-		:	message
-	)
+	const msg = issue.message
+	if ((writesText || labelsValues) && msg !== undefined) {
+		const defaultMessage = messageOf(issue)
+		if (labelsValues && isLabeledIssue(issue, msg, defaultMessage))
+			return labeledPathOf(issue) + msg
+		if (
+			writesText &&
+			path &&
+			!(msg === "is invalid" && issue.expected === "valid") &&
+			!msg.startsWith(defaultMessage)
+		)
+			return path + ": " + msg
+	}
+	const message = msg ?? messageOf(issue)
+	return path ? path + " " + message : message
 }
 
 /**

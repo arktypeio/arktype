@@ -164,6 +164,96 @@ const regexOf = (rule: string, flags: string | undefined): RegExp => {
 const writeRegexLiteral = (rule: string, flags = ""): string =>
 	`/${rule.replace(/\\.|[\n\r/\u2028\u2029]/g, token => escapesInRegexLiteral[token] ?? token)}/${flags}`
 
+type CharTest = (expr: string) => string
+
+// compiles anchored fixed-length ASCII patterns (e.g. /^[A-Z]{3}-\d{4}$/,
+// /^\d{4}-\d{2}-\d{2}$/, /^#[0-9a-f]{6}$/) to inline charCodeAt checks,
+// avoiding JS->Irregexp call overhead in speed builds
+const fixedAsciiCond = (
+	rule: string,
+	flags: string | undefined,
+	data: string
+): string | undefined => {
+	if (flags || !rule.startsWith("^") || !rule.endsWith("$")) return
+	const body = rule.slice(1, -1)
+	if (!body.length) return
+	const tests: CharTest[] = []
+	let i = 0
+	const len = body.length
+	while (i < len) {
+		let test: CharTest
+		const ch = body[i]
+		if (ch === "\\") {
+			if (++i >= len) return
+			const esc = body[i++]
+			if (esc === "d") test = e => `(${e} - 48) >>> 0 < 10`
+			else if ("-._/:\\+ ".includes(esc)) {
+				const code = esc.charCodeAt(0)
+				test = e => `${e} === ${code}`
+			} else return
+		} else if (ch === "[") {
+			const end = body.indexOf("]", i + 1)
+			if (end === -1 || end === i + 1 || body[i + 1] === "^") return
+			const cls = body.slice(i + 1, end)
+			i = end + 1
+			const parts: ((e: string) => string)[] = []
+			let j = 0
+			while (j < cls.length) {
+				if (cls[j] === "\\") {
+					if (++j >= cls.length) return
+					const esc = cls[j++]
+					if (esc === "d") parts.push(e => `(${e} - 48) >>> 0 < 10`)
+					else if ("-._/:\\".includes(esc)) {
+						const code = esc.charCodeAt(0)
+						parts.push(e => `${e} === ${code}`)
+					} else return
+					continue
+				}
+				const c1 = cls.charCodeAt(j)
+				if (c1 >= 128) return
+				if (j + 2 < cls.length && cls[j + 1] === "-" && cls[j + 2] !== "\\") {
+					const c2 = cls.charCodeAt(j + 2)
+					if (c2 >= 128 || c2 < c1) return
+					const span = c2 - c1 + 1
+					parts.push(e => `(${e} - ${c1}) >>> 0 < ${span}`)
+					j += 3
+				} else {
+					parts.push(e => `${e} === ${c1}`)
+					j++
+				}
+			}
+			if (!parts.length || parts.length > 3) return
+			test =
+				parts.length === 1 ?
+					parts[0]
+				:	e => `(${parts.map(p => p(e)).join(" || ")})`
+		} else if ("^$.*+?(){}|".includes(ch)) {
+			return
+		} else {
+			const code = ch.charCodeAt(0)
+			if (code >= 128) return
+			i++
+			test = e => `${e} === ${code}`
+		}
+		let count = 1
+		if (i < len && body[i] === "{") {
+			const close = body.indexOf("}", i + 1)
+			if (close === -1) return
+			const raw = body.slice(i + 1, close)
+			if (!/^\d+$/.test(raw)) return
+			count = +raw
+			if (count < 1 || count > 16) return
+			i = close + 1
+		}
+		if (i < len && "*+?".includes(body[i])) return
+		if (tests.length + count > 16) return
+		for (let k = 0; k < count; k++) tests.push(test)
+	}
+	if (!tests.length) return
+	const checks = tests.map((t, idx) => t(`${data}.charCodeAt(${idx})`))
+	return `(${data}.length === ${tests.length} && ${checks.join(" && ")})`
+}
+
 export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration> {
 	constructor(
 		...args: ConstructorParameters<typeof InternalPrimitiveConstraint>
@@ -199,6 +289,10 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 	jsCond(js: NodeCompiler, data: string): string {
 		const test = js.shortest ? this.shortestTest : this.test
 		if (test) return `${js.ref(test)}(${data})`
+		if (!js.shortest) {
+			const fixed = fixedAsciiCond(this.rule, this.flags, data)
+			if (fixed) return fixed
+		}
 		const instance = js.ref(js.shortest ? this.instance : this.tested)
 		if (this.isRepeated)
 			return `${js.ref(matchesRepeated)}(${instance}, ${data})`

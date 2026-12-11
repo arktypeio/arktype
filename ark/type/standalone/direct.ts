@@ -11,7 +11,7 @@ import {
 	type StructureNode,
 	type UnionNode
 } from "@ark/schema"
-import { returnsReports, testsOrRejects } from "@ark/util"
+import { numericStringMatcher, returnsReports, testsOrRejects } from "@ark/util"
 import * as runtime from "../runtimeExports.ts"
 import {
 	arrayLengthDescriptionOf,
@@ -80,6 +80,14 @@ const constantDirectOf = (
 	if (node.is("domain") || node.is("proto")) {
 		const site = checkOf(node)
 		if (!site || site.message !== undefined) return
+		if (
+			node.is("proto") &&
+			node.proto === Date &&
+			!node.dateAllowsInvalid &&
+			site.code === "proto" &&
+			site.description === "a Date"
+		)
+			return "runtime.dDate"
 		const condition = node.jsCond?.(js, "data")
 		const constant = condition ? constantDirectChecks[condition] : undefined
 		if (!constant) return
@@ -374,6 +382,70 @@ export const isPureKeywordMorph = (node: BaseNode): boolean => {
 	)
 }
 
+export const isNumericParseMorph = (node: BaseNode): boolean => {
+	if (!node.is("morph") || !node.head || node.head.tfs) return false
+	const steps = node.travMorphs.slice(1)
+	if (steps.length !== 1 || steps[0] !== runtime.parseNumeric) return false
+	const head = node.head
+	return (
+		head.is("intersection") &&
+		!head.structure &&
+		head.basis?.is("domain") &&
+		head.basis.domain === "string" &&
+		head.preStruct.length === 1 &&
+		head.preStruct[0].is("pattern") &&
+		head.preStruct[0].instance.source === numericStringMatcher.source &&
+		head.inner.predicate?.length === 1 &&
+		head.inner.predicate[0].predicate === runtime.parsesFinite
+	)
+}
+
+const canFuseDelStructure = (structure: StructureNode): boolean =>
+	structure.handlesUndeclared === "delete" &&
+	!structure.index &&
+	!structure.sequence &&
+	directTransformFlags(structure) === 0 &&
+	structure.inOrder.every(prop => {
+		const k = prop.key
+		if (typeof k !== "string" || k in Object.prototype) return false
+		if (prop.is("optional") && prop.hasDef() && !isLiteralDefault(prop))
+			return false
+		if (!prop.value.tfs && inlineNarrowOf(prop.value)) return false
+		return !prop.value.tfs || hasDirectFused(prop.value)
+	})
+
+export const hasDirectFused = (node: BaseNode): boolean => {
+	if (!isDirect(node) || !node.tfs || directTransformFlags(node) !== 0)
+		return false
+	if (saidByNode.has(node)) return false
+	if (isNumericParseMorph(node)) return true
+	if (node.is("intersection")) {
+		if (isArrayShape(node)) {
+			const rules = rulesOf(
+				node.preStruct,
+				["maxLength", "minLength"],
+				arrayLengthDescriptionOf
+			)!
+			if (rules[0] !== undefined || rules[1] !== undefined) return false
+			const el = node.structure!.sequence!.variadic!
+			const deletes = node.structure!.handlesUndeclared === "delete"
+			return el.tfs ? hasDirectFused(el) : deletes
+		}
+		if (
+			node.structure &&
+			!node.preStruct.length &&
+			!node.inner.predicate?.length &&
+			(!node.basis ||
+				((node.structure.props.length ||
+					node.structure.index ||
+					!node.structure.sequence) &&
+					isObjectCheck(node.basis)))
+		)
+			return canFuseDelStructure(node.structure)
+	}
+	return false
+}
+
 // bit 1: t.m (morph or non-literal default), bit 2: t.c (reads ctx)
 export const directTransformFlags = (node: BaseNode): number => {
 	if (!node.tfs) return 0
@@ -654,6 +726,32 @@ const formatInlineArgs = (...args: (string | undefined)[]): string => {
 	return args.map(arg => arg ?? "void 0").join(", ")
 }
 
+const inlinePrimCond = (node: BaseRoot, expr: string): string | undefined => {
+	if (node.is("domain")) {
+		const site = checkOf(node)
+		if (!site || site.message !== undefined || site.code !== "domain")
+			return undefined
+		if (node.domain === "string" && site.description === "a string")
+			return `typeof ${expr} === "string"`
+		if (node.domain === "number" && site.description === "a number")
+			return `Number.isFinite(${expr})`
+	} else if (
+		node.is("union") &&
+		node.branches.length === 2 &&
+		node.branches.every(b => b.is("unit") && typeof b.unit === "boolean")
+	) {
+		const site = discriminantSiteOf(node)
+		if (
+			site &&
+			site.message === undefined &&
+			site.code === "discriminant" &&
+			site.description === "boolean"
+		)
+			return `typeof ${expr} === "boolean"`
+	}
+	return undefined
+}
+
 const writeDirectProp = (
 	js: DirectCompiler,
 	prop: Prop.Node,
@@ -687,8 +785,13 @@ const writeDirectProp = (
 		// reads the key as optional from !("k" in d), and the check is the
 		// value's own call, which TurboFan inlines where dOpt's call it reads
 		// at every key stays megamorphic (parse defaults 27ns, 9ns inlined)
-		if (deletes && read.startsWith("d."))
-			return `(!(${keyLit} in d) || ${readDirectHot(js, prop.value)}(${read}))`
+		if (deletes && read.startsWith("d.") && failsUndefined(prop.value)) {
+			const prim =
+				!saidByNode.has(prop.value) ?
+					inlinePrimCond(prop.value, read)
+				:	undefined
+			return `(!(${keyLit} in d) || ${prim ?? `${readDirectHot(js, prop.value)}(${read})`})`
+		}
 		return `runtime.dOpt(d, ${keyLit}, ${readDirectHot(js, prop.value)})`
 	}
 	const missing = missingOf(prop)!
@@ -723,12 +826,18 @@ const writeDirectProp = (
 			said.message === missing.message
 	if (matchesMiss) {
 		if (narrow) return writeInlineNarrowCall(js, read, narrow)
-		if (!said && !deletes) {
-			const arr = inlineArrayOf(prop.value, recordable)
-			if (arr) {
-				reachRootsOf(js, arr.element)
-				const elRef = readDirectHot(js, arr.element)
-				return `runtime.dAr(${formatInlineArgs(read, elRef, ...arr.rules)})`
+		if (!said) {
+			const prim = inlinePrimCond(prop.value, read)
+			if (prim) return prim
+			if (!deletes) {
+				const arr = inlineArrayOf(prop.value, recordable)
+				if (arr) {
+					reachRootsOf(js, arr.element)
+					const elRef = readDirectHot(js, arr.element)
+					return arr.rules.some(r => r !== undefined) ?
+							`runtime.dArB(${formatInlineArgs(read, elRef, ...arr.rules)})`
+						:	`runtime.dAr(${read}, ${elRef})`
+				}
 			}
 		}
 		return `${readDirectHot(js, prop.value)}(${read})`
@@ -755,6 +864,203 @@ const writeDirectHeld = (
 	return failing ?
 			`v.transformed(${ref}.t, ${read}, ${JSON.stringify(prop.key)})`
 		:	`${ref}.t(${read})`
+}
+
+const writeDirectDelFused = (
+	js: DirectCompiler,
+	structure: StructureNode
+): string => {
+	const props = structure.inOrder
+	const stmts: string[] = [
+		"if (d == null) return runtime.dDis;",
+		"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
+	]
+	const literal: string[] = []
+	const writes: string[] = []
+	let lastNonOptIdx = -1
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		if (!prop.is("optional") || prop.hasDef()) lastNonOptIdx = i
+	}
+	let optSplitIdx = -1
+	let optBeforeLast = 0
+	for (let i = 0; i < lastNonOptIdx; i++) {
+		const prop = props[i]
+		if (prop.is("optional") && !prop.hasDef()) {
+			optBeforeLast++
+			if (optSplitIdx === -1) optSplitIdx = i
+		}
+	}
+	const canSplitSingleOpt =
+		optBeforeLast === 1 &&
+		props.every(p => writeAccess(p.key as string) === `.${p.key as string}`)
+	if (canSplitSingleOpt) {
+		const preLit: string[] = []
+		const postLit: string[] = []
+		const tailWrites: string[] = []
+		let optProp!: Prop.Node
+		let optIdx = -1
+		for (let i = 0; i < props.length; i++) {
+			const prop = props[i]
+			const key = prop.key as string
+			const v = `v${i}`
+			const read = `d.${key}`
+			if (i === optSplitIdx) {
+				optProp = prop
+				optIdx = i
+				continue
+			}
+			if (i > lastNonOptIdx) {
+				const holds = writeDirectHolds(prop)
+				if (isNumericParseMorph(prop.value)) {
+					tailWrites.push(
+						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				} else {
+					const prim = inlinePrimCond(prop.value, v)
+					tailWrites.push(
+						`if (${holds}) { const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; r.${key} = ${v}; }`
+					)
+				}
+				continue
+			}
+			if (!prop.is("optional")) {
+				if (!failsUndefined(prop.value))
+					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					stmts.push(
+						`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+					)
+				} else {
+					const prim = inlinePrimCond(prop.value, v)
+					stmts.push(
+						`const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis;`
+					)
+				}
+			} else {
+				const holds = writeDirectHolds(prop)
+				const defLit = writeLiteral(js, prop.default)
+				stmts.push(`let ${v} = ${defLit};`)
+				if (isNumericParseMorph(prop.value)) {
+					stmts.push(
+						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+					)
+				} else if (prop.value.tfs) {
+					const ref = readDirectHot(js, prop.value)
+					stmts.push(
+						`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+					)
+				} else {
+					const prim = inlinePrimCond(prop.value, v)
+					stmts.push(
+						`if (${holds}) { ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; }`
+					)
+				}
+			}
+			if (i < optSplitIdx) preLit.push(`${key}: ${v}`)
+			else postLit.push(`${key}: ${v}`)
+		}
+		const optKey = optProp.key as string
+		const optHolds = writeDirectHolds(optProp)
+		const optV = `v${optIdx}`
+		const optRead = `d.${optKey}`
+		const optPrim = inlinePrimCond(optProp.value, optV)
+		const optCheck =
+			isNumericParseMorph(optProp.value) ?
+				`const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
+			: optProp.value.tfs ?
+				`const ${optV} = ${readDirectHot(js, optProp.value)}.f(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
+			:	`const ${optV} = ${optRead}; if (!(${optPrim ?? `${readDirectHot(js, optProp.value)}(${optV})`})) return runtime.dDis;`
+		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
+		const withoutOpt = [...preLit, ...postLit].join(", ")
+		const finish =
+			tailWrites.length ?
+				`let r; if (${optHolds}) { ${optCheck} r = { ${withOpt} }; } else { r = { ${withoutOpt} }; } ${tailWrites.join(" ")} return r;`
+			:	`if (${optHolds}) { ${optCheck} return { ${withOpt} }; } return { ${withoutOpt} };`
+		return `d => { ${stmts.join(" ")} ${finish} }`
+	}
+	let hasOptNoDef = false
+	for (let i = 0; i < props.length; i++) {
+		const prop = props[i]
+		const key = prop.key as string
+		const access = writeAccess(key)
+		const dot = access === `.${key}`
+		const v = `v${i}`
+		const read = `d${access}`
+		if (!prop.is("optional")) {
+			if (!failsUndefined(prop.value))
+				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				stmts.push(
+					`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
+				)
+			} else {
+				const prim = inlinePrimCond(prop.value, v)
+				stmts.push(
+					`const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis;`
+				)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else if (prop.hasDef()) {
+			const holds = writeDirectHolds(prop)
+			const defLit = writeLiteral(js, prop.default)
+			stmts.push(`let ${v} = ${defLit};`)
+			if (isNumericParseMorph(prop.value)) {
+				stmts.push(
+					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				stmts.push(
+					`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
+				)
+			} else {
+				const prim = inlinePrimCond(prop.value, v)
+				stmts.push(
+					`if (${holds}) { ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; }`
+				)
+			}
+			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
+			else writes.push(`r${access} = ${v};`)
+		} else {
+			hasOptNoDef = true
+			const holds = writeDirectHolds(prop)
+			if (isNumericParseMorph(prop.value)) {
+				writes.push(
+					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else if (prop.value.tfs) {
+				const ref = readDirectHot(js, prop.value)
+				writes.push(
+					`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
+				)
+			} else {
+				const prim = inlinePrimCond(prop.value, v)
+				writes.push(
+					`if (${holds}) { const ${v} = ${read}; if (!(${prim ?? `${readDirectHot(js, prop.value)}(${v})`})) return runtime.dDis; r${access} = ${v}; }`
+				)
+			}
+		}
+	}
+	if (!writes.length)
+		return `d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
+	return `d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
 }
 
 const writeDirectDelFn = (
@@ -915,10 +1221,10 @@ const writeDirectStructure = (
 	const raw =
 		removed ?
 			keys.length ?
-				`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} break; default: if (runtime.hasOwn(d, k)) return false } return true }`
-			:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); for (const k in d) if (runtime.hasOwn(d, k)) return false; return true }`
+				`function _$d(d) { if (runtime.dNO(d)) return runtime.dCF[0](d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
+			:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dCF[0](d, _$d); for (const k in d) if (runtime.hasOwn(d, k)) return false; return true }`
 		: propChecks.length ?
-			`function _$d(d) { return runtime.dNO(d) ? runtime.dF(d, _$d) : ${propChecks.join(" && ")} }`
+			`function _$d(d) { return runtime.dNO(d) ? runtime.dCF[0](d, _$d) : ${propChecks.join(" && ")} }`
 		:	undefined
 	if (!structure.tfs && !deletes) {
 		return removed ?
@@ -949,6 +1255,15 @@ const writeDirectStructure = (
 			spec,
 			`[${held.join(", ")}]`,
 			writes.length ? `[${writes.join(", ")}]` : undefined
+		)
+	}
+	if (canFuseDelStructure(structure)) {
+		return writeCall(
+			"dDel",
+			check,
+			writeDirectDelFused(js, structure),
+			keysList,
+			spec
 		)
 	}
 	const writeFn = writeDirectDelFn(
@@ -990,7 +1305,8 @@ const writeDirectMorph = (js: DirectCompiler, node: MorphNode): string => {
 		return writeCall(
 			"dMorphP",
 			node.head ? readDirectInit(js, node.head) : "0",
-			js.ref(steps[0])
+			js.ref(steps[0]),
+			isNumericParseMorph(node) ? "runtime.dNumParse" : undefined
 		)
 	}
 	return writeCall(
@@ -1152,11 +1468,21 @@ const writeDirectShape = (
 		const elRef = readDirectHot(js, element)
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		if (rules[0] === undefined && rules[1] === undefined) {
-			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
+			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dCF[0](d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
+			const fusedArr =
+				element.tfs && hasDirectFused(element) ?
+					`d => { if (!Array.isArray(d)) return runtime.dDis; const len = d.length; if (!len) return ${deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"}; const out = ${deletes && failsUndefined(element) ? "new Array(len)" : "Array.prototype.slice.call(d)"}; const ef = ${elRef}.f; for (let i = 0; i < len; i++) { const v = ef(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
+				:	undefined
 			if (!directTransformFlags(element) && !deletes)
-				return writeCall("dArrLT", loop, elRef)
-			return writeCall("dArrLF", loop, elRef, deletes ? "1" : undefined)
+				return writeCall("dArrLT", loop, elRef, fusedArr)
+			return writeCall(
+				"dArrLF",
+				loop,
+				elRef,
+				deletes ? "1" : fusedArr ? "void 0" : undefined,
+				fusedArr
+			)
 		}
 		if (!element.tfs && !deletes)
 			return writeCall("dArr", elRef, ...writeRules(rules))
