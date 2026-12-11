@@ -61,17 +61,19 @@ var dotCache = /* @__PURE__ */ new Map()
 var segOf = (k, dot) => {
 	if (reportsIndices && typeof k === "number") return `[${k}]`
 	if (typeof k === "string") {
-		if (!bracketsKeys) return dot ? "." + k : k
-		let s = dotCache.get(k)
-		if (s === void 0) {
-			s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-			if (dotCache.size < 256) dotCache.set(k, s)
+		if (bracketsKeys) {
+			let s = dotCache.get(k)
+			if (s === void 0) {
+				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+				if (dotCache.size < 256) dotCache.set(k, s)
+			}
+			return (
+				dot ? s
+				: s.charCodeAt(0) === 46 ? k
+				: s
+			)
 		}
-		return (
-			dot ? s
-			: s.charCodeAt(0) === 46 ? k
-			: s
-		)
+		return dot ? "." + k : k
 	}
 	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
 }

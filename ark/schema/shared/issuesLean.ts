@@ -69,17 +69,7 @@ class ReadIssues implements FailureContext {
 		message?: string,
 		text?: SiteContext["text"]
 	): true | undefined {
-		const p = this._p
-		this._.push({
-			code,
-			path:
-				p.length === 1 ? [p[0]]
-				: p.length ? p.slice()
-				: [],
-			data,
-			expected,
-			message
-		})
+		this._.push({ code, path: this._p.slice(), data, expected, message })
 		if (callsSiteText) text?.(this._[this._.length - 1])
 		// only errors stopping at the first issue stop at this one
 		return stopsAtFirst || this.failFast
@@ -175,17 +165,7 @@ const Issues: new () => Issues = (
 				message?: string,
 				text?: SiteContext["text"]
 			): true | undefined {
-				const p = this._p
-				this._.push({
-					code,
-					path:
-						p.length === 1 ? [p[0]]
-						: p.length ? p.slice()
-						: [],
-					data,
-					expected,
-					message
-				})
+				this._.push({ code, path: this._p.slice(), data, expected, message })
 				if (callsSiteText) text?.(this._[this._.length - 1])
 				return stopsAtFirst || this.failFast
 			}
@@ -429,18 +409,13 @@ const identMatcher = /^[$_a-z][\w$]*$/i
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
-	const p = issue.path
 	let path = ""
-	for (let i = 0; i < p.length; i++) {
-		const k = p[i]
+	for (const k of issue.path) {
 		path +=
 			reportsIndices && typeof k === "number" ? `[${k}]`
-			: typeof k === "string" ?
-				bracketsKeys && !identMatcher.test(k) ?
-					`[${JSON.stringify(k)}]`
-				:	(path && ".") + k
-			: bracketsKeys ? `[${String(k)}]`
-			: (path && ".") + String(k)
+			: bracketsKeys && !identMatcher.test(String(k)) ?
+				`[${JSON.stringify(k) ?? String(k)}]`
+			:	(path && ".") + String(k)
 	}
 	return path
 }
