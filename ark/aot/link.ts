@@ -606,6 +606,7 @@ interface CreateObjSite {
 	selfExpr: string | undefined
 	dNOExpr: string
 	dFExpr: string | undefined
+	hoistKey?: string | undefined
 }
 
 interface BaseCreatorInfo {
@@ -1065,7 +1066,8 @@ const stripUnusedProbes = (
 		needs: boolean,
 		selfExpr: string | undefined,
 		dNOExpr: string,
-		dFExpr: string | undefined
+		dFExpr: string | undefined,
+		hoistKey?: string
 	): boolean => {
 		if (
 			!isComplete ||
@@ -1122,7 +1124,8 @@ const stripUnusedProbes = (
 			needs,
 			selfExpr,
 			dNOExpr,
-			dFExpr
+			dFExpr,
+			hoistKey
 		})
 		return true
 	}
@@ -1226,6 +1229,38 @@ const stripUnusedProbes = (
 			needs = true
 
 		const src = code.slice(node.start, node.end)
+		const hoistOpenMatch =
+			/^(function _\$d\(d\) { let _\$r; return d != null && \(_\$r = d\.([\w$]+), d instanceof Object \|\| !([\w$.]*dNO)\(d\)\) \? )([\S\s]+)( : ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) })$/.exec(
+				src
+			)
+		if (hoistOpenMatch) {
+			const [, prefix, hoistKey, dNOExpr, body, suffix, dFExpr] = hoistOpenMatch
+			const bodyStart = node.start + prefix.length
+			const bodyEnd = node.end - suffix.length
+			if (
+				tryRecordCreateObj(
+					node,
+					bodyStart,
+					bodyEnd,
+					isOnlyDT,
+					needs,
+					selfExpr,
+					dNOExpr,
+					dFExpr,
+					hoistKey
+				)
+			)
+				return true
+			if (!needs && isObjKCaseValue(cur)) {
+				edits.overwrite(
+					node.start,
+					node.end,
+					`d => ${body.replace("_$r", `d.${hoistKey}`)}`
+				)
+				changed = true
+			}
+			return true
+		}
 		const openMatch =
 			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) : )([\S\s]+)( })$/.exec(
 				src
@@ -1339,7 +1374,7 @@ const stripUnusedProbes = (
 			if (sites.length < 4) {
 				// fallback: strip deferred FunctionExpression sites normally
 				for (const site of sites) {
-					if (site.fnNode.type === "FunctionExpression") {
+					if (site.fnNode.type === "FunctionExpression" && !site.hoistKey) {
 						if (site.needs && !site.selfExpr) continue
 						edits.overwrite(
 							site.fnNode.start,
@@ -1397,8 +1432,15 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
-					edits.remove(site.bodyEnd, site.dtCall!.end)
+					if (site.hoistKey) {
+						const body = code
+							.slice(site.bodyStart, site.bodyEnd)
+							.replace("_$r", `d.${site.hoistKey}`)
+						edits.overwrite(site.dtCall!.start, site.dtCall!.end, `d => ${body}`)
+					} else {
+						edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
+						edits.remove(site.bodyEnd, site.dtCall!.end)
+					}
 				} else {
 					vName = variants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1413,9 +1455,16 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
-					if (site.bodyEnd < site.fnNode.end)
-						edits.remove(site.bodyEnd, site.fnNode.end)
+					if (site.hoistKey) {
+						const body = code
+							.slice(site.bodyStart, site.bodyEnd)
+							.replace("_$r", `d.${site.hoistKey}`)
+						edits.overwrite(site.fnNode.start, site.fnNode.end, `d => ${body}`)
+					} else {
+						edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+						if (site.bodyEnd < site.fnNode.end)
+							edits.remove(site.bodyEnd, site.fnNode.end)
+					}
 				}
 			}
 			edits.appendRight(base.declEnd, variantDecls.join(""))

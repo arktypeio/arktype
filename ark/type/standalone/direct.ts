@@ -11,7 +11,12 @@ import {
 	type StructureNode,
 	type UnionNode
 } from "@ark/schema"
-import { numericStringMatcher, returnsReports, testsOrRejects } from "@ark/util"
+import {
+	isDotAccessible,
+	numericStringMatcher,
+	returnsReports,
+	testsOrRejects
+} from "@ark/util"
 import * as runtime from "../runtimeExports.ts"
 import {
 	arrayLengthDescriptionOf,
@@ -1183,13 +1188,47 @@ const writeDirectStructure = (
 		removed && removed.description !== "removed" ?
 			JSON.stringify(removed.description)
 		:	undefined
+	// hoist the first required dot-accessible property read before `instanceof Object`
+	// so V8 folds `instanceof Object` with CheckMaps(d) while still reading the key once
+	let hoistKey: string | undefined
+	let checks = propChecks
+	if (propChecks.length) {
+		const first = structure.inOrder[0]
+		if (
+			first.is("required") &&
+			typeof first.key === "string" &&
+			isDotAccessible(first.key) &&
+			!propChecks[0].includes(" in d")
+		) {
+			const dot = `d.${first.key}`
+			const idx = propChecks[0].indexOf(dot)
+			if (
+				idx !== -1 &&
+				propChecks[0].lastIndexOf(dot) === idx &&
+				(idx === 0 || !/[\w$.]/.test(propChecks[0][idx - 1])) &&
+				!/[\w$]/.test(propChecks[0][idx + dot.length] ?? "")
+			) {
+				hoistKey = first.key
+				checks = [
+					propChecks[0].slice(0, idx) +
+						"_$r" +
+						propChecks[0].slice(idx + dot.length),
+					...propChecks.slice(1)
+				]
+			}
+		}
+	}
 	const raw =
 		removed ?
 			keys.length ?
-				`function _$d(d) { if (runtime.dNO(d)) return runtime.dCF[0](d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
+				hoistKey ?
+					`function _$d(d) { let _$r; if (d == null || (_$r = d.${hoistKey}, !(d instanceof Object || !runtime.dNO(d)))) return runtime.dCF[0](d, _$d); if (!(${checks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
+				:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dCF[0](d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
 			:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dCF[0](d, _$d); for (const k in d) if (runtime.hasOwn(d, k)) return false; return true }`
 		: propChecks.length ?
-			`function _$d(d) { return runtime.dNO(d) ? runtime.dCF[0](d, _$d) : ${propChecks.join(" && ")} }`
+			hoistKey ?
+				`function _$d(d) { let _$r; return d != null && (_$r = d.${hoistKey}, d instanceof Object || !runtime.dNO(d)) ? ${checks.join(" && ")} : runtime.dCF[0](d, _$d) }`
+			:	`function _$d(d) { return runtime.dNO(d) ? runtime.dCF[0](d, _$d) : ${propChecks.join(" && ")} }`
 		:	undefined
 	if (!structure.tfs && !deletes) {
 		return removed ?

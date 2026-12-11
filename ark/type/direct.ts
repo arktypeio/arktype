@@ -201,12 +201,9 @@ const dFail = (
 ): boolean =>
 	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 
-const retFalse = (): false => false
-
-// swapped to dF only while o(fn) probes an object check, so failing calls in
-// production hit retFalse (never referencing pr or probe) and TurboFan never
-// inlines probe into hot validators
-const coldF: [typeof dF] = [retFalse]
+// immutable 1-element tuple so V8 keeps its call IC monomorphic; dF dispatches
+// through pr[0][3] so TurboFan never inlines probe into hot validators
+const coldF: readonly [typeof dF] = [dF]
 export const dCF: readonly [typeof dF] = coldF
 
 const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
@@ -329,9 +326,23 @@ const engine = /* @__PURE__ */ (() => {
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
 		const cm = /;\s*if\s*\(\s*!/.exec(src)
-		const body = src.slice(
-			cm ? cm.index + cm[0].length : (src.indexOf(":") + 1 || src.indexOf(";") + 1)
-		)
+		const qIdx = src.indexOf("?")
+		const head = cm ? src.slice(0, cm.index) : qIdx >= 0 ? src.slice(0, qIdx) : ""
+		const hm =
+			pe ?
+				new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(head)
+			:	null
+		let body =
+			cm ? src.slice(cm.index + cm[0].length)
+			: hm ? src.slice(qIdx + 1, src.lastIndexOf(":"))
+			: src.slice(src.indexOf(":") + 1 || src.indexOf(";") + 1)
+		if (hm) {
+			const he = hm[1].replace(/\$/g, "\\$")
+			body = body.replace(
+				new RegExp(`(?<![\\w$.])${he}(?![\\w$])`, "g"),
+				`${p}.${hm[2]}`
+			)
+		}
 		const box: any = {}
 		const map = new Map<symbol, string>()
 		const pOps: [number, ObjOp][] = []
@@ -352,7 +363,16 @@ const engine = /* @__PURE__ */ (() => {
 					:	0
 				if (tag) {
 					pOps.push([m.index!, [k, 0 as never, (tag << 9) | 128]])
-					setOwnValue(box, k, tag === 1 ? "" : tag === 2 ? 0 : true)
+					setOwnValue(
+						box,
+						k,
+						tag === 1 ? ""
+						: tag === 2 ? 0
+						: tag === 3 ? true
+						: tag === 4 ? []
+						: tag === 6 ? new Date(0)
+						: {}
+					)
 				} else {
 					hasUnk = true
 					const sym = Symbol()
@@ -369,12 +389,10 @@ const engine = /* @__PURE__ */ (() => {
 			/[,[]/.test(cm ? body.slice(0, body.indexOf("for")) : body)
 		) {
 			pr.unshift([box, out, map, probe])
-			coldF[0] = dF
 			try {
 				fn(box)
 			} finally {
 				pr.shift()
-				if (!pr.length) coldF[0] = retFalse
 			}
 		}
 		if (pOps.length) {
@@ -521,6 +539,23 @@ const engine = /* @__PURE__ */ (() => {
 		return ok
 	}
 
+	const failRange = (
+		ctx: any,
+		k: string,
+		v: any,
+		t: any,
+		tag: number
+	): boolean =>
+		tag === 7 ?
+			typeof v !== "string" ? failAt(ctx, k, v, "domain", "a string")
+			: v.length > t._hi ?
+				failAt(ctx, k, v, "maxLength", lenMax(t._hi, "character"))
+			:	failAt(ctx, k, v, "minLength", lenMin(t._lo, "character"))
+		: !Number.isFinite(v) ? failAt(ctx, k, v, "domain", "a number")
+		: v > t._hi ?
+			failAt(ctx, k, v, "max", t._hi ? `at most ${t._hi}` : "non-positive")
+		:	failAt(ctx, k, v, "min", t._lo ? `at least ${t._lo}` : "non-negative")
+
 	const checkTag = (
 		tag: number,
 		t: any,
@@ -530,20 +565,19 @@ const engine = /* @__PURE__ */ (() => {
 	): boolean => {
 		if (tag <= 6)
 			return isPrim(tag, v) || !failAt(ctx, k, v, primCode(tag), primExps[tag])
-		if (
-			tag === 7 &&
-			typeof v === "string" &&
-			v.length <= t._hi &&
-			v.length >= t._lo
-		)
-			return true
-		if (tag === 8 && Number.isFinite(v) && v <= t._hi && v >= t._lo) return true
+		if (tag === 7)
+			return (
+				(typeof v === "string" && v.length <= t._hi && v.length >= t._lo) ||
+				!failRange(ctx, k, v, t, 7)
+			)
+		if (tag === 8)
+			return (
+				(Number.isFinite(v) && v <= t._hi && v >= t._lo) ||
+				!failRange(ctx, k, v, t, 8)
+			)
 		const p = pathOf(ctx)
 		p.push(k)
-		const ok =
-			tag === 9 ? arrFn!(v, t, ctx)
-			: tag === 10 ? ao(t, v, ctx, undefined, t.cl)
-			: t.e(v, ctx)
+		const ok = arrFn!(v, t, ctx)
 		p.pop()
 		return ok
 	}
@@ -576,7 +610,14 @@ const engine = /* @__PURE__ */ (() => {
 					: tag === 3 && typeof v === "boolean"
 				)
 					continue
-				if (
+				if (tag === 10) {
+					const t = ts[i - 1]
+					const p = pathOf(ctx)
+					p.push(k)
+					const ok = ao(t, v, ctx, undefined, t.cl)
+					p.pop()
+					if (!ok) return false
+				} else if (
 					tag ? !checkTag(tag, ts[i - 1], k, v, ctx)
 					: !checkSlow(ops, i - 1, k, v, ctx, false)
 				)
@@ -595,7 +636,14 @@ const engine = /* @__PURE__ */ (() => {
 				continue
 			}
 			const tag = gs[i]
-			if (
+			if (tag === 10) {
+				const t = ts[i]
+				const p = pathOf(ctx)
+				p.push(k)
+				const ok = ao(t, v, ctx, undefined, t.cl)
+				p.pop()
+				if (!ok) return false
+			} else if (
 				tag ? !checkTag(tag, ts[i], k, v, ctx)
 				: !checkSlow(ops, i, k, v, ctx, false)
 			)
@@ -875,7 +923,7 @@ let dateFn: ((v: unknown) => boolean) | undefined
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
 	dateFn = v => v instanceof Date && isValidDate(v)
 	const f: DirectCheck = (v, m) => dateFn!(v) || coldF[0](v, f, m)
-	return dLeaf(f, "proto", "a Date", undefined, undefined, 6)
+	return dLeaf(f, "proto", "a Date", undefined, undefined, 6, () => dDate(0))
 })()
 
 // a probe's token is a symbol, which % throws on
@@ -961,8 +1009,10 @@ const dStr = (
 	const noLen = max === undefined && min === undefined
 	const t = isFn ? test : test && ((s: string) => test.test(s))
 	const f: DirectCheck =
-		noLen && t ?
-			(v, m) => (typeof v === "string" ? !!t(v) : !!coldF[0](v, f, m))
+		noLen && isFn ?
+			(v, m) => (typeof v === "string" ? !!test(v) : !!coldF[0](v, f, m))
+		: noLen && test ?
+			(v, m) => (typeof v === "string" ? test.test(v) : !!coldF[0](v, f, m))
 		: t ?
 			(v, m) =>
 				typeof v === "string" ?
