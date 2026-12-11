@@ -403,7 +403,7 @@ const engine = /* @__PURE__ */ (() => {
 		const map = new Map<symbol, string>()
 		const pOps: [number, ObjOp][] = []
 		let hasUnk = false
-		out = [] as unknown as ObjPlan
+		out = [] as never
 		if (pe) {
 			for (const m of body.matchAll(
 				new RegExp(
@@ -458,7 +458,7 @@ const engine = /* @__PURE__ */ (() => {
 				}
 				pOps.sort((l, r) => l[0] - r[0])
 			}
-			out = pOps.map(e => e[1]) as unknown as ObjPlan
+			out = pOps.map(e => e[1]) as never
 		}
 		if (pe) {
 			for (const m of src.matchAll(
@@ -914,7 +914,7 @@ export const dSay = ((check: DirectCheck, msg: string): DirectCheck => {
 // leaf primitive checks (each keeps its own function identity so TurboFan inlines monomorphically)
 
 export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, m) => typeof v === "string" || coldF[0](v, dS, m),
+	(v, m) => typeof v === "string" || (pr.length > 0 && coldF[0](v, dS, m)),
 	"domain",
 	"a string",
 	undefined,
@@ -924,7 +924,7 @@ export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, m) => Number.isFinite(v) || coldF[0](v, dN, m),
+	(v, m) => Number.isFinite(v) || (pr.length > 0 && coldF[0](v, dN, m)),
 	"domain",
 	"a number",
 	undefined,
@@ -934,7 +934,7 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, m) => typeof v === "boolean" || coldF[0](v, dB, m),
+	(v, m) => typeof v === "boolean" || (pr.length > 0 && coldF[0](v, dB, m)),
 	"discriminant",
 	"boolean",
 	undefined,
@@ -944,7 +944,7 @@ export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, m) => !dNO(v) || coldF[0](v, dO, m),
+	(v, m) => !dNO(v) || (pr.length > 0 && coldF[0](v, dO, m)),
 	"domain",
 	"an object",
 	undefined,
@@ -953,7 +953,7 @@ export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
 )
 
 export const dA: DirectCheck = /* @__PURE__ */ dLeaf(
-	(v, m) => Array.isArray(v) || coldF[0](v, dA, m),
+	(v, m) => Array.isArray(v) || (pr.length > 0 && coldF[0](v, dA, m)),
 	"proto",
 	"an array",
 	"an array",
@@ -965,7 +965,8 @@ let dateFn: ((v: unknown) => boolean) | undefined
 
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
 	dateFn = v => v instanceof Date && isValidDate(v)
-	const f: DirectCheck = (v, m) => dateFn!(v) || coldF[0](v, f, m)
+	const f: DirectCheck = (v, m) =>
+		dateFn!(v) || (pr.length > 0 && coldF[0](v, f, m))
 	return dLeaf(f, "proto", "a Date", undefined, undefined, 6, () => dDate(0))
 })()
 
@@ -1053,18 +1054,22 @@ const dStr = (
 	const t = isFn ? test : test && ((s: string) => test.test(s))
 	const f: DirectCheck =
 		noLen && isFn ?
-			(v, m) => (typeof v === "string" ? !!test(v) : !!coldF[0](v, f, m))
+			(v, m) =>
+				typeof v === "string" ? !!test(v) : pr.length > 0 && coldF[0](v, f, m)
 		: noLen && test ?
-			(v, m) => (typeof v === "string" ? test.test(v) : !!coldF[0](v, f, m))
+			(v, m) =>
+				typeof v === "string" ?
+					test.test(v)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		: t ?
 			(v, m) =>
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo && !!t(v)
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		:	(v, m) =>
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
 		let ok = true
@@ -1116,7 +1121,7 @@ export const dRep = ((
 	const f: DirectCheck = (v, m) =>
 		typeof v === "string" ?
 			(v.length > 64 ? matchesRepeated(re, v) : re.test(v)) || rejected(test, v)
-		:	!!coldF[0](v, f, m)
+		:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) =>
 		typeof v !== "string" ?
 			!c._e(v, "domain", bDesc, m)
@@ -1134,7 +1139,9 @@ export const dSPtP = ((
 	missDesc = "a string"
 ): DirectCheck => {
 	const f: DirectCheck = (v, m) =>
-		typeof v === "string" ? re.test(v) && !!pred(v) : !!coldF[0](v, f, m)
+		typeof v === "string" ?
+			re.test(v) && !!pred(v)
+		:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		const e: [ArkErrorCode, string] | 0 =
 			typeof v !== "string" ? ["domain", "a string"]
@@ -1169,9 +1176,11 @@ export const dNR = ((
 			(v, m) =>
 				typeof v === "number" ?
 					!(v % 1) && v <= hi && v >= lo
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		:	(v, m) =>
-				typeof v === "number" ? v <= hi && v >= lo : !!coldF[0](v, f, m)
+				typeof v === "number" ?
+					v <= hi && v >= lo
+				:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (!Number.isFinite(v)) return !c._e(v, "domain", "a number", m)
 		let ok = true
@@ -1219,15 +1228,19 @@ export const dNRX = ((
 	const f: DirectCheck =
 		flags === 2 ?
 			(v, m) =>
-				typeof v === "number" ? v <= hi && v > lo : !!coldF[0](v, f, m)
+				typeof v === "number" ?
+					v <= hi && v > lo
+				:	pr.length > 0 && coldF[0](v, f, m)
 		: flags === 4 ?
 			(v, m) =>
-				typeof v === "number" ? v < hi && v >= lo : !!coldF[0](v, f, m)
+				typeof v === "number" ?
+					v < hi && v >= lo
+				:	pr.length > 0 && coldF[0](v, f, m)
 		: flags === 5 ?
 			(v, m) =>
 				typeof v === "number" ?
 					!(v % 1) && v < hi && v >= lo
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 		:	(v, m) =>
 				typeof v === "number" ?
 					!(
@@ -1235,7 +1248,7 @@ export const dNRX = ((
 						(exMax ? v >= hi : v > hi) ||
 						(exMin ? v <= lo : v < lo)
 					)
-				:	!!coldF[0](v, f, m)
+				:	pr.length > 0 && coldF[0](v, f, m)
 	f.e = (v, c, m) => {
 		if (!Number.isFinite(v)) return !c._e(v, "domain", "a number", m)
 		let ok = true
@@ -1253,7 +1266,8 @@ export const dU = ((
 	value: unknown,
 	description = printValue(value)
 ): DirectCheck => {
-	const f: DirectCheck = (v, m) => v === value || !!coldF[0](v, f, m)
+	const f: DirectCheck = (v, m) =>
+		v === value || (pr.length > 0 && coldF[0](v, f, m))
 	return dLeaf(f, "unit", description)
 }) satisfies Fn
 
@@ -1265,8 +1279,8 @@ export const dUs = ((
 	const [a, b] = values
 	const f: DirectCheck =
 		values.length === 2 ?
-			(v, m) => v === a || v === b || !!coldF[0](v, f, m)
-		:	(v, m) => values.includes(v) || !!coldF[0](v, f, m)
+			(v, m) => v === a || v === b || (pr.length > 0 && coldF[0](v, f, m))
+		:	(v, m) => values.includes(v) || (pr.length > 0 && coldF[0](v, f, m))
 	return dLeaf(f, code, description)
 }) satisfies Fn
 
@@ -1484,12 +1498,12 @@ export const dArr = ((
 	const f: DirectCheck =
 		max === undefined && min === undefined ?
 			(d, m) => {
-				if (!Array.isArray(d)) return !!coldF[0](d, f, m)
+				if (!Array.isArray(d)) return pr.length > 0 && coldF[0](d, f, m)
 				for (let i = 0; i < d.length; i++) if (!c(d[i])) return false
 				return true
 			}
 		:	(d, m) => {
-				if (!Array.isArray(d)) return !!coldF[0](d, f, m)
+				if (!Array.isArray(d)) return pr.length > 0 && coldF[0](d, f, m)
 				const len = d.length
 				if (len > max! || len < min!) return false
 				for (let i = 0; i < len; i++) if (!c(d[i])) return false
@@ -2219,10 +2233,16 @@ export const dNu = ((
 	const isObj = d === "object"
 	const f: DirectCheck =
 		ch === 1 ?
-			isObj ? (v, m) => v === null || !dNO(v) || !!coldF[0](v, f, m)
-			:	(v, m) => v === null || typeof v === d || !!coldF[0](v, f, m)
-		: isObj ? (v, m) => v === null || (!dNO(v) ? ch(v) : !!coldF[0](v, f, m))
-		: (v, m) => v === null || (typeof v === d ? ch(v) : !!coldF[0](v, f, m))
+			isObj ?
+				(v, m) => v === null || !dNO(v) || (pr.length > 0 && coldF[0](v, f, m))
+			:	(v, m) =>
+					v === null || typeof v === d || (pr.length > 0 && coldF[0](v, f, m))
+		: isObj ?
+			(v, m) =>
+				v === null || (!dNO(v) ? ch(v) : pr.length > 0 && coldF[0](v, f, m))
+		:	(v, m) =>
+				v === null ||
+				(typeof v === d ? ch(v) : pr.length > 0 && coldF[0](v, f, m))
 	f.e = (v, c, m) =>
 		v === null ? true
 		: (
