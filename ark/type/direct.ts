@@ -66,10 +66,12 @@ export interface DirectCheck {
 	_o?: ObjOp[] | undefined
 	/** element check for dArrL loops */
 	_el?: DirectCheck | undefined
-	/** 1=string, 2=number, 3=boolean for unpolluted inline error checks */
-	_k?: 1 | 2 | 3 | undefined
-	/** 1 for slow function predicates (e.g. URL parsing) so ao skips duplicate pre-check */
-	_s?: 1 | undefined
+	/** 1=string, 2=number, 3=boolean, 4=Date, 5=strRange, 6=numRange for inline error checks */
+	_k?: 1 | 2 | 3 | 4 | 5 | 6 | undefined
+	/** upper bound for inline strRange/numRange checks */
+	_hi?: number | undefined
+	/** lower bound for inline strRange/numRange checks */
+	_lo?: number | undefined
 }
 
 type DirectDefaultWrite = (data: any, ctx?: any) => unknown
@@ -222,10 +224,14 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 
 const primById: Record<string, DirectCheck> = {}
 
-const isK = (k: number, v: unknown): boolean =>
+const isK = (k: number, v: unknown, t?: DirectCheck): boolean =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
-	: typeof v === "boolean"
+	: k === 3 ? v === true || v === false
+	: k === 4 ? v instanceof Date && isValidDate(v)
+	: k === 5 ?
+		typeof v === "string" && v.length <= t!._hi! && v.length >= t!._lo!
+	:	typeof v === "number" && v <= t!._hi! && v >= t!._lo!
 
 // a leaf: its hot path takes only data (and the message a linked call
 // passes), so TurboFan inlines it whole, and failing calls never reach it
@@ -234,7 +240,7 @@ const dLeaf = (
 	f: DirectCheck,
 	code: ArkErrorCode,
 	desc: string,
-	k?: 1 | 2 | 3,
+	k?: 1 | 2 | 3 | 4,
 	idFn?: () => unknown,
 	m: string = desc
 ): DirectCheck => {
@@ -283,30 +289,19 @@ const engine = /* @__PURE__ */ (() => {
 		const src = "" + fn
 		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
 		const pe = p === "$" ? "\\$" : p
-		const cm = /;\s*if\s*\(\s*!/.exec(src)
-		const q = src.indexOf("?")
-		const hm =
-			pe &&
-			new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(
-				src.slice(
-					0,
-					cm ? cm.index
-					: q < 0 ? 0
-					: q
-				)
-			)
-		const forM = /\bfor\s*\(/.exec(src)
-		let head =
-			cm ? src.slice(cm.index + cm[0].length, forM ? forM.index : undefined)
-			: hm ? src.slice(q + 1, src.lastIndexOf(":"))
-			: forM ? src.slice(0, forM.index)
-			: src
-		if (hm) {
-			head = head.replace(
-				new RegExp(`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`, "g"),
-				`${p}.${hm[2]}`
-			)
-		}
+		const hm = pe && new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(src)
+		const head = (
+			hm ?
+				src
+					.slice(hm.index + hm[0].length)
+					.replace(
+						new RegExp(
+							`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`,
+							"g"
+						),
+						`${p}.${hm[2]}`
+					)
+			:	src).split(/\bfor\b/)[0]
 		const pairs: string[] = []
 		const map = new Map<symbol, string>()
 		const slots: Record<string, number> = {}
@@ -445,7 +440,7 @@ const engine = /* @__PURE__ */ (() => {
 			f & 64 ? t(miss ? data : v, ctx, undefined, miss, op)
 			: miss ?
 				!ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
-			: ktag ?
+			: ktag && ktag < 4 ?
 				!ctx._e(v, ktag === 3 ? "discriminant" : "domain", primDesc[ktag], m)
 			: !t.t && t.e ? t.e(v, ctx, m)
 			: !t.t && t._o ? !!ao(t._o, v, ctx, m)
@@ -461,22 +456,12 @@ const engine = /* @__PURE__ */ (() => {
 		msg?: string,
 		removed?: string
 	): boolean | 2 => {
-		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
+		if (!(data instanceof Object) && dNO(data))
+			return !ctx._e(data, "domain", "an object", msg)
 		const path = pathOf(ctx)
 		const len = ops.length
 		let i = 0
 		for (const k in data) {
-			if (i < len && k !== ops[i][0]) {
-				while (i < len && k !== ops[i][0] && !(ops[i][0] in data)) {
-					const op = ops[i++]
-					if (
-						!(op[2] & 1) &&
-						!failOp(op, op[0], data, undefined, true, 0, ctx, path)
-					)
-						return false
-				}
-				if (i < len && k !== ops[i][0]) break
-			}
 			if (i >= len) {
 				if (!removed) break
 				if (!hasOwn(data, k)) continue
@@ -486,15 +471,17 @@ const engine = /* @__PURE__ */ (() => {
 				if (stop) return false
 				continue
 			}
-			const op = ops[i++]
+			const op = ops[i]
+			if (k !== op[0]) break
+			i++
 			const t: any = op[1]
 			const f = op[2]
 			const ktag = f >> 9
 			const v = data[k]
 			if (
-				ktag ? isK(ktag, v)
-				: f & 128 && !t._s ? t(v)
-				: !(f & 64) && !t._s && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+				ktag ? isK(ktag, v, t)
+				: f & 128 ? t(v)
+				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
 			)
 				continue
 			if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
@@ -511,9 +498,9 @@ const engine = /* @__PURE__ */ (() => {
 			if (miss) {
 				if (f & 1) continue
 			} else if (
-				ktag ? isK(ktag, v)
-				: f & 128 && !t._s ? t(v)
-				: !(f & 64) && !t._s && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+				ktag ? isK(ktag, v, t)
+				: f & 128 ? t(v)
+				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
 			)
 				continue
 			if (!failOp(op, k, data, v, miss, ktag, ctx, path)) return false
@@ -758,9 +745,10 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 	(v, m) => {
-		if (typeof v === "boolean") return true
-		if (!pr.length) return false
-		return coldF[0](v, dB, m)
+		if (v === true || v === false) return true
+		if (v === undefined || typeof v === "symbol")
+			return pr.length > 0 && coldF[0](v, dB, m)
+		return false
 	},
 	"discriminant",
 	"boolean",
@@ -798,7 +786,7 @@ export const dDate: DirectCheck = /* @__PURE__ */ (() => {
 		if (!pr.length) return false
 		return coldF[0](v, f, m)
 	}
-	return dLeaf(f, "proto", "a Date")
+	return dLeaf(f, "proto", "a Date", 4)
 })()
 
 // a probe's token is a symbol, which % throws on
@@ -908,7 +896,11 @@ const dStr = (
 		if (ok && v.length < lo) ok = !c._e(v, "minLength", minD, m)
 		return ok
 	}
-	if (isFn) f._s = 1
+	if (!t) {
+		f._k = 5
+		f._hi = hi
+		f._lo = lo
+	}
 	return dPure(f, missDesc === 1 ? desc! : (missDesc ?? "a string"))
 }
 
@@ -1026,6 +1018,11 @@ export const dNR = ((
 		if (ok && v > hi) ok = !c._e(v, "max", maxD, m)
 		if (ok && v < lo) ok = !c._e(v, "min", minD, m)
 		return ok
+	}
+	if (!int) {
+		f._k = 6
+		f._hi = hi
+		f._lo = lo
 	}
 	return dPure(f, missDesc)
 }) satisfies Fn
@@ -1228,11 +1225,11 @@ const arrCheck = (
 	const firstFail = i
 	for (; i < len; i++) {
 		const v = d[i]
-		if (ktag ? isK(ktag, v) : pure && len > 2 && i !== firstFail && c(v))
+		if (ktag ? isK(ktag, v, c) : pure && len > 2 && i !== firstFail && c(v))
 			continue
 		path.push(i)
 		const ok =
-			ktag ? !ctx._e(v, ktag === 3 ? "discriminant" : "domain", c.m)
+			ktag && ktag < 4 ? !ctx._e(v, ktag === 3 ? "discriminant" : "domain", c.m)
 			: ce ? ce(v, ctx)
 			: co ? !!engine.ao(co, v, ctx)
 			: engine.d(c, v, ctx, undefined, 1)
@@ -1247,11 +1244,7 @@ const arrOpErr: InlineOpErr = (v, ctx, msg, miss, op) =>
 		!ctx._e(v, "required", "an array", msg)
 	:	arrCheck(v, op[3], ctx, op[4], op[5], msg)
 
-const coldAr: readonly [(v: any, el: DirectCheck) => boolean] = [
-	(v, el) => pr.length > 0 && probe(v, arrOpErr, 96, el)
-]
-
-const coldArB: readonly [
+const coldAr: readonly [
 	(v: any, el: DirectCheck, max?: number, min?: number) => boolean
 ] = [(v, el, max, min) => pr.length > 0 && probe(v, arrOpErr, 96, el, max, min)]
 
@@ -1269,7 +1262,7 @@ export const dArB = (
 	max?: number,
 	min?: number
 ): boolean => {
-	if (!Array.isArray(v)) return coldArB[0](v, el, max, min)
+	if (!Array.isArray(v)) return coldAr[0](v, el, max, min)
 	const len = v.length
 	if (len > max! || len < min!) return false
 	for (let i = 0; i < len; i++) if (!el(v[i])) return false
