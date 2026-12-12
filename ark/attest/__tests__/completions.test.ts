@@ -21,6 +21,16 @@ type Arks = {
 	ark: "string" | "semver" | "symbol"
 }
 
+type Tables = {
+	person: { id: number; first_name: string }
+	pet: { id: number; owner_id: number }
+}
+
+declare function join<table extends keyof Tables>(
+	table: table,
+	cb: (j: { ref(column: keyof Tables[table]): void }) => void
+): void
+
 contextualize(() => {
 	it("quote types", () => {
 		// @ts-expect-error
@@ -55,6 +65,13 @@ contextualize(() => {
 		//@ts-expect-error
 		attest(() => obj["p"]).type.completions({
 			p: ["prop1", "prop2"]
+		})
+	})
+
+	it("infers callback completions from an earlier string argument", () => {
+		// @ts-expect-error
+		attest(() => join("pet", j => j.ref(""))).completions({
+			"": ["id", "owner_id"]
 		})
 	})
 
