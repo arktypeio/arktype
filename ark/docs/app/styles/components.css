@@ -112,78 +112,7 @@
 	}
 }
 
-/* ===== callouts ===== */
-
-.callout {
-	--co: var(--sky);
-	position: relative;
-	display: flex;
-	gap: 14px;
-	margin: 1.4rem 0 1.6rem;
-	padding: 14px 18px 14px 16px;
-	border: 1px solid color-mix(in oklab, var(--co) 18%, transparent);
-	border-radius: var(--r-md);
-	background: color-mix(in oklab, var(--co) 5%, transparent);
-	font-size: 15.5px;
-	line-height: 1.65;
-}
-
-.callout[data-type="warn"] {
-	--co: var(--gold);
-}
-
-.callout[data-type="error"] {
-	--co: var(--violet);
-}
-
-.callout[data-type="tip"] {
-	--co: var(--teal);
-}
-
-.co-mark {
-	flex: none;
-	width: 3px;
-	border-radius: 3px;
-	background: color-mix(in oklab, var(--co) 70%, transparent);
-}
-
-.co-body {
-	flex: 1;
-	min-width: 0;
-	color: var(--ink-2);
-}
-
-/* one rhythm inside a callout, in place of the prose margins */
-.callout .co-body > :is(p, ul, ol, blockquote, details, figure) {
-	margin: 0;
-}
-
-.callout .co-body > * + :is(p, ul, ol, blockquote, details, figure) {
-	margin-top: 0.6rem;
-}
-
-.co-title {
-	color: var(--ink);
-	font-weight: 700;
-}
-
-/* the type in words, so the callout reads without its color */
-.co-type {
-	display: block;
-	margin-bottom: 2px;
-	font: 400 11.5px / 1.4 var(--mono);
-	color: color-mix(in oklab, var(--co) 85%, var(--ink));
-}
-
-.callout .co-body > .cb,
-.callout .co-body > .cb + * {
-	margin-top: 0.8rem;
-}
-
-.callout details > summary {
-	color: var(--ink-2);
-	font-size: 14.5px;
-}
+/* callouts are inset notes, in folio.css */
 
 /* ===== cards ===== */
 

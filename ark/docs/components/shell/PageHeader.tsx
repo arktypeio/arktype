@@ -1,37 +1,43 @@
-import Link from "next/link"
-import { CopyPage } from "./CopyPage.tsx"
-
 export type PageHeaderProps = {
 	title: string
 	description: string
-	section: { title: string; url: string }
-	/** the sidebar group the page is in, e.g. "Definitions" */
-	group?: string | undefined
-	markdownUrl: string
+	/**
+	 * what the page is filed under: the ledger group it is in, e.g.
+	 * "Definitions", or a post's date
+	 */
+	kicker?: string | undefined
+	/** the page's place among its section's chapters, counting from 1 */
+	chapter?: number | undefined
 }
 
+/**
+ * A chapter's opening: what it is filed under and its number, its title, a
+ * lede, and a rule to close the opening. The section is named by the running
+ * head above, so it isn't repeated here.
+ */
 export const PageHeader = ({
 	title,
 	description,
-	section,
-	group,
-	markdownUrl
+	kicker,
+	chapter
 }: PageHeaderProps) => (
-	<header className="page-head">
-		<nav aria-label="Breadcrumb">
-			<ol className="crumbs">
-				<li>
-					<Link href={section.url} prefetch={false}>
-						{section.title}
-					</Link>
-				</li>
-				{group && <li>{group}</li>}
-			</ol>
-		</nav>
-		<div className="ph-row">
-			<h1>{title}</h1>
-			<CopyPage markdownUrl={markdownUrl} />
-		</div>
-		<p className="description">{description}</p>
+	<header className="chapter-head">
+		{(kicker || chapter) && (
+			<p className="chapter-kicker">
+				{kicker && <span>{kicker}</span>}
+				{chapter && (
+					<span className="chapter-no">
+						<span className="chapter-numero" aria-hidden>
+							№
+						</span>
+						<span className="visually-hidden">Chapter </span>
+						{String(chapter).padStart(2, "0")}
+					</span>
+				)}
+			</p>
+		)}
+		<h1>{title}</h1>
+		<p className="chapter-lede">{description}</p>
+		<span className="chapter-rule" aria-hidden />
 	</header>
 )

@@ -1,37 +1,17 @@
 import Link from "next/link"
+import type { ReactNode } from "react"
 import type { Neighbors } from "../../lib/content/pageTree.ts"
 
 export type PageFooterProps = Neighbors & {
-	editUrl: string
-	markdownUrl: string
-	/** when the page's source last changed, as an ISO date */
-	updated?: string | undefined
-	/** when a blog post was announced, as an ISO date (shown instead of `updated`) */
-	published?: string | undefined
+	/** the page's colophon, for screens with no margin to set it in */
+	children?: ReactNode
 }
 
-const dateFormat = new Intl.DateTimeFormat("en-US", {
-	month: "short",
-	day: "numeric",
-	year: "numeric",
-	timeZone: "UTC"
-})
-
-const Dated = ({ label, date }: { label: string; date: string }) => (
-	<span className="pf-right">
-		{label} <time dateTime={date}>{dateFormat.format(new Date(date))}</time>
-	</span>
-)
-
-/** previous and next pages, then the page's links and when it last changed */
-export const PageFooter = ({
-	previous,
-	next,
-	editUrl,
-	markdownUrl,
-	updated,
-	published
-}: PageFooterProps) => (
+/**
+ * The turn of the page: previous and next across one rule, then the page's
+ * colophon where the margin isn't there to hold it, and the site's own.
+ */
+export const PageFooter = ({ previous, next, children }: PageFooterProps) => (
 	<>
 		{(previous || next) && (
 			<nav className="pager" aria-label="Previous and next page">
@@ -60,14 +40,10 @@ export const PageFooter = ({
 			</nav>
 		)}
 		<footer className="page-foot">
-			<a className="ext" href={editUrl} target="_blank" rel="noreferrer">
-				Edit this page on GitHub
-			</a>
-			<span aria-hidden>·</span>
-			<a href={markdownUrl}>View as Markdown</a>
-			{published ?
-				<Dated label="Published" date={published} />
-			:	updated && <Dated label="Updated" date={updated} />}
+			{children}
+			<p className="imprint">
+				Set in Newsreader, Atkinson Hyperlegible and Cascadia Code.
+			</p>
 		</footer>
 	</>
 )

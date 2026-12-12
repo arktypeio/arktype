@@ -3,15 +3,16 @@ import { notFound } from "next/navigation"
 import { readFileSync } from "node:fs"
 import { relative, sep } from "node:path"
 import { mdxComponents } from "../../../components/mdx/components.tsx"
+import { Colophon } from "../../../components/shell/Colophon.tsx"
 import { DocsShell } from "../../../components/shell/DocsShell.tsx"
 import { HashRedirect } from "../../../components/shell/HashRedirect.tsx"
 import { PageFooter } from "../../../components/shell/PageFooter.tsx"
 import { PageHeader } from "../../../components/shell/PageHeader.tsx"
 import { Redirect } from "../../../components/shell/Redirect.tsx"
+import { RunningHead } from "../../../components/shell/RunningHead.tsx"
 import { groupTitleOf } from "../../../components/shell/sections.ts"
-import { Sidebar } from "../../../components/shell/Sidebar.tsx"
+import { Ledger } from "../../../components/shell/Sidebar.tsx"
 import { MobileToc, Toc } from "../../../components/shell/Toc.tsx"
-import { TopNav } from "../../../components/shell/TopNav.tsx"
 import { compileMdx } from "../../../lib/content/compile.ts"
 import { getPageTree } from "../../../lib/content/docs.ts"
 import { parseMdx } from "../../../lib/content/frontmatter.ts"
@@ -25,6 +26,8 @@ import { repoArkDir } from "../../../lib/content/paths.ts"
 import { redirects, redirectTarget } from "../../../lib/content/redirects.ts"
 import { withBase } from "../../../lib/basePath.ts"
 import { defineMetadata, siteUrl } from "../../metadata.ts"
+import "../../styles/folio.css"
+import { newsreader, newsreaderItalic } from "../fonts.ts"
 import { lastUpdatedOf } from "./lastUpdated.ts"
 
 type Props = { params: Promise<{ slug?: string[] }> }
@@ -98,8 +101,18 @@ export default async function DocsPage({ params }: Props) {
 	const entries = page.frontmatter.toc === false ? [] : toc
 	const markdownUrl = withBase(`${page.url}.md`)
 	const editUrl = `https://github.com/arktypeio/arktype/edit/main/${relative(`${repoArkDir}/..`, page.path).split(sep).join("/")}`
+	const isBlog = section.id === "blog"
 	// a post's last commit would read as when it was written
-	const isPost = section.id === "blog" && page.url !== section.url
+	const isPost = isBlog && page.url !== section.url
+	const published = isPost ? page.frontmatter.date : undefined
+	const colophon = {
+		editUrl,
+		markdownUrl,
+		updated: isPost ? undefined : lastUpdatedOf(page.path),
+		published
+	}
+	// a post is filed under its date, a chapter under its group and number
+	const chapter = section.pages.indexOf(page) + 1
 
 	return (
 		<>
@@ -107,38 +120,46 @@ export default async function DocsPage({ params }: Props) {
 				Reading this as an agent? This page is Markdown at {markdownUrl}. Index
 				of every page: {siteUrl}/llms.txt
 			</div>
-			<TopNav
-				section={section.id}
-				url={page.url}
-				active={section.id === "blog" ? "blog" : "docs"}
-				drawer
-			/>
 			<DocsShell
-				sidebar={<Sidebar tree={tree} section={section} page={page} />}
-				toc={
-					<Toc entries={entries} markdownUrl={markdownUrl} editUrl={editUrl} />
+				className={`${newsreader.variable} ${newsreaderItalic.variable}`}
+				ledger={<Ledger tree={tree} section={section} page={page} />}
+				head={
+					<RunningHead
+						section={section}
+						title={page.frontmatter.title}
+						markdownUrl={markdownUrl}
+					/>
+				}
+				margin={
+					<Toc entries={entries}>
+						<Colophon {...colophon} />
+					</Toc>
 				}
 				mobileToc={entries.length > 0 && <MobileToc entries={entries} />}
 			>
 				<PageHeader
 					title={page.frontmatter.title}
 					description={page.frontmatter.description}
-					section={section}
-					group={groupTitleOf(section, page)}
-					markdownUrl={markdownUrl}
+					kicker={published ? longDate(published) : groupTitleOf(section, page)}
+					chapter={isBlog || !chapter ? undefined : chapter}
 				/>
 				<div className="prose">
 					<Content components={mdxComponents} />
 				</div>
-				<PageFooter
-					{...(page.listed ? neighborsOf(tree, page) : {})}
-					editUrl={editUrl}
-					markdownUrl={markdownUrl}
-					updated={isPost ? undefined : lastUpdatedOf(page.path)}
-					published={isPost ? page.frontmatter.date : undefined}
-				/>
+				<PageFooter {...(page.listed ? neighborsOf(tree, page) : {})}>
+					<Colophon {...colophon} />
+				</PageFooter>
 			</DocsShell>
 			<HashRedirect />
 		</>
 	)
 }
+
+const longDateFormat = new Intl.DateTimeFormat("en-US", {
+	month: "long",
+	day: "numeric",
+	year: "numeric",
+	timeZone: "UTC"
+})
+
+const longDate = (date: string) => longDateFormat.format(new Date(date))

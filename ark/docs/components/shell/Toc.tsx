@@ -2,9 +2,15 @@
 
 import { ChevronDownIcon } from "lucide-react"
 import { usePathname } from "next/navigation"
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import {
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode
+} from "react"
 import type { TocEntry } from "../../lib/content/headings.ts"
-import { CopyFace, CopyStatus, useCopyMarkdown } from "./CopyPage.tsx"
 import { useScrollspy } from "./scrollspy.ts"
 
 const useActiveEntry = (entries: TocEntry[]) =>
@@ -14,15 +20,13 @@ const useActiveEntry = (entries: TocEntry[]) =>
 const topDepth = (entries: TocEntry[]) =>
 	Math.min(...entries.map(entry => entry.depth))
 
-const TocLinks = ({
-	entries,
-	active,
-	onSelect
-}: {
+type TocLinksProps = {
 	entries: TocEntry[]
 	active: number
 	onSelect?: () => void
-}) => {
+}
+
+const TocLinks = ({ entries, active, onSelect }: TocLinksProps) => {
 	const top = topDepth(entries)
 	return entries.map((entry, i) => (
 		<li key={entry.id} className={entry.depth > top ? "sub" : undefined}>
@@ -39,61 +43,56 @@ const TocLinks = ({
 
 export type TocProps = {
 	entries: TocEntry[]
-	markdownUrl: string
-	editUrl: string
+	/** the page's colophon, set at the foot of the margin */
+	children?: ReactNode
 }
 
-/** the desktop "On this page" column, with a rail on the heading being read */
-export const Toc = ({ entries, markdownUrl, editUrl }: TocProps) => {
+/**
+ * The page's margin: its sections as numbered marginal notes, with a brass
+ * mark on the one being read, and the colophon at its foot. A long list
+ * scrolls on its own, so the colophon stays where it is.
+ */
+export const Toc = ({ entries, children }: TocProps) => {
 	const active = useActiveEntry(entries)
+	const scroller = useRef<HTMLDivElement>(null)
 	const list = useRef<HTMLOListElement>(null)
-	const rail = useRef<HTMLSpanElement>(null)
-	const { result, copy } = useCopyMarkdown(markdownUrl)
+	const mark = useRef<HTMLSpanElement>(null)
 
 	useLayoutEffect(() => {
 		const link = list.current?.querySelectorAll("a")[active]
-		if (!link || !rail.current) return
-		rail.current.style.setProperty("--y", `${link.offsetTop + 4}px`)
-		rail.current.style.setProperty("--h", `${link.offsetHeight - 8}px`)
-		const container = link.closest<HTMLElement>(".docs-toc")
-		if (!container) return
+		const container = scroller.current
+		if (!link || !mark.current || !container) return
+		// the link's top: the mark's styles set it beside the first line from there
+		mark.current.style.setProperty("--y", `${link.offsetTop}px`)
 		const top =
 			link.getBoundingClientRect().top - container.getBoundingClientRect().top
-		if (top < 72 || top > container.clientHeight - link.offsetHeight - 24)
+		if (top < 48 || top > container.clientHeight - link.offsetHeight - 48)
 			container.scrollTop += top - container.clientHeight / 3
 	}, [active])
 
 	return (
-		<nav className="toc" aria-labelledby="toc-label">
-			{entries.length > 0 && (
-				<>
-					<p className="toc-label" id="toc-label">
-						On this page
-					</p>
-					<div className="toc-track">
-						<ol className="toc-list" ref={list}>
-							<TocLinks entries={entries} active={active} />
-						</ol>
-						<span className="toc-rail" ref={rail} aria-hidden />
-					</div>
-				</>
-			)}
-			<div className="toc-foot">
-				<button type="button" onClick={copy}>
-					<CopyFace result={result} />
-				</button>
-				<a href={markdownUrl}>View as Markdown</a>
-				<a className="ext" href={editUrl} target="_blank" rel="noreferrer">
-					Edit on GitHub
-				</a>
-				<a href="#main">Back to top ↑</a>
-				<CopyStatus result={result} />
+		<>
+			<div className="margin-scroll" ref={scroller}>
+				{entries.length > 0 && (
+					<nav className="toc" aria-labelledby="toc-label">
+						<p className="margin-label" id="toc-label">
+							Contents
+						</p>
+						<div className="toc-track">
+							<ol className="toc-list" ref={list}>
+								<TocLinks entries={entries} active={active} />
+							</ol>
+							<span className="toc-mark" ref={mark} aria-hidden />
+						</div>
+					</nav>
+				)}
 			</div>
-		</nav>
+			{children}
+		</>
 	)
 }
 
-/** the "On this page" bar above the article below the desktop breakpoint */
+/** the outline bar under the running head where there is no room for a margin */
 export const MobileToc = ({ entries }: { entries: TocEntry[] }) => {
 	const active = useActiveEntry(entries)
 	const [open, setOpen] = useState(false)
@@ -170,7 +169,7 @@ export const MobileToc = ({ entries }: { entries: TocEntry[] }) => {
 				aria-controls="mtoc-list"
 				onClick={() => setOpen(!open)}
 			>
-				<span className="mtoc-label">On this page</span>
+				<span className="mtoc-label">Contents</span>
 				<span className="mtoc-current">{current}</span>
 				<ChevronDownIcon aria-hidden />
 			</button>

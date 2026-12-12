@@ -1,0 +1,2273 @@
+/* Folio: a docs page set as a spread from a monograph.
+
+   - the ledger, down the left edge on its own darker board, is all of the
+     navigation: brand, theme, search, the section being read and its chapters
+   - the page beside it has one running head (a rule the boat drifts along)
+     over an asymmetric spread: the text at a reading measure, and a margin
+     of printed marginalia for the page's contents and colophon
+   - display type is a serif (Newsreader); text stays Atkinson, code Cascadia
+   - rules are hairlines and the only ornament is a brass lozenge, which marks
+     where you are: in the ledger, in the margin, on a chapter's opening rule
+
+   Loaded by docs pages only (app/docs/[[...slug]]/page.tsx). What it shares
+   with the homepage and playground (code frames, tabs, popovers, search) it
+   restyles under .folio or html:has(.folio), so those pages are untouched. */
+
+html:has(.folio) {
+	/* the running head is all that sticks to the top of a docs page */
+	--top: 48px;
+	scroll-padding-top: calc(var(--top) + 28px);
+	/* the spread stays put when search or the drawer stops the page scrolling */
+	scrollbar-gutter: stable;
+}
+
+.folio {
+	--ledger: 288px;
+	--marginw: 232px;
+	--gutter: 64px;
+	--col-gap: 56px;
+	--serif:
+		var(--font-newsreader), "Iowan Old Style", "Palatino Linotype", Georgia,
+		serif;
+	--serif-italic: var(--font-newsreader-italic), var(--serif);
+	/* the page's own rules: a hairline, and the heavier one that opens a table */
+	--hair: var(--line);
+	--hair-strong: color-mix(in oklab, var(--ink) 30%, transparent);
+	--plate-r: 3px;
+	--leaf-shadow: rgb(0 0 0 / 0.95);
+
+	flex: 1;
+	display: grid;
+	grid-template-columns: var(--ledger) minmax(0, 1fr);
+	font-size: var(--fs-body-docs);
+	line-height: 1.7;
+}
+
+:root[data-theme="light"] .folio {
+	--leaf-shadow: rgb(74 52 16 / 0.42);
+}
+
+/* the mark of where you are: a brass lozenge */
+.ledger-index a[aria-current="page"]::before,
+.vol-list a[aria-current]::before,
+.toc-mark,
+.chapter-rule::before,
+.pager::before,
+.folio .prose hr::before {
+	content: "";
+	position: absolute;
+	width: 5px;
+	height: 5px;
+	rotate: 45deg;
+	background: var(--gold);
+}
+
+/* the release banner would be the only bar across a docs page: on screens
+   with a ledger, the ledger's foot carries the announcement instead */
+@media (min-width: 901px) {
+	html:has(.folio) .banner {
+		display: none;
+	}
+}
+
+/* ===== the ledger ===== */
+
+.ledger {
+	position: sticky;
+	top: 0;
+	align-self: start;
+	display: flex;
+	flex-direction: column;
+	height: 100dvh;
+	min-width: 0;
+	/* the board the page lies on: no rule divides them, the page's edge does */
+	background: var(--sunk);
+	font-size: 14.5px;
+	line-height: 1.4;
+}
+
+.ledger-head {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	height: 68px;
+	padding: 0 20px 0 28px;
+}
+
+.ledger-theme,
+.running-theme {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 36px;
+	height: 36px;
+	border-radius: var(--r-md);
+	color: var(--ink-3);
+	cursor: pointer;
+	transition: color var(--t-micro);
+}
+
+.ledger-theme:hover,
+.running-theme:hover {
+	color: var(--ink);
+}
+
+.ledger-close,
+.running-theme {
+	display: none;
+}
+
+/* search is a rule to write on, not a box */
+.ledger-search {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+	height: 38px;
+	margin: 2px 28px 0;
+	padding: 0 2px;
+	border-bottom: 1px solid var(--line);
+	color: var(--ink-3);
+	font-size: 14px;
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro);
+}
+
+.ledger-search:hover {
+	border-color: color-mix(in oklab, var(--copper) 60%, transparent);
+	color: var(--ink);
+}
+
+.ledger-search svg {
+	flex: none;
+	width: 15px;
+	height: 15px;
+}
+
+.ledger-search kbd {
+	margin-left: auto;
+	border: 0;
+	background: none;
+	padding: 0;
+	font-size: 12px;
+	color: var(--ink-3);
+}
+
+/* the section being read, as a volume's title */
+.volumes {
+	position: relative;
+	flex: none;
+	margin: 26px 28px 0;
+}
+
+.vol-current {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	align-items: center;
+	gap: 1px 10px;
+	width: 100%;
+	padding: 0 2px 16px;
+	border-bottom: 1px solid var(--rule);
+	text-align: left;
+	cursor: pointer;
+}
+
+.vol-name {
+	font: 500 1.5rem / 1.15 var(--serif);
+	letter-spacing: -0.012em;
+	color: var(--ink);
+}
+
+.vol-blurb {
+	grid-column: 1;
+	font: 400 11.5px / 1.5 var(--mono);
+	color: var(--ink-3);
+}
+
+.vol-current svg {
+	grid-area: 1 / 2 / span 2;
+	width: 15px;
+	height: 15px;
+	color: var(--ink-3);
+	transition: color var(--t-micro);
+}
+
+.vol-current:hover svg,
+.vol-current[aria-expanded="true"] svg {
+	color: var(--gold);
+}
+
+.vol-list {
+	position: absolute;
+	inset: calc(100% + 6px) -8px auto;
+	z-index: var(--z-menu);
+	display: grid;
+	padding: 6px;
+	border: 1px solid var(--rule);
+	border-radius: var(--plate-r);
+	background: var(--raised);
+	box-shadow: var(--shadow-deep);
+}
+
+.vol-list:not([hidden]) {
+	animation: pop-in var(--t-pop-in) var(--ease-pop);
+}
+
+.vol-list a {
+	position: relative;
+	display: grid;
+	gap: 1px;
+	padding: 6px 8px 7px 24px;
+	border-radius: 2px;
+	color: var(--ink-2);
+	line-height: 1.3;
+}
+
+.vol-list a:hover,
+.vol-list a:focus-visible {
+	color: var(--ink);
+	background: color-mix(in oklab, var(--ink) 5%, transparent);
+	outline-offset: -2px;
+}
+
+.vol-list a[aria-current] {
+	color: var(--ink);
+	font-weight: 650;
+}
+
+.vol-list a[aria-current]::before {
+	left: 9px;
+	top: 13px;
+}
+
+.vol-list small {
+	font: 400 11px / 1.4 var(--mono);
+	color: var(--ink-3);
+}
+
+/* the blog isn't a volume of the docs: it sits apart, under a rule */
+.vol-list a:last-child {
+	margin-top: 6px;
+}
+
+.vol-list a:last-child::after {
+	content: "";
+	position: absolute;
+	inset: -3px 2px auto;
+	height: 1px;
+	background: var(--line);
+}
+
+/* the chapters, which scroll between the head and the foot */
+.ledger-scroll {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 22px 16px 28px 28px;
+	scrollbar-width: none;
+	/* chapters fade under the volume's rule rather than being cut by it */
+	mask-image: linear-gradient(
+		to bottom,
+		transparent 0,
+		#000 18px,
+		#000 calc(100% - 28px),
+		transparent 100%
+	);
+}
+
+.ledger-index ul {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+
+.li-group + .li-group {
+	margin-top: 22px;
+}
+
+/* a group is a part title: the serif's italic, as in a book's contents */
+.li-label {
+	margin: 0 0 5px 2px;
+	font: italic 400 15.5px / 1.35 var(--serif-italic);
+	color: var(--copper);
+}
+
+.ledger-index a {
+	position: relative;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 5px 4px 5px 18px;
+	border-radius: 2px;
+	color: var(--ink-2);
+	transition: color var(--t-micro);
+}
+
+.ledger-index a:hover {
+	color: var(--ink);
+}
+
+.ledger-index a:focus-visible {
+	outline-offset: -1px;
+}
+
+.ledger-index a[aria-current="page"] {
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.ledger-index a[aria-current="page"]::before {
+	left: 3px;
+	top: calc(50% - 2.5px);
+}
+
+.ledger-index .sub {
+	padding-left: 32px;
+	font-size: 13.5px;
+	color: var(--ink-3);
+}
+
+.ledger-index .sub[aria-current="page"]::before {
+	left: 17px;
+}
+
+.ledger-index .li-subs {
+	margin: 1px 0 5px;
+}
+
+/* "new" and "advanced" as a compositor's note, not a badge */
+.li-tag {
+	font: italic 400 11.5px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	color: var(--copper);
+}
+
+.li-tag[data-icon="Advanced"] {
+	color: var(--ink-3);
+}
+
+.ledger-foot {
+	flex: none;
+	margin: 0 28px;
+	padding: 14px 2px 20px;
+	border-top: 1px solid var(--rule-soft);
+	font-size: 13px;
+	color: var(--ink-3);
+}
+
+.ledger-links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 18px;
+}
+
+.ledger-links a {
+	display: inline-flex;
+	align-items: center;
+	min-height: 26px;
+	transition: color var(--t-micro);
+}
+
+.ledger-links a:hover {
+	color: var(--ink);
+}
+
+/* the release announcement, shown until it's closed (ReleaseBanner.tsx) */
+.notice {
+	display: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	margin: 0 0 8px;
+	color: var(--ink-2);
+}
+
+:root[data-banner="open"] .notice {
+	display: flex;
+}
+
+.notice a {
+	transition: color var(--t-micro);
+}
+
+.notice a:hover {
+	color: var(--ink);
+}
+
+.notice-version {
+	font: 600 12.5px / 1 var(--mono);
+	color: var(--gold);
+}
+
+.notice-arrow {
+	display: inline-block;
+	color: var(--gold);
+	transition: translate var(--t-micro) var(--ease-out);
+}
+
+.notice a:hover .notice-arrow {
+	translate: 3px 0;
+}
+
+.notice button {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 24px;
+	height: 24px;
+	margin-right: -6px;
+	border-radius: var(--r-sm);
+	color: var(--ink-3);
+	cursor: pointer;
+}
+
+.notice button:hover {
+	color: var(--ink);
+}
+
+.notice svg {
+	width: 13px;
+	height: 13px;
+}
+
+.scrim {
+	display: none;
+}
+
+/* ===== the running head ===== */
+
+/* the page is a leaf lying on the ledger's board: its edge is a hairline and
+   the shadow it casts, not a border */
+.folio-page {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	background: var(--bg);
+	box-shadow:
+		-1px 0 0 var(--rule-soft),
+		-20px 0 40px -24px var(--leaf-shadow);
+}
+
+.running {
+	position: sticky;
+	top: 0;
+	z-index: var(--z-nav);
+	flex: none;
+	height: var(--top);
+	background: var(--bg);
+}
+
+/* the head's rule is as wide as the spread under it, not the window */
+.running-in,
+.spread {
+	width: 100%;
+	max-width: calc(46rem + var(--col-gap) + var(--marginw) + 2 * var(--gutter));
+	margin: 0 auto;
+	padding: 0 var(--gutter);
+}
+
+.running-in {
+	position: relative;
+	/* the boat sails behind what the head holds, never over it */
+	isolation: isolate;
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	height: 100%;
+}
+
+/* the waterline */
+.running-in::after {
+	content: "";
+	position: absolute;
+	inset: auto var(--gutter) 0;
+	height: 1px;
+	background: var(--rule);
+}
+
+.running-boat {
+	left: var(--gutter);
+	right: var(--gutter);
+	bottom: 0;
+	z-index: -1;
+}
+
+.running .boat svg {
+	height: 17px;
+}
+
+.running .brand {
+	display: none;
+}
+
+.running-title {
+	display: flex;
+	align-items: baseline;
+	gap: 0;
+	min-width: 0;
+	margin-right: auto;
+	font: 500 10.5px / 1 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+	white-space: nowrap;
+}
+
+.running-title a {
+	transition: color var(--t-micro);
+}
+
+.running-title a:hover {
+	color: var(--ink);
+}
+
+/* the chapter joins the section once its opening has scrolled away */
+.running-chapter {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: italic 400 15.5px / 1.3 var(--serif-italic);
+	letter-spacing: 0;
+	text-transform: none;
+	color: var(--ink-2);
+	opacity: 0;
+	translate: 0 4px;
+	visibility: hidden;
+	transition:
+		opacity var(--t-ui) var(--ease-out),
+		translate var(--t-ui) var(--ease-out),
+		color var(--t-micro),
+		visibility 0s var(--t-ui);
+}
+
+.running-chapter::before {
+	content: "·" / "";
+	display: inline-block;
+	margin: 0 0.7em;
+	font-style: normal;
+	color: var(--copper);
+}
+
+.running[data-scrolled] .running-chapter {
+	opacity: 1;
+	translate: none;
+	visibility: visible;
+	transition:
+		opacity var(--t-ui) var(--ease-out),
+		translate var(--t-ui) var(--ease-out),
+		color var(--t-micro);
+}
+
+/* ----- copy page: the page's one action, as quiet as the head ----- */
+
+.copy-page {
+	position: relative;
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	height: 30px;
+	font-size: 12.5px;
+	color: var(--ink-3);
+}
+
+.copy-page button {
+	display: inline-flex;
+	align-items: center;
+	height: 100%;
+	padding: 0 6px;
+	border-radius: var(--r-xs);
+	cursor: pointer;
+	transition: color var(--t-micro);
+}
+
+.copy-page button:hover,
+.cp-more[aria-expanded="true"] {
+	color: var(--ink);
+}
+
+.cp-more {
+	padding: 0 2px !important;
+}
+
+.cp-more svg {
+	width: 14px;
+	height: 14px;
+	transition: rotate var(--t-micro) var(--ease-out);
+}
+
+.cp-more[aria-expanded="true"] svg {
+	rotate: 180deg;
+}
+
+.cp-menu {
+	position: absolute;
+	right: -6px;
+	top: calc(100% + 8px);
+	z-index: var(--z-menu);
+	width: 230px;
+	padding: 6px;
+	border: 1px solid var(--rule);
+	border-radius: var(--plate-r);
+	background: var(--raised);
+	box-shadow: var(--shadow-deep);
+}
+
+.cp-menu:not([hidden]) {
+	animation: pop-in var(--t-pop-in) var(--ease-pop);
+}
+
+.cp-menu a {
+	display: grid;
+	gap: 1px;
+	padding: 7px 10px;
+	border-radius: 2px;
+}
+
+.cp-menu a:hover,
+.cp-menu a:focus-visible {
+	background: color-mix(in oklab, var(--ink) 5%, transparent);
+	outline-offset: -2px;
+}
+
+.cp-menu b {
+	font-size: 14px;
+	font-weight: 600;
+	color: var(--ink);
+}
+
+.cp-menu span {
+	font: 400 11.5px / 1.4 var(--mono);
+	color: var(--ink-3);
+}
+
+/* ===== the spread: text and margin ===== */
+
+.spread {
+	flex: 1;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) var(--marginw);
+	gap: 0 var(--col-gap);
+}
+
+.docs-main {
+	min-width: 0;
+	padding: 60px 0 72px;
+}
+
+.docs-article {
+	max-width: 46rem;
+	/* the text is one layer: nothing set in it (the blog demo's button) rides
+	   over the running head it scrolls under */
+	isolation: isolate;
+}
+
+/* ----- the margin: contents and colophon, printed beside the text ----- */
+
+.margin {
+	position: sticky;
+	top: var(--top);
+	align-self: start;
+	display: flex;
+	flex-direction: column;
+	height: calc(100dvh - var(--top));
+	min-width: 0;
+	padding: 62px 0 26px;
+	font-size: 13px;
+	line-height: 1.4;
+}
+
+.margin-scroll {
+	position: relative;
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	scrollbar-width: none;
+	/* room for the lozenge, which sits astride the track */
+	padding-left: 4px;
+	margin-left: -4px;
+	mask-image: linear-gradient(
+		to bottom,
+		#000 calc(100% - 28px),
+		transparent 100%
+	);
+}
+
+.margin-label {
+	margin: 0 0 12px;
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.toc-track {
+	position: relative;
+	border-left: 1px solid var(--line);
+	padding-bottom: 28px;
+}
+
+.toc-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	counter-reset: toc;
+}
+
+.toc-list a {
+	display: grid;
+	grid-template-columns: 2.1em minmax(0, 1fr);
+	gap: 0 4px;
+	padding: 4.5px 0 4.5px 14px;
+	color: var(--ink-3);
+	transition: color var(--t-micro);
+}
+
+/* top-level sections carry the number their heading hangs in the gutter */
+.toc-list li:not(.sub) {
+	counter-increment: toc;
+}
+
+.toc-list a::before {
+	content: counter(toc, upper-roman) / "";
+	font: 500 11px / 1.65 var(--serif);
+	letter-spacing: 0.06em;
+	color: var(--copper);
+}
+
+.toc-list .sub a::before {
+	content: "";
+}
+
+.toc-list .sub a {
+	padding-left: 26px;
+	font-size: 12.5px;
+}
+
+.toc-list a:hover,
+.toc-list a[aria-current] {
+	color: var(--ink);
+}
+
+/* beside the first line of the section being read, however many it runs to:
+   its link's top, plus the link's padding and half a line */
+.toc-mark {
+	left: -3px;
+	top: -2.5px;
+	translate: 0 calc(var(--y, -40px) + 4.5px + 0.5lh);
+	transition: translate var(--t-ui) var(--ease-out);
+}
+
+/* ----- the colophon ----- */
+
+.colophon {
+	display: grid;
+	gap: 5px;
+	flex: none;
+	margin: 0;
+	font: 400 11.5px / 1.5 var(--mono);
+	color: var(--ink-3);
+}
+
+.margin .colophon {
+	padding-top: 14px;
+}
+
+/* a short rule over it, as over a footnote */
+.margin .colophon::before {
+	content: "";
+	width: 40px;
+	height: 1px;
+	margin-bottom: 9px;
+	background: var(--copper);
+	opacity: 0.7;
+}
+
+.colophon-links {
+	display: flex;
+	gap: 16px;
+}
+
+.colophon a {
+	color: var(--ink-2);
+	text-decoration: underline;
+	text-decoration-color: var(--rule);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+	transition:
+		color var(--t-micro),
+		text-decoration-color var(--t-micro);
+}
+
+.colophon a:hover {
+	color: var(--ink);
+	text-decoration-color: var(--copper);
+}
+
+/* in the article's foot, only where there is no margin to hold it */
+.page-foot .colophon {
+	display: none;
+}
+
+/* ===== a chapter's opening ===== */
+
+.chapter-head {
+	margin-bottom: 2.4rem;
+}
+
+.chapter-kicker {
+	display: flex;
+	align-items: center;
+	gap: 14px;
+	margin: 0 0 18px;
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--copper);
+}
+
+.chapter-no {
+	display: inline-flex;
+	align-items: center;
+	gap: 14px;
+	color: var(--ink-3);
+	font-variant-numeric: tabular-nums;
+}
+
+.chapter-numero {
+	margin-right: -8px;
+	font: italic 400 14px / 1 var(--serif-italic);
+	letter-spacing: 0;
+	text-transform: none;
+}
+
+/* a dash between what it's filed under and its number */
+.chapter-kicker > span + .chapter-no::before {
+	content: "";
+	width: 22px;
+	height: 1px;
+	background: var(--rule);
+}
+
+.chapter-head h1 {
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font: 500 3.35rem / 1.04 var(--serif);
+	letter-spacing: -0.024em;
+	color: var(--ink);
+}
+
+.chapter-lede {
+	max-width: 36rem;
+	margin: 20px 0 0;
+	font: italic 400 1.42rem / 1.42 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.chapter-rule {
+	position: relative;
+	display: block;
+	height: 1px;
+	margin: 34px 0 0 14px;
+	background: linear-gradient(
+		to right,
+		color-mix(in oklab, var(--copper) 75%, transparent),
+		var(--rule) 30%,
+		var(--rule-soft)
+	);
+}
+
+.chapter-rule::before {
+	left: -14px;
+	top: -2px;
+}
+
+/* ===== the text ===== */
+
+.folio .prose {
+	counter-reset: section;
+}
+
+.folio .prose h2 {
+	margin: 3.7rem 0 1rem;
+	font: 500 2rem / 1.16 var(--serif);
+	letter-spacing: -0.016em;
+}
+
+.folio .prose h3 {
+	margin: 2.5rem 0 0.6rem;
+	font: italic 500 1.38rem / 1.3 var(--serif-italic);
+	letter-spacing: -0.004em;
+}
+
+.folio .prose :is(h4, h5, h6) {
+	margin: 1.9rem 0 0.5rem;
+	font: 700 1rem / 1.35 var(--sans);
+}
+
+/* code in a heading is still code: upright, in the mono */
+.folio .prose :is(h2, h3, h4, h5, h6) code:not(.api-sig, .kw-name) {
+	padding: 0;
+	background: none;
+	font-family: var(--mono);
+	font-style: normal;
+	font-size: 0.8em;
+	font-weight: 500;
+	letter-spacing: 0;
+}
+
+.folio .prose > h2 {
+	counter-increment: section;
+}
+
+/* a section's number hangs in the gutter, and gives way to its link on hover */
+@media (min-width: 901px) {
+	.folio .prose > h2::before {
+		content: counter(section, upper-roman) / "";
+		position: absolute;
+		right: calc(100% + 18px);
+		bottom: 8px;
+		font: 500 13px / 1 var(--serif);
+		letter-spacing: 0.08em;
+		color: var(--copper);
+		white-space: nowrap;
+		transition: opacity var(--t-micro);
+	}
+
+	.folio .prose > h2:hover::before {
+		opacity: 0;
+	}
+
+	.folio .prose > h2 > .anchor {
+		left: auto;
+		right: calc(100% + 18px);
+		bottom: 7px;
+		padding: 0;
+		font: 400 15px / 1 var(--mono);
+	}
+}
+
+.folio .prose h3 > .anchor {
+	font-style: normal;
+	font-family: var(--mono);
+	font-size: 0.75em;
+	line-height: 1.8;
+}
+
+.folio .prose strong {
+	font-weight: 650;
+}
+
+.folio .prose code:not(pre code, .api-sig, .kw-name) {
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--ink) 6.5%, transparent);
+}
+
+.folio .prose li::marker {
+	color: var(--copper);
+}
+
+.folio .prose blockquote {
+	padding-left: 1.2rem;
+	border-left: 1px solid var(--copper);
+	font: italic 400 1.18rem / 1.55 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+/* a break in the text: a short rule with the lozenge at its middle */
+.folio .prose hr {
+	position: relative;
+	width: 120px;
+	margin: 3rem auto;
+	border-top: 1px solid var(--rule);
+	overflow: visible;
+}
+
+.folio .prose hr::before {
+	left: calc(50% - 2.5px);
+	top: -3px;
+}
+
+.folio .prose :is(img, video) {
+	border-radius: var(--plate-r);
+}
+
+/* ===== plates: code ===== */
+
+.folio .cb {
+	margin: 1.6rem 0 1.9rem;
+	border: 1px solid var(--hair);
+	border-radius: var(--plate-r);
+	/* mounted: a mat of page between the plate and a second, fainter keyline */
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+}
+
+.folio .cb-head {
+	height: 38px;
+	padding: 0 6px 0 18px;
+	border-bottom: 1px solid var(--hair);
+}
+
+/* a plate's caption, in ArkDark's cursive */
+.folio .cb-title {
+	font: italic 400 12.5px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	color: var(--ink-3);
+}
+
+.folio .cb pre.shiki {
+	--pre-x: 22px;
+	padding-block: 18px;
+	line-height: 1.75;
+}
+
+.folio .cb-copy {
+	border-radius: 2px;
+}
+
+/* ----- tabs: labels on a rule, the chosen one underscored in brass ----- */
+
+.folio .tabs-bar {
+	height: 38px;
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio .tabs-list [role="tab"] {
+	padding: 0 11px;
+	font: 400 12px / 1 var(--mono);
+	letter-spacing: 0.01em;
+}
+
+.folio .cb-head .tabs-list {
+	margin-left: -11px;
+}
+
+.folio .tabs-list [role="tab"]::after,
+.folio .tabs-ink {
+	height: 1px;
+	border-radius: 0;
+}
+
+.folio .tabs-list [role="tab"]::after {
+	inset-inline: 11px;
+}
+
+/* a list that scrolls sideways clips what hangs under it, so outside a plate
+   it reaches over the bar's rule and draws the ink on its own last line */
+.folio .tabs-bar > .tabs-list {
+	height: calc(100% + 1px);
+}
+
+.folio .tabs-bar > .tabs-list > [role="tab"]::after,
+.folio .tabs-bar > .tabs-list > .tabs-ink {
+	bottom: 0;
+}
+
+/* ----- result lines and ^? results: bands ruled above and below ----- */
+
+.folio pre.shiki .line.error-line.runtime {
+	background: color-mix(in oklab, var(--red) 8%, transparent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--red) 26%, transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--red) 26%, transparent);
+}
+
+.folio pre.shiki .line.error-line.compile,
+.folio .twoslash-error-line {
+	background: color-mix(in oklab, var(--violet) 9%, transparent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--violet) 30%, transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--violet) 30%, transparent);
+}
+
+.folio pre.shiki .line.error-line,
+.folio .twoslash-error-line {
+	padding-block: 3px;
+}
+
+/* consecutive lines of one result read as one band */
+.folio pre.shiki .line.error-line + .line.error-line {
+	margin-top: -1px;
+}
+
+.folio .query-block {
+	margin-block: 4px 6px;
+	padding-block: 7px;
+	background: color-mix(in oklab, var(--sky) 6%, transparent);
+	box-shadow:
+		inset 0 1px 0 color-mix(in oklab, var(--sky) 26%, transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--sky) 26%, transparent);
+}
+
+/* Touch: copy is always shown and the code keeps 48px clear of it (code.css),
+   which would stop every band that far short of the plate's edge. The bands
+   still run edge to edge, with only their text kept clear of the button. */
+@media (hover: none) {
+	.folio .cb:not(:has(.cb-head)) pre.shiki {
+		--pre-r: 48px;
+	}
+
+	.folio pre.shiki .line.error-line,
+	.folio .twoslash-error-line,
+	.folio .query-block {
+		width: calc(100cqw + var(--pre-x) + var(--pre-r, var(--pre-x)));
+		margin-right: calc(-1 * var(--pre-r, var(--pre-x)));
+		padding-right: var(--pre-r, var(--pre-x));
+	}
+
+	/* over a band that opens the plate, the button lets the band show through */
+	.folio .cb:has(pre.shiki code > .line.error-line:first-child) > .cb-copy {
+		background: none;
+	}
+}
+
+/* ===== inset notes (callouts) ===== */
+
+.callout {
+	--co: var(--sky);
+	position: relative;
+	margin: 2.1rem 0 2rem;
+	padding: 17px 0 15px 1.3rem;
+	border-top: 1px solid color-mix(in oklab, var(--co) 45%, transparent);
+	border-bottom: 1px solid var(--hair);
+	font-size: 15.5px;
+	line-height: 1.65;
+}
+
+.callout[data-type="warn"] {
+	--co: var(--gold);
+}
+
+.callout[data-type="error"] {
+	--co: var(--violet-text);
+}
+
+.callout[data-type="tip"] {
+	--co: var(--teal);
+}
+
+/* the label sits on the rule, which stops for it */
+.prose .co-type {
+	position: absolute;
+	left: 0;
+	top: 0;
+	translate: 0 -55%;
+	max-width: none;
+	margin: 0;
+	padding-right: 12px;
+	background: var(--bg);
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: color-mix(in oklab, var(--co) 88%, var(--ink));
+}
+
+.co-body {
+	min-width: 0;
+	color: var(--ink-2);
+}
+
+/* one rhythm inside a note, in place of the prose margins */
+.callout .co-body > :is(p, ul, ol, blockquote, details, figure) {
+	margin: 0;
+}
+
+.callout .co-body > * + :is(p, ul, ol, blockquote, details, figure) {
+	margin-top: 0.6rem;
+}
+
+.co-title {
+	color: var(--ink);
+	font-weight: 700;
+}
+
+.callout .co-body > .cb,
+.callout .co-body > .cb + * {
+	margin-top: 1rem;
+}
+
+.callout .co-body > .cb:last-child {
+	margin-bottom: 0.4rem;
+}
+
+.callout details > summary {
+	color: var(--ink-2);
+	font-size: 14.5px;
+}
+
+/* ===== tables: rules across, none down ===== */
+
+.folio .table-scroll {
+	margin: 1.7rem 0 2rem;
+	border: 0;
+	border-radius: 0;
+	border-top: 1px solid var(--hair-strong);
+	border-bottom: 1px solid var(--hair-strong);
+}
+
+.folio .table-scroll :is(th, td) {
+	padding: 9px 20px 9px 0;
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio .table-scroll :is(th, td):last-child {
+	padding-right: 0;
+}
+
+.folio .table-scroll th {
+	background: var(--bg);
+}
+
+/* a column's heading; a row's own heading is set as the row is */
+.folio .table-scroll thead th {
+	padding-block: 10px 8px;
+	border-bottom: 1px solid var(--hair-strong);
+	font: 500 10.5px / 1.5 var(--mono);
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.folio .table-scroll tbody :is(th, td) {
+	height: 38px;
+}
+
+.folio .table-scroll tbody tr:last-child :is(th, td) {
+	border-bottom: 0;
+}
+
+.folio .table-scroll tbody tr:hover :is(th, td) {
+	background: color-mix(in oklab, var(--ink) 2.5%, transparent);
+}
+
+.folio .keyword-table tr:target td {
+	background: color-mix(in oklab, var(--gold) 9%, transparent);
+}
+
+@media (min-width: 1281px) {
+	.folio .keyword-table th:first-child,
+	.folio .keyword-table th:last-child {
+		border-radius: 0;
+	}
+}
+
+/* ===== the API reference: a lexicon ===== */
+
+.folio .api-members {
+	margin: 1.7rem 0 2.2rem;
+	border-top: 1px solid var(--hair-strong);
+}
+
+.folio .api-row {
+	display: grid;
+	grid-template-columns: 15.5rem minmax(0, 1fr);
+	gap: 4px 28px;
+	align-items: baseline;
+	margin: 0;
+	padding: 15px 0 16px;
+	border: 0;
+	border-bottom: 1px solid var(--hair);
+	border-radius: 0;
+}
+
+.folio .api-row:last-child {
+	border-bottom-color: var(--hair-strong);
+}
+
+.folio .api-head {
+	display: grid;
+	gap: 3px;
+	min-width: 0;
+}
+
+.folio .prose .api-title {
+	margin: 0;
+	font: 400 16px / 1.5 var(--mono);
+	letter-spacing: 0;
+}
+
+.folio .prose .api-sig {
+	font-size: 16px;
+	overflow-wrap: anywhere;
+}
+
+.folio .api-group {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	font: 500 10px / 1.5 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.folio .api-body {
+	min-width: 0;
+}
+
+.folio .prose .api-body > :is(p, ul) {
+	margin: 0;
+	font-size: 15px;
+	line-height: 1.6;
+	color: var(--ink-2);
+}
+
+.folio .prose .api-body > * + :is(p, ul) {
+	margin-top: 5px;
+}
+
+.folio .prose .api-body > ul {
+	padding-left: 1.1rem;
+}
+
+.folio .prose .api-body li + li {
+	margin-top: 2px;
+}
+
+.folio .api-ex {
+	margin-top: 6px;
+}
+
+.folio .api-ex > summary {
+	font: 400 12px / 1.4 var(--mono);
+}
+
+.folio .api-ex > summary::before {
+	content: "+" / "";
+	width: 1ch;
+	margin-right: 7px;
+	color: var(--copper);
+	rotate: none;
+}
+
+.folio .api-ex[open] > summary::before {
+	content: "–" / "";
+	rotate: none;
+}
+
+/* an example is a plate as wide as the entry, not its second column */
+.folio .api-ex .cb {
+	margin: 12px 0 6px calc(-15.5rem - 28px);
+}
+
+/* ===== cards: an entry in a list, not a box ===== */
+
+.folio .card {
+	position: relative;
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: 4px 20px;
+	padding: 20px 0 21px;
+	border: 0;
+	border-radius: 0;
+	border-top: 1px solid var(--hair);
+	background: none;
+}
+
+.folio .prose > .card + .card {
+	margin-top: 0;
+}
+
+.folio .prose > .card:last-of-type {
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio .card[data-link]:hover {
+	background: none;
+}
+
+.folio .card-kicker {
+	grid-column: 1 / -1;
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--copper);
+}
+
+.folio .card-title {
+	display: contents;
+	font: 500 1.45rem / 1.25 var(--serif);
+	letter-spacing: -0.01em;
+	color: var(--ink);
+}
+
+.folio .card-arrow {
+	grid-area: 2 / 2;
+	align-self: center;
+	font-family: var(--sans);
+	font-size: 1rem;
+	color: var(--copper);
+}
+
+.folio .card[data-link]:hover .card-arrow {
+	color: var(--gold);
+}
+
+.folio .card-description {
+	grid-column: 1;
+	max-width: 36rem;
+	font-size: 15px;
+}
+
+.folio .prose > .card:first-child {
+	padding-top: 6px;
+	border-top: 0;
+}
+
+/* ===== figures: charts and the live precompiler ===== */
+
+/* a chart is a figure between two rules, like a table */
+.folio .claim-chart,
+.folio .size-chart {
+	padding: 18px 0 20px;
+	border: 0;
+	border-top: 1px solid var(--hair-strong);
+	border-bottom: 1px solid var(--hair);
+	border-radius: 0;
+	background: none;
+}
+
+.folio .cc-title,
+.folio .size-chart figcaption > :first-child {
+	font: 500 1.3rem / 1.25 var(--serif);
+	letter-spacing: -0.008em;
+	color: var(--ink);
+}
+
+.folio .cc-unit {
+	font: 400 11.5px / 1.5 var(--mono);
+}
+
+.folio .cc-bar {
+	height: 1.25rem;
+	border-radius: 1px;
+}
+
+.folio .cc-bar.is-clipped {
+	border-radius: 1px 0 0 1px;
+}
+
+.folio .sc-dot {
+	stroke: var(--bg);
+}
+
+/* the precompiler's two cards are plates, joined by the build step */
+.folio .compile {
+	margin: 1.9rem 0 2.1rem;
+}
+
+.folio .compile .code-card {
+	border: 1px solid var(--hair);
+	border-radius: var(--plate-r);
+	background: var(--code-bg);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+}
+
+.folio .compile .code-card > figcaption {
+	border-bottom-color: var(--hair);
+}
+
+.folio .compile .code-card > footer {
+	border-top-color: var(--hair);
+}
+
+.folio .compile-pipe {
+	height: 44px;
+}
+
+/* a step's number is a numeral in the copy, not a badge */
+.folio .compile-step b {
+	display: inline;
+	width: auto;
+	height: auto;
+	border-radius: 0;
+	background: none;
+	font: 500 1.15rem / 1 var(--serif);
+	color: var(--gold);
+}
+
+.folio .compile-step b::after {
+	content: ".";
+}
+
+/* the benchmark's switches are labels on a rule, like tabs */
+.folio .bench .seg {
+	gap: 2px;
+	padding: 0;
+	border: 0;
+	border-bottom: 1px solid var(--hair);
+	border-radius: 0;
+	background: none;
+}
+
+.folio .bench .seg button {
+	position: relative;
+	padding: 10px 10px;
+	border-radius: 0;
+	font-size: 12px;
+}
+
+.folio .bench .seg button[aria-checked="true"] {
+	background: none;
+	box-shadow: none;
+}
+
+.folio .bench .seg button[aria-checked="true"]::after {
+	content: "";
+	position: absolute;
+	inset: auto 10px -1px;
+	height: 1px;
+	background: var(--gold);
+}
+
+.folio .bench .b-tip {
+	border-color: var(--rule);
+	border-radius: 3px;
+	box-shadow: var(--shadow-deep);
+}
+
+.folio .bench .table-scroll {
+	border-inline: 0;
+}
+
+.folio .bench .b-table thead th {
+	background: var(--bg);
+}
+
+.folio .bench .b-title {
+	font: 500 1.22rem / 1.25 var(--serif);
+	letter-spacing: -0.006em;
+}
+
+/* a panel's verdict is a note beside its title, not a badge */
+.folio .bench .b-pill {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	font: italic 400 14.5px / 1.3 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.folio .bench .b-pill.is-loss {
+	color: var(--ink);
+}
+
+.folio .bench :is(.pre-tag, .draft) {
+	border-radius: 2px;
+}
+
+.folio .compile-pipe-tag,
+.folio .compile-act,
+.folio .compile-try,
+.folio .prose .compile details.compile-helpers > summary {
+	border-radius: 2px;
+}
+
+/* the 2.0 post's switch over its demo: a label on a plate, where
+   components/Button.tsx draws a glowing pill */
+.folio .prose .glow-btn,
+.folio .prose .glow-btn:hover {
+	padding: 7px 11px;
+	border: 1px solid var(--hair-strong);
+	border-radius: 2px;
+	background: var(--raised);
+	box-shadow: none;
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	font: 400 12px / 1.2 var(--mono);
+	color: var(--ink-2);
+	text-shadow: none;
+	translate: none;
+}
+
+.folio .prose .glow-btn:hover {
+	border-color: var(--gold);
+	color: var(--ink);
+}
+
+/* ===== the turn of the page ===== */
+
+.pager {
+	position: relative;
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 40px;
+	margin-top: 5.5rem;
+	padding-top: 22px;
+	border-top: 1px solid var(--rule);
+}
+
+.pager::before {
+	left: calc(50% - 2.5px);
+	top: -3px;
+}
+
+.pg {
+	display: grid;
+	align-content: start;
+	gap: 6px;
+	min-width: 0;
+}
+
+.pg.next {
+	grid-column: 2;
+	justify-items: end;
+	text-align: right;
+}
+
+.pg-dir {
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.pg-arrow {
+	display: inline-block;
+	color: var(--copper);
+	transition: translate var(--t-micro) var(--ease-out);
+}
+
+.pg.prev:hover .pg-arrow {
+	translate: -3px 0;
+}
+
+.pg.next:hover .pg-arrow {
+	translate: 3px 0;
+}
+
+.pg-title {
+	font: 500 1.4rem / 1.25 var(--serif);
+	letter-spacing: -0.01em;
+	color: var(--ink);
+	transition: color var(--t-micro);
+}
+
+.pg:hover .pg-title {
+	color: var(--gold);
+}
+
+.page-foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px 24px;
+	margin-top: 4rem;
+}
+
+.imprint {
+	margin: 0;
+	font: italic 400 13.5px / 1.5 var(--serif-italic);
+	color: var(--ink-3);
+}
+
+/* ===== the outline bar, where there is no margin ===== */
+
+.mtoc {
+	display: none;
+	position: sticky;
+	top: var(--top);
+	z-index: var(--z-sticky-sub);
+	flex: none;
+	background: var(--bg);
+}
+
+.mtoc-btn {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	width: 100%;
+	height: 42px;
+	padding: 0 var(--gutter);
+	font-size: 14px;
+	text-align: left;
+	cursor: pointer;
+}
+
+.mtoc::after {
+	content: "";
+	position: absolute;
+	inset: auto var(--gutter) 0;
+	height: 1px;
+	background: var(--line);
+}
+
+.mtoc-label {
+	flex: none;
+	font: 500 10.5px / 1 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
+.mtoc-current {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font: italic 400 15.5px / 1.3 var(--serif-italic);
+	color: var(--ink);
+}
+
+.mtoc-btn svg {
+	flex: none;
+	width: 15px;
+	height: 15px;
+	color: var(--ink-3);
+	transition: rotate var(--t-micro) var(--ease-out);
+}
+
+.mtoc-btn[aria-expanded="true"] svg {
+	rotate: 180deg;
+}
+
+.mtoc-list {
+	position: absolute;
+	left: 0;
+	right: 0;
+	top: 100%;
+	z-index: 1;
+	max-height: 56vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	list-style: none;
+	margin: 0;
+	padding: 8px calc(var(--gutter) - 10px) 14px;
+	background: var(--surface);
+	border-bottom: 1px solid var(--rule);
+	box-shadow: var(--shadow-deep);
+	counter-reset: toc;
+}
+
+.mtoc-list:not([hidden]) {
+	animation: pop-in var(--t-pop-in) var(--ease-pop);
+}
+
+.mtoc-list li:not(.sub) {
+	counter-increment: toc;
+}
+
+.mtoc-list a {
+	position: relative;
+	display: flex;
+	align-items: center;
+	min-height: 40px;
+	padding: 0 10px 0 44px;
+	color: var(--ink-2);
+	font-size: 15px;
+	line-height: 1.3;
+}
+
+.mtoc-list li:not(.sub) a::before {
+	content: counter(toc, upper-roman) / "";
+	position: absolute;
+	left: 10px;
+	font: 500 11.5px / 1 var(--serif);
+	letter-spacing: 0.06em;
+	color: var(--copper);
+}
+
+.mtoc-list .sub a {
+	padding-left: 60px;
+	color: var(--ink-3);
+	font-size: 14.5px;
+}
+
+.mtoc-list a[aria-current] {
+	color: var(--ink);
+	font-weight: 650;
+}
+
+/* how far through the page, drawn over the bar's rule in brass */
+.mtoc-progress {
+	position: absolute;
+	inset: auto var(--gutter) 0;
+	z-index: 1;
+	height: 1px;
+	background: var(--gold);
+	transform-origin: left;
+	scale: var(--progress, 0) 1;
+}
+
+/* ===== over the page: quickinfo, completions and search =====
+   These render outside .folio (app/layout.tsx), so they are matched from the
+   root: plates like the rest, with no glow and no blur. */
+
+/* ArkLight's floating panels are cut from the page's own stock: vellum a
+   shade lighter than the plates, not white */
+html:has(.folio)[data-theme="light"] {
+	--raised: #fefcf1;
+}
+
+html:has(.folio) .qi {
+	padding: 11px 15px;
+	border-color: color-mix(in oklab, var(--sky) 30%, transparent);
+	border-radius: 3px;
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
+}
+
+html:has(.folio) .qi .twoslash-popup-docs {
+	border-top-color: var(--line);
+}
+
+html:has(.folio) .twoslash-completion-list {
+	border-color: var(--rule);
+	border-radius: 3px;
+	box-shadow: var(--shadow-deep);
+}
+
+html:has(.folio) dialog.search {
+	border: 1px solid var(--rule);
+	border-radius: 4px;
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 5px color-mix(in oklab, var(--bg) 55%, transparent);
+}
+
+/* a veil in the board's own colour, so the page fades rather than dims */
+html:has(.folio) dialog.search::backdrop {
+	background: color-mix(in oklab, var(--sunk) 74%, transparent);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+html:has(.folio) .search-input {
+	height: 60px;
+	padding: 0 20px;
+}
+
+html:has(.folio) .search-input input {
+	font-size: 18px;
+}
+
+/* scopes are labels on the rule, as tabs are: the chosen one underscored */
+html:has(.folio) .search-scope {
+	gap: 4px;
+	padding: 0 14px;
+}
+
+html:has(.folio) .search-scope button {
+	position: relative;
+	height: 38px;
+	padding: 0 8px;
+	border: 0;
+	border-radius: 0;
+	font: 400 12px / 1 var(--mono);
+}
+
+html:has(.folio) .search-scope button[aria-checked="true"] {
+	background: none;
+	color: var(--ink);
+	font-weight: 400;
+}
+
+html:has(.folio) .search-scope button[aria-checked="true"]::after {
+	content: "";
+	position: absolute;
+	inset: auto 8px 0;
+	height: 1px;
+	background: var(--gold);
+}
+
+html:has(.folio) .search-results {
+	padding: 8px;
+}
+
+html:has(.folio) .sr-group {
+	padding: 12px 12px 5px;
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+}
+
+html:has(.folio) .sr-item a {
+	padding: 9px 12px;
+	border-radius: 2px;
+}
+
+html:has(.folio) .sr-item[aria-selected="true"] a {
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--gold) 22%, transparent);
+}
+
+html:has(.folio) .sr-kind {
+	border: 0;
+	color: var(--copper);
+}
+
+html:has(.folio) .search kbd,
+html:has(.folio) .ledger-search kbd {
+	border-radius: 2px;
+}
+
+html:has(.folio) .search-foot {
+	padding: 10px 20px;
+}
+
+/* ===== narrower desktops: everything draws in ===== */
+
+@media (max-width: 1360px) {
+	.folio {
+		--ledger: 264px;
+		--marginw: 204px;
+		--gutter: 48px;
+		--col-gap: 44px;
+	}
+
+	.ledger-head,
+	.ledger-scroll {
+		padding-left: 24px;
+	}
+
+	.ledger-search,
+	.volumes,
+	.ledger-foot {
+		margin-inline: 24px;
+	}
+}
+
+/* ===== tablet: no margin; the outline is a bar under the running head ===== */
+
+@media (max-width: 1180px) {
+	/* anchors land below the outline bar too */
+	html:has(.mtoc) {
+		scroll-padding-top: calc(var(--top) + 42px + 24px);
+	}
+
+	.folio {
+		--ledger: 248px;
+		--gutter: 40px;
+	}
+
+	.spread {
+		display: block;
+	}
+
+	.running-in,
+	.spread {
+		max-width: calc(46rem + 2 * var(--gutter));
+	}
+
+	.margin {
+		display: none;
+	}
+
+	.mtoc {
+		display: block;
+	}
+
+	.mtoc-btn,
+	.mtoc-list {
+		max-width: calc(46rem + 2 * var(--gutter));
+		margin-inline: auto;
+	}
+
+	.mtoc::after,
+	.mtoc-progress {
+		inset-inline: max(var(--gutter), calc(50% - 23rem));
+	}
+
+	.docs-main {
+		padding-top: 44px;
+	}
+
+	.page-foot .colophon {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px 20px;
+	}
+}
+
+/* the narrowest ledger still fits its three links on one line */
+@media (min-width: 901px) and (max-width: 1180px) {
+	.ledger-links {
+		column-gap: 11px;
+		font-size: 12.5px;
+	}
+}
+
+/* ===== phone: the ledger is a drawer, the running head holds its controls ===== */
+
+@media (max-width: 900px) {
+	html:has(.folio) {
+		--top: 52px;
+	}
+
+	.folio {
+		--gutter: 20px;
+		display: block;
+		font-size: 16px;
+	}
+
+	.ledger {
+		position: fixed;
+		inset: 0 auto 0 0;
+		z-index: var(--z-drawer);
+		width: min(336px, 88vw);
+		translate: -102% 0;
+		visibility: hidden;
+		font-size: 15.5px;
+		transition:
+			translate var(--t-drawer) var(--ease-out),
+			visibility 0s var(--t-drawer);
+	}
+
+	.ledger[data-open] {
+		translate: 0 0;
+		visibility: visible;
+		box-shadow: var(--shadow-drawer);
+		transition: translate var(--t-drawer) var(--ease-out);
+	}
+
+	.ledger-head {
+		height: 60px;
+		padding-right: 12px;
+	}
+
+	.ledger-theme {
+		display: none;
+	}
+
+	.ledger-close {
+		display: grid;
+	}
+
+	.ledger-search {
+		height: 44px;
+	}
+
+	.vol-list a {
+		min-height: 44px;
+		align-items: center;
+	}
+
+	.ledger-index a {
+		min-height: 42px;
+		align-items: center;
+	}
+
+	.ledger-index .sub {
+		min-height: 38px;
+		font-size: 14.5px;
+	}
+
+	.ledger-links a {
+		min-height: 40px;
+	}
+
+	.scrim {
+		display: block;
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-scrim);
+		background: var(--scrim);
+		opacity: 0;
+		visibility: hidden;
+		transition:
+			opacity var(--t-ui) ease-out,
+			visibility 0s var(--t-ui);
+	}
+
+	.scrim[data-open] {
+		opacity: 1;
+		visibility: visible;
+		transition: opacity var(--t-ui) ease-out;
+	}
+
+	.running-in {
+		gap: 2px;
+		padding: 0 8px 0 6px;
+	}
+
+	.running-in::after,
+	.running-boat {
+		inset-inline: 0;
+	}
+
+	/* small enough to pass under the head's icons without touching them */
+	.running .boat svg {
+		height: 12px;
+	}
+
+	.running .brand {
+		display: inline-flex;
+		margin: 0 auto 0 4px;
+	}
+
+	.running-title {
+		display: none;
+	}
+
+	.running-theme {
+		display: grid;
+		width: 40px;
+		height: 40px;
+		color: var(--ink-2);
+	}
+
+	/* icon only: the head has no room for words */
+	.cp-main .copy-label,
+	.cp-more {
+		display: none !important;
+	}
+
+	.copy-page {
+		height: 40px;
+		color: var(--ink-2);
+	}
+
+	.cp-main {
+		width: 40px;
+		justify-content: center;
+	}
+
+	.cp-main .copy-face svg {
+		width: 16px;
+		height: 16px;
+	}
+
+	.docs-main {
+		padding: 34px 0 56px;
+	}
+
+	.chapter-head {
+		margin-bottom: 2rem;
+	}
+
+	.chapter-head h1 {
+		font-size: 2.5rem;
+	}
+
+	.chapter-lede {
+		font-size: 1.22rem;
+	}
+
+	.chapter-rule {
+		margin-top: 26px;
+	}
+
+	.folio .prose h2 {
+		margin-top: 3rem;
+		font-size: 1.7rem;
+	}
+
+	.folio .prose h3 {
+		font-size: 1.28rem;
+	}
+
+	/* the gutter is the page's own margin here, so a section's link is set to
+	   fit it, on a line as tall as the heading's first */
+	.folio .prose > h2 > .anchor {
+		left: -16px;
+		padding: 0;
+		font: 400 14px / 1.972rem var(--mono);
+	}
+
+	.running .tb-search {
+		margin-left: 0;
+	}
+
+	/* code runs edge to edge, so it has no mat to sit on */
+	.folio .prose > .cb,
+	.folio .prose > .tabs .cb {
+		margin-inline: -20px;
+		border-inline: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+
+	.folio .prose > .tabs > .tabs-bar {
+		margin-inline: -20px;
+		padding-inline: 14px;
+	}
+
+	/* a panel that opens on code hangs it from the tabs' rule */
+	.folio .prose > .tabs > .tab-panel > .cb:first-child {
+		margin-top: 0;
+		border-top: 0;
+	}
+
+	.folio .cb pre.shiki {
+		--pre-x: 20px;
+	}
+
+	.folio .api-row {
+		display: block;
+		margin-inline: 0;
+		padding: 14px 0 15px;
+	}
+
+	.folio .api-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 12px;
+		margin-bottom: 4px;
+	}
+
+	.folio .api-ex .cb {
+		margin-inline: -20px;
+		box-shadow: none;
+	}
+
+	.pager {
+		grid-template-columns: 1fr;
+		gap: 22px;
+		margin-top: 4rem;
+	}
+
+	.pager::before {
+		left: 0;
+	}
+
+	.pg.next {
+		grid-column: auto;
+	}
+
+	.page-foot {
+		margin-top: 3rem;
+	}
+}
+
+@media (pointer: coarse) {
+	.colophon a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 44px;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ledger,
+	.ledger[data-open],
+	.scrim,
+	.scrim[data-open],
+	.toc-mark,
+	.running-chapter,
+	.running[data-scrolled] .running-chapter {
+		transition: none;
+	}
+
+	.running-chapter {
+		translate: none;
+	}
+
+	.pg:hover .pg-arrow,
+	.notice a:hover .notice-arrow {
+		translate: none;
+	}
+}
