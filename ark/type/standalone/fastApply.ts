@@ -1532,17 +1532,21 @@ const writeStepObjectFastApply = (
 				.join(" ")
 			const skipDeclared =
 				declaredCases ? `switch (_k) { ${declaredCases} continue }` : ""
-			const isTerminalUndeclared = obj.undeclaredStep === steps.length
+			const isTerminalUndeclared =
+				firstIssue || obj.undeclaredStep === steps.length
 			const retSingle = isTerminalUndeclared ? -obj.singleStep : obj.singleStep
 			const uExpected = obj.undeclaredSite?.description ?? "removed"
 			const uMsg = messageOf({ code: "undeclared", expected: uExpected })
 			const isDefaultRem = uExpected === "removed" && uMsg === "must be removed"
+			const keyVar = firstIssue ? "_k" : "_uk"
 			const setCall =
 				isDefaultRem ?
-					"runtime.setFastUndeclared(_uk, d)"
-				:	"runtime.setFastUndeclared(_uk)"
+					`runtime.setFastUndeclared(${keyVar}, d)`
+				:	`runtime.setFastUndeclared(${keyVar})`
 			ckFns.push(
-				`const ${uFnName} = d => {\nlet _uk; for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { if (_uk !== void 0) return ${obj.undeclaredStep}; _uk = _k } } if (_uk !== void 0) { ${setCall}; return ${retSingle} }\nreturn 0\n}`
+				firstIssue ?
+					`const ${uFnName} = d => {\nfor (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { ${setCall}; return ${retSingle} } }\nreturn 0\n}`
+				:	`const ${uFnName} = d => {\nlet _uk; for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { if (_uk !== void 0) return ${obj.undeclaredStep}; _uk = _k } } if (_uk !== void 0) { ${setCall}; return ${retSingle} }\nreturn 0\n}`
 			)
 		}
 		const lines: string[] = [
@@ -1814,7 +1818,7 @@ const writeStepObjectFastApply = (
 					prefixSlots[u.singleStepId] = JSON.stringify(keys)
 			}
 			const nextStep = u.stepId + 1
-			const hasNext = nextStep <= steps.length
+			const hasNext = !firstIssue && nextStep <= steps.length
 			const nextIsRootUndeclared =
 				hasNext &&
 				nextStep === steps.length &&

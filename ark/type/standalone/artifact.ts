@@ -3206,10 +3206,12 @@ return namespace`
 							refinedPatEl ?
 								`for (let i = 0, len = data.length; i < len; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
 							:	`for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i`
+						const isFirstCtx = passedCtx === ", runtime.FirstIssues"
 						const fastFn =
-							passedCtx ?
-								"runtime.unreadFastCallErrors"
-							:	"runtime.unreadFastCall"
+							isFirstCtx ? "runtime.unreadFastFirst"
+							: passedCtx ? "runtime.unreadFastCallErrors"
+							: "runtime.unreadFastCall"
+						const fastCtx = isFirstCtx ? "" : passedCtx
 						return [
 							this.emitApplier({
 								readsAllows,
@@ -3218,9 +3220,9 @@ return namespace`
 	${rejectedLoop}
 }${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }`,
 								apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${fastFn}(_fw, data, 0, args[0], args[1], onFail${passedCtx})
+	if (!Array.isArray(data)) return ${fastFn}(_fw, data, 0, args[0], args[1], onFail${fastCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : ${fastFn}(_fw, data, i, args[0], args[1], onFail${passedCtx})
+	return i === undefined ? data : ${fastFn}(_fw, data, i, args[0], args[1], onFail${fastCtx})
 }`,
 								args,
 								local
@@ -3407,14 +3409,18 @@ return namespace`
 						)
 					:	undefined
 				if (fast) {
+					const isFirstCtx = passedCtx === ", runtime.FirstIssues"
 					const fastFn =
-						passedCtx ? "runtime.unreadFastCallErrors"
+						isFirstCtx ?
+							fast.usesUndeclared ?
+								"runtime.unreadFastFirstUndeclared"
+							:	"runtime.unreadFastFirst"
+						: passedCtx ? "runtime.unreadFastCallErrors"
 						: fast.usesUndeclared ? "runtime.unreadFastUndeclared"
 						: "runtime.unreadFastCall"
+					const fastCtx = isFirstCtx ? "" : passedCtx
 					const failTail =
-						unconfigured ?
-							passedCtx && `, null${passedCtx}`
-						:	`, onFail${passedCtx}`
+						unconfigured ? fastCtx && `, null${fastCtx}` : `, onFail${fastCtx}`
 					if (fast.stepCheck) {
 						return [
 							this.emitApplier({

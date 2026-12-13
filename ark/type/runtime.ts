@@ -1834,6 +1834,9 @@ export const unreadFastErrors = (
 const FastArkErrors: FastUnreadClass = /* @__PURE__ */ (() =>
 	fastUnreadOf(ArkErrors))()
 
+const FastFirstIssues: FastUnreadClass = /* @__PURE__ */ (() =>
+	fastUnreadOf(FirstIssues))()
+
 const finishFastCall = (
 	errors: ArkErrors,
 	pipedFromCtx: Traversal | undefined,
@@ -1874,6 +1877,48 @@ export const unreadFastUndeclared = (
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
 	const errors = new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner)
+	fastKey = undefined
+	fastOwner = undefined
+	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+		:	errors
+}
+
+export const unreadFastFirst = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null
+): unknown => {
+	const errors = new FastFirstIssues(
+		data,
+		walkers,
+		startIdx,
+		undefined,
+		undefined
+	)
+	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+		:	errors
+}
+
+export const unreadFastFirstUndeclared = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null
+): unknown => {
+	const errors = new FastFirstIssues(
+		data,
+		walkers,
+		startIdx,
+		fastKey,
+		fastOwner
+	)
 	fastKey = undefined
 	fastOwner = undefined
 	return pipedFromCtx || callOnFail !== undefined || onFail ?
@@ -1950,18 +1995,18 @@ const firstIssueSlow = (errors: ArkErrors): WrittenIssue => {
  * on ArkErrors in young-generation allocation (reusing an old-space scratch
  * triggers remembered-set write barriers on every push).
  */
+const fastFirstIssue = (u: ArkErrors & UnreadFields): WrittenIssue =>
+	u._1 ??
+	(u._f ?
+		(u._f[0] as WrittenIssue)
+	:	(u._1 =
+			u._o !== undefined ?
+				undeclaredIssueOf(u._o, u._k!, u._w!.p!, u._i!)
+			:	(u._w!.c(u._d, undefined, u._i!, u._k) ?? invalidFallback(u._d))))
+
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
-	const unread = errors as ArkErrors & UnreadFields
-	if (unread._1) return unread._1
-	const w = unread._w
-	if (w && !unread._f) {
-		return (unread._1 =
-			unread._o !== undefined ?
-				undeclaredIssueOf(unread._o, unread._k!, w.p!, unread._i!)
-			:	(w.c(unread._d, undefined, unread._i!, unread._k) ??
-				invalidFallback(unread._d)))
-	}
-	return firstIssueSlow(errors)
+	const u = errors as ArkErrors & UnreadFields
+	return u._w ? fastFirstIssue(u) : firstIssueSlow(errors)
 }
 
 // errors "none"'s failure, its one issue built once read
