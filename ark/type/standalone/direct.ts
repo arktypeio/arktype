@@ -1032,12 +1032,10 @@ const writeDirectDelFused = (
 			}
 		}
 	}
-	if (!writes.length)
-		return wrapChildFns(
-			`d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
-		)
 	return wrapChildFns(
-		`d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
+		!writes.length ?
+			`d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
+		:	`d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
 	)
 }
 
