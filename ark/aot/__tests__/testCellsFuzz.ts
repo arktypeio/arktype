@@ -5,7 +5,7 @@
 // reaching a validator through one of `wrappers`. Observes each result, what
 // the call did to its input, and each predicate call in order.
 // ARK_CELLS_FUZZ=<count>[:<seed>]|twins|probes[:<prefix>]|catalog[:<wrapper>[:static|dynamic|query]]
-// [ARK_CELLS_FUZZ_HOSTS=esbuild,esbuild:smallest,split,split:smallest,vite,vite:smallest,chunks,chunks:smallest,modules,webpack,webpack:smallest,rspack,rspack:smallest,node,dev,emit]
+// [ARK_CELLS_FUZZ_HOSTS=esbuild,esbuild:fastest,split,split:fastest,vite,vite:fastest,chunks,chunks:fastest,modules,webpack,webpack:fastest,rspack,rspack:fastest,node,dev,emit]
 // [ARK_CELLS_FUZZ_FAILURES=<dir>] pnpm testCellsFuzz
 import { fromHere } from "@ark/fs"
 import { precompile } from "@ark/aot/unplugin"
@@ -31,7 +31,7 @@ const failureDir =
 	join(tmpdir(), "ark-cells-fuzz-failures")
 const hosts = (
 	process.env.ARK_CELLS_FUZZ_HOSTS ??
-	"esbuild,esbuild:smallest,split,split:smallest,vite,vite:smallest,chunks,chunks:smallest,modules,webpack,webpack:smallest,rspack,rspack:smallest,node,dev,emit"
+	"esbuild,esbuild:fastest,split,split:fastest,vite,vite:fastest,chunks,chunks:fastest,modules,webpack,webpack:fastest,rspack,rspack:fastest,node,dev,emit"
 ).split(",")
 
 // each is a module's `check`, % being the module's own number: the text of two

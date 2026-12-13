@@ -379,7 +379,8 @@ export const later = () => {
 						const { code, diagnostics } = precompile(
 							'import { configure, type } from "arktype"\n// @ark-runtime\nconfigure({ onUndeclaredKey: "delete" })\n// @ark-runtime\nexport const T = type({ name: process.argv[2] })',
 							{},
-							{ config: "/main.ts" }
+							// an island returns arktype's errors, as only a build writing them for speed does
+							{ config: "/main.ts", optimizeErrors: "speed" }
 						)
 						return [code, ...diagnostics.map(renderDiagnostic)]
 					})
@@ -553,7 +554,10 @@ export const Name = type("string")`,
 							"/b.ts":
 								'import { type } from "arktype"\nexport const B = type({ y: "number", x: "number" }).onUndeclaredKey("delete")'
 						}
-						const precompiler = new Precompiler(memoryHost(files))
+						// written for speed, which declares each key's place before filling it
+						const precompiler = new Precompiler(memoryHost(files), {
+							preset: "fastest"
+						})
 						const built: Record<string, string[]> = {}
 						for (const path of paths) {
 							const { code, modules } = precompiler.precompile(

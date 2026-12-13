@@ -563,16 +563,20 @@ console.log(describe(User))
 
 export const User = type({ name: "string" })
 `
-		const { precompiler } = await scannedFrom({
-			"/node_modules/describe/index.js": `export const describe = schema => schema.expression
+		// compiled for speed, as the validator below is written
+		const { precompiler } = await scannedFrom(
+			{
+				"/node_modules/describe/index.js": `export const describe = schema => schema.expression
 `,
-			"/user.ts": user,
-			"/main.ts": `import { describe } from "describe"
+				"/user.ts": user,
+				"/main.ts": `import { describe } from "describe"
 import { User } from "./user.ts"
 
 console.log(describe(User))
 `
-		})
+			},
+			{ preset: "fastest" }
+		)
 		const written = precompiler.precompile(user, "/user.ts", undefined, "test")
 		// as a plugin ahead of arktype's moves its sites
 		const rewritten = precompiler.precompile(

@@ -20,6 +20,9 @@ const conditions = ["ark-ts", "production"]
 
 type Files = Record<string, string>
 
+// what a build for speed writes, which some cases read as their subject
+const fastest = { preset: "fastest" } as const
+
 const fixture = (name: string, files: Files) =>
 	writeFixture(files, tempPath("cells", name))
 
@@ -195,10 +198,12 @@ abc,x,abc,x,abcd,y
 
 		it("declares what's above a narrow once, as what's above a keyword, besides the narrow's own", async () => {
 			const narrowed = await esbuildBundle(
-				fixture("narrowed", app(`type("string").narrow(s => s.length > 2)`))
+				fixture("narrowed", app(`type("string").narrow(s => s.length > 2)`)),
+				fastest
 			)
 			const unheld = await esbuildBundle(
-				fixture("unheld", app(`type("string > 2")`))
+				fixture("unheld", app(`type("string > 2")`)),
+				fastest
 			)
 			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld))
 			attest(behaviorOf(narrowed))
@@ -346,7 +351,11 @@ console.log(String(Read({ name: "x" })))
 		}
 
 		it("names what's undefined as a factory's check would", async () => {
-			const js = await esbuildBundle(fixture("cycleMessage", cycle("a")))
+			// a build for speed names what each validator reads
+			const js = await esbuildBundle(
+				fixture("cycleMessage", cycle("a")),
+				fastest
+			)
 			attest(behaviorOf(js)).snap(
 				"Error: `Name` is undefined, but was precompiled as the Type it was at build"
 			)
@@ -1307,13 +1316,13 @@ console.log(T.allows({ x: "a" }), Other.allows(1))
 		})
 
 		it("is nothing where no read compares it", async () => {
-			const js = await esbuildBundle(root)
+			const js = await esbuildBundle(root, fastest)
 			attest(behaviorOf(js)).equals("true true\n")
 			attest(/^var Other = [^"]*$/m.test(js)).equals(true)
 		})
 
 		it("is compared where a read of a holder does", async () => {
-			const js = await esbuildBundle(root)
+			const js = await esbuildBundle(root, fastest)
 			// a write the build couldn't see, as code it doesn't read may make
 			const written = js.replace(/^var T = /m, "H.a = Other\n$&")
 			attest(behaviorOf(written)).equals(

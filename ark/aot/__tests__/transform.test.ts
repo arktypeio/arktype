@@ -2,9 +2,11 @@ import { attest, contextualize } from "@ark/attest"
 import { fromHere } from "@ark/fs"
 import {
 	createNodeHost,
-	precompileModule,
-	Precompiler,
-	renderDiagnostic
+	precompileModule as precompileModuleWith,
+	Precompiler as PrecompilerWith,
+	renderDiagnostic,
+	type PrecompileHost,
+	type PrecompileOptions
 } from "@ark/aot"
 import { scope, type } from "arktype"
 import { checkArity } from "arktype/internal/runtime.ts"
@@ -14,9 +16,41 @@ import {
 	inFreshProcess,
 	memoryHost,
 	normalized,
-	precompile,
-	precompileProgram
+	precompile as precompileWith,
+	precompileProgram as precompileProgramWith
 } from "./utils.ts"
+
+// each case reads what a build for speed writes, each validator created at
+// its first call, as "fastest" builds. Options a case sets override it
+const fastest = (opts?: PrecompileOptions): PrecompileOptions => ({
+	preset: "fastest",
+	...opts
+})
+
+class Precompiler extends PrecompilerWith {
+	constructor(host: PrecompileHost, opts?: PrecompileOptions) {
+		super(host, fastest(opts))
+	}
+}
+
+const precompileModule = (
+	source: string,
+	id: string,
+	host: PrecompileHost,
+	opts?: PrecompileOptions
+) => precompileModuleWith(source, id, host, fastest(opts))
+
+const precompile = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => precompileWith(source, files, fastest(opts))
+
+const precompileProgram = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => precompileProgramWith(source, files, fastest(opts))
 
 // a module building alone bakes each into its exports, which a test of how it
 // creates them doesn't read

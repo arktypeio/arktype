@@ -910,7 +910,8 @@ contextualize(function (this: Mocha.Suite) {
 	})
 
 	describe("scan", () => {
-		// a pruned production build, or the message it fails with
+		// a pruned production build, or the message it fails with, written for
+		// speed so each validator keeps its name in the code it writes
 		const built = async (
 			dir: string,
 			plugins: VitePlugin[] = [],
@@ -926,7 +927,10 @@ contextualize(function (this: Mocha.Suite) {
 					configFile: false,
 					logLevel: "silent",
 					mode: "production",
-					plugins: [...plugins, precompile.vite({ cwd: dir, conditions })],
+					plugins: [
+						...plugins,
+						precompile.vite({ cwd: dir, conditions, preset: "fastest" })
+					],
 					resolve: {
 						alias,
 						conditions: [...conditions, ...defaultClientConditions],
@@ -1106,7 +1110,7 @@ await build({
 	logLevel: "silent",
 	mode: "production",
 	plugins: [
-		precompile.vite({ cwd: ${JSON.stringify(dir)}, conditions: ["ark-ts"] }),
+		precompile.vite({ cwd: ${JSON.stringify(dir)}, conditions: ["ark-ts"], preset: "fastest" }),
 		{ name: "kill", transform: (code, id) => { if (id.endsWith("admin.ts")) process.kill(process.pid, "SIGKILL") } }
 	],
 	resolve: { conditions: ["ark-ts", "module", "browser", "development|production"] },

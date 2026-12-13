@@ -178,7 +178,10 @@ export const Island = fromJsonSchema({ type: "array", uniqueItems: true })`
 				"9:24 accepted { a: 1 | 2, + (undeclared): reject } & isNonArray & hasOwnKeys",
 				"11:23 island"
 			])
-			attest(precompile(ok).diagnostics).equals([])
+			// an island returns ArkErrors only where errors are written for speed
+			attest(
+				precompile(ok, {}, { optimizeErrors: "speed" }).diagnostics
+			).equals([])
 
 			const unsupported = `import { fromJsonSchema } from "arktype"
 export const Unique = fromJsonSchema({ type: "array", uniqueItems: true })
@@ -1266,7 +1269,8 @@ export const Island = text(5)`,
 					{
 						"/fields.ts": `import { type } from "arktype"
 export const email = (max: number) => type(\`string.email <= \${max}\`)`
-					}
+					},
+					{ optimizeErrors: "speed" }
 				)
 			).snap([
 				"/main.ts:4:36  `text` is read outside a call the build precompiles\n  type(`0 < string <= ${max}`) (/main.ts:3:31) reads `max`, a parameter of text, so the build precompiles it at each call to text\n  Call text directly, with arguments the build can read, like literals and consts, so it precompiles each call.",
@@ -3479,7 +3483,8 @@ export const holder = { s: scope({ g: "string" }) }`)
 
 		it("packages reading arktype's nodes", () => {
 			attest(
-				diagnosticsOf(`import { arkToArbitrary } from "@ark/fast-check"
+				diagnosticsOf(
+					`import { arkToArbitrary } from "@ark/fast-check"
 import { ArkErrors, hasArkKind, Traversal } from "arktype/schema"
 import { type } from "arktype"
 const T = type({ a: "0" }).or({ a: "1" })
@@ -3487,7 +3492,10 @@ const check = (f: () => void) => f()
 check(() => console.log(arkToArbitrary(T as never), hasArkKind(T, "root")))
 console.log(T({}) instanceof ArkErrors, Traversal.name)
 // @ark-runtime
-const D = arkToArbitrary(type({ a: "0" }).or({ a: "1" }).internal as never)`)
+const D = arkToArbitrary(type({ a: "0" }).or({ a: "1" }).internal as never)`,
+					{},
+					{ optimizeErrors: "speed" }
+				)
 			).snap([
 				'/main.ts:6:25  `arkToArbitrary` is used outside a runtime island\n  @ark/fast-check reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
 				'/main.ts:6:53  `hasArkKind` is used outside a runtime island\n  arktype/schema reads the nodes arktype creates, which a standalone build replaces with validators\n  Read arktype\'s nodes in a definition marked // @ark-runtime, or build with runtime: "arktype".',
@@ -3528,12 +3536,16 @@ const T = type("string")`,
 
 		it("a locale outside a runtime island", () => {
 			attest(
-				diagnosticsOf(`import { de } from "arktype/locales/de"
+				diagnosticsOf(
+					`import { de } from "arktype/locales/de"
 import { type } from "arktype"
 const T = type("string")
 console.log(T.assert, de.tag)
 // @ark-runtime
-const D = type("string")(1).summaryIn(de)`)
+const D = type("string")(1).summaryIn(de)`,
+					{},
+					{ optimizeErrors: "speed" }
+				)
 			).snap([
 				"/main.ts:4:23  `de` is used outside a runtime island\n  arktype/locales/de writes arktype's errors in a locale, which needs the description writers of arktype's nodes, so a standalone validator writes its errors only in en\n  Write errors in a locale in a definition marked // @ark-runtime, or build with runtime: \"arktype\"."
 			])

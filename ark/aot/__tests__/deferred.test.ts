@@ -17,6 +17,9 @@ import {
 // arktype's packages resolve to their source in this repo
 const conditions = ["ark-ts", "production"]
 
+// a validator's creation is deferred only where the build is lazy, as "fastest" is
+const fastest = { preset: "fastest" } as const
+
 const typesOf = (count: number, from = 0) =>
 	Array.from(
 		{ length: count },
@@ -53,7 +56,13 @@ const bundleOf = async (
 		logLevel: "silent",
 		// read a module at a time, as a host written to no one function does
 		plugins: [
-			precompile.esbuild({ conditions, cwd: root, prune: false, ...opts })
+			precompile.esbuild({
+				...fastest,
+				conditions,
+				cwd: root,
+				prune: false,
+				...opts
+			})
 		]
 	})
 	return outputFiles[0].text
@@ -129,6 +138,7 @@ const answersOf = (
 	opts?: PrecompileOptions
 ) => {
 	const precompiler = new Precompiler(memoryHost(files), {
+		...fastest,
 		defers: "large",
 		...opts
 	})
@@ -183,7 +193,7 @@ const webpackRun = async (
 		// each run's cache is its own, as a build's options are
 		cache: false,
 		resolve: { extensions: [".ts", ".js", ".cjs"] },
-		plugins: [precompile.webpack({ cwd: root, ...opts }) as never]
+		plugins: [precompile.webpack({ ...fastest, cwd: root, ...opts }) as never]
 	})
 	const errors = await new Promise<string | undefined>(resolve =>
 		compiler.run((error, stats) =>
@@ -390,7 +400,9 @@ console.log(A.allows({}))
 				format: "esm",
 				conditions,
 				logLevel: "silent",
-				plugins: [precompile.esbuild({ conditions, cwd: root, ...opts })]
+				plugins: [
+					precompile.esbuild({ ...fastest, conditions, cwd: root, ...opts })
+				]
 			})
 			attest(
 				spawnSync(process.execPath, [join(outdir, "main.js")], {

@@ -384,12 +384,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # the default build and size builds, which write checkers, sampled on
-        # data the suites never pass them
+        # the default build, which writes checkers, eager and lazy, and the
+        # fastest preset's compiled one, sampled on data the suites never pass them
         options:
           - "{}"
-          - '{"optimize": "size"}'
-          - '{"preset": "smallest"}'
+          - '{"lazy": true}'
+          - '{"preset": "fastest"}'
     steps:
       - name: Checkout repo
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
