@@ -672,30 +672,32 @@ var engine = /* @__PURE__ */ (() => {
 		const path = pathOf2(ctx)
 		const len = ops.length
 		let i = 0
-		for (const k in data) {
-			if (i >= len) {
-				if (!removed) break
-				if (!hasOwn(data, k)) continue
-				path.push(k)
-				const stop = ctx._e(data[k], "undeclared", removed)
-				path.pop()
-				if (stop) return false
-				continue
+		if (!Array.isArray(data)) {
+			for (const k in data) {
+				if (i >= len) {
+					if (!removed) break
+					if (!hasOwn(data, k)) continue
+					path.push(k)
+					const stop = ctx._e(data[k], "undeclared", removed)
+					path.pop()
+					if (stop) return false
+					continue
+				}
+				const op = ops[i]
+				if (k !== op[0]) break
+				i++
+				const t = op[1]
+				const f = op[2]
+				const ktag = f >> 9
+				const v = data[k]
+				if (
+					ktag ? isK(ktag, v, t)
+					: f & 128 ? t(v)
+					: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+				)
+					continue
+				if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
 			}
-			const op = ops[i]
-			if (k !== op[0]) break
-			i++
-			const t = op[1]
-			const f = op[2]
-			const ktag = f >> 9
-			const v = data[k]
-			if (
-				ktag ? isK(ktag, v, t)
-				: f & 128 ? t(v)
-				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
-			)
-				continue
-			if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
 		}
 		if (i === len) return true
 		for (; i < len; i++) {
