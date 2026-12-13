@@ -171,7 +171,10 @@ const isTok = (v: unknown): boolean =>
 	pr.length > 0 &&
 	(v === undefined ? pr[0][4].length > 0 : pr[0][2].has(v as symbol))
 
-const un = (f: any): DirectCheck => f._ ?? f.allows ?? f
+// the factories a module's validators call as it loads are parenthesized
+// (kept by satisfies), which V8 compiles with the module rather than parsing
+// twice: once with it and again at their first call (shop's cold start 0.1ms)
+const un = ((f: any): DirectCheck => f._ ?? f.allows ?? f) satisfies Fn
 
 const errCount = (ctx: any): number => ctx.errN ?? ctx._.length
 
@@ -216,12 +219,12 @@ const dFail = (
 // through pr[0][3] so TurboFan never inlines probe into hot validators
 const coldF: readonly [typeof dF] = [dF]
 
-const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
+const dPure = ((f: DirectCheck, m: string, d?: string): DirectCheck => (
 	(f.m = m),
 	(f.p = 1),
 	d && (f.d = d),
 	f
-)
+)) satisfies Fn
 
 // registered by dDate so bundles without Date schemas tree-shake isValidDate
 let checkDate: ((v: Date) => boolean) | undefined
@@ -239,7 +242,7 @@ const primById: Record<string, DirectCheck> = {}
 // a leaf: its hot path takes only data (and the message a linked call
 // passes), so TurboFan inlines it whole, and failing calls never reach it
 // with a ctx to widen its feedback. .e reports its failure into a ctx
-const dLeaf = (
+const dLeaf = ((
 	f: DirectCheck,
 	code: ArkErrorCode,
 	desc: string,
@@ -254,13 +257,13 @@ const dLeaf = (
 		if (id) primById[id] = f
 	}
 	return dPure(f, m)
-}
+}) satisfies Fn
 
-const lenMax = (n: number, u: string) =>
-	`at most ${n} ${u}${n === 1 ? "" : "s"}`
+const lenMax = ((n: number, u: string): string =>
+	`at most ${n} ${u}${n === 1 ? "" : "s"}`) satisfies Fn
 
-const lenMin = (n: number, u: string) =>
-	n === 1 ? "non-empty" : `at least ${n} ${u}s`
+const lenMin = ((n: number, u: string): string =>
+	n === 1 ? "non-empty" : `at least ${n} ${u}s`) satisfies Fn
 
 const withCtxMsg = <t>(ctx: any, msg: string | undefined, fn: () => t): t => {
 	if (msg === undefined) return fn()
@@ -905,7 +908,7 @@ export const dDiv = ((
 export const dPt = ((re: RegExp, d = `matched by ${re.source}`): DirectCheck =>
 	dCheck("pattern", d, v => re.test(v))) satisfies Fn
 
-const dStr = (
+const dStr = ((
 	max?: number,
 	min?: number,
 	test?: RegExp | ((s: string) => boolean),
@@ -961,7 +964,7 @@ const dStr = (
 		f._lo = lo
 	}
 	return dPure(f, missDesc === 1 ? desc! : (missDesc ?? "a string"))
-}
+}) satisfies Fn
 
 export const dSPt = ((
 	test: RegExp | ((s: string) => boolean),
@@ -2115,23 +2118,23 @@ export const dNu = ((
 	return f
 }) satisfies Fn
 
-const unwrapCases = (cases: Record<string, DirectCheck | 1>) => {
+const unwrapCases = ((cases: Record<string, DirectCheck | 1>): void => {
 	for (const k in cases) cases[k] = un(cases[k])
-}
+}) satisfies Fn
 
 // the case a string discriminant picks, compared with each key rather than
 // read from cases, so no key of Object.prototype is a case, and cases stays
 // an object in fast mode, which setPrototypeOf(cases, null) made a dictionary
 // read at every call (parse discriminated 15.5ns, 7.4ns compared)
-const stringCaseOf = (
+const stringCaseOf = ((
 	cases: Record<string, DirectCheck | 1>,
-	keys = Object.keys(cases)
+	keys: string[] = Object.keys(cases)
 ): ((v: unknown) => DirectCheck | 1 | undefined) => {
 	const branches = keys.map(k => (cases[k] = un(cases[k])))
 	return v => {
 		for (let i = 0; i < keys.length; i++) if (keys[i] === v) return branches[i]
 	}
-}
+}) satisfies Fn
 
 export const dDom = ((
 	cases: Record<string, DirectCheck | 1>,
