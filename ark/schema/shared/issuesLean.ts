@@ -30,14 +30,16 @@ type WrittenIssue = ArkIssue & { message: string }
 
 type Keyed = Record<PropertyKey, unknown>
 
+// a walk adds issues in order, so each path is written from the last's, in
+// arrays young as this summary is, as each holds the strings it writes. A
+// bundle whose paths are only joined has nothing to remember, and joins
 const summaryOf = (issues: readonly ArkIssue[]): string => {
+	if (!(reportsIndices || bracketsKeys)) return issues.map(issueLineOf).join("\n")
 	let out = ""
-	// a walk adds issues in order, so each path is written from the last's,
-	// in arrays young as this summary is, as each holds the strings it writes
-	if ((reportsIndices || bracketsKeys) && issues.length > 1) pathMemo = [[], []]
+	if (issues.length > 1) pathMemo = [[], []]
 	for (let i = 0; i < issues.length; i++)
 		out += (i ? "\n" : "") + issueLineOf(issues[i])
-	if (reportsIndices || bracketsKeys) pathMemo = undefined
+	pathMemo = undefined
 	return out
 }
 
@@ -48,8 +50,12 @@ class ReadIssues implements FailureContext {
 	_: ArkIssue[] = []
 	/** @internal the path a fused traversal is at */
 	_p: PropertyKey[] = []
-	/** @internal set by a build or firstIssue asking for only the first issue */
-	failFast: true | undefined = undefined
+	/**
+	 * @internal set by a build or firstIssue asking for only the first issue:
+	 * FirstIssues' own field, read as missing on others, so a bundle without
+	 * them ships none
+	 */
+	declare failFast: true | undefined
 
 	/**
 	 * The number of issues.
@@ -152,7 +158,7 @@ const Issues: new () => Issues = (
 		class ArkErrors implements FailureContext {
 			_: ArkIssue[] = []
 			_p: PropertyKey[] = []
-			failFast: true | undefined = undefined
+			declare failFast: true | undefined
 
 			get count(): number {
 				return this._.length
