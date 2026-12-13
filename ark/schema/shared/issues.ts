@@ -214,15 +214,17 @@ const cacheKeySegs = (k: string): void => {
 
 const headSegOf = (k: PropertyKey): string => {
 	if (typeof k === "string") {
-		if (!bracketsKeys) return k
-		let s = headCache.get(k)
-		if (s === undefined) {
-			cacheKeySegs(k)
-			s =
-				headCache.get(k) ??
-				(identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		if (bracketsKeys) {
+			let s = headCache.get(k)
+			if (s === undefined) {
+				cacheKeySegs(k)
+				s =
+					headCache.get(k) ??
+					(identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+			}
+			return s
 		}
-		return s
+		return k
 	}
 	if (reportsIndices && typeof k === "number")
 		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
@@ -231,15 +233,17 @@ const headSegOf = (k: PropertyKey): string => {
 
 const nlHeadSegOf = (k: PropertyKey): string => {
 	if (typeof k === "string") {
-		if (!bracketsKeys) return "\n" + k
-		let s = nlHeadCache.get(k)
-		if (s === undefined) {
-			cacheKeySegs(k)
-			s =
-				nlHeadCache.get(k) ??
-				"\n" + (identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		if (bracketsKeys) {
+			let s = nlHeadCache.get(k)
+			if (s === undefined) {
+				cacheKeySegs(k)
+				s =
+					nlHeadCache.get(k) ??
+					"\n" + (identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+			}
+			return s
 		}
-		return s
+		return "\n" + k
 	}
 	if (reportsIndices && typeof k === "number")
 		return "\n" + (k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`)
@@ -248,15 +252,17 @@ const nlHeadSegOf = (k: PropertyKey): string => {
 
 const dotSegOf = (k: PropertyKey): string => {
 	if (typeof k === "string") {
-		if (!bracketsKeys) return "." + k
-		let s = dotCache.get(k)
-		if (s === undefined) {
-			cacheKeySegs(k)
-			s =
-				dotCache.get(k) ??
-				(identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`)
+		if (bracketsKeys) {
+			let s = dotCache.get(k)
+			if (s === undefined) {
+				cacheKeySegs(k)
+				s =
+					dotCache.get(k) ??
+					(identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`)
+			}
+			return s
 		}
-		return s
+		return "." + k
 	}
 	if (reportsIndices && typeof k === "number")
 		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
@@ -333,20 +339,30 @@ const multiSummaryOf = (issues: readonly ArkIssue[]): string => {
 }
 
 const summaryOf = (issues: readonly ArkIssue[]): string => {
-	if (issues.length === 1) {
-		const issue = issues[0]
-		if ((listsUnions && issue._l !== undefined) || issue.message !== undefined)
-			return issueLineOf(issue)
-		const p = issue.path
-		const len = p.length
-		if (len === 0) return messageOf(issue)
-		if (len === 1) return headSegOf(p[0]) + tailOf(issue)
-		if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
-		let out = headSegOf(p[0])
-		for (let i = 1; i < len; i++) out += dotSegOf(p[i])
-		return out + tailOf(issue)
+	if (reportsIndices || bracketsKeys) {
+		if (issues.length === 1) {
+			const issue = issues[0]
+			if (
+				(listsUnions && issue._l !== undefined) ||
+				issue.message !== undefined
+			)
+				return issueLineOf(issue)
+			const p = issue.path
+			const len = p.length
+			if (len === 0) return messageOf(issue)
+			if (len === 1) return headSegOf(p[0]) + tailOf(issue)
+			if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
+			let out = headSegOf(p[0])
+			for (let i = 1; i < len; i++) out += dotSegOf(p[i])
+			return out + tailOf(issue)
+		}
+		return multiSummaryOf(issues)
 	}
-	return multiSummaryOf(issues)
+	if (issues.length === 1) return issueLineOf(issues[0])
+	let out = ""
+	for (let i = 0; i < issues.length; i++)
+		out += (i ? "\n" : "") + issueLineOf(issues[i])
+	return out
 }
 
 /** @internal symbol key for first-only stop flag, kept off own string keys */
