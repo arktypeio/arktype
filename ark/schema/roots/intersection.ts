@@ -423,10 +423,7 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				!struct.tfs &&
 				!(js.jsonInput && struct.countsKeys)
 			if (inlineStrict) {
-				const [preProps, postProps] = splitStrictProps(
-					struct.allowsProps,
-					read
-				)
+				const [preProps, postProps] = splitStrictProps(struct.allowsProps, read)
 				js.block("switch (data)", () => {
 					js.line("case null: case undefined: break").line("default:")
 					if (readBound) js.line(`var _r = data${js.prop(read.key)}`)

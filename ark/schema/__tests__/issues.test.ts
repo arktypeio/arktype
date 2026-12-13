@@ -49,7 +49,7 @@ const user: CompactApply = (data, ctx) => {
 
 // a context failed at a key, as a build writes one that's no key's own site
 const failsUnder = (
-	ctx: FailureContext,
+	ctx: Parameters<typeof applyAtKey>[0],
 	data: unknown,
 	key: PropertyKey,
 	code: ArkErrorCode,

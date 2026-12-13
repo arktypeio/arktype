@@ -102,8 +102,13 @@ class ReadIssues {
 	}
 }
 
+type KeyFailureContext = Pick<FailureContext, "_e"> &
+	Partial<Pick<FailureContext, "_k">> & {
+		_p?: PropertyKey[]
+	}
+
 export const applyAtKey = (
-	ctx: FailureContext,
+	ctx: KeyFailureContext,
 	apply: CompactApply,
 	data: unknown,
 	key: PropertyKey,
@@ -111,12 +116,12 @@ export const applyAtKey = (
 ): boolean | undefined => {
 	if ((readsContext || appliesValues || traversesUnions) && ctx._k)
 		return ctx._k(apply, data, key, ...missing)
-	const p = (ctx as { _p?: PropertyKey[] })._p!
+	const p = ctx._p!
 	p.push(key)
 	const stops =
 		missing.length && !(key in (data as object)) ?
 			ctx._e(data, "required", ...missing)
-		:	!apply((data as Keyed)[key], ctx)
+		:	!apply((data as Keyed)[key], ctx as never)
 	p.pop()
 	return stops
 }

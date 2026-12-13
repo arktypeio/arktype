@@ -1317,12 +1317,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 							js.line("_p.pop()").return(false)
 						)
 						.line("_p.pop()")
-				if (plan.cond) {
+				if (plan.cond)
 					js.if(`${plan.key} in data && !(${plan.cond})`, () => run(access))
-				} else {
+				else {
 					js.line(`_v = ${access}`)
 					js.if(`_v !== undefined || ${plan.key} in data`, () =>
-						plan.allows ? js.if(`!${plan.allows}(_v, ctx)`, () => run("_v")) : run("_v")
+						plan.allows ?
+							js.if(`!${plan.allows}(_v, ctx)`, () => run("_v"))
+						:	run("_v")
 					)
 				}
 			} else js.check(plan.prop)
