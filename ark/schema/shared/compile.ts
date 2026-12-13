@@ -766,3 +766,22 @@ export const isRefinedBasis = (node: BaseNode): node is IntersectionNode =>
 // a pattern's verdict never changes, so Apply reuses Allows'
 export const isRefinedPattern = (node: BaseNode): node is IntersectionNode =>
 	isRefinedBasis(node) && node.preStruct[0].is("pattern")
+
+// V8 folds this once a read of data's key has checked its map
+export const objectCondition =
+	"(data instanceof Object || Object(data) === data)"
+
+/** whether `node.jsCond` evaluates its argument expression at most once */
+export const isSingleReadCond = (node: BaseNode): boolean =>
+	node.is("domain") ?
+		node.domain !== "object" &&
+		!(
+			node.domain === "number" &&
+			(node.numberAllowsNaN || node.numberAllowsInfinity)
+		)
+	: node.is("unit") ? !Number.isNaN(node.unit) && !(node.unit instanceof Date)
+	: node.is("proto") ? node.proto !== Date
+	: node.is("union") ?
+		node.isBoolean && node.branches[0].is("unit") && node.branches[1].is("unit")
+	: node.is("predicate") ? !node.allowsCtx && node.says === undefined
+	: !node.is("intersection") && !node.is("pattern") && node.jsCond !== undefined

@@ -403,9 +403,12 @@ export const raisedErrorPhrases = {
 // lowercase http(s) with alphabetic/dot host always parses under WHATWG URL (non-strict IDNA, no digits so IPv4 never runs, no '-' so punycode never runs); other hosts fall through to URL.canParse
 const plainUrl = /^https?:\/\/[a-z][a-z.]*(?:[#/?]|$)/
 
-// a string without a colon has no scheme, so fails
+const isParsableUrlFallback = (s: string): boolean =>
+	s.includes(":") && URL.canParse(s)
+
+// a string without a colon has no scheme, so fails; kept <= 30 B bytecode for V8 small-function inlining
 export const isParsableUrl = ((s: string): boolean =>
-	plainUrl.test(s) || (s.includes(":") && URL.canParse(s))) satisfies Fn
+	plainUrl.test(s) || isParsableUrlFallback(s)) satisfies Fn
 
 const urlParseError = /* @__PURE__ */ keywordError(
 	"string.url.parse",

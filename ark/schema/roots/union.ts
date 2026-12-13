@@ -19,11 +19,16 @@ import {
 	compileSerializedValue,
 	expectedOf,
 	isDecidedByAllows,
+	isSingleReadCond,
+	objectCondition,
 	returnsTransformErrors,
 	type InvokeOptions,
 	type NodeCompiler,
 	type SwitchCase
 } from "../shared/compile.ts"
+import type { IntersectionNode } from "./intersection.ts"
+import type { StructureNode } from "../structure/structure.ts"
+import type { Prop } from "../structure/prop.ts"
 import type {
 	ArkEnv,
 	BaseErrorContext,
@@ -68,6 +73,7 @@ import {
 	isAbsent,
 	valueAtPath
 } from "../shared/utils.ts"
+import { compilePropsAllows } from "../structure/prop.ts"
 import type { Domain } from "./domain.ts"
 import type { Morph } from "./morph.ts"
 import { BaseRoot } from "./root.ts"
@@ -531,6 +537,49 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 		return conditions.join(" || ") || "false"
 	}
 
+	override jsAllowsCond(js: NodeCompiler, data: string): string | undefined {
+		if (
+			js.trav !== "Allows" ||
+			js.shortest ||
+			this.hasAlias ||
+			this.checksCtx ||
+			this.allowsCtx
+		)
+			return undefined
+		if (
+			this.isBoolean &&
+			this.branches[0].is("unit") &&
+			this.branches[1].is("unit")
+		)
+			return `${data} === true || ${data} === false`
+		const direct = this.jsCond(js, data)
+		if (direct !== undefined) return direct
+		if (this.branches.length > maxInlinedBranches) return undefined
+		if (
+			this.discriminant &&
+			!(this.discriminant.kind === "domain" && this.branches.length === 2)
+		)
+			return undefined
+		const branches =
+			this.discriminant ?
+				this.branches[1].is("unit") ?
+					[this.branches[1], this.branches[0]]
+				:	this.branches
+			:	this.branches
+		const conditions: string[] = []
+		for (const branch of branches) {
+			const condition =
+				branch.jsCond?.(js, data) ?? branch.jsAllowsCond?.(js, data)
+			if (condition === undefined) return undefined
+			conditions.push(
+				condition.includes("&&") || condition.includes("||") ?
+					`(${condition})`
+				:	condition
+			)
+		}
+		return conditions.join(" || ") || "false"
+	}
+
 	compile(js: NodeCompiler): void {
 		if (js.trav === "Apply" && js.enumApply) {
 			const call = js.enumApply(this)
@@ -565,6 +614,7 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 		const fallbackAllows =
 			fallback ? jsAllowsInBranch(js, fallback, { kind: "Allows" }) : undefined
 		const written: SwitchCase[] = []
+		const caseBodies = new Map<number, (js: NodeCompiler) => unknown>()
 		for (const k in cases) {
 			const v = cases[k]
 			// a case transforming nothing returns data as the switch's end does
@@ -597,27 +647,50 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 				} else caseResult = caseTf
 			} else if (v === true) caseResult = "true"
 			else if (js.trav !== "Apply") {
-				const inlineBranch =
-					(
-						js.directKeyApply &&
-						!fallback &&
-						v.is("intersection") &&
-						!v.basis &&
-						!v.preStruct.length &&
-						!v.inner.predicate &&
-						!v.tfs &&
-						!v.hasAlias &&
-						v.structure &&
-						!v.structure.index &&
-						!v.structure.sequence &&
-						!v.structure.undeclared &&
-						v.structure.allowsProps.length > 0 &&
-						v.structure.allowsProps.length <= 4
-					) ?
-						v.structure.allowsProps
-							.map(p => `(${js.condition(p)})`)
-							.join(" && ")
-					:	undefined
+				const isInlinableBranch =
+					js.directKeyApply &&
+					!fallback &&
+					v.is("intersection") &&
+					!v.basis &&
+					!v.preStruct.length &&
+					!v.inner.predicate &&
+					!v.tfs &&
+					!v.hasAlias &&
+					v.structure &&
+					!v.structure.index &&
+					!v.structure.sequence &&
+					!v.structure.undeclared &&
+					v.structure.allowsProps.length > 0 &&
+					v.structure.allowsProps.length <= 4
+				let inlineBranch: string | undefined
+				if (isInlinableBranch) {
+					const props = v.structure!.allowsProps
+					const needsBlock =
+						discriminant.kind !== "domain" &&
+						props.some(
+							p =>
+								!p.allowsWithoutKeyIn ||
+								(p.value.is("intersection") &&
+									(p.value.jsAllowsCond !== undefined ||
+										p.value.inlinableVariadicAllows !== undefined)) ||
+								(p.value.is("union") &&
+									p.value.jsAllowsCond?.(js, "_") !== undefined) ||
+								(p.value.jsCond !== undefined && !isSingleReadCond(p.value))
+						)
+					if (needsBlock) {
+						caseBodies.set(written.length, caseJs => {
+							const rem = compilePropsAllows({
+								js: caseJs,
+								props,
+								onBreak: () => caseJs.return(false),
+								onReturnFail: () => caseJs.return(false)
+							})
+							return caseJs.return(rem.join(" && ") || "true")
+						})
+						inlineBranch = ""
+					} else
+						inlineBranch = props.map(p => `(${js.condition(p)})`).join(" && ")
+				}
 				caseResult =
 					fallback && k !== "default" ?
 						`(${jsAllowsInBranch(js, v)}) || (${ownEnumGuard} && ${fallbackAllows})`
@@ -667,6 +740,26 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 				return
 			}
 		}
+		if (caseBodies.size && discriminant.kind !== "domain") {
+			js.block(`switch (${value})`, () => {
+				for (const [i, [label, returned]] of written.entries()) {
+					const body = caseBodies.get(i)
+					if (body) {
+						js.block(`${label}:`, () => (body(js), js))
+						continue
+					}
+					const next = written[i + 1]
+					const fallsThrough =
+						!caseBodies.has(i + 1) &&
+						label !== "default" &&
+						next?.[0] !== "default" &&
+						next?.[1] === returned
+					js.line(fallsThrough ? `${label}:` : `${label}: return ${returned}`)
+				}
+				return js
+			}).return(otherwise)
+			return
+		}
 		js.switch(
 			discriminant.kind === "domain" ?
 				compileDomainOf(
@@ -707,6 +800,34 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 				).return("!ctx.failFast")
 			}
 		} else if (js.trav === "Allows") {
+			if (
+				!js.shortest &&
+				!this.hasAlias &&
+				!this.allowsCtx &&
+				!this.checksCtx &&
+				branches.length >= 2 &&
+				branches.length <= maxInlinedBranches &&
+				branches.every(isSimpleObjectBranch)
+			) {
+				const firstKey = branches[0].structure.allowsProps[0].key
+				const branchExprs = branches.map(branch => {
+					const conds = branch.structure.allowsProps.map(prop =>
+						prop.value.jsCond!(js, `data${js.prop(prop.key)}`)!
+					)
+					return conds.length === 1 ? conds[0] : `(${conds.join(" && ")})`
+				})
+				js.block("switch (data)", () =>
+					js
+						.line("case null: case undefined: break")
+						.line("default:")
+						.line(`data${js.prop(firstKey)}`)
+						.if(
+							`${objectCondition} && (${branchExprs.map(c => `(${c})`).join(" || ")})`,
+							() => js.return(true)
+						)
+				).return(false)
+				return
+			}
 			for (const branch of branches) {
 				js.if(
 					(branch.checksCtx ? undefined : branch.jsCond?.(js, "data")) ??
@@ -751,6 +872,32 @@ export const Union = {
 }
 
 const maxInlinedBranches = 4
+
+const isInlineUnionObjProp = (prop: Prop.Node): boolean =>
+	prop.allowsWithoutKeyIn &&
+	typeof prop.key !== "symbol" &&
+	isSingleReadCond(prop.value) &&
+	(prop.value.is("domain") ||
+		(prop.value.is("union") && prop.value.isBoolean) ||
+		(prop.value.is("unit") && typeof prop.value.unit !== "symbol"))
+
+const isSimpleObjectBranch = (
+	branch: BaseRoot
+): branch is IntersectionNode & { structure: StructureNode } =>
+	branch.is("intersection") &&
+	branch.inner.domain?.domain === "object" &&
+	!branch.preStruct.length &&
+	!branch.inner.predicate &&
+	!branch.tfs &&
+	!branch.hasAlias &&
+	!branch.allowsCtx &&
+	!!branch.structure &&
+	!branch.structure.index &&
+	!branch.structure.sequence &&
+	!branch.structure.undeclared &&
+	branch.structure.allowsProps.length > 0 &&
+	branch.structure.allowsProps.length <= 3 &&
+	branch.structure.allowsProps.every(isInlineUnionObjProp)
 
 const noneJoined: ReadonlySet<BaseRoot> = new Set()
 

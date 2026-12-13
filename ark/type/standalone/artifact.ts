@@ -203,7 +203,7 @@ import {
 	type HoleCell
 } from "./values.ts"
 const hotDirectRuntime =
-	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumeric|hasOwn)\b/g
+	/\bruntime\.(dNO|dF|dS|dN|dB|dO|dA|dDate|dOpt|dDef|dDefF|dAr|dArB|dOptA|dAt|dDis|tryParseNumericOrUndef|tryParseNumeric|hasOwn)\b/g
 
 type TracedOptions = ToJsonSchema.Options & {
 	[unionJsonSchemaWritersKey]: UnionJsonSchemaWriters
@@ -3204,8 +3204,8 @@ return namespace`
 					if (fast?.startIdx) {
 						const rejectedLoop =
 							refinedPatEl ?
-								`for (let i = 0; i < data.length; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
-							:	`for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i`
+								`for (let i = 0, len = data.length; i < len; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
+							:	`for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i`
 						return [
 							this.emitApplier({
 								readsAllows,
@@ -3231,14 +3231,14 @@ return namespace`
 								readsAllows,
 								// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
 								params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
-	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+	for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i
 }, applyFrom = (i, data, ctx) => {
 	const p = ctx._p ?? ctx.path
 	p.push(i)
 	const ok0 = applyElement(data[i], ctx)
 	p.pop()
 	if (!ok0) return false
-	for (let j = i + 1; j < data.length; j++) {
+	for (let j = i + 1, len = data.length; j < len; j++) {
 		if (!allowsElement(data[j])) {
 			p.push(j)
 			const ok = applyElement(data[j], ctx)
@@ -3267,7 +3267,7 @@ return namespace`
 							readsAllows,
 							// a minifier inlines a const read once, but not a default
 							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
-	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+	for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i
 }`,
 							apply: `(data, ...args) => {
 	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
@@ -3309,7 +3309,7 @@ return namespace`
 						return [
 							this.emitApplier({
 								readsAllows,
-								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0; i < data.length; i++) if (!el(data[i])) return i }`,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0, len = data.length; i < len; i++) if (!el(data[i])) return i }`,
 								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args[0], args[1]${
 									unconfigured ?
 										directCtx && `, null${directCtx}`

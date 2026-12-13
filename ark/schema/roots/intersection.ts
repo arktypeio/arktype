@@ -5,6 +5,11 @@ import type { LimitKind } from "../refinements/range.ts"
 import { holdsSameChildren, type BaseNode } from "../node.ts"
 import type { PredicateNode } from "../predicate.ts"
 import type { NodeCompiler } from "../shared/compile.ts"
+import {
+	isRefinedPattern,
+	isSingleReadCond,
+	objectCondition
+} from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
 import {
 	implementNode,
@@ -26,6 +31,7 @@ import {
 } from "../shared/utils.ts"
 import { ambientResolver } from "../shared/registry.ts"
 import type { Structure } from "../structure/structure.ts"
+import { compilePropsAllows, type Prop } from "../structure/prop.ts"
 import type { Domain } from "./domain.ts"
 import type { Morph } from "./morph.ts"
 import type { Proto } from "./proto.ts"
@@ -322,6 +328,68 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			return structure.sequence
 	}
 
+	/** checks whether this node's Allows can be emitted inline as a variadic array loop */
+	get inlinableVariadicAllows(): VariadicAllowsInfo | undefined {
+		const sequence = this.inlinedSequence
+		if (
+			!sequence?.isVariadicOnly ||
+			!sequence.variadic ||
+			this.hasAlias ||
+			this.allowsCtx ||
+			this.tfs ||
+			!this.preStruct.every(c => c.jsCond !== undefined) ||
+			isRefinedPattern(sequence.variadic)
+		)
+			return undefined
+		return { preConds: this.preStruct, variadic: sequence.variadic }
+	}
+
+	private get isBoundedNumber(): boolean {
+		const domain = this.inner.domain
+		return (
+			domain?.domain === "number" &&
+			!domain.numberAllowsNaN &&
+			!domain.numberAllowsInfinity &&
+			(this.inner.divisor !== undefined ||
+				(this.inner.min !== undefined &&
+					Number.isFinite(this.inner.min.numRule) &&
+					this.inner.max !== undefined &&
+					Number.isFinite(this.inner.max.numRule)))
+		)
+	}
+
+	private childAllowsCond(
+		js: NodeCompiler,
+		child: BaseNode,
+		data: string
+	): string | undefined {
+		if (child === this.basis && !js.shortest && this.isBoundedNumber)
+			return `typeof ${data} === "number"`
+		const cond = child.jsCond?.(js, data)
+		if (cond === undefined) return undefined
+		return child.is("predicate") ? `!!(${cond})` : cond
+	}
+
+	override jsAllowsCond(js: NodeCompiler, data: string): string | undefined {
+		if (
+			js.trav !== "Allows" ||
+			js.shortest ||
+			this.structure ||
+			this.hasAlias ||
+			this.allowsCtx
+		)
+			return undefined
+		const conds: string[] = []
+		for (const child of this.children) {
+			const cond = this.childAllowsCond(js, child, data)
+			if (cond === undefined) return undefined
+			conds.push(
+				cond.includes("&&") || cond.includes("||") ? `(${cond})` : cond
+			)
+		}
+		return conds.join(" && ") || "true"
+	}
+
 	compile(js: NodeCompiler): void {
 		if (js.trav === "Allows") this.jsAllows(js)
 		// only a structure can transform an intersection's data
@@ -335,10 +403,18 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			this.inner.domain?.domain === "object" && !this.preStruct.length ?
 				this.structure?.allowsProps[0]
 			:	undefined
+		const rejection = js.rejection(this)
 		// a key is read before data is checked to be an object, in a switch
 		// rejecting what none can be read from
 		if (read && !js.shortest) {
 			const struct = this.structure!
+			const readBound =
+				read.allowsWithoutKeyIn &&
+				(!isSingleReadCond(read.value) ||
+					read.value.jsAllowsCond?.(js, "_r") !== undefined) &&
+				!(read.value.allowsCtx && read.value.checksCtx)
+			const onBreak = () => js.line("break")
+			const onReturnFail = () => js.return(rejection)
 			const inlineStrict =
 				this.children.length === 2 &&
 				struct.undeclared === "reject" &&
@@ -347,35 +423,75 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				!struct.tfs &&
 				!(js.jsonInput && struct.countsKeys)
 			if (inlineStrict) {
-				js.block("switch (data)", () =>
-					js
-						.line("case null: case undefined: break")
-						.line("default:")
-						.line(`data${js.prop(read.key)}`)
-						.if(
-							[
-								objectCondition,
-								...struct.allowsProps.map(p => `(${js.condition(p)})`)
-							].join(" && "),
-							() =>
-								js
-									.forIn("data", () => {
-										const keys = struct.props
-											.filter(p => typeof p.key === "string")
-											.map(p => `case ${js.serialize(p.key)}:`)
-										if (keys.length) {
-											js.block("switch (k)", () =>
-												js.line(`${keys.join(" ")} continue`)
-											)
-										}
-										return js.if(
-											"Object.prototype.hasOwnProperty.call(data, k)",
-											() => js.return(false)
-										)
-									})
-									.return(true)
-						)
-				).return(js.rejection(this))
+				const [preProps, postProps] = splitStrictProps(
+					struct.allowsProps,
+					read
+				)
+				js.block("switch (data)", () => {
+					js.line("case null: case undefined: break").line("default:")
+					if (readBound) js.line(`var _r = data${js.prop(read.key)}`)
+					else js.line(`data${js.prop(read.key)}`)
+					const preConds = compilePropsAllows({
+						js,
+						props: preProps,
+						read: readBound ? read : undefined,
+						initialConds: [objectCondition],
+						onBreak,
+						onReturnFail
+					})
+					const emitPost = () => {
+						js.forIn("data", () => {
+							const keys = struct.props
+								.filter(p => typeof p.key === "string")
+								.map(p => `case ${js.serialize(p.key)}:`)
+							if (keys.length) {
+								js.block("switch (k)", () =>
+									js.line(`${keys.join(" ")} continue`)
+								)
+							}
+							return js.if(
+								"Object.prototype.hasOwnProperty.call(data, k)",
+								() => js.return(false)
+							)
+						})
+						if (!postProps.length) return js.return(true)
+						const postConds = compilePropsAllows({
+							js,
+							props: postProps,
+							onBreak,
+							onReturnFail
+						})
+						return postConds.length ?
+								js.if(postConds.join(" && "), () => js.return(true))
+							:	js.return(true)
+					}
+					if (preConds.length) js.if(preConds.join(" && "), emitPost)
+					else emitPost()
+					return js
+				}).return(rejection)
+				return
+			}
+			if (!struct.index && !struct.sequence && !struct.undeclared) {
+				js.block("switch (data)", () => {
+					js.line("case null: case undefined: break").line("default:")
+					if (readBound) js.line(`var _r = data${js.prop(read.key)}`)
+					else js.line(`data${js.prop(read.key)}`)
+					const conds = compilePropsAllows({
+						js,
+						props: struct.allowsProps,
+						read: readBound ? read : undefined,
+						initialConds: [objectCondition],
+						onBreak,
+						onReturnFail
+					})
+					for (const pred of this.inner.predicate ?? []) {
+						const pCond = this.childAllowsCond(js, pred, js.data)
+						conds.push(pCond ?? `!!(${js.inv(pred)})`)
+					}
+					return conds.length ?
+							js.if(conds.join(" && "), () => js.return(true))
+						:	js.return(true)
+				}).return(rejection)
 				return
 			}
 			js.block("switch (data)", () =>
@@ -393,7 +509,7 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 							.join(" && "),
 						() => js.return(true)
 					)
-			).return(js.rejection(this))
+			).return(rejection)
 			return
 		}
 		const sequence = this.inlinedSequence
@@ -405,7 +521,7 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 					return js
 				}
 				if (child !== this.basis || !read)
-					js.check(child, { breaks: !js.shortest })
+					js.check(child, { breaks: !js.shortest && rejection !== "false" })
 				else {
 					js.rejectNullish(this)
 						.line(`data${js.prop(read.key)}`)
@@ -414,7 +530,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			}
 			return js.return(true)
 		}
-		const rejection = js.rejection(this)
 		// a loop keeps a minifier from joining the checks into one expression,
 		// which a build for size allows
 		if (js.shortest) checks()
@@ -429,21 +544,16 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 					child.is("predicate")
 			)
 		) {
-			const boundedNumber =
-				this.basis?.is("domain") &&
-				this.basis.domain === "number" &&
-				!!this.inner.min &&
-				!!this.inner.max
 			js.return(
 				this.children
-					.map(child =>
-						child === this.basis && boundedNumber ? '(typeof data === "number")'
-						: child.is("predicate") ? `!!(${js.condition(child)})`
-						: `(${js.condition(child)})`
-					)
+					.map(child => {
+						const cond = this.childAllowsCond(js, child, js.data)
+						return cond !== undefined ? `(${cond})` : `(${js.condition(child)})`
+					})
 					.join(" && ") || "true"
 			)
-		} else js.block("for (;;)", checks).return(rejection)
+		} else if (rejection === "false") checks()
+		else js.block("for (;;)", checks).return(rejection)
 	}
 
 	/** writes its Apply: a failed basis or prestructural stops it, then its structure and predicates run in turn */
@@ -511,8 +621,30 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 	}
 }
 
-// V8 folds this once a read of data's key has checked its map
-const objectCondition = "(data instanceof Object || Object(data) === data)"
+export type VariadicAllowsInfo = {
+	preConds: readonly BaseNode[]
+	variadic: BaseRoot
+}
+
+const isUserCode = (node: BaseNode) => node.userCode
+const isStructureNode = (node: BaseNode) => node.is("structure")
+
+// moves trailing nested structural props after the outer for..in check when no prop runs user code
+const splitStrictProps = (
+	props: readonly Prop.Node[],
+	read: Prop.Node
+): [preProps: Prop.Node[], postProps: Prop.Node[]] => {
+	if (props.some(p => p.value.selectReferences(isUserCode).length > 0))
+		return [[...props], []]
+	let split = props.length
+	while (
+		split > 1 &&
+		props[split - 1] !== read &&
+		props[split - 1].value.selectReferences(isStructureNode).length > 0
+	)
+		split--
+	return [props.slice(0, split), props.slice(split)]
+}
 
 export const Intersection = {
 	impl: implementation,

@@ -259,16 +259,27 @@ export const timeOf = (date: Date): number | undefined => {
 	}
 }
 
-// repeats timeOf, whose call measurably slows validating a Date
-export const isValidDate = (date: Date): boolean => {
+const getTimeOk = (date: Date): boolean => {
 	try {
-		return !Number.isNaN(
-			date.getTime === dateGetTime ? date.getTime() : dateGetTime.call(date)
-		)
+		const t = date.getTime()
+		return t === t
 	} catch {
 		return false
 	}
 }
+
+const isValidDateFallback = (date: Date): boolean => {
+	try {
+		const t = dateGetTime.call(date)
+		return t === t
+	} catch {
+		return false
+	}
+}
+
+// repeats timeOf, whose call measurably slows validating a Date; getTimeOk stays <= 30 B bytecode for V8 small-function inlining so callers stay within budget
+export const isValidDate = (date: Date): boolean =>
+	date.getTime === dateGetTime ? getTimeOk(date) : isValidDateFallback(date)
 
 export const isDateObject = (value: object): value is Date =>
 	prototypeOf(value) === Date.prototype

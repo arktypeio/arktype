@@ -1282,20 +1282,25 @@ const writePrecompiledUnit = (
 	// each node after the root, by the index of the node it's read from
 	const statements: [from: number, statement: string][] = []
 	for (let i = 0; i < nodes.length; i++) {
+		const current = nodes[i]
 		if (
 			i !== 0 &&
-			(variablesByNode.get(nodes[i]) !== `n${i}` ||
-				(nodes[i].isRoot() && !nodes[i].jsCond && !isRefinedBasis(nodes[i])))
+			(variablesByNode.get(current) !== `n${i}` ||
+				(current.isRoot() &&
+					!current.jsCond &&
+					!isRefinedBasis(current) &&
+					!current.jsAllowsCond &&
+					!(current.is("intersection") && current.inlinableVariadicAllows)))
 		)
 			continue
 		for (const key of ["children", "otherRefs"] as const) {
-			const referenced = nodes[i][key]
+			const referenced = current[key]
 			for (let j = 0; j < referenced.length; j++) {
 				// a morph's piped root can happen to be identical to its head in one
 				// scope while another scope holds distinct nodes with the same key,
 				// so keep otherRefs bound through otherRefs[j] for refs without
 				// disturbing first-wins variables or re-expanding seen nodes
-				const isMorphOtherRef = key === "otherRefs" && nodes[i].is("morph")
+				const isMorphOtherRef = key === "otherRefs" && current.is("morph")
 				const seen = variablesByNode.has(referenced[j])
 				if (seen && !isMorphOtherRef) continue
 				const variable = `n${nodes.push(referenced[j]) - 1}`
@@ -1304,7 +1309,7 @@ const writePrecompiledUnit = (
 				variablesById[referenced[j].id] ??= variable
 				statements.push([
 					i,
-					`const ${variable} = ${variablesByNode.get(nodes[i])}.${key}[${j}]`
+					`const ${variable} = ${variablesByNode.get(current)}.${key}[${j}]`
 				])
 			}
 		}

@@ -845,7 +845,7 @@ const writeFusedCheck = (
 	return (
 		ref === "runtime.dS" ? `typeof ${v} !== "string"`
 		: ref === "runtime.dN" ? `!Number.isFinite(${v})`
-		: ref === "runtime.dB" ? `typeof ${v} !== "boolean"`
+		: ref === "runtime.dB" ? `(${v} !== true && ${v} !== false)`
 		: `!${ref}(${v})`
 	)
 }
@@ -872,7 +872,7 @@ const writeFusedPropRead = (
 ): string => {
 	const prefix = declareConst ? "const " : ""
 	if (isNumericParseMorph(val))
-		return `${prefix}${target} = runtime.tryParseNumeric(${read}); if (${target} !== ${target}) return runtime.dDis;`
+		return `${prefix}${target} = runtime.tryParseNumericOrUndef(${read}); if (${target} === void 0) return runtime.dDis;`
 	if (val.tfs) {
 		if (isDirectChildStripArr(val)) {
 			const ref = readDirectHot(js, val)
@@ -893,7 +893,7 @@ const writeDirectDelFused = (
 	const hoist0 =
 		!!p0 && !p0.is("optional") && writeAccess(p0.key as string).startsWith(".")
 	const stmts: string[] = [
-		"if (d == null) return runtime.dDis;",
+		"switch (d) { case null: case undefined: return runtime.dDis; }",
 		hoist0 ?
 			`const _r0 = d${writeAccess(p0.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
 		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
@@ -1511,7 +1511,7 @@ const writeDirectShape = (
 		const elRef = readDirectHot(js, element)
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		if (rules[0] === undefined && rules[1] === undefined) {
-			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0; i < d.length; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
+			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0, len = d.length; i < len; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
 			const fusedArr =
 				element.tfs && hasDirectFused(element) ?

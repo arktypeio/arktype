@@ -38,7 +38,7 @@ import {
 	type ArkErrorCode,
 	type SiteContext
 } from "arktype/schema/runtime"
-import { isValidDate, tryParseNumeric, type Fn } from "@ark/util"
+import { isValidDate, tryParseNumericOrUndef, type Fn } from "@ark/util"
 import { describeValues, printValue, type Checker } from "./checkers.ts"
 import { failsBranches, stops, unreadCallErrors } from "./runtime.ts"
 
@@ -155,8 +155,8 @@ type ProbeState = [
 export const dDis: unique symbol = /* @__PURE__ */ Symbol()
 
 export const dNumParse = (v: unknown): unknown => {
-	const n = tryParseNumeric(v)
-	return n === n ? n : dDis
+	const n = tryParseNumericOrUndef(v)
+	return n !== undefined ? n : dDis
 }
 
 // constant array starting in PACKED_ELEMENTS so the first probe unshift

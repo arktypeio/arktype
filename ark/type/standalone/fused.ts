@@ -70,7 +70,11 @@ const isVariadicArrayNode = (node: IntersectionNode): boolean =>
 const runtimeExprFor = (value: unknown): string | undefined =>
 	runtimePathsByValue.get(value)
 
-const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
+const inlineCondOf = (
+	node: BaseRoot,
+	v: string,
+	allowMultiRead = false
+): string | undefined => {
 	if (node.tfs || node.hasAlias) return undefined
 	if (node.is("domain")) {
 		const d = node.domain
@@ -98,11 +102,14 @@ const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
 		if (
 			node.branches.length === 2 &&
 			node.branches.every(b => b.is("unit") && typeof b.unit === "boolean")
-		)
-			return `typeof ${v} === "boolean"`
+		) {
+			return allowMultiRead ?
+					`(${v} === true || ${v} === false)`
+				:	`typeof ${v} === "boolean"`
+		}
 		const parts: string[] = []
 		for (const branch of node.branches) {
-			const c = inlineCondOf(branch, v)
+			const c = inlineCondOf(branch, v, allowMultiRead)
 			if (!c) return undefined
 			parts.push(c)
 		}
@@ -120,7 +127,7 @@ const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
 					node.inner.max
 				) ?
 					`typeof ${v} === "number"`
-				:	inlineCondOf(node.basis, v)
+				:	inlineCondOf(node.basis, v, allowMultiRead)
 			if (!bc) return undefined
 			parts.push(bc)
 		}
@@ -212,7 +219,7 @@ const tryInlineFusedFlatObj = (
 		typeof p0.key === "string" &&
 		isDotAccessible(p0.key)
 	const stmts: string[] = [
-		`const ${dVar} = ${srcExpr}; if (${dVar} == null) return runtime.dDis;`,
+		`const ${dVar} = ${srcExpr}; switch (${dVar}) { case null: case undefined: return runtime.dDis; }`,
 		hoist0 ?
 			`const ${prefix}r0 = ${dVar}.${p0.key as string}; if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
 		:	`if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
@@ -243,7 +250,7 @@ const tryInlineFusedFlatObj = (
 				fields.push(`${key}: ${mv}`)
 			} else if (prop.value.tfs) return undefined
 			else {
-				const cond = inlineCondOf(prop.value, v)
+				const cond = inlineCondOf(prop.value, v, true)
 				if (!cond) return undefined
 				if (i === 0 && hoist0)
 					stmts.push(`if (!(${cond})) return runtime.dDis;`)
@@ -269,7 +276,7 @@ const tryInlineFusedFlatObj = (
 				)
 			} else if (prop.value.tfs) return undefined
 			else {
-				const cond = inlineCondOf(prop.value, v)
+				const cond = inlineCondOf(prop.value, v, true)
 				if (!cond) return undefined
 				stmts.push(
 					`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
@@ -339,7 +346,7 @@ const emitFusedNode = (
 			}
 		} else {
 			if (!deletes) return undefined
-			const elCond = inlineCondOf(el, "e")
+			const elCond = inlineCondOf(el, "e", true)
 			if (!elCond) return undefined
 			body =
 				copyArr ?
@@ -381,7 +388,7 @@ const emitFusedDelStructure = (
 		typeof p0.key === "string" &&
 		isDotAccessible(p0.key)
 	const stmts: string[] = [
-		"if (d == null) return runtime.dDis;",
+		"switch (d) { case null: case undefined: return runtime.dDis; }",
 		hoist0 ?
 			`const _r0 = d${writeAccess(p0.key as string)}; if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;`
 		:	"if (Object.getPrototypeOf(d) !== Object.prototype) return runtime.dDis;"
@@ -440,7 +447,7 @@ const emitFusedDelStructure = (
 						`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
 					)
 				} else {
-					const cond = inlineCondOf(prop.value, v)
+					const cond = inlineCondOf(prop.value, v, true)
 					if (!cond) return undefined
 					tailWrites.push(
 						`if (${holds}) { const ${v} = ${read}; if (!(${cond})) return runtime.dDis; r.${key} = ${v}; }`
@@ -462,7 +469,7 @@ const emitFusedDelStructure = (
 						`const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
 					)
 				} else {
-					const cond = inlineCondOf(prop.value, v)
+					const cond = inlineCondOf(prop.value, v, true)
 					if (!cond) return undefined
 					stmts.push(
 						`const ${v} = ${read}; if (!(${cond})) return runtime.dDis;`
@@ -484,7 +491,7 @@ const emitFusedDelStructure = (
 						`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
 					)
 				} else {
-					const cond = inlineCondOf(prop.value, v)
+					const cond = inlineCondOf(prop.value, v, true)
 					if (!cond) return undefined
 					stmts.push(
 						`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
@@ -509,7 +516,7 @@ const emitFusedDelStructure = (
 			if (!childFn) return undefined
 			optCheck = `const ${optV} = ${childFn}(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
 		} else {
-			const cond = inlineCondOf(optProp.value, optV)
+			const cond = inlineCondOf(optProp.value, optV, true)
 			if (!cond) return undefined
 			optCheck = `const ${optV} = ${optRead}; if (!(${cond})) return runtime.dDis;`
 		}
@@ -562,7 +569,7 @@ const emitFusedDelStructure = (
 					)
 				}
 			} else {
-				const cond = inlineCondOf(prop.value, v)
+				const cond = inlineCondOf(prop.value, v, true)
 				if (!cond) return undefined
 				if (i === 0 && hoist0)
 					stmts.push(`if (!(${cond})) return runtime.dDis;`)
@@ -590,7 +597,7 @@ const emitFusedDelStructure = (
 					`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
 				)
 			} else {
-				const cond = inlineCondOf(prop.value, v)
+				const cond = inlineCondOf(prop.value, v, true)
 				if (!cond) return undefined
 				stmts.push(
 					`if (${holds}) { ${v} = ${read}; if (!(${cond})) return runtime.dDis; }`
@@ -611,7 +618,7 @@ const emitFusedDelStructure = (
 					`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
 				)
 			} else {
-				const cond = inlineCondOf(prop.value, v)
+				const cond = inlineCondOf(prop.value, v, true)
 				if (!cond) return undefined
 				writes.push(
 					`if (${holds}) { const ${v} = ${read}; if (!(${cond})) return runtime.dDis; r${access} = ${v}; }`
