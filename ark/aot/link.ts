@@ -1,3 +1,4 @@
+import { cellPrefix } from "arktype/internal/standalone.ts"
 import { hashOf } from "arktype/util"
 import MagicString, { type SourceMap } from "magic-string"
 import type { CallExpression, MemberExpression, Node, Span } from "oxc-parser"
@@ -83,7 +84,23 @@ export const linkBundle = (
 		declaresEach: isOneChunk && !sharesChecks
 	})
 	codes = linker.codes()
-	const one = isOneChunk ? oneModuleOf(codes, linker.siteTexts()) : undefined
+	// Each cell stays its own module, as a flat bundle's does: a module another
+	// plugin rewrote is written apart from the link, so it sets the cell it
+	// imports, which must be the one the module of units reads
+	const cells = Object.fromEntries(
+		Object.entries(codes).filter(([specifier]) =>
+			specifier.startsWith(cellPrefix)
+		)
+	)
+	const one =
+		isOneChunk ?
+			oneModuleOf(
+				Object.fromEntries(
+					Object.entries(codes).filter(([specifier]) => !(specifier in cells))
+				),
+				linker.siteTexts()
+			)
+		:	undefined
 	const shared =
 		sharesUnits && !one ? sharedModulesOf(codes, linker.siteTexts()) : undefined
 	if (shared) codes = shared.codes
@@ -116,7 +133,7 @@ export const linkBundle = (
 		modules: {},
 		unexposed: linker.unexposed
 	}
-	if (one) codes = { [one.specifier]: one.code }
+	if (one) codes = { ...cells, [one.specifier]: one.code }
 	for (const specifier in codes) {
 		linked.modules[renamed[specifier] ?? specifier] = withRenamed(
 			codes[specifier],
@@ -3763,11 +3780,28 @@ class Linker {
 		addImports(owner, imports)
 		// the unit is the validator now, under the name the site imports it by
 		const validator = checker.id.name
+		// and imported again under the const's own, so a read a plugin after
+		// arktype's adds to the module, as a call of the validator, still binds
+		const specifier = checker.binding && importSourceOf(checker.binding)
+		if (specifier !== undefined) {
+			const imported = importedNameOf(checker.binding!)
+			addImports(
+				site,
+				new Map([
+					[
+						name,
+						`\nimport { ${imported === name ? name : `${imported} as ${name}`} } from ${JSON.stringify(specifier)}`
+					]
+				])
+			)
+		}
 		if (statement.type === "ExportNamedDeclaration") {
 			site.edits.overwrite(
 				statement.start,
 				statement.end,
-				`export { ${validator} as ${name} }`
+				specifier === undefined ?
+					`export { ${validator} as ${name} }`
+				:	`export { ${name} }`
 			)
 		} else site.edits.remove(statement.start, statement.end)
 		// which each read by the site's own code reads, as no const is left to
