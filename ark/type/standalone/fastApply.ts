@@ -28,11 +28,17 @@ import {
 } from "./sites.ts"
 import { runtimePathsByValue } from "./values.ts"
 
+export type DirectFirstApply = {
+	childDefs: string
+	buildRoot: (unconfigured: boolean) => string
+}
+
 export interface FastApply {
 	collect: string
 	summarize: string
 	startIdx: boolean
 	stepCheck?: string | undefined
+	directFirst?: DirectFirstApply | undefined
 	undeclaredPrefixes?: string | undefined
 	usesUndeclared?: boolean | undefined
 	locals: string
@@ -1407,7 +1413,8 @@ const chainAccessOf = (obj: StepObj): string => {
 
 const writeStepObjectFastApply = (
 	root: BaseRoot,
-	firstIssue: boolean
+	firstIssue: boolean,
+	allowDirectFirst = false
 ): FastApply | undefined => {
 	const buildCtx: StepBuildCtx = { firstIssue, nextObjId: 0, leafCount: 0 }
 	const rootObj = tryBuildStepObj(
@@ -1947,7 +1954,147 @@ const writeStepObjectFastApply = (
 
 	const lifted = new Set<string>()
 	const runtimeRe = /\bruntime\.([A-Za-z_$][\w$]*)\b/g
-	for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
+
+	// For errors: "first" strict objects whose undeclared steps use the default
+	// message, inline the root check directly into the validator function and
+	// pass literal paths into unreadFastFirstUndeclaredAt — eliminating the _ck0
+	// wrapper layer, module-global fastKey/fastOwner slots, and walkers.p lookup.
+	const canDirectFirst =
+		allowDirectFirst &&
+		firstIssue &&
+		undeclaredSteps.length > 0 &&
+		undeclaredSteps.every(u => {
+			const expected = u.obj.undeclaredSite?.description ?? "removed"
+			return (
+				expected === "removed" &&
+				messageOf({ code: "undeclared", expected }) === "must be removed"
+			)
+		})
+
+	let rawDirectChildDefs = ""
+	let rawDirectRootUnconf = ""
+	let rawDirectRootConf = ""
+	if (canDirectFirst) {
+		const childDefs: string[] = []
+		const buildDirectObj = (
+			obj: StepObj,
+			isRoot: boolean,
+			unconfigured: boolean
+		): string => {
+			if (!isRoot) {
+				for (const item of obj.items) {
+					if (item.kind === "child")
+						buildDirectObj(item.child, false, unconfigured)
+				}
+			}
+			const failStep = (st: number): string =>
+				isRoot ?
+					`runtime.unreadFastFirst(_fw, d, ${st}, args[0], args[1]${unconfigured ? "" : ", onFail"})`
+				:	`runtime.unreadFastFirstAt(_fw, _root, ${st})`
+			const finish = (v: string): string =>
+				unconfigured ?
+					`args.length ? runtime.finishFast(${v}, args[0], args[1]) : ${v}`
+				:	`runtime.finishFast(${v}, args[0], args[1], onFail)`
+			const lines: string[] = [
+				`switch (d) { case null: case undefined: return ${failStep(obj.firstStep)} }`
+			]
+			const firstReq = obj.structure.inOrder.find(
+				p => !p.is("optional") && typeof p.key === "string"
+			)
+			if (firstReq && typeof firstReq.key === "string")
+				lines.push(`d${writeAccess(firstReq.key)}`)
+			const needsVarV = obj.items.some(
+				item => item.kind === "leaf" && item.ckCond.includes("_v = ")
+			)
+			if (needsVarV) lines.push("var _v")
+			const objPropSteps = steps.filter(
+				(e): e is Extract<StepEntry, { kind: "props" }> =>
+					e.kind === "props" && e.obj === obj
+			)
+			let propStepIdx = 0
+			let itemIdx = 0
+			const firstRunStep = objPropSteps[propStepIdx++]
+			const firstConds: string[] = [fastObjectCondition("d")]
+			for (const leaf of firstRunStep.leaves) firstConds.push(leaf.ckCond)
+			lines.push(
+				`if (!(${firstConds.join(" && ")})) return ${failStep(obj.firstStep)}`
+			)
+			itemIdx += firstRunStep.leaves.length
+			while (itemIdx < obj.items.length) {
+				const item = obj.items[itemIdx]
+				if (item.kind === "child") {
+					const acc = `d${writeAccess(item.key)}`
+					const childCk = item.child.ckName
+					const rootArg = isRoot ? "d" : "_root"
+					const onChildFail = isRoot ? finish("_r") : "_r"
+					if (item.prop.is("optional")) {
+						const keyLit = JSON.stringify(item.key)
+						lines.push(
+							`{ const _c = ${acc}; if (_c !== void 0 || ${keyLit} in d) { const _r = ${childCk}(_c, ${rootArg}); if (_r !== void 0) return ${onChildFail} } }`
+						)
+					} else {
+						lines.push(
+							`{ const _r = ${childCk}(${acc}, ${rootArg}); if (_r !== void 0) return ${onChildFail} }`
+						)
+					}
+					itemIdx++
+				} else {
+					const runStep = objPropSteps[propStepIdx++]
+					const runConds = runStep.leaves.map(l => l.ckCond)
+					const retId =
+						termSingleLeaf && runStep.stepId === termSingleLeaf.stepId ?
+							-runStep.stepId
+						:	runStep.stepId
+					lines.push(
+						`if (!(${runConds.join(" && ")})) return ${failStep(retId)}`
+					)
+					itemIdx += runStep.leaves.length
+				}
+			}
+			if (obj.undeclaredStep !== undefined && obj.singleStep !== undefined) {
+				const declaredCases = obj.structure.props
+					.filter(p => typeof p.key === "string")
+					.map(p => `case ${JSON.stringify(p.key)}:`)
+					.join(" ")
+				const skipDeclared =
+					declaredCases ? `switch (_k) { ${declaredCases} continue }` : ""
+				const uPathLit = pathLiteral([
+					...obj.path,
+					{ kind: "idx", varName: "_k" }
+				])
+				const rootArg = isRoot ? "d" : "_root"
+				const makeU = `runtime.unreadFastFirstUndeclaredAt(_fw, ${rootArg}, -${obj.singleStep}, ${uPathLit}, _k, d)`
+				lines.push(
+					isRoot ?
+						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { const _r = ${makeU}; return ${finish("_r")} } }`
+					:	`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return ${makeU} }`
+				)
+			}
+			if (isRoot) {
+				lines.push("return d")
+				return `(d, ...args) => {\n${lines.join("\n")}\n}`
+			}
+			childDefs.push(`${obj.ckName} = (d, _root) => {\n${lines.join("\n")}\n}`)
+			return ""
+		}
+		for (const item of rootObj.items) {
+			if (item.kind === "child") buildDirectObj(item.child, false, true)
+		}
+		rawDirectChildDefs = childDefs.join(", ")
+		rawDirectRootUnconf = buildDirectObj(rootObj, true, true)
+		rawDirectRootConf = buildDirectObj(rootObj, true, false)
+	}
+
+	if (canDirectFirst) {
+		for (const [, name] of rawDirectChildDefs.matchAll(runtimeRe))
+			lifted.add(name)
+		for (const [, name] of rawDirectRootUnconf.matchAll(runtimeRe))
+			lifted.add(name)
+		for (const [, name] of rawDirectRootConf.matchAll(runtimeRe))
+			lifted.add(name)
+	} else {
+		for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
+	}
 	for (const [, name] of rawCollect.matchAll(runtimeRe)) lifted.add(name)
 	for (const [, name] of rawSummarize.matchAll(runtimeRe)) lifted.add(name)
 	const locals = [...lifted]
@@ -1958,11 +2105,21 @@ const writeStepObjectFastApply = (
 			src.replace(runtimeRe, (_, name: string) => `_r_${name}`)
 		:	src
 
+	const directFirst: DirectFirstApply | undefined =
+		canDirectFirst ?
+			{
+				childDefs: lift(rawDirectChildDefs),
+				buildRoot: unconfigured =>
+					lift(unconfigured ? rawDirectRootUnconf : rawDirectRootConf)
+			}
+		:	undefined
+
 	return {
-		stepCheck: lift(rawStepCheck),
+		stepCheck: canDirectFirst ? undefined : lift(rawStepCheck),
+		directFirst,
 		collect: lift(rawCollect),
 		summarize: lift(rawSummarize),
-		undeclaredPrefixes,
+		undeclaredPrefixes: canDirectFirst ? undefined : undeclaredPrefixes,
 		usesUndeclared: undeclaredSteps.length > 0,
 		startIdx: false,
 		locals
@@ -1973,7 +2130,8 @@ export const writeFastApply = (
 	root: BaseRoot,
 	firstIssue: boolean,
 	allowsElName?: string,
-	allowStepCheck = true
+	allowStepCheck = true,
+	allowDirectFirst = false
 ): FastApply | undefined => {
 	if (
 		root.tfs ||
@@ -1985,7 +2143,11 @@ export const writeFastApply = (
 		return undefined
 
 	if (!allowsElName && allowStepCheck) {
-		const stepFast = writeStepObjectFastApply(root, firstIssue)
+		const stepFast = writeStepObjectFastApply(
+			root,
+			firstIssue,
+			allowDirectFirst
+		)
 		if (stepFast) return stepFast
 	}
 
