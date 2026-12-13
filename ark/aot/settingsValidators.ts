@@ -44,57 +44,174 @@ var stopsAtFirst = false
 var copyPath = p =>
 	p.length === 0 ? []
 	: p.length === 1 ? [p[0]]
+	: p.length === 2 ? [p[0], p[1]]
+	: p.length === 3 ? [p[0], p[1], p[2]]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+	: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
 	: p.slice()
-var addIssue = (list, path, data, code, expected, message, text, stop) => {
-	const issue = { code, path, data, expected, message }
-	list.push(issue)
-	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || (stop ? true : void 0)
-}
-var dotCache = /* @__PURE__ */ new Map()
-var segOf = (k, dot) => {
-	if (reportsIndices && typeof k === "number") return `[${k}]`
-	if (typeof k === "string") {
-		if (bracketsKeys) {
-			let s = dotCache.get(k)
-			if (s === void 0) {
-				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-				if (dotCache.size < 256) dotCache.set(k, s)
-			}
-			return (
-				dot ? s
-				: s.charCodeAt(0) === 46 ? k
-				: s
-			)
-		}
-		return dot ? "." + k : k
+var addIssue = /* @__PURE__ */ (() => {
+	const fn = (list, path, data, code, expected, message, text, stop) => {
+		const issue = { code, path, data, expected, message }
+		list.push(issue)
+		if (callsSiteText) text?.(issue)
+		return stopsAtFirst || (stop ? true : void 0)
 	}
-	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
+	const seed = []
+	fn(seed, [], 0, "domain", "", void 0)
+	fn(seed, [], "", "domain", void 0, "")
+	seed[0].message = ""
+	return fn
+})()
+var dotCache = /* @__PURE__ */ new Map()
+var headCache = /* @__PURE__ */ new Map()
+var nlHeadCache = /* @__PURE__ */ new Map()
+var indexSegs = []
+var cacheKeySegs = k => {
+	const ok = identifierMatcher.test(k)
+	const head = ok ? k : `[${JSON.stringify(k)}]`
+	const dotted = ok ? "." + k : head
+	if (dotCache.size < 256) {
+		dotCache.set(k, dotted)
+		headCache.set(k, head)
+		nlHeadCache.set(k, "\n" + head)
+	}
 }
-var summaryOf = issues => {
+var headSegOf = k => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return k
+		let s = headCache.get(k)
+		if (s === void 0) {
+			cacheKeySegs(k)
+			s =
+				headCache.get(k) ??
+				(identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
+	return bracketsKeys ? `[${String(k)}]` : String(k)
+}
+var nlHeadSegOf = k => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return "\n" + k
+		let s = nlHeadCache.get(k)
+		if (s === void 0) {
+			cacheKeySegs(k)
+			s =
+				nlHeadCache.get(k) ??
+				"\n" + (identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return "\n" + (k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`)
+	return bracketsKeys ?
+			`
+[${String(k)}]`
+		:	"\n" + String(k)
+}
+var dotSegOf = k => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return "." + k
+		let s = dotCache.get(k)
+		if (s === void 0) {
+			cacheKeySegs(k)
+			s =
+				dotCache.get(k) ??
+				(identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
+	return bracketsKeys ? `[${String(k)}]` : "." + String(k)
+}
+var segOf = (k, dot) => (dot ? dotSegOf(k) : headSegOf(k))
+var missingTails = /* @__PURE__ */ new Map()
+var tailOf = issue => {
+	const expected = issue.expected
+	if (expected === void 0)
+		return issue.code === "required" ? " is missing" : " is invalid"
+	if (issue.code !== "required") return " must be " + expected
+	let tail = missingTails.get(expected)
+	if (tail === void 0) {
+		tail = ` must be ${expected} (was missing)`
+		if (missingTails.size < 256) missingTails.set(expected, tail)
+	}
+	return tail
+}
+var multiSummaryOf = issues => {
 	let out = ""
+	let prevPath
+	let prevParentLen = 0
+	let prevPrefixNl = ""
 	for (let idx = 0; idx < issues.length; idx++) {
-		if (idx) out += "\n"
 		const issue = issues[idx]
 		if ((listsUnions && issue._l !== void 0) || issue.message !== void 0) {
-			out += issueLineOf(issue)
+			out += (idx ? "\n" : "") + issueLineOf(issue)
 			continue
 		}
 		const p = issue.path
-		if (p.length) {
-			out += segOf(p[0], false)
-			for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
-			out += " " + messageOf(issue)
-		} else out += messageOf(issue)
+		const len = p.length
+		if (len === 0) out += idx ? "\n" + messageOf(issue) : messageOf(issue)
+		else if (len === 1)
+			out += (idx ? nlHeadSegOf(p[0]) : headSegOf(p[0])) + tailOf(issue)
+		else {
+			const parentLen = len - 1
+			let same = parentLen === prevParentLen
+			if (same) {
+				for (let i = parentLen - 1; i >= 0; i--) {
+					if (prevPath[i] !== p[i]) {
+						same = false
+						break
+					}
+				}
+			}
+			if (!same) {
+				let pre = idx ? nlHeadSegOf(p[0]) : headSegOf(p[0])
+				for (let i = 1; i < parentLen; i++) pre += dotSegOf(p[i])
+				prevPath = p
+				prevParentLen = parentLen
+				if (idx) {
+					prevPrefixNl = pre
+					out += pre + dotSegOf(p[parentLen]) + tailOf(issue)
+				} else {
+					out = pre + dotSegOf(p[parentLen]) + tailOf(issue)
+					prevPrefixNl = "\n" + pre
+				}
+			} else out += prevPrefixNl + dotSegOf(p[parentLen]) + tailOf(issue)
+		}
 	}
 	return out
 }
+var summaryOf = issues => {
+	if (issues.length === 1) {
+		const issue = issues[0]
+		if ((listsUnions && issue._l !== void 0) || issue.message !== void 0)
+			return issueLineOf(issue)
+		const p = issue.path
+		const len = p.length
+		if (len === 0) return messageOf(issue)
+		if (len === 1) return headSegOf(p[0]) + tailOf(issue)
+		if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
+		let out = headSegOf(p[0])
+		for (let i = 1; i < len; i++) out += dotSegOf(p[i])
+		return out + tailOf(issue)
+	}
+	return multiSummaryOf(issues)
+}
 var stopKey = Symbol.for("ark.s")
+var emptyList = /* @__PURE__ */ (() => {
+	const fn = () => new Array()
+	fn().push("")
+	return fn
+})()
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
-		this._ = []
-		this._p = []
+		this._ = emptyList()
+		this._p = emptyList()
 		this[stopKey] = 0
 	}
 	get failFast() {
@@ -275,8 +392,8 @@ var Issues =
 			}
 		:	class ArkIssues {
 				constructor() {
-					this._ = []
-					this._p = []
+					this._ = emptyList()
+					this._p = emptyList()
 					this[stopKey] = 0
 				}
 				get failFast() {
@@ -1509,8 +1626,8 @@ var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("1mio4w41fw436c", () =>
-					create15r7lpw136bc2a(intersectionyjk2kx1d169p2, "awz78g12")
+				const validator0 = interned("1z0amb51839d9o", () =>
+					create15r7lpw136bc2a(intersectionyjk2kx1d169p2, "18dcf491")
 				)
 				return validator0
 			})())
@@ -1519,8 +1636,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("1m9odeo1eagqvq", () =>
-					create15r7lpw136bc2a(intersection16vh4z70btijqa, "1e44k7s0")
+				const validator0 = interned("1yw7m800f3ooq5", () =>
+					create15r7lpw136bc2a(intersection16vh4z70btijqa, "hz4kc60k")
 				)
 				return validator0
 			})())
@@ -1529,8 +1646,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("ou46gu0p9314i", () =>
-					create15r7lpw136bc2a(intersection1n4et5y1wlli6g, "1gucyse0")
+				const validator0 = interned("16alzbf0n40yhp", () =>
+					create15r7lpw136bc2a(intersection1n4et5y1wlli6g, "q1fvx50f")
 				)
 				return validator0
 			})())
