@@ -1545,11 +1545,11 @@ export const unreadCallErrors = (
 
 type FastCollect = (
 	data: unknown,
-	list: ArkIssue[] | undefined,
+	list: ArkIssue[] | null | undefined,
 	startIdx: number,
 	key?: string,
 	owner?: Record<string, unknown>
-) => WrittenIssue | undefined
+) => WrittenIssue | ArkIssue[] | undefined
 
 type FastSummarize = (
 	data: unknown,
@@ -1752,8 +1752,18 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 						this._1 ??
 						(this._o !== undefined ?
 							undeclaredIssueOf(this._o, this._k!, this._w.p!, this._i)
-						:	this._w.c(this._d, undefined, this._i, this._k))
+						:	(this._w.c(this._d, undefined, this._i, this._k) as
+								| WrittenIssue
+								| undefined))
 					this._f = [one ?? invalidFallback(this._d)]
+				} else if (this._o !== undefined) {
+					this._f = this._w.c(
+						this._d,
+						null,
+						this._i,
+						this._k,
+						this._o
+					) as ArkIssue[]
 				} else {
 					const list = emptyList<ArkIssue>()
 					this._w.c(this._d, list, this._i, this._k, this._o)
@@ -1995,6 +2005,10 @@ const firstIssueSlow = (errors: ArkErrors): WrittenIssue => {
  * on ArkErrors in young-generation allocation (reusing an old-space scratch
  * triggers remembered-set write barriers on every push).
  */
+const fastFirstCollect = (u: ArkErrors & UnreadFields): WrittenIssue =>
+	(u._w!.c(u._d, undefined, u._i!, u._k) as WrittenIssue | undefined) ??
+	invalidFallback(u._d)
+
 const fastFirstIssue = (u: ArkErrors & UnreadFields): WrittenIssue =>
 	u._1 ??
 	(u._f ?
@@ -2002,7 +2016,7 @@ const fastFirstIssue = (u: ArkErrors & UnreadFields): WrittenIssue =>
 	:	(u._1 =
 			u._o !== undefined ?
 				undeclaredIssueOf(u._o, u._k!, u._w!.p!, u._i!)
-			:	(u._w!.c(u._d, undefined, u._i!, u._k) ?? invalidFallback(u._d))))
+			:	fastFirstCollect(u)))
 
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const u = errors as ArkErrors & UnreadFields

@@ -1524,8 +1524,8 @@ const writeStepObjectFastApply = (
 	const emitCk = (obj: StepObj): void => {
 		for (const item of obj.items) if (item.kind === "child") emitCk(item.child)
 		let uFnName: string | undefined
+		let inlineUndeclared: string | undefined
 		if (obj.undeclaredStep) {
-			uFnName = `_u${obj.id}`
 			const declaredCases = obj.structure.props
 				.filter(p => typeof p.key === "string")
 				.map(p => `case ${JSON.stringify(p.key)}:`)
@@ -1543,11 +1543,14 @@ const writeStepObjectFastApply = (
 				isDefaultRem ?
 					`runtime.setFastUndeclared(${keyVar}, d)`
 				:	`runtime.setFastUndeclared(${keyVar})`
-			ckFns.push(
-				firstIssue ?
-					`const ${uFnName} = d => {\nfor (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { ${setCall}; return ${retSingle} } }\nreturn 0\n}`
-				:	`const ${uFnName} = d => {\nlet _uk; for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { if (_uk !== void 0) return ${obj.undeclaredStep}; _uk = _k } } if (_uk !== void 0) { ${setCall}; return ${retSingle} }\nreturn 0\n}`
-			)
+			if (firstIssue)
+				inlineUndeclared = `for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { ${setCall}; return ${retSingle} } }\nreturn 0`
+			else {
+				uFnName = `_u${obj.id}`
+				ckFns.push(
+					`const ${uFnName} = d => {\nlet _uk; for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { if (_uk !== void 0) return ${obj.undeclaredStep}; _uk = _k } } if (_uk !== void 0) { ${setCall}; return ${retSingle} }\nreturn 0\n}`
+				)
+			}
 		}
 		const lines: string[] = [
 			`switch (d) { case null: case undefined: return ${obj.firstStep} }`
@@ -1606,7 +1609,8 @@ const writeStepObjectFastApply = (
 			}
 		}
 
-		if (uFnName) lines.push(`return ${uFnName}(d)`)
+		if (inlineUndeclared) lines.push(inlineUndeclared)
+		else if (uFnName) lines.push(`return ${uFnName}(d)`)
 		else lines.push("return 0")
 		ckFns.push(`const ${obj.ckName} = d => {\n${lines.join("\n")}\n}`)
 	}
@@ -1826,6 +1830,7 @@ const writeStepObjectFastApply = (
 				lastStep.obj.depth === 0
 
 			let cAfter = "return"
+			let cNullBranch = ""
 			let sAfter = firstIssue ? 'return ""' : "return s"
 			if (hasNext) {
 				if (nextIsRootUndeclared) {
@@ -1835,9 +1840,25 @@ const writeStepObjectFastApply = (
 						"list.push($1)"
 					)
 					cAfter = `${tailCollectList}\nreturn`
+					const rootDeclaredCases = lastStep.obj.structure.props
+						.filter(p => typeof p.key === "string")
+						.map(p => `case ${JSON.stringify(p.key)}:`)
+						.join(" ")
+					const rootSkip =
+						rootDeclaredCases ?
+							`switch (_rk) { ${rootDeclaredCases} continue }`
+						:	""
+					const rootExpected =
+						lastStep.obj.undeclaredSite?.description ?? "removed"
+					const rootMsg = messageOf({
+						code: "undeclared",
+						expected: rootExpected
+					})
+					cNullBranch = `if (list === null) { let _e1, _l; for (const _rk in d) { ${rootSkip} if (!Object.prototype.hasOwnProperty.call(d, _rk)) continue; const _re = { code: "undeclared", path: [_rk], data: d[_rk], expected: ${JSON.stringify(rootExpected)}, message: ${JSON.stringify(rootMsg)} }; if (_e1 === void 0) _e1 = _re; else { if (_l === void 0) _l = [_e, _e1]; _l.push(_re) } } return _l !== void 0 ? _l : _e1 !== void 0 ? [_e, _e1] : [_e] }\n`
 					sAfter = `${tailU.summarize}\n${firstIssue ? 'return ""' : "return s"}`
 				} else {
 					cAfter = `return _fcFull(d, list, ${nextStep})`
+					cNullBranch = `if (list === null) { const _l = [_e]; _fcFull(d, _l, ${nextStep}); return _l }\n`
 					sAfter =
 						firstIssue ?
 							`return _fzFull(d, stop, ${nextStep})`
@@ -1848,7 +1869,7 @@ const writeStepObjectFastApply = (
 			const matchStepId = hasNext ? u.singleStepId : -u.singleStepId
 			const valExpr = isDefaultRem ? "_o[_uk]" : `${chain}[_uk]`
 			cHotBranches.push(
-				`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${valExpr}, expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }\nif (!list) return _e\nlist.push(_e)\n${cAfter}\n}`
+				`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${valExpr}, expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }\nif (list === void 0) return _e\n${cNullBranch}list.push(_e)\n${cAfter}\n}`
 			)
 			const tail = obj.pre.staticTail
 			const sLine =
