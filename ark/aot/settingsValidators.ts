@@ -601,6 +601,7 @@ var withContextOf = (t, context) => {
 	}
 	return bound
 }
+var swarSignMask = 2155905152 | 0
 
 // ark/schema/structure/shared.ts
 var arrayPathKeyOf = k =>
@@ -663,15 +664,10 @@ var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
 var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
 var primJson = ["null", '""', "0", "true"]
 var primDesc = ["", "a string", "a number", "boolean"]
-var srcParam = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/
-var srcFor = /(?<!\.)\bfor\s*\(/
-var srcScan =
-	/"((?:\\.|[^"\\])*)"(?:\s*in\s+([\w$]+))?|'((?:\\.|[^'\\])*)'(?:\s*in\s+([\w$]+))?|(?:([\w$.]+)\(\s*)?([\w$]+)(?:\.([\w$]+)(\s*\))?|\[\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\d+))\s*\]|\s*,\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'))?/g
-var unquoteSingle = s =>
-	JSON.parse(`"${s.replace(/\\'|"/g, c => (c === '"' ? '\\"' : "'"))}"`)
+var tokRe = /[\w$.]+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()[,=]/g
 var primOf = callee => {
-	const dot = callee.lastIndexOf(".")
-	const name = dot >= 0 ? callee.slice(dot + 1) : callee
+	if (!callee) return
+	const name = callee.slice(callee.lastIndexOf(".") + 1)
 	return (
 		primById[name] ??
 		(name.charCodeAt(0) === 95 ? primById[name.slice(1)] : void 0)
@@ -685,83 +681,85 @@ var engine = /* @__PURE__ */ (() => {
 	const r = fn => {
 		let out = probed.get(fn)
 		if (out) return out
-		const src = "" + fn
-		const p = srcParam.exec(src)?.[1]
+		const toks = ("" + fn).match(tokRe) ?? []
+		let i = 0
+		if (toks[0] === "function") while (i < toks.length && toks[i++] !== "(");
+		else if (toks[0] === "(") i = 1
+		const p = toks[i]
+		const pDot = p ? `${p}.` : ""
 		const slots = {}
 		const held = /* @__PURE__ */ new Set()
 		const pairs = []
 		const unk = []
-		const unkSet = /* @__PURE__ */ new Set()
-		let needsProbe = !p
+		let hr = ""
+		let hk = ""
+		let probeNeeded = !p
 		out = []
 		if (p) {
-			const ai = src.indexOf("=>")
-			const bi = src.indexOf("{")
-			const start =
-				ai >= 0 && (bi < 0 || ai < bi) ? ai + 2
-				: bi >= 0 ? bi + 1
-				: 0
-			const head = src.slice(start).split(srcFor)[0]
-			srcScan.lastIndex = 0
-			let m
-			while ((m = srcScan.exec(head))) {
-				if (m[1] !== void 0) {
-					if (m[2] === p) held.add(JSON.parse(`"${m[1]}"`))
+			for (i++; i < toks.length; i++) {
+				const t = toks[i]
+				if (t === "for" && toks[i + 1] === "(") break
+				if (
+					t === "=" &&
+					!hr &&
+					toks[i + 1]?.startsWith(pDot) &&
+					toks[i + 1].indexOf(".", pDot.length) < 0
+				) {
+					hr = toks[i - 1]
+					hk = toks[i + 1].slice(pDot.length)
+					i++
 					continue
 				}
-				if (m[3] !== void 0) {
-					if (m[4] === p) held.add(unquoteSingle(m[3]))
-					continue
-				}
-				if (m[6] !== p) continue
-				if (!m[5] && m.index > 0 && head.charCodeAt(m.index - 1) === 46)
-					continue
-				const keyArg =
-					m[12] !== void 0 ? JSON.parse(`"${m[12]}"`)
-					: m[13] !== void 0 ? unquoteSingle(m[13])
-					: void 0
-				if (keyArg !== void 0) {
-					needsProbe = true
-					if (!hasOwn(slots, keyArg)) {
-						slots[keyArg] = out.length
+				const c = t.charCodeAt(0)
+				if (c === 34 || c === 39) {
+					const s = c === 34 ? JSON.parse(t) : t.slice(1, -1)
+					if (toks[i + 1] === "in" && toks[i + 2] === p) {
+						held.add(s)
+						i += 2
+						continue
+					}
+					probeNeeded = true
+					if (toks[i - 1] === "[" && toks[i - 2] === p && !hasOwn(slots, s)) {
+						slots[s] = out.length
+						out.push(0)
+						pairs.push(`${JSON.stringify(s)}:null`)
+						unk.push(s)
+					} else if (
+						toks[i - 1] === "," &&
+						toks[i - 2] === p &&
+						!hasOwn(slots, s)
+					) {
+						slots[s] = out.length
 						out.push(0)
 					}
 					continue
 				}
-				const k =
-					m[7] ??
-					(m[9] !== void 0 ? JSON.parse(`"${m[9]}"`)
-					: m[10] !== void 0 ? unquoteSingle(m[10])
-					: m[11])
-				if (k === void 0) {
-					needsProbe = true
+				if (t === "[" && toks[i - 1] === p) {
+					probeNeeded = true
 					continue
 				}
-				const prim = m[5] && m[7] && m[8] ? primOf(m[5]) : void 0
-				if (hasOwn(slots, k)) {
-					if (!unkSet.has(k)) {
-						needsProbe = true
-						unkSet.add(k)
-						unk.push(k)
-						pairs[slots[k]] = `${JSON.stringify(k)}:null`
-					}
-					continue
-				}
-				const idx = out.length
-				slots[k] = idx
+				const isHoist = hr && t === hr
+				if (!isHoist && !t.startsWith(pDot)) continue
+				const raw = isHoist ? hk : t.slice(pDot.length)
+				const dot = raw.indexOf(".")
+				const k = dot < 0 ? raw : raw.slice(0, dot)
+				if (hasOwn(slots, k)) continue
+				const prim =
+					dot < 0 && toks[i - 1] === "(" && toks[i + 1] === ")" ?
+						primOf(toks[i - 2])
+					:	void 0
+				slots[k] = out.length
 				if (prim) {
 					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k]}`)
 					out.push([k, prim, 128 | (prim._k << 9)])
 				} else {
-					needsProbe = true
 					out.push(0)
 					pairs.push(`${JSON.stringify(k)}:null`)
-					unkSet.add(k)
 					unk.push(k)
 				}
 			}
 		}
-		if (needsProbe || !out.length) {
+		if (probeNeeded || unk.length || !out.length) {
 			const box = pairs.length ? JSON.parse(`{${pairs}}`) : {}
 			for (const k of unk) box[k] = void 0
 			const map = /* @__PURE__ */ new Map()
