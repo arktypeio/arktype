@@ -3423,12 +3423,12 @@ return namespace`
 					const failTail =
 						unconfigured ? fastCtx && `, null${fastCtx}` : `, onFail${fastCtx}`
 					if (fast.directFirst) {
-						const { childDefs, buildRoot } = fast.directFirst
+						const { defs, apply } = fast.directFirst.build(unconfigured)
 						return [
 							this.emitApplier({
 								readsAllows,
-								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }${childDefs ? `, ${childDefs}` : ""}`,
-								apply: buildRoot(unconfigured),
+								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }${defs ? `, ${defs}` : ""}`,
+								apply,
 								args: parts,
 								local
 							}),

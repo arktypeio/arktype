@@ -29,8 +29,7 @@ import {
 import { runtimePathsByValue } from "./values.ts"
 
 export type DirectFirstApply = {
-	childDefs: string
-	buildRoot: (unconfigured: boolean) => string
+	build: (unconfigured: boolean) => { defs: string; apply: string }
 }
 
 export interface FastApply {
@@ -1972,10 +1971,15 @@ const writeStepObjectFastApply = (
 		})
 
 	let rawDirectChildDefs = ""
+	let rawDirectHelpersUnconf = ""
+	let rawDirectHelpersConf = ""
 	let rawDirectRootUnconf = ""
 	let rawDirectRootConf = ""
 	if (canDirectFirst) {
 		const childDefs: string[] = []
+		let usesRootStep = false
+		let usesRootChild = false
+		let usesRootUndeclared = false
 		const buildDirectObj = (
 			obj: StepObj,
 			isRoot: boolean,
@@ -1987,14 +1991,17 @@ const writeStepObjectFastApply = (
 						buildDirectObj(item.child, false, unconfigured)
 				}
 			}
-			const failStep = (st: number): string =>
-				isRoot ?
-					`runtime.unreadFastFirst(_fw, d, ${st}, args[0], args[1]${unconfigured ? "" : ", onFail"})`
-				:	`runtime.unreadFastFirstAt(_fw, _root, ${st})`
+			const failStep = (st: number): string => {
+				if (isRoot) {
+					usesRootStep = true
+					return `_f1(d, ${st}, args)`
+				}
+				return `runtime.unreadFastFirstAt(_fw, _root, ${st})`
+			}
 			const finish = (v: string): string =>
 				unconfigured ?
-					`args.length ? runtime.finishFast(${v}, args[0], args[1]) : ${v}`
-				:	`runtime.finishFast(${v}, args[0], args[1], onFail)`
+					`args.length ? _fc(${v}, args) : ${v}`
+				:	`_fc(${v}, args)`
 			const lines: string[] = [
 				`switch (d) { case null: case undefined: return ${failStep(obj.firstStep)} }`
 			]
@@ -2023,6 +2030,7 @@ const writeStepObjectFastApply = (
 			while (itemIdx < obj.items.length) {
 				const item = obj.items[itemIdx]
 				if (item.kind === "child") {
+					if (isRoot) usesRootChild = true
 					const acc = `d${writeAccess(item.key)}`
 					const childCk = item.child.ckName
 					const rootArg = isRoot ? "d" : "_root"
@@ -2062,13 +2070,16 @@ const writeStepObjectFastApply = (
 					...obj.path,
 					{ kind: "idx", varName: "_k" }
 				])
-				const rootArg = isRoot ? "d" : "_root"
-				const makeU = `runtime.unreadFastFirstUndeclaredAt(_fw, ${rootArg}, -${obj.singleStep}, ${uPathLit}, _k, d)`
-				lines.push(
-					isRoot ?
-						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { const _r = ${makeU}; return ${finish("_r")} } }`
-					:	`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return ${makeU} }`
-				)
+				if (isRoot) {
+					usesRootUndeclared = true
+					lines.push(
+						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return _fu(d, -${obj.singleStep}, ${uPathLit}, _k, args) }`
+					)
+				} else {
+					lines.push(
+						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return runtime.unreadFastFirstUndeclaredAt(_fw, _root, -${obj.singleStep}, ${uPathLit}, _k, d) }`
+					)
+				}
 			}
 			if (isRoot) {
 				lines.push("return d")
@@ -2083,15 +2094,40 @@ const writeStepObjectFastApply = (
 		rawDirectChildDefs = childDefs.join(", ")
 		rawDirectRootUnconf = buildDirectObj(rootObj, true, true)
 		rawDirectRootConf = buildDirectObj(rootObj, true, false)
+		const buildHelpers = (unconfigured: boolean): string => {
+			const parts: string[] = []
+			const failArg = unconfigured ? "" : ", onFail"
+			if (usesRootStep)
+				parts.push(
+					`_f1 = (d, st, a) => runtime.unreadFastFirst(_fw, d, st, a[0], a[1]${failArg})`
+				)
+			if (usesRootChild)
+				parts.push(
+					`_fc = (r, a) => runtime.finishFast(r, a[0], a[1]${failArg})`
+				)
+			if (usesRootUndeclared) {
+				parts.push(
+					unconfigured ?
+						`_fu = (d, st, p, k, a) => { const r = runtime.unreadFastFirstUndeclaredAt(_fw, d, st, p, k, d); return a.length ? runtime.finishFast(r, a[0], a[1]) : r }`
+					:	`_fu = (d, st, p, k, a) => runtime.finishFast(runtime.unreadFastFirstUndeclaredAt(_fw, d, st, p, k, d), a[0], a[1], onFail)`
+				)
+			}
+			return parts.join(", ")
+		}
+		rawDirectHelpersUnconf = buildHelpers(true)
+		rawDirectHelpersConf = buildHelpers(false)
 	}
 
 	if (canDirectFirst) {
-		for (const [, name] of rawDirectChildDefs.matchAll(runtimeRe))
-			lifted.add(name)
-		for (const [, name] of rawDirectRootUnconf.matchAll(runtimeRe))
-			lifted.add(name)
-		for (const [, name] of rawDirectRootConf.matchAll(runtimeRe))
-			lifted.add(name)
+		for (const src of [
+			rawDirectChildDefs,
+			rawDirectHelpersUnconf,
+			rawDirectHelpersConf,
+			rawDirectRootUnconf,
+			rawDirectRootConf
+		]) {
+			for (const [, name] of src.matchAll(runtimeRe)) lifted.add(name)
+		}
 	} else {
 		for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
 	}
@@ -2108,9 +2144,16 @@ const writeStepObjectFastApply = (
 	const directFirst: DirectFirstApply | undefined =
 		canDirectFirst ?
 			{
-				childDefs: lift(rawDirectChildDefs),
-				buildRoot: unconfigured =>
-					lift(unconfigured ? rawDirectRootUnconf : rawDirectRootConf)
+				build: unconfigured => {
+					const helpers = lift(
+						unconfigured ? rawDirectHelpersUnconf : rawDirectHelpersConf
+					)
+					const children = lift(rawDirectChildDefs)
+					return {
+						defs: [children, helpers].filter(Boolean).join(", "),
+						apply: lift(unconfigured ? rawDirectRootUnconf : rawDirectRootConf)
+					}
+				}
 			}
 		:	undefined
 
