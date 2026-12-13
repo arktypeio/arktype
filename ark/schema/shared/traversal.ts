@@ -922,10 +922,67 @@ export const rejects = (
 
 // sticky matching only pays off on longer strings
 const minStickyLength = 16
+// SWAR Int32Array scan beats Irregexp sticky unrolling past ~256 chars
+const minSwarLength = 256
+// 4 bytes below buffer size (16384) so written === len implies read === len
+const swarChunkBytes = 16380
+const swarSignMask = 0x80808080 | 0
 
-const stickyCopies = /* @__PURE__ */ new WeakMap<RegExp, RegExp>()
+type RepeatedPlan = {
+	sticky: RegExp
+	min: number
+	lo: number
+	hi: number
+	loM: number
+	hiM: number
+}
 
-const makeSticky = (pattern: RegExp): RegExp => {
+type SwarChunkScanner = (
+	s: string,
+	len: number,
+	lo: number,
+	hi: number,
+	loM: number,
+	hiM: number
+) => boolean
+
+const repeatedPlans = /* @__PURE__ */ new WeakMap<RegExp, RepeatedPlan>()
+
+// returns [lo, hi] when atom matches a single contiguous ASCII range [0..127]
+const asciiRangeOf = (
+	atom: string,
+	pattern: RegExp
+): [number, number] | undefined => {
+	if (pattern.ignoreCase) return
+	if (atom === "\\d") return [48, 57]
+	if (atom.length === 1) {
+		if (atom === ".") return
+		const c = atom.charCodeAt(0)
+		return c < 128 ? [c, c] : undefined
+	}
+	if (!atom.startsWith("[") || !atom.endsWith("]") || atom[1] === "^") return
+	for (let i = 1; i < atom.length - 1; i++) {
+		const c = atom.charCodeAt(i)
+		if (c >= 128) return
+		if (c === 92) {
+			const next = atom[++i]
+			if (next !== "\\" && next !== "-" && next !== "]" && next !== "d") return
+		}
+	}
+	const single = new RegExp(`^${atom}$`, pattern.flags)
+	let lo = -1
+	let hi = -1
+	for (let c = 0; c < 128; c++) {
+		if (single.test(String.fromCharCode(c))) {
+			if (lo === -1) lo = c
+			else if (hi !== c - 1) return
+			hi = c
+		}
+	}
+	return lo !== -1 ? [lo, hi] : undefined
+}
+
+const makeRepeatedPlan = (pattern: RegExp): RepeatedPlan => {
 	const body = pattern.source.slice(1, -1)
 	const flags = `${pattern.flags}y`
 	let atom: string
@@ -944,32 +1001,102 @@ const makeSticky = (pattern: RegExp): RegExp => {
 	// unrolling lets V8 Irregexp check bounds once per 16-64 chars instead of
 	// every char; fall back when min > minStickyLength, u-flag needs code-point
 	// count > 1, or atom is large
-	if (min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32)
-		return new RegExp(body, flags)
-	return new RegExp(
-		`(?:${atom.repeat(atom.length <= 16 ? 64 : 32)})*${atom}*`,
-		flags
-	)
+	const sticky =
+		min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32 ?
+			new RegExp(body, flags)
+		:	new RegExp(`(?:${atom.repeat(16)})*${atom}*`, flags)
+	const range =
+		typeof TextEncoder === "function" ? asciiRangeOf(atom, pattern) : undefined
+	const lo = range ? range[0] : -1
+	const hi = range ? range[1] : -1
+	return {
+		sticky,
+		min,
+		lo,
+		hi,
+		loM: lo >= 0 ? (lo * 0x01010101) | 0 : 0,
+		hiM: hi >= 0 ? ((127 - hi) * 0x01010101) | 0 : 0
+	}
 }
 
-let lastStickyPat: RegExp | undefined
-let lastStickyRe: RegExp | undefined
+let swarScan: SwarChunkScanner | undefined
+
+const initSwarScan = (): SwarChunkScanner => {
+	const te = new TextEncoder()
+	const buf = new Uint8Array(16384)
+	const a = new Int32Array(buf.buffer)
+	return (swarScan = (s, len, lo, hi, loM, hiM) => {
+		// with len <= 16380 and 16384-byte buf, written === len proves read === len and ASCII-only
+		if (te.encodeInto(s, buf).written !== len) return false
+		const n32 = len >> 2
+		const blocks = n32 >> 3
+		for (let k = 0; k < blocks; k++) {
+			const b = (k << 3) & 4088
+			const w0 = a[b]
+			const w1 = a[b | 1]
+			const w2 = a[b | 2]
+			const w3 = a[b | 3]
+			const w4 = a[b | 4]
+			const w5 = a[b | 5]
+			const w6 = a[b | 6]
+			const w7 = a[b | 7]
+			const b0 = (w0 - loM) | (w0 + hiM) | ((w1 - loM) | (w1 + hiM))
+			const b1 = (w2 - loM) | (w2 + hiM) | ((w3 - loM) | (w3 + hiM))
+			const b2 = (w4 - loM) | (w4 + hiM) | ((w5 - loM) | (w5 + hiM))
+			const b3 = (w6 - loM) | (w6 + hiM) | ((w7 - loM) | (w7 + hiM))
+			if ((b0 | b1 | (b2 | b3)) & swarSignMask) return false
+		}
+		for (let i = blocks << 3; i < n32; i++) {
+			const w = a[i & 4095]
+			if (((w - loM) | (w + hiM)) & swarSignMask) return false
+		}
+		for (let j = n32 << 2; j < len; j++) {
+			const c = buf[j]
+			if (c < lo || c > hi) return false
+		}
+		return true
+	})
+}
+
+const matchesAsciiRangeSwar = (
+	data: string,
+	len: number,
+	plan: RepeatedPlan
+): boolean => {
+	const { lo, hi, loM, hiM } = plan
+	const c0 = data.charCodeAt(0)
+	if (c0 < lo || c0 > hi) return false
+	const scan = swarScan ?? initSwarScan()
+	if (len <= swarChunkBytes) return scan(data, len, lo, hi, loM, hiM)
+	for (let off = 0; off < len; off += swarChunkBytes) {
+		const chunk = data.slice(off, off + swarChunkBytes)
+		if (!scan(chunk, chunk.length, lo, hi, loM, hiM)) return false
+	}
+	return true
+}
+
+let lastRepeatedPat: RegExp | undefined
+let lastRepeatedPlan: RepeatedPlan | undefined
 
 export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
-	if (data.length < minStickyLength) return pattern.test(data)
-	let sticky: RegExp | undefined
-	if (pattern === lastStickyPat) sticky = lastStickyRe
+	const len = data.length
+	if (len < minStickyLength) return pattern.test(data)
+	let plan: RepeatedPlan | undefined
+	if (pattern === lastRepeatedPat) plan = lastRepeatedPlan
 	else {
-		sticky = stickyCopies.get(pattern)
-		if (!sticky) {
-			sticky = makeSticky(pattern)
-			stickyCopies.set(pattern, sticky)
+		plan = repeatedPlans.get(pattern)
+		if (!plan) {
+			plan = makeRepeatedPlan(pattern)
+			repeatedPlans.set(pattern, plan)
 		}
-		lastStickyPat = pattern
-		lastStickyRe = sticky
+		lastRepeatedPat = pattern
+		lastRepeatedPlan = plan
 	}
-	sticky!.lastIndex = 0
-	return sticky!.test(data) && sticky!.lastIndex === data.length
+	if (len >= minSwarLength && plan!.lo >= 0)
+		return len >= plan!.min && matchesAsciiRangeSwar(data, len, plan!)
+	const sticky = plan!.sticky
+	sticky.lastIndex = 0
+	return sticky.test(data) && sticky.lastIndex === len
 }
 
 // a morph that returns ctx.errors has already added them
