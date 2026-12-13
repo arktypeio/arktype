@@ -32,6 +32,8 @@ export interface FastApply {
 	collect: string
 	summarize: string
 	startIdx: boolean
+	stepCheck?: string | undefined
+	undeclaredPrefixes?: string | undefined
 	locals: string
 }
 
@@ -1009,6 +1011,7 @@ const emitStructure = (
 	if (s.undeclared === "reject") {
 		const uExpected = undeclaredSite?.description ?? "removed"
 		const uMsg = messageOf({ code: "undeclared", expected: uExpected })
+		const isDefaultRem = uMsg === "must be removed"
 		const uTail = ` ${uMsg}`
 		const kVar = `_k${state.varId++}`
 		const declaredCases = s.props
@@ -1026,20 +1029,29 @@ const emitStructure = (
 			uSummarize =
 				pre.dynVar === undefined ?
 					pre.staticTail ?
-						`return ${JSON.stringify(pre.staticTail)} + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
-					:	`return runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+						isDefaultRem ?
+							`return ${JSON.stringify(pre.staticTail)} + runtime.uDotRem(${kVar})`
+						:	`return ${JSON.stringify(pre.staticTail)} + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+					: isDefaultRem ? `return runtime.uHeadRem(${kVar})`
+					: `return runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+				: isDefaultRem ?
+					`return ${dynPrefixExpr(pre)} + ${staticTailPlus}runtime.uDotRem(${kVar})`
 				:	`return ${dynPrefixExpr(pre)} + ${staticTailPlus}runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
 		} else if (pre.dynVar === undefined) {
 			uSummarize =
 				pre.staticTail ?
-					`s = (s ? s + ${JSON.stringify("\n" + pre.staticTail)} : ${JSON.stringify(pre.staticTail)}) + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+					isDefaultRem ?
+						`s = (s ? s + ${JSON.stringify("\n" + pre.staticTail)} : ${JSON.stringify(pre.staticTail)}) + runtime.uDotRem(${kVar})`
+					:	`s = (s ? s + ${JSON.stringify("\n" + pre.staticTail)} : ${JSON.stringify(pre.staticTail)}) + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+				: isDefaultRem ?
+					`s = s ? s + runtime.uNlRem(${kVar}) : runtime.uHeadRem(${kVar})`
 				:	`s = (s ? s + "\\n" : "") + runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
 		} else {
 			const ensureDyn =
 				pre.dynInitExpr !== undefined ?
 					`if (!${pre.dynVar}) ${pre.dynVar} = ${pre.dynInitExpr}; `
 				:	""
-			uSummarize = `{ ${ensureDyn}s = (s ? s + ${pre.dynVar} : ${pre.dynVar}.slice(1)) + ${staticTailPlus}runtime.uDot(${kVar}) + ${JSON.stringify(uTail)} }`
+			uSummarize = `{ ${ensureDyn}s = (s ? s + ${pre.dynVar} : ${pre.dynVar}.slice(1)) + ${staticTailPlus}${isDefaultRem ? `runtime.uDotRem(${kVar})` : `runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`} }`
 		}
 		cStmts.push(
 			`for (const ${kVar} in ${d}) { ${skipDeclared} if (!Object.prototype.hasOwnProperty.call(${d}, ${kVar})) continue; ${uCollect} }`
@@ -1062,10 +1074,878 @@ const singleLeafSiteOf = (node: BaseRoot): IssueContext | undefined => {
 	return undefined
 }
 
+type StepProp = StructureNode["props"][number]
+
+type StepLeafProp = {
+	kind: "leaf"
+	prop: StepProp
+	key: string
+	ckCond: string
+}
+
+type StepChildProp = {
+	kind: "child"
+	prop: StepProp
+	key: string
+	missingDesc: string | undefined
+	child: StepObj
+}
+
+type StepItem = StepLeafProp | StepChildProp
+
+type StepObj = {
+	id: number
+	depth: number
+	parent: StepObj | undefined
+	key: string | undefined
+	optional: boolean
+	missingDesc: string | undefined
+	node: IntersectionNode
+	structure: StructureNode
+	basisSite: IssueContext | undefined
+	undeclaredSite: IssueContext | undefined
+	path: readonly PathSeg[]
+	pre: SummaryPrefix
+	items: StepItem[]
+	firstStep: number
+	lastStep: number
+	undeclaredStep: number
+	singleStep: number
+	varName: string
+	ckName: string
+}
+
+type StepBuildCtx = {
+	firstIssue: boolean
+	nextObjId: number
+	leafCount: number
+}
+
+type StepEntry =
+	| {
+			kind: "props"
+			stepId: number
+			obj: StepObj
+			isFirstRun: boolean
+			leaves: StepLeafProp[]
+	  }
+	| {
+			kind: "undeclared"
+			stepId: number
+			singleStepId: number
+			obj: StepObj
+	  }
+
+// check condition for _ck using fast boolean comparison matching compiled Allows
+const stepCheckLeafCond = (node: BaseRoot, acc: string): string | undefined => {
+	if (
+		node.is("union") &&
+		node.branches.length === 2 &&
+		node.branches.every(b => b.is("unit") && typeof b.unit === "boolean")
+	)
+		return `((_v = ${acc}) === true || _v === false)`
+	return cheapAllowsCond(node, acc, false)
+}
+
+const tryBuildStepObj = (
+	node: BaseRoot,
+	parent: StepObj | undefined,
+	key: string | undefined,
+	optional: boolean,
+	missingDesc: string | undefined,
+	path: readonly PathSeg[],
+	pre: SummaryPrefix,
+	depth: number,
+	ctx: StepBuildCtx
+): StepObj | undefined => {
+	if (depth > 4 || ctx.nextObjId >= 6) return undefined
+	if (
+		!node.is("intersection") ||
+		!node.structure ||
+		node.preStruct.length ||
+		node.inner.predicate?.length ||
+		node.tfs ||
+		node.hasAlias ||
+		node.allowsCtx ||
+		isRefinedPattern(node) ||
+		!hasNoCustomMeta(node)
+	)
+		return undefined
+	if (node.basis && !isObjectCheck(node.basis)) return undefined
+	const s = node.structure
+	if (
+		s.index ||
+		s.sequence ||
+		s.protoProps.length ||
+		(s.undeclared && s.undeclared !== "reject" && s.undeclared !== "ignore")
+	)
+		return undefined
+	const basisSite = node.basis ? plainNodeSiteOf(node.basis) : undefined
+	if (node.basis && !basisSite) return undefined
+	const undeclaredSite =
+		s.undeclared === "reject" ? removedSiteOf(s) : undefined
+	if (s.undeclared === "reject" && !undeclaredSite) return undefined
+
+	const id = ctx.nextObjId++
+	const obj: StepObj = {
+		id,
+		depth,
+		parent,
+		key,
+		optional,
+		missingDesc,
+		node,
+		structure: s,
+		basisSite,
+		undeclaredSite,
+		path,
+		pre,
+		items: [],
+		firstStep: 0,
+		lastStep: 0,
+		undeclaredStep: 0,
+		singleStep: 0,
+		varName: id === 0 ? "d" : `_o${id}`,
+		ckName: `_ck${id}`
+	}
+
+	const props = ctx.firstIssue ? s.allowsProps : s.inOrder
+	for (const prop of props) {
+		if (typeof prop.key !== "string" || !hasNoCustomMeta(prop)) return undefined
+		const pKey = prop.key
+		const pPath: PathSeg[] = [...path, { kind: "lit", key: pKey }]
+		const pPre = appendKeyPrefix(pre, pKey)
+		const pMissingDesc =
+			prop.is("optional") ? undefined : (
+				missingDescriptionOf(issueSiteOf(prop.failSite))
+			)
+		if (!prop.is("optional") && pMissingDesc === undefined) return undefined
+
+		// try nested step object first
+		const nested = tryBuildStepObj(
+			prop.value,
+			obj,
+			pKey,
+			prop.is("optional"),
+			pMissingDesc,
+			pPath,
+			pPre,
+			depth + 1,
+			ctx
+		)
+		if (nested) {
+			obj.items.push({
+				kind: "child",
+				prop,
+				key: pKey,
+				missingDesc: pMissingDesc,
+				child: nested
+			})
+			continue
+		}
+
+		// otherwise must be a cheap inline leaf
+		if (++ctx.leafCount > 24) return undefined
+		const acc = `d${writeAccess(pKey)}`
+		const rawCond = stepCheckLeafCond(prop.value, acc)
+		if (!rawCond) return undefined
+		const keyLit = JSON.stringify(pKey)
+		const ckCond =
+			prop.is("optional") ?
+				`((${acc} === void 0 && !(${keyLit} in d)) || (${rawCond}))`
+			: failsUndefined(prop.value) && !(pKey in Object.prototype) ? rawCond
+			: `(${keyLit} in d && (${rawCond}))`
+		obj.items.push({ kind: "leaf", prop, key: pKey, ckCond })
+	}
+
+	return obj
+}
+
+const emitStepLeafProp = (
+	item: StepLeafProp,
+	objVar: string,
+	path: readonly PathSeg[],
+	pre: SummaryPrefix,
+	state: EmitState
+): DualCode | undefined => {
+	const { prop, key } = item
+	const keyLit = JSON.stringify(key)
+	const propPath: PathSeg[] = [...path, { kind: "lit", key }]
+	const propPre = appendKeyPrefix(pre, key)
+	const valVar = `_v${state.varId++}`
+	const readStmt = `const ${valVar} = ${objVar}${writeAccess(key)}`
+	const propFastGuard =
+		!prop.is("optional") && failsUndefined(prop.value) ?
+			cheapAllowsCond(prop.value, valVar, false)
+		:	undefined
+
+	if (prop.is("optional")) {
+		const valBody = emitNode(
+			prop.value,
+			valVar,
+			propPath,
+			propPre,
+			state,
+			objVar === "d" ? 1 : 2
+		)
+		if (!valBody) return undefined
+		return {
+			collect: `${readStmt}; if (${valVar} !== void 0 || ${keyLit} in ${objVar}) { ${valBody.collect} }`,
+			summarize: `${readStmt}; if (${valVar} !== void 0 || ${keyLit} in ${objVar}) { ${valBody.summarize} }`
+		}
+	}
+
+	const missingDesc = missingDescriptionOf(issueSiteOf(prop.failSite))
+	if (missingDesc === undefined) return undefined
+	const missingLeaf = emitLeafPair(
+		propPath,
+		propPre,
+		objVar,
+		"required",
+		missingDesc,
+		state.firstIssue
+	)
+	const valBody = emitNode(
+		prop.value,
+		valVar,
+		propPath,
+		propPre,
+		state,
+		objVar === "d" ? 1 : 2,
+		undefined,
+		!!propFastGuard
+	)
+	if (!valBody) return undefined
+	if (propFastGuard) {
+		const simpleLeaf = singleLeafSiteOf(prop.value)
+		if (simpleLeaf) {
+			const missMsg = messageOf({ code: "required", expected: missingDesc })
+			const valMsg = messageOf({
+				code: simpleLeaf.code,
+				expected: simpleLeaf.description
+			})
+			const pathLit = pathLiteral(propPath)
+			const missExp = JSON.stringify(missingDesc)
+			const valExp =
+				simpleLeaf.description === undefined ?
+					"void 0"
+				:	JSON.stringify(simpleLeaf.description)
+			const cStmt = `${readStmt}; if (!(${propFastGuard})) { const _e = ${valVar} === void 0 && !(${keyLit} in ${objVar}) ? { code: "required", path: ${pathLit}, data: ${objVar}, expected: ${missExp}, message: ${JSON.stringify(missMsg)} } : { code: ${JSON.stringify(simpleLeaf.code)}, path: ${pathLit}, data: ${valVar}, expected: ${valExp}, message: ${JSON.stringify(valMsg)} }; if (!list) return _e; list.push(_e) }`
+			const missLine =
+				propPre.staticTail ? `${propPre.staticTail} ${missMsg}` : missMsg
+			const valLine =
+				propPre.staticTail ? `${propPre.staticTail} ${valMsg}` : valMsg
+			const sStmt =
+				state.firstIssue ?
+					`${readStmt}; if (!(${propFastGuard})) return ${valVar} === void 0 && !(${keyLit} in ${objVar}) ? ${JSON.stringify(missLine)} : ${JSON.stringify(valLine)}`
+				:	`${readStmt}; if (!(${propFastGuard})) { const _m = ${valVar} === void 0 && !(${keyLit} in ${objVar}) ? ${JSON.stringify(missLine)} : ${JSON.stringify(valLine)}; s = s ? s + "\\n" + _m : _m }`
+			return { collect: cStmt, summarize: sStmt }
+		}
+		return {
+			collect: `${readStmt}; if (!(${propFastGuard})) { if (${valVar} === void 0 && !(${keyLit} in ${objVar})) ${missingLeaf.collect} else { ${valBody.collect} } }`,
+			summarize: `${readStmt}; if (!(${propFastGuard})) { if (${valVar} === void 0 && !(${keyLit} in ${objVar})) ${missingLeaf.summarize} else { ${valBody.summarize} } }`
+		}
+	}
+	return {
+		collect: `${readStmt}; if (${valVar} === void 0 && !(${keyLit} in ${objVar})) ${missingLeaf.collect} else { ${valBody.collect} }`,
+		summarize: `${readStmt}; if (${valVar} === void 0 && !(${keyLit} in ${objVar})) ${missingLeaf.summarize} else { ${valBody.summarize} }`
+	}
+}
+
+const emitUndeclaredCode = (
+	obj: StepObj,
+	objVar: string,
+	kVar: string,
+	firstIssue: boolean
+): DualCode => {
+	const s = obj.structure
+	const uExpected = obj.undeclaredSite?.description ?? "removed"
+	const uMsg = messageOf({ code: "undeclared", expected: uExpected })
+	const isDefaultRem = uMsg === "must be removed"
+	const uTail = ` ${uMsg}`
+	const declaredCases = s.props
+		.filter(p => typeof p.key === "string")
+		.map(p => `case ${JSON.stringify(p.key)}:`)
+		.join(" ")
+	const skipDeclared =
+		declaredCases ? `switch (${kVar}) { ${declaredCases} continue }` : ""
+	const uPath: PathSeg[] = [...obj.path, { kind: "idx", varName: kVar }]
+	const uCollect = `{ const _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${objVar}[${kVar}], expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }; if (!list) return _e; list.push(_e) }`
+	const tail = obj.pre.staticTail
+	let uSummarize: string
+	if (firstIssue) {
+		uSummarize =
+			tail ?
+				isDefaultRem ?
+					`return ${JSON.stringify(tail)} + runtime.uDotRem(${kVar})`
+				:	`return ${JSON.stringify(tail)} + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+			: isDefaultRem ? `return runtime.uHeadRem(${kVar})`
+			: `return runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+	} else {
+		uSummarize =
+			tail ?
+				isDefaultRem ?
+					`s = (s ? s + ${JSON.stringify("\n" + tail)} : ${JSON.stringify(tail)}) + runtime.uDotRem(${kVar})`
+				:	`s = (s ? s + ${JSON.stringify("\n" + tail)} : ${JSON.stringify(tail)}) + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+			: isDefaultRem ?
+				`s = s ? s + runtime.uNlRem(${kVar}) : runtime.uHeadRem(${kVar})`
+			:	`s = (s ? s + "\\n" : "") + runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+	}
+	return {
+		collect: `for (const ${kVar} in ${objVar}) { ${skipDeclared} if (!Object.prototype.hasOwnProperty.call(${objVar}, ${kVar})) continue; ${uCollect} }`,
+		summarize: `for (const ${kVar} in ${objVar}) { ${skipDeclared} if (!Object.prototype.hasOwnProperty.call(${objVar}, ${kVar})) continue; ${uSummarize} }`
+	}
+}
+
+const chainAccessOf = (obj: StepObj): string => {
+	const segs: string[] = []
+	for (let cur: StepObj | undefined = obj; cur?.parent; cur = cur.parent)
+		segs.push(writeAccess(cur.key!))
+	segs.reverse()
+	return segs.length ? `d${segs.join("")}` : "d"
+}
+
+const writeStepObjectFastApply = (
+	root: BaseRoot,
+	firstIssue: boolean
+): FastApply | undefined => {
+	const buildCtx: StepBuildCtx = { firstIssue, nextObjId: 0, leafCount: 0 }
+	const rootObj = tryBuildStepObj(
+		root,
+		undefined,
+		undefined,
+		false,
+		undefined,
+		[],
+		{ dynVar: undefined, staticTail: "" },
+		0,
+		buildCtx
+	)
+	if (!rootObj) return undefined
+
+	// Assign contiguous step IDs in exact traversal order
+	const steps: StepEntry[] = []
+	const objs: StepObj[] = []
+	const undeclaredSteps: Extract<StepEntry, { kind: "undeclared" }>[] = []
+
+	const assignSteps = (obj: StepObj): void => {
+		objs.push(obj)
+		let run: StepLeafProp[] = []
+		let firstRun = true
+		const flushRun = (): void => {
+			const stepId = steps.length + 1
+			if (firstRun) obj.firstStep = stepId
+			steps.push({
+				kind: "props",
+				stepId,
+				obj,
+				isFirstRun: firstRun,
+				leaves: run
+			})
+			run = []
+			firstRun = false
+		}
+		for (const item of obj.items) {
+			if (item.kind === "leaf") run.push(item)
+			else {
+				if (firstRun || run.length) flushRun()
+				assignSteps(item.child)
+			}
+		}
+		if (firstRun || run.length) flushRun()
+		if (obj.structure.undeclared === "reject") {
+			const stepId = steps.length + 1
+			obj.undeclaredStep = stepId
+			const entry: Extract<StepEntry, { kind: "undeclared" }> = {
+				kind: "undeclared",
+				stepId,
+				singleStepId: 0,
+				obj
+			}
+			steps.push(entry)
+			undeclaredSteps.push(entry)
+		}
+		obj.lastStep = steps.length
+	}
+	assignSteps(rootObj)
+
+	// Only worthwhile when there are at least 2 steps (nested object or strict undeclared)
+	if (steps.length < 2) return undefined
+
+	// For a non-strict multi-step object whose final step is a props run with >= 2
+	// leaves, split off the final leaf as its own terminal step so failing on the
+	// last property skips all earlier checks in that object (0 extra ops on valid!)
+	const tailStep = steps[steps.length - 1]
+	if (
+		!undeclaredSteps.length &&
+		tailStep.kind === "props" &&
+		tailStep.leaves.length >= 2
+	) {
+		const lastLeaf = tailStep.leaves.pop()!
+		const termId = steps.length + 1
+		steps.push({
+			kind: "props",
+			stepId: termId,
+			obj: tailStep.obj,
+			isFirstRun: false,
+			leaves: [lastLeaf]
+		})
+		for (let cur: StepObj | undefined = tailStep.obj; cur; cur = cur.parent)
+			cur.lastStep = termId
+	}
+
+	// If the final step is a single simple leaf on an already-validated object,
+	// at most one issue can ever follow it: return its negative stepId so
+	// FastUnread.get _() builds [one] directly without emptyList()/push().
+	const finalStep = steps[steps.length - 1]
+	const termSingleLeaf =
+		(
+			!undeclaredSteps.length &&
+			finalStep.kind === "props" &&
+			!finalStep.isFirstRun &&
+			finalStep.leaves.length === 1 &&
+			finalStep.obj.depth <= 1 &&
+			!finalStep.leaves[0].prop.is("optional") &&
+			failsUndefined(finalStep.leaves[0].prop.value) &&
+			singleLeafSiteOf(finalStep.leaves[0].prop.value)
+		) ?
+			finalStep
+		:	undefined
+
+	// Assign contiguous single-undeclared-key step IDs right after normal steps
+	let nextSingle = steps.length + 1
+	for (const u of undeclaredSteps) {
+		u.singleStepId = nextSingle++
+		u.obj.singleStep = u.singleStepId
+	}
+
+	// Build step checker functions bottom-up (each object is its own small function for TurboFan inlining)
+	const ckFns: string[] = []
+	const emitCk = (obj: StepObj): void => {
+		for (const item of obj.items) if (item.kind === "child") emitCk(item.child)
+		let uFnName: string | undefined
+		if (obj.undeclaredStep) {
+			uFnName = `_u${obj.id}`
+			const declaredCases = obj.structure.props
+				.filter(p => typeof p.key === "string")
+				.map(p => `case ${JSON.stringify(p.key)}:`)
+				.join(" ")
+			const skipDeclared =
+				declaredCases ? `switch (_k) { ${declaredCases} continue }` : ""
+			const isTerminalUndeclared = obj.undeclaredStep === steps.length
+			const retSingle = isTerminalUndeclared ? -obj.singleStep : obj.singleStep
+			const uExpected = obj.undeclaredSite?.description ?? "removed"
+			const uMsg = messageOf({ code: "undeclared", expected: uExpected })
+			const isDefaultRem = uExpected === "removed" && uMsg === "must be removed"
+			const setCall =
+				isDefaultRem ?
+					"runtime.setFastUndeclared(_uk, d)"
+				:	"runtime.setFastUndeclared(_uk)"
+			ckFns.push(
+				`const ${uFnName} = d => {\nlet _uk; for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) { if (_uk !== void 0) return ${obj.undeclaredStep}; _uk = _k } } if (_uk !== void 0) { ${setCall}; return ${retSingle} }\nreturn 0\n}`
+			)
+		}
+		const lines: string[] = [
+			`switch (d) { case null: case undefined: return ${obj.firstStep} }`
+		]
+		// Map-check hoist on first required string prop in declared order
+		const firstReq = obj.structure.inOrder.find(
+			p => !p.is("optional") && typeof p.key === "string"
+		)
+		if (firstReq && typeof firstReq.key === "string")
+			lines.push(`d${writeAccess(firstReq.key)}`)
+		const needsVarV = obj.items.some(
+			item => item.kind === "leaf" && item.ckCond.includes("_v = ")
+		)
+		if (needsVarV) lines.push("var _v")
+
+		// Collect step IDs for each prop run of obj in order
+		const objPropSteps = steps.filter(
+			(e): e is Extract<StepEntry, { kind: "props" }> =>
+				e.kind === "props" && e.obj === obj
+		)
+		let propStepIdx = 0
+		let itemIdx = 0
+		// Emit first run (with object check matching compiled Allows for V8 map-check elimination)
+		const firstRunStep = objPropSteps[propStepIdx++]
+		const firstConds: string[] = [fastObjectCondition("d")]
+		for (const leaf of firstRunStep.leaves) firstConds.push(leaf.ckCond)
+		lines.push(`if (!(${firstConds.join(" && ")})) return ${obj.firstStep}`)
+		itemIdx += firstRunStep.leaves.length
+
+		// Emit remaining child calls and interleaved leaf runs
+		while (itemIdx < obj.items.length) {
+			const item = obj.items[itemIdx]
+			if (item.kind === "child") {
+				const acc = `d${writeAccess(item.key)}`
+				const childCk = item.child.ckName
+				if (item.prop.is("optional")) {
+					const keyLit = JSON.stringify(item.key)
+					lines.push(
+						`{ const _c = ${acc}; if (_c !== void 0 || ${keyLit} in d) { const _s = ${childCk}(_c); if (_s !== 0) return _s } }`
+					)
+				} else {
+					lines.push(`{ const _s = ${childCk}(${acc}); if (_s !== 0) return _s }`)
+				}
+				itemIdx++
+			} else {
+				const runStep = objPropSteps[propStepIdx++]
+				const runConds = runStep.leaves.map(l => l.ckCond)
+				const retId =
+					termSingleLeaf && runStep.stepId === termSingleLeaf.stepId ?
+						-runStep.stepId
+					:	runStep.stepId
+				lines.push(`if (!(${runConds.join(" && ")})) return ${retId}`)
+				itemIdx += runStep.leaves.length
+			}
+		}
+
+		if (uFnName) lines.push(`return ${uFnName}(d)`)
+		else lines.push("return 0")
+		ckFns.push(`const ${obj.ckName} = d => {\n${lines.join("\n")}\n}`)
+	}
+	emitCk(rootObj)
+	const rawStepCheck = `(() => {\n${ckFns.join("\n")}\nreturn ${rootObj.ckName}\n})()`
+
+	// Emit full step-switched collect and summarize walkers
+	const state: EmitState = {
+		firstIssue,
+		varId: 0,
+		leafCount: 0,
+		maxLeaves: 36,
+		maxDepth: 8
+	}
+
+	// Pre-load nested objects that span multiple steps when jumping into their interior
+	const nestedObjVars = new Set<StepObj>()
+	const objDecls: string[] = []
+	for (const obj of objs) {
+		if (obj.depth > 0 && obj.lastStep > obj.firstStep) {
+			nestedObjVars.add(obj)
+			const parentVar = obj.parent!.varName
+			const parentGuard = parentVar === "d" ? "" : ` && ${parentVar} !== void 0`
+			objDecls.push(
+				`let ${obj.varName} = _st > ${obj.firstStep} && _st <= ${obj.lastStep}${parentGuard} ? ${parentVar}${writeAccess(obj.key!)} : void 0`
+			)
+		}
+	}
+
+	const cCases: string[] = []
+	const sCases: string[] = []
+
+	const cCaseBodies: string[] = []
+	const sCaseBodies: string[] = []
+
+	for (const step of steps) {
+		const { obj } = step
+		const caseHeader =
+			step.stepId === 1 ? `case 0:\ncase 1:` : `case ${step.stepId}:`
+		if (step.kind === "props") {
+			const targetVar =
+				step.isFirstRun && obj.depth > 0 && !nestedObjVars.has(obj) ?
+					`_x${obj.id}`
+				:	obj.varName
+			const cLeafStmts: string[] = []
+			const sLeafStmts: string[] = []
+			for (const leaf of step.leaves) {
+				const emitted = emitStepLeafProp(
+					leaf,
+					targetVar,
+					obj.path,
+					obj.pre,
+					state
+				)
+				if (!emitted) return undefined
+				cLeafStmts.push(emitted.collect)
+				sLeafStmts.push(emitted.summarize)
+			}
+			const cLeaves = cLeafStmts.join("\n")
+			const sLeaves = sLeafStmts.join("\n")
+
+			if (step.isFirstRun && obj.depth === 0) {
+				const basisLeaf =
+					obj.basisSite ?
+						emitLeafPair(
+							obj.path,
+							obj.pre,
+							"d",
+							obj.basisSite.code,
+							obj.basisSite.description,
+							firstIssue
+						)
+					:	undefined
+				const cHead =
+					basisLeaf ?
+						`if (!${fastObjectCondition("d")}) { ${basisLeaf.collect}; return }`
+					:	""
+				const sHead =
+					basisLeaf ?
+						firstIssue ? `if (!${fastObjectCondition("d")}) ${basisLeaf.summarize}`
+						: `if (!${fastObjectCondition("d")}) { ${basisLeaf.summarize}; return s }`
+					:	""
+				const cBody = `{\n${cHead}\n${cLeaves}\n}`
+				const sBody = `{\n${sHead}\n${sLeaves}\n}`
+				cCaseBodies.push(cBody)
+				sCaseBodies.push(sBody)
+				cCases.push(`${caseHeader} ${cBody}`)
+				sCases.push(`${caseHeader} ${sBody}`)
+			} else if (step.isFirstRun) {
+				const parentVar = obj.parent!.varName
+				const keyLit = JSON.stringify(obj.key!)
+				const xVar = `_x${obj.id}`
+				const assignVar = nestedObjVars.has(obj) ? `${obj.varName} = ${xVar}; ` : ""
+				const basisLeaf =
+					obj.basisSite ?
+						emitLeafPair(
+							obj.path,
+							obj.pre,
+							xVar,
+							obj.basisSite.code,
+							obj.basisSite.description,
+							firstIssue
+						)
+					:	undefined
+				const wrapParent = (inner: string) =>
+					parentVar === "d" ? `{ ${inner} }` : `if (${parentVar} !== void 0) { ${inner} }`
+				if (obj.optional) {
+					const cInner =
+						basisLeaf ?
+							`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} !== void 0 || ${keyLit} in ${parentVar}) { if (!${fastObjectCondition(xVar)}) ${basisLeaf.collect} else { ${assignVar}${cLeaves} } }`
+						:	`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} !== void 0 || ${keyLit} in ${parentVar}) { ${assignVar}${cLeaves} }`
+					const sInner =
+						basisLeaf ?
+							`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} !== void 0 || ${keyLit} in ${parentVar}) { if (!${fastObjectCondition(xVar)}) ${basisLeaf.summarize} else { ${assignVar}${sLeaves} } }`
+						:	`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} !== void 0 || ${keyLit} in ${parentVar}) { ${assignVar}${sLeaves} }`
+					const cBody = wrapParent(cInner)
+					const sBody = wrapParent(sInner)
+					cCaseBodies.push(cBody)
+					sCaseBodies.push(sBody)
+					cCases.push(`${caseHeader} ${cBody}`)
+					sCases.push(`${caseHeader} ${sBody}`)
+				} else {
+					const missingLeaf = emitLeafPair(
+						obj.path,
+						obj.pre,
+						parentVar,
+						"required",
+						obj.missingDesc,
+						firstIssue
+					)
+					const cInner =
+						basisLeaf ?
+							`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (!${fastObjectCondition(xVar)}) { if (${xVar} === void 0 && !(${keyLit} in ${parentVar})) ${missingLeaf.collect} else ${basisLeaf.collect} } else { ${assignVar}${cLeaves} }`
+						:	`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} === void 0 && !(${keyLit} in ${parentVar})) ${missingLeaf.collect} else { ${assignVar}${cLeaves} }`
+					const sInner =
+						basisLeaf ?
+							`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (!${fastObjectCondition(xVar)}) { if (${xVar} === void 0 && !(${keyLit} in ${parentVar})) ${missingLeaf.summarize} else ${basisLeaf.summarize} } else { ${assignVar}${sLeaves} }`
+						:	`const ${xVar} = ${parentVar}${writeAccess(obj.key!)}; if (${xVar} === void 0 && !(${keyLit} in ${parentVar})) ${missingLeaf.summarize} else { ${assignVar}${sLeaves} }`
+					const cBody = wrapParent(cInner)
+					const sBody = wrapParent(sInner)
+					cCaseBodies.push(cBody)
+					sCaseBodies.push(sBody)
+					cCases.push(`${caseHeader} ${cBody}`)
+					sCases.push(`${caseHeader} ${sBody}`)
+				}
+			} else {
+				const guard = obj.depth === 0 ? "" : `if (${obj.varName} !== void 0) `
+				const cBody = `${guard}{\n${cLeaves}\n}`
+				const sBody = `${guard}{\n${sLeaves}\n}`
+				cCaseBodies.push(cBody)
+				sCaseBodies.push(sBody)
+				cCases.push(`${caseHeader} ${cBody}`)
+				sCases.push(`${caseHeader} ${sBody}`)
+			}
+		} else {
+			const kVar = `_k${state.varId++}`
+			const uCode = emitUndeclaredCode(obj, obj.varName, kVar, firstIssue)
+			const guard = obj.depth === 0 ? "" : `if (${obj.varName} !== void 0) `
+			const cBody = `${guard}{\n${uCode.collect}\n}`
+			const sBody = `${guard}{\n${uCode.summarize}\n}`
+			cCaseBodies.push(cBody)
+			sCaseBodies.push(sBody)
+			cCases.push(`${caseHeader} ${cBody}`)
+			sCases.push(`${caseHeader} ${sBody}`)
+		}
+	}
+
+	const declPrefix = objDecls.length ? `${objDecls.join("\n")}\n` : ""
+	const sumHeader = firstIssue ? "" : 'let s = ""\n'
+	const sumFooter = firstIssue ? 'return ""' : "return s"
+	const rawFullCollect = `(d, list, _st) => {\n${declPrefix}switch (_st) {\n${cCases.join("\n")}\n}\n}`
+	const rawFullSummarize = `(d, stop, _st) => {\n${sumHeader}${declPrefix}switch (_st) {\n${sCases.join("\n")}\n}\n${sumFooter}\n}`
+
+	let rawCollect = rawFullCollect
+	let rawSummarize = rawFullSummarize
+
+	// Hot/cold split when strict single-undeclared-key steps exist so the small
+	// outer dispatcher inlines into firstIssue and FastUnread.get _ / summary
+	let undeclaredPrefixes: string | undefined
+	if (undeclaredSteps.length) {
+		const cHotBranches: string[] = []
+		const sHotBranches: string[] = []
+		const lastStep = steps[steps.length - 1]
+		let hasDefaultRem = false
+		const maxSingle = Math.max(...undeclaredSteps.map(u => u.singleStepId))
+		const prefixSlots: string[] = Array.from(
+			{ length: maxSingle + 1 },
+			() => "void 0"
+		)
+		for (const u of undeclaredSteps) {
+			const { obj } = u
+			const uExpected = obj.undeclaredSite?.description ?? "removed"
+			const uMsg = messageOf({ code: "undeclared", expected: uExpected })
+			const isDefaultRem = uExpected === "removed" && uMsg === "must be removed"
+			const isDefaultMsg = uMsg === "must be removed"
+			const uTail = ` ${uMsg}`
+			const chain = chainAccessOf(obj)
+			const uPath: PathSeg[] = [...obj.path, { kind: "idx", varName: "_uk" }]
+			if (isDefaultRem) {
+				hasDefaultRem = true
+				const keys = obj.path.map(seg => (seg.kind === "lit" ? seg.key : ""))
+				if (keys.length === 1)
+					prefixSlots[u.singleStepId] = JSON.stringify(keys[0])
+				else if (keys.length > 1)
+					prefixSlots[u.singleStepId] = JSON.stringify(keys)
+			}
+			const nextStep = u.stepId + 1
+			const hasNext = nextStep <= steps.length
+			const nextIsRootUndeclared =
+				hasNext &&
+				nextStep === steps.length &&
+				lastStep.kind === "undeclared" &&
+				lastStep.obj.depth === 0
+
+			let cAfter = "return"
+			let sAfter = firstIssue ? 'return ""' : "return s"
+			if (hasNext) {
+				if (nextIsRootUndeclared) {
+					const tailU = emitUndeclaredCode(
+						lastStep.obj,
+						"d",
+						"_rk",
+						firstIssue
+					)
+					const tailCollectList = tailU.collect.replace(
+						/\{ const _e = (\{[^}]+\}); if \(!list\) return _e; list\.push\(_e\) \}/g,
+						"list.push($1)"
+					)
+					cAfter = `${tailCollectList}\nreturn`
+					sAfter = `${tailU.summarize}\n${firstIssue ? 'return ""' : "return s"}`
+				} else {
+					cAfter = `return _fcFull(d, list, ${nextStep})`
+					sAfter =
+						firstIssue ?
+							`return _fzFull(d, stop, ${nextStep})`
+						:	`const _t = _fzFull(d, stop, ${nextStep}); return _t ? (s ? s + "\\n" + _t : _t) : s`
+				}
+			}
+
+			const matchStepId = hasNext ? u.singleStepId : -u.singleStepId
+			const valExpr = isDefaultRem ? "_o[_uk]" : `${chain}[_uk]`
+			cHotBranches.push(
+				`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${valExpr}, expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }\nif (!list) return _e\nlist.push(_e)\n${cAfter}\n}`
+			)
+			const tail = obj.pre.staticTail
+			const sLine =
+				tail ?
+					isDefaultMsg ?
+						`${JSON.stringify(tail)} + runtime.uDotRem(_uk)`
+					:	`${JSON.stringify(tail)} + runtime.uDot(_uk) + ${JSON.stringify(uTail)}`
+				: isDefaultMsg ? `runtime.uHeadRem(_uk)`
+				: `runtime.uHead(_uk) + ${JSON.stringify(uTail)}`
+			if (firstIssue || !hasNext) {
+				sHotBranches.push(`if (_st === ${matchStepId}) return ${sLine}`)
+			} else {
+				sHotBranches.push(
+					`if (_st === ${matchStepId}) {\nlet s = ${sLine}\n${sAfter}\n}`
+				)
+			}
+		}
+		if (hasDefaultRem) undeclaredPrefixes = `[${prefixSlots.join(", ")}]`
+		rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nreturn (d, list, _st, _uk, _o) => {\n${cHotBranches.join("\n")}\nreturn _fcFull(d, list, _st)\n}\n})()`
+		rawSummarize = `(() => {\nconst _fzFull = ${rawFullSummarize}\nreturn (d, stop, _st, _uk) => {\n${sHotBranches.join("\n")}\nreturn _fzFull(d, stop, _st)\n}\n})()`
+	} else if (termSingleLeaf) {
+		const lastObj = termSingleLeaf.obj
+		const leaf = termSingleLeaf.leaves[0]
+		const prop = leaf.prop
+		const keyLit = JSON.stringify(leaf.key)
+		const propPath: PathSeg[] = [...lastObj.path, { kind: "lit", key: leaf.key }]
+		const propPre = appendKeyPrefix(lastObj.pre, leaf.key)
+		const simpleLeaf = singleLeafSiteOf(prop.value)!
+		const missingDesc = missingDescriptionOf(issueSiteOf(prop.failSite))!
+		const missMsg = messageOf({ code: "required", expected: missingDesc })
+		const valMsg = messageOf({
+			code: simpleLeaf.code,
+			expected: simpleLeaf.description
+		})
+		const pathLit = pathLiteral(propPath)
+		const missExp = JSON.stringify(missingDesc)
+		const valExp =
+			simpleLeaf.description === undefined ?
+				"void 0"
+			:	JSON.stringify(simpleLeaf.description)
+		const missLine =
+			propPre.staticTail ? `${propPre.staticTail} ${missMsg}` : missMsg
+		const valLine =
+			propPre.staticTail ? `${propPre.staticTail} ${valMsg}` : valMsg
+		const propFastGuard = cheapAllowsCond(prop.value, "_v", false)!
+		const chain = chainAccessOf(lastObj)
+		const objInit =
+			lastObj.depth === 0 ? "" : `const ${lastObj.varName} = ${chain}\n`
+		const guard = lastObj.depth === 0 ? "" : `if (${lastObj.varName} !== void 0) `
+		const cBody = `${guard}{\nconst _v = ${lastObj.varName}${writeAccess(leaf.key)}\nif (!(${propFastGuard})) return _v === void 0 && !(${keyLit} in ${lastObj.varName}) ? { code: "required", path: ${pathLit}, data: ${lastObj.varName}, expected: ${missExp}, message: ${JSON.stringify(missMsg)} } : { code: ${JSON.stringify(simpleLeaf.code)}, path: ${pathLit}, data: _v, expected: ${valExp}, message: ${JSON.stringify(valMsg)} }\n}`
+		const sBody = `${guard}{\nconst _v = ${lastObj.varName}${writeAccess(leaf.key)}\nif (!(${propFastGuard})) return _v === void 0 && !(${keyLit} in ${lastObj.varName}) ? ${JSON.stringify(missLine)} : ${JSON.stringify(valLine)}\n}\nreturn ""`
+		rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nconst _fcLast = d => {\n${objInit}${cBody}\n}\nreturn (d, list, _st) => _st === -${termSingleLeaf.stepId} ? _fcLast(d) : _fcFull(d, list, _st)\n})()`
+		rawSummarize = `(() => {\nconst _fzFull = ${rawFullSummarize}\nconst _fzLast = d => {\n${objInit}${sBody}\n}\nreturn (d, stop, _st) => _st === -${termSingleLeaf.stepId} ? _fzLast(d) : _fzFull(d, stop, _st)\n})()`
+	} else {
+		// Split last terminal leaf step into its own tiny function so TurboFan
+		// inlines it into FastUnread.get _() / firstIssue / summary
+		const lastStep = steps[steps.length - 1]
+		if (
+			lastStep.kind === "props" &&
+			lastStep.leaves.length === 1 &&
+			lastStep.obj.depth <= 1
+		) {
+			const lastIdx = steps.length - 1
+			const lastObj = lastStep.obj
+			const chain = chainAccessOf(lastObj)
+			const objInit =
+				lastObj.depth === 0 ? "" : (
+					`const ${lastObj.varName} = ${chain}\n`
+				)
+			rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nconst _fcLast = (d, list) => {\n${objInit}${cCaseBodies[lastIdx]}\n}\nreturn (d, list, _st) => _st === ${lastStep.stepId} ? _fcLast(d, list) : _fcFull(d, list, _st)\n})()`
+			rawSummarize = `(() => {\nconst _fzFull = ${rawFullSummarize}\nconst _fzLast = (d, stop) => {\n${sumHeader}${objInit}${sCaseBodies[lastIdx]}\n${sumFooter}\n}\nreturn (d, stop, _st) => _st === ${lastStep.stepId} ? _fzLast(d, stop) : _fzFull(d, stop, _st)\n})()`
+		}
+	}
+
+	const lifted = new Set<string>()
+	const runtimeRe = /\bruntime\.([A-Za-z_$][\w$]*)\b/g
+	for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
+	for (const [, name] of rawCollect.matchAll(runtimeRe)) lifted.add(name)
+	for (const [, name] of rawSummarize.matchAll(runtimeRe)) lifted.add(name)
+	const locals = [...lifted]
+		.map(name => `_r_${name} = runtime.${name}`)
+		.join(", ")
+	const lift = (src: string) =>
+		lifted.size ?
+			src.replace(runtimeRe, (_, name: string) => `_r_${name}`)
+		:	src
+
+	return {
+		stepCheck: lift(rawStepCheck),
+		collect: lift(rawCollect),
+		summarize: lift(rawSummarize),
+		undeclaredPrefixes,
+		startIdx: false,
+		locals
+	}
+}
+
 export const writeFastApply = (
 	root: BaseRoot,
 	firstIssue: boolean,
-	allowsElName?: string
+	allowsElName?: string,
+	allowStepCheck = true
 ): FastApply | undefined => {
 	if (
 		root.tfs ||
@@ -1075,6 +1955,11 @@ export const writeFastApply = (
 		!hasDefaultErrorConfig(root)
 	)
 		return undefined
+
+	if (!allowsElName && allowStepCheck) {
+		const stepFast = writeStepObjectFastApply(root, firstIssue)
+		if (stepFast) return stepFast
+	}
 
 	const isRootArray =
 		root.is("intersection") &&

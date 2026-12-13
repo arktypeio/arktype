@@ -1546,17 +1546,44 @@ export const unreadCallErrors = (
 type FastCollect = (
 	data: unknown,
 	list: ArkIssue[] | undefined,
-	startIdx: number
+	startIdx: number,
+	key?: string,
+	owner?: Record<string, unknown>
 ) => WrittenIssue | undefined
 
-type FastSummarize = (data: unknown, stop: number, startIdx: number) => string
+type FastSummarize = (
+	data: unknown,
+	stop: number,
+	startIdx: number,
+	key?: string
+) => string
+
+type FastUndeclaredPrefix = string | readonly string[] | undefined
+
+type FastWalkers = {
+	c: FastCollect
+	z: FastSummarize
+	p: readonly FastUndeclaredPrefix[] | undefined
+}
 
 type FastUnreadClass = new (
 	data: unknown,
-	collect: FastCollect,
-	summarize: FastSummarize,
-	startIdx: number
+	walkers: FastWalkers,
+	startIdx: number,
+	key?: string,
+	owner?: Record<string, unknown>
 ) => ArkErrors
+
+let fastKey: string | undefined
+let fastOwner: Record<string, unknown> | undefined
+
+export const setFastUndeclared = (
+	k: string,
+	owner?: Record<string, unknown>
+): void => {
+	fastKey = k
+	fastOwner = owner
+}
 
 const isFastIdent = (k: string): boolean => {
 	const len = k.length
@@ -1582,19 +1609,31 @@ const isFastIdent = (k: string): boolean => {
 let uK0 = ""
 let uH0 = ""
 let uD0 = ""
+let uHR0 = ""
+let uDR0 = ""
+let uNR0 = ""
 let uK1 = ""
 let uH1 = ""
 let uD1 = ""
+let uHR1 = ""
+let uDR1 = ""
+let uNR1 = ""
 
 const cacheUKey = (k: string): void => {
 	uK1 = uK0
 	uH1 = uH0
 	uD1 = uD0
+	uHR1 = uHR0
+	uDR1 = uDR0
+	uNR1 = uNR0
 	uK0 = k
 	if (isFastIdent(k)) {
 		uH0 = k
 		uD0 = "." + k
 	} else uH0 = uD0 = `[${JSON.stringify(k)}]`
+	uHR0 = uH0 + " must be removed"
+	uDR0 = uD0 + " must be removed"
+	uNR0 = "\n" + uHR0
 }
 
 export const uHead = (k: string): string => {
@@ -1611,6 +1650,27 @@ export const uDot = (k: string): string => {
 	return uD0
 }
 
+export const uHeadRem = (k: string): string => {
+	if (k === uK0) return uHR0
+	if (k === uK1) return uHR1
+	cacheUKey(k)
+	return uHR0
+}
+
+export const uDotRem = (k: string): string => {
+	if (k === uK0) return uDR0
+	if (k === uK1) return uDR1
+	cacheUKey(k)
+	return uDR0
+}
+
+export const uNlRem = (k: string): string => {
+	if (k === uK0) return uNR0
+	if (k === uK1) return uNR1
+	cacheUKey(k)
+	return uNR0
+}
+
 const fastIdxSegs: readonly string[] = /* @__PURE__ */ Array.from(
 	{ length: 64 },
 	(_, i) => `[${i}]`
@@ -1618,6 +1678,33 @@ const fastIdxSegs: readonly string[] = /* @__PURE__ */ Array.from(
 
 export const iSeg = (i: number): string =>
 	i >= 0 && i < 64 ? fastIdxSegs[i] : `[${i}]`
+
+const invalidFallback = (data: unknown): WrittenIssue => ({
+	code: "predicate",
+	path: [],
+	data,
+	expected: "valid",
+	message: "is invalid"
+})
+
+const undeclaredIssueOf = (
+	o: Record<string, unknown>,
+	k: string,
+	prefixes: readonly FastUndeclaredPrefix[],
+	idx: number
+): WrittenIssue => {
+	const p = prefixes[idx < 0 ? -idx : idx]
+	return {
+		code: "undeclared",
+		path:
+			p === undefined ? [k]
+			: typeof p === "string" ? [p, k]
+			: p.concat(k),
+		data: o[k],
+		expected: "removed",
+		message: "must be removed"
+	}
+}
 
 const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 	const stop = stopsAtFirst || Ctx === FirstIssues ? 1 : 0
@@ -1633,23 +1720,26 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 	}
 	class FastUnread {
 		declare _d: unknown
-		declare _c: FastCollect
-		declare _z: FastSummarize
+		declare _w: FastWalkers
 		declare _i: number
+		declare _k: string | undefined
+		declare _o: Record<string, unknown> | undefined
 		declare _f: ArkIssue[] | undefined
 		declare _1: WrittenIssue | undefined
 		declare _s: string | undefined
 
 		constructor(
 			data: unknown,
-			collect: FastCollect,
-			summarize: FastSummarize,
-			startIdx: number
+			walkers: FastWalkers,
+			startIdx: number,
+			key?: string,
+			owner?: Record<string, unknown>
 		) {
 			this._d = data
-			this._c = collect
-			this._z = summarize
+			this._w = walkers
 			this._i = startIdx
+			this._k = key
+			this._o = owner
 			this._f = undefined
 			this._1 = undefined
 			this._s = undefined
@@ -1657,29 +1747,17 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 
 		get _(): ArkIssue[] {
 			if (!this._f) {
-				if (stop) {
-					const one = this._1 ?? this._c(this._d, undefined, this._i)
-					this._f = [
-						one ?? {
-							code: "predicate",
-							path: [],
-							data: this._d,
-							expected: "valid",
-							message: "is invalid"
-						}
-					]
+				if (stop || this._i < 0) {
+					const one =
+						this._1 ??
+						(this._o !== undefined ?
+							undeclaredIssueOf(this._o, this._k!, this._w.p!, this._i)
+						:	this._w.c(this._d, undefined, this._i, this._k))
+					this._f = [one ?? invalidFallback(this._d)]
 				} else {
 					const list = emptyList<ArkIssue>()
-					this._c(this._d, list, this._i)
-					if (!list.length) {
-						list.push({
-							code: "predicate",
-							path: [],
-							data: this._d,
-							expected: "valid",
-							message: "is invalid"
-						})
-					}
+					this._w.c(this._d, list, this._i, this._k, this._o)
+					if (!list.length) list.push(invalidFallback(this._d))
 					this._f = list
 				}
 			}
@@ -1693,7 +1771,7 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 		get summary(): string {
 			if (this._s !== undefined) return this._s
 			if (this._f && superSummary) return (this._s = superSummary.call(this))
-			const s = this._z(this._d, stop, this._i)
+			const s = this._w.z(this._d, stop, this._i, this._k)
 			return (this._s = s || "is invalid")
 		}
 
@@ -1705,18 +1783,18 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 	FastUnread.prototype.constructor = Ctx
 	// prime mutable fields and feedback vectors so later mode writes never deopt
 	emptyList<unknown>().push("")
-	const noopCollect: FastCollect = () => undefined
-	const noopSummarize: FastSummarize = () => ""
+	const noopWalkers: FastWalkers = {
+		c: () => undefined,
+		z: () => "",
+		p: undefined
+	}
+	const seedObj: Record<string, unknown> = {}
 	for (let i = 0; i < 16; i++) {
-		const seed = new FastUnread(0, noopCollect, noopSummarize, 0)
+		const seed = new FastUnread(0, noopWalkers, 0, undefined, undefined)
+		seed._k = ""
+		seed._o = seedObj
 		seed._f = emptyList<ArkIssue>()
-		seed._1 = {
-			code: "predicate",
-			path: [],
-			data: 0,
-			expected: "valid",
-			message: "is invalid"
-		}
+		seed._1 = invalidFallback(0)
 		seed._s = ""
 	}
 	return FastUnread as never
@@ -1749,42 +1827,78 @@ export const unreadFastErrors = (
 		Ctx === ArkErrors && fastUnreadArkErrors ?
 			fastUnreadArkErrors
 		:	fastUnreadOf(Ctx)
-	const errors = new Cls(data, collect, summarize, 0)
+	const errors = new Cls(data, { c: collect, z: summarize, p: undefined }, 0)
 	return onFail ? onFail(errors) : errors
 }
 
+const FastArkErrors: FastUnreadClass = /* @__PURE__ */ (() =>
+	fastUnreadOf(ArkErrors))()
+
+const finishFastCall = (
+	errors: ArkErrors,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
+	onFail: ArkErrors.Handler | null | undefined
+): unknown => {
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
+	return onFail ? onFail(errors) : errors
+}
+
+export const unreadFastCall = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null
+): unknown => {
+	const key = fastKey
+	let owner: Record<string, unknown> | undefined
+	if (key !== undefined) {
+		owner = fastOwner
+		fastKey = undefined
+		fastOwner = undefined
+	}
+	const errors = new FastArkErrors(data, walkers, startIdx, key, owner)
+	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+		:	errors
+}
+
 export const unreadFastCallErrors = (
-	collect: FastCollect,
-	summarize: FastSummarize,
+	walkers: FastWalkers,
 	data: unknown,
 	startIdx: number,
 	pipedFromCtx?: Traversal | undefined,
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null,
-	Ctx: IssuesClass = ArkErrors
+	Ctx?: IssuesClass
 ): unknown => {
-	// keep bytecode > V8's 460B inline limit so TurboFan never burns a hot
-	// validator's inlining budget on the cold error path
-	if (collect === null) {
-		for (const [x, y, z] of collect as any) return [x, y, z]
-		for (const [x, y, z] of summarize as any) return [x, y, z]
+	const key = fastKey
+	let owner: Record<string, unknown> | undefined
+	if (key !== undefined) {
+		owner = fastOwner
+		fastKey = undefined
+		fastOwner = undefined
 	}
-	const Cls =
-		Ctx === ArkErrors && fastUnreadArkErrors ?
-			fastUnreadArkErrors
-		:	fastUnreadOf(Ctx)
-	const errors = new Cls(data, collect, summarize, startIdx)
-	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
-	if (callOnFail !== undefined) onFail = callOnFail as never
-	return onFail ? onFail(errors) : errors
+	const errors =
+		Ctx === undefined || Ctx === ArkErrors ?
+			new FastArkErrors(data, walkers, startIdx, key, owner)
+		:	new (fastUnreadOf(Ctx))(data, walkers, startIdx, key, owner)
+	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+		:	errors
 }
 
 export const emptyMeta: ArkEnv.meta = /* @__PURE__ */ freeze({})
 
 interface UnreadFields {
 	_a?: CompactApply
-	_c?: FastCollect
+	_w?: FastWalkers
 	_i?: number
+	_k?: string | undefined
+	_o?: Record<string, unknown> | undefined
 	_d: unknown
 	_f?: ArkIssue[] | undefined
 	_p?: PropertyKey[]
@@ -1795,24 +1909,8 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
-/**
- * The first of `errors.issues`. Errors finding their issues once read find
- * only it, walking their data until it fails. Keeps error walkers monomorphic
- * on ArkErrors in young-generation allocation (reusing an old-space scratch
- * triggers remembered-set write barriers on every push).
- */
-export const firstIssue = (errors: ArkErrors): WrittenIssue => {
+const firstIssueSlow = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
-	if (unread._1) return unread._1
-	if (unread._c && !unread._f) {
-		return (unread._1 = unread._c(unread._d, undefined, unread._i!) ?? {
-			code: "predicate",
-			path: [],
-			data: unread._d,
-			expected: "valid",
-			message: "is invalid"
-		})
-	}
 	if (!unread._a || unread._f) return errors.issues[0]
 	// the errors find their first issue themselves without allocating _f:
 	// with _f left undefined, Unread._e stores the first issue directly in _1
@@ -1822,30 +1920,38 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 		unread[stopKey] = 1
 		unread._a(unread._d, unread as never)
 		unread[stopKey] = prevStop
-		const issue: ArkIssue = unread._1 ?? {
-			code: "predicate",
-			path: [],
-			data: unread._d,
-			expected: "valid",
-			message: "is invalid"
-		}
+		const issue: ArkIssue = unread._1 ?? invalidFallback(unread._d)
 		issue.message ??= messageOf(issue)
 		return (unread._1 = issue as WrittenIssue)
 	}
 	unread._f = emptyList<ArkIssue>()
 	unread[stopKey] = 1
 	unread._a(unread._d, unread as never)
-	const issue: ArkIssue = unread._f[0] ?? {
-		code: "predicate",
-		path: [],
-		data: unread._d,
-		expected: "valid",
-		message: "is invalid"
-	}
+	const issue: ArkIssue = unread._f[0] ?? invalidFallback(unread._d)
 	unread._f = undefined
 	unread[stopKey] = prevStop
 	issue.message ??= messageOf(issue)
 	return (unread._1 = issue as WrittenIssue)
+}
+
+/**
+ * The first of `errors.issues`. Errors finding their issues once read find
+ * only it, walking their data until it fails. Keeps error walkers monomorphic
+ * on ArkErrors in young-generation allocation (reusing an old-space scratch
+ * triggers remembered-set write barriers on every push).
+ */
+export const firstIssue = (errors: ArkErrors): WrittenIssue => {
+	const unread = errors as ArkErrors & UnreadFields
+	if (unread._1) return unread._1
+	const w = unread._w
+	if (w && !unread._f) {
+		return (unread._1 =
+			unread._o !== undefined ?
+				undeclaredIssueOf(unread._o, unread._k!, w.p!, unread._i!)
+			:	(w.c(unread._d, undefined, unread._i!, unread._k) ??
+				invalidFallback(unread._d)))
+	}
+	return firstIssueSlow(errors)
 }
 
 // errors "none"'s failure, its one issue built once read

@@ -3206,17 +3206,19 @@ return namespace`
 							refinedPatEl ?
 								`for (let i = 0, len = data.length; i < len; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
 							:	`for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i`
+						const fastFn =
+							passedCtx ? "runtime.unreadFastCallErrors" : "runtime.unreadFastCall"
 						return [
 							this.emitApplier({
 								readsAllows,
 								// monomorphic per-validator element loop + compiled static-path error walkers
 								params: `{ 2: allowsElement }, onFail, rejectedIn = data => {
 	${rejectedLoop}
-}${fast.locals ? `, ${fast.locals}` : ""}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
+}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }`,
 								apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1], onFail${passedCtx})
+	if (!Array.isArray(data)) return ${fastFn}(_fw, data, 0, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : runtime.unreadFastCallErrors(_fc, _fz, data, i, args[0], args[1], onFail${passedCtx})
+	return i === undefined ? data : ${fastFn}(_fw, data, i, args[0], args[1], onFail${passedCtx})
 }`,
 								args,
 								local
@@ -3395,16 +3397,38 @@ return namespace`
 						this.baking.readsCallErrors &&
 						!tfs
 					) ?
-						writeFastApply(root, this.baking.firstIssue)
+						writeFastApply(
+							root,
+							this.baking.firstIssue,
+							undefined,
+							!this.baking.jsonInput
+						)
 					:	undefined
 				if (fast) {
+					const fastFn =
+						passedCtx ? "runtime.unreadFastCallErrors" : "runtime.unreadFastCall"
+					const failTail =
+						unconfigured ?
+							passedCtx && `, null${passedCtx}`
+						:	`, onFail${passedCtx}`
+					if (fast.stepCheck) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _ck = ${fast.stepCheck}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: ${fast.undeclaredPrefixes ?? "void 0"} }`,
+								apply: `(data, ...args) => { const _st = _ck(data); return _st === 0 ? ${valid} : ${fastFn}(_fw, data, _st, args[0], args[1]${failTail}) }`,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
 					return [
 						this.emitApplier({
 							readsAllows,
-							params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
-							apply: `(data, ...args) => allows(data) ? ${valid} : runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1]${
-								unconfigured ? passedCtx && ", null" : ", onFail"
-							}${passedCtx})`,
+							params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }`,
+							apply: `(data, ...args) => allows(data) ? ${valid} : ${fastFn}(_fw, data, 0, args[0], args[1]${failTail})`,
 							args: parts,
 							local
 						}),
