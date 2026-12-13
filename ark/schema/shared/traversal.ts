@@ -946,7 +946,10 @@ const makeSticky = (pattern: RegExp): RegExp => {
 	// count > 1, or atom is large
 	if (min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32)
 		return new RegExp(body, flags)
-	return new RegExp(`(?:${atom.repeat(16)})*${atom}*`, flags)
+	return new RegExp(
+		`(?:${atom.repeat(atom.length <= 16 ? 64 : 32)})*${atom}*`,
+		flags
+	)
 }
 
 let lastStickyPat: RegExp | undefined
