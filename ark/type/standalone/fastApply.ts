@@ -28,11 +28,16 @@ import {
 } from "./sites.ts"
 import { runtimePathsByValue } from "./values.ts"
 
+export type DirectFirstApply = {
+	build: (unconfigured: boolean) => { defs: string; apply: string }
+}
+
 export interface FastApply {
 	collect: string
 	summarize: string
 	startIdx: boolean
 	stepCheck?: string | undefined
+	directFirst?: DirectFirstApply | undefined
 	undeclaredPrefixes?: string | undefined
 	usesUndeclared?: boolean | undefined
 	locals: string
@@ -1407,7 +1412,8 @@ const chainAccessOf = (obj: StepObj): string => {
 
 const writeStepObjectFastApply = (
 	root: BaseRoot,
-	firstIssue: boolean
+	firstIssue: boolean,
+	allowDirectFirst = false
 ): FastApply | undefined => {
 	const buildCtx: StepBuildCtx = { firstIssue, nextObjId: 0, leafCount: 0 }
 	const rootObj = tryBuildStepObj(
@@ -1830,7 +1836,7 @@ const writeStepObjectFastApply = (
 				lastStep.obj.depth === 0
 
 			let cAfter = "return"
-			let cNullBranch = ""
+			let cNullBody = ""
 			let sAfter = firstIssue ? 'return ""' : "return s"
 			if (hasNext) {
 				if (nextIsRootUndeclared) {
@@ -1854,11 +1860,20 @@ const writeStepObjectFastApply = (
 						code: "undeclared",
 						expected: rootExpected
 					})
-					cNullBranch = `if (list === null) { let _e1, _l; for (const _rk in d) { ${rootSkip} if (!Object.prototype.hasOwnProperty.call(d, _rk)) continue; const _re = { code: "undeclared", path: [_rk], data: d[_rk], expected: ${JSON.stringify(rootExpected)}, message: ${JSON.stringify(rootMsg)} }; if (_e1 === void 0) _e1 = _re; else { if (_l === void 0) _l = [_e, _e1]; _l.push(_re) } } return _l !== void 0 ? _l : _e1 !== void 0 ? [_e, _e1] : [_e] }\n`
-					sAfter = `${tailU.summarize}\n${firstIssue ? 'return ""' : "return s"}`
+					const rootIsDefaultMsg = rootMsg === "must be removed"
+					const rootTail = ` ${rootMsg}`
+					cNullBody = `let _e1, _l; for (const _rk in d) { ${rootSkip} if (!Object.prototype.hasOwnProperty.call(d, _rk)) continue; const _re = { code: "undeclared", path: [_rk], data: d[_rk], expected: ${JSON.stringify(rootExpected)}, message: ${JSON.stringify(rootMsg)} }; if (_e1 === void 0) _e1 = _re; else { if (_l === void 0) _l = [_e, _e1]; _l.push(_re) } } return _l !== void 0 ? _l : _e1 !== void 0 ? [_e, _e1] : [_e]`
+					const sAppend =
+						rootIsDefaultMsg ?
+							`s += runtime.uNlRem(_rk)`
+						:	`s += "\\n" + runtime.uHead(_rk) + ${JSON.stringify(rootTail)}`
+					sAfter =
+						firstIssue ?
+							`${tailU.summarize}\nreturn ""`
+						:	`for (const _rk in d) { ${rootSkip} if (!Object.prototype.hasOwnProperty.call(d, _rk)) continue; ${sAppend} }\nreturn s`
 				} else {
 					cAfter = `return _fcFull(d, list, ${nextStep})`
-					cNullBranch = `if (list === null) { const _l = [_e]; _fcFull(d, _l, ${nextStep}); return _l }\n`
+					cNullBody = `const _l = [_e]; _fcFull(d, _l, ${nextStep}); return _l`
 					sAfter =
 						firstIssue ?
 							`return _fzFull(d, stop, ${nextStep})`
@@ -1868,9 +1883,18 @@ const writeStepObjectFastApply = (
 
 			const matchStepId = hasNext ? u.singleStepId : -u.singleStepId
 			const valExpr = isDefaultRem ? "_o[_uk]" : `${chain}[_uk]`
-			cHotBranches.push(
-				`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${valExpr}, expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }\nif (list === void 0) return _e\n${cNullBranch}list.push(_e)\n${cAfter}\n}`
-			)
+			// Default-removal single undeclared steps always pass _o !== undefined,
+			// so FastUnread.get _() / firstIssue handle terminal (!hasNext) directly
+			// via undeclaredIssueOf, and non-terminal (hasNext) always passes list=null.
+			if (!isDefaultRem) {
+				cHotBranches.push(
+					`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${valExpr}, expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }\nif (list === void 0) return _e\n${cNullBody ? `if (list === null) { ${cNullBody} }\n` : ""}list.push(_e)\n${cAfter}\n}`
+				)
+			} else if (hasNext) {
+				cHotBranches.push(
+					`if (_st === ${matchStepId}) {\nconst _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: _o[_uk], expected: "removed", message: "must be removed" }\n${cNullBody}\n}`
+				)
+			}
 			const tail = obj.pre.staticTail
 			const sLine =
 				tail ?
@@ -1887,7 +1911,8 @@ const writeStepObjectFastApply = (
 			}
 		}
 		if (hasDefaultRem) undeclaredPrefixes = `[${prefixSlots.join(", ")}]`
-		rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nreturn (d, list, _st, _uk, _o) => {\n${cHotBranches.join("\n")}\nreturn _fcFull(d, list, _st)\n}\n})()`
+		if (cHotBranches.length)
+			rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nreturn (d, list, _st, _uk, _o) => {\n${cHotBranches.join("\n")}\nreturn _fcFull(d, list, _st)\n}\n})()`
 		rawSummarize = `(() => {\nconst _fzFull = ${rawFullSummarize}\nreturn (d, stop, _st, _uk) => {\n${sHotBranches.join("\n")}\nreturn _fzFull(d, stop, _st)\n}\n})()`
 	} else if (termSingleLeaf) {
 		const lastObj = termSingleLeaf.obj
@@ -1947,7 +1972,183 @@ const writeStepObjectFastApply = (
 
 	const lifted = new Set<string>()
 	const runtimeRe = /\bruntime\.([A-Za-z_$][\w$]*)\b/g
-	for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
+
+	// For errors: "first" strict objects whose undeclared steps use the default
+	// message, inline the root check directly into the validator function and
+	// pass literal paths into unreadFastFirstUndeclaredAt — eliminating the _ck0
+	// wrapper layer, module-global fastKey/fastOwner slots, and walkers.p lookup.
+	const canDirectFirst =
+		allowDirectFirst &&
+		firstIssue &&
+		undeclaredSteps.length > 0 &&
+		undeclaredSteps.every(u => {
+			const expected = u.obj.undeclaredSite?.description ?? "removed"
+			return (
+				expected === "removed" &&
+				messageOf({ code: "undeclared", expected }) === "must be removed"
+			)
+		})
+
+	let rawDirectChildDefs = ""
+	let rawDirectHelpersUnconf = ""
+	let rawDirectHelpersConf = ""
+	let rawDirectRootUnconf = ""
+	let rawDirectRootConf = ""
+	if (canDirectFirst) {
+		const childDefs: string[] = []
+		let usesRootStep = false
+		let usesRootChild = false
+		let usesRootUndeclared = false
+		const buildDirectObj = (
+			obj: StepObj,
+			isRoot: boolean,
+			unconfigured: boolean
+		): string => {
+			if (!isRoot) {
+				for (const item of obj.items) {
+					if (item.kind === "child")
+						buildDirectObj(item.child, false, unconfigured)
+				}
+			}
+			const failStep = (st: number): string => {
+				if (isRoot) {
+					usesRootStep = true
+					return `_f1(d, ${st}, args)`
+				}
+				return `runtime.unreadFastFirstAt(_fw, _root, ${st})`
+			}
+			const finish = (v: string): string =>
+				unconfigured ?
+					`args.length ? _fc(${v}, args) : ${v}`
+				:	`_fc(${v}, args)`
+			const lines: string[] = [
+				`switch (d) { case null: case undefined: return ${failStep(obj.firstStep)} }`
+			]
+			const firstReq = obj.structure.inOrder.find(
+				p => !p.is("optional") && typeof p.key === "string"
+			)
+			if (firstReq && typeof firstReq.key === "string")
+				lines.push(`d${writeAccess(firstReq.key)}`)
+			const needsVarV = obj.items.some(
+				item => item.kind === "leaf" && item.ckCond.includes("_v = ")
+			)
+			if (needsVarV) lines.push("var _v")
+			const objPropSteps = steps.filter(
+				(e): e is Extract<StepEntry, { kind: "props" }> =>
+					e.kind === "props" && e.obj === obj
+			)
+			let propStepIdx = 0
+			let itemIdx = 0
+			const firstRunStep = objPropSteps[propStepIdx++]
+			const firstConds: string[] = [fastObjectCondition("d")]
+			for (const leaf of firstRunStep.leaves) firstConds.push(leaf.ckCond)
+			lines.push(
+				`if (!(${firstConds.join(" && ")})) return ${failStep(obj.firstStep)}`
+			)
+			itemIdx += firstRunStep.leaves.length
+			while (itemIdx < obj.items.length) {
+				const item = obj.items[itemIdx]
+				if (item.kind === "child") {
+					if (isRoot) usesRootChild = true
+					const acc = `d${writeAccess(item.key)}`
+					const childCk = item.child.ckName
+					const rootArg = isRoot ? "d" : "_root"
+					const onChildFail = isRoot ? finish("_r") : "_r"
+					if (item.prop.is("optional")) {
+						const keyLit = JSON.stringify(item.key)
+						lines.push(
+							`{ const _c = ${acc}; if (_c !== void 0 || ${keyLit} in d) { const _r = ${childCk}(_c, ${rootArg}); if (_r !== void 0) return ${onChildFail} } }`
+						)
+					} else {
+						lines.push(
+							`{ const _r = ${childCk}(${acc}, ${rootArg}); if (_r !== void 0) return ${onChildFail} }`
+						)
+					}
+					itemIdx++
+				} else {
+					const runStep = objPropSteps[propStepIdx++]
+					const runConds = runStep.leaves.map(l => l.ckCond)
+					const retId =
+						termSingleLeaf && runStep.stepId === termSingleLeaf.stepId ?
+							-runStep.stepId
+						:	runStep.stepId
+					lines.push(
+						`if (!(${runConds.join(" && ")})) return ${failStep(retId)}`
+					)
+					itemIdx += runStep.leaves.length
+				}
+			}
+			if (obj.undeclaredStep !== undefined && obj.singleStep !== undefined) {
+				const declaredCases = obj.structure.props
+					.filter(p => typeof p.key === "string")
+					.map(p => `case ${JSON.stringify(p.key)}:`)
+					.join(" ")
+				const skipDeclared =
+					declaredCases ? `switch (_k) { ${declaredCases} continue }` : ""
+				const uPathLit = pathLiteral([
+					...obj.path,
+					{ kind: "idx", varName: "_k" }
+				])
+				if (isRoot) {
+					usesRootUndeclared = true
+					lines.push(
+						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return _fu(d, -${obj.singleStep}, ${uPathLit}, _k, args) }`
+					)
+				} else {
+					lines.push(
+						`for (const _k in d) { ${skipDeclared} if (Object.prototype.hasOwnProperty.call(d, _k)) return runtime.unreadFastFirstUndeclaredAt(_fw, _root, -${obj.singleStep}, ${uPathLit}, _k, d) }`
+					)
+				}
+			}
+			if (isRoot) {
+				lines.push("return d")
+				return `(d, ...args) => {\n${lines.join("\n")}\n}`
+			}
+			childDefs.push(`${obj.ckName} = (d, _root) => {\n${lines.join("\n")}\n}`)
+			return ""
+		}
+		for (const item of rootObj.items)
+			if (item.kind === "child") buildDirectObj(item.child, false, true)
+		rawDirectChildDefs = childDefs.join(", ")
+		rawDirectRootUnconf = buildDirectObj(rootObj, true, true)
+		rawDirectRootConf = buildDirectObj(rootObj, true, false)
+		const buildHelpers = (unconfigured: boolean): string => {
+			const parts: string[] = []
+			const failArg = unconfigured ? "" : ", onFail"
+			if (usesRootStep) {
+				parts.push(
+					`_f1 = (d, st, a) => runtime.unreadFastFirst(_fw, d, st, a[0], a[1]${failArg})`
+				)
+			}
+			if (usesRootChild) {
+				parts.push(
+					`_fc = (r, a) => runtime.finishFast(r, a[0], a[1]${failArg})`
+				)
+			}
+			if (usesRootUndeclared) {
+				parts.push(
+					unconfigured ?
+						`_fu = (d, st, p, k, a) => { const r = runtime.unreadFastFirstUndeclaredAt(_fw, d, st, p, k, d); return a.length ? runtime.finishFast(r, a[0], a[1]) : r }`
+					:	`_fu = (d, st, p, k, a) => runtime.finishFast(runtime.unreadFastFirstUndeclaredAt(_fw, d, st, p, k, d), a[0], a[1], onFail)`
+				)
+			}
+			return parts.join(", ")
+		}
+		rawDirectHelpersUnconf = buildHelpers(true)
+		rawDirectHelpersConf = buildHelpers(false)
+	}
+
+	if (canDirectFirst) {
+		for (const src of [
+			rawDirectChildDefs,
+			rawDirectHelpersUnconf,
+			rawDirectHelpersConf,
+			rawDirectRootUnconf,
+			rawDirectRootConf
+		])
+			for (const [, name] of src.matchAll(runtimeRe)) lifted.add(name)
+	} else
+		for (const [, name] of rawStepCheck.matchAll(runtimeRe)) lifted.add(name)
 	for (const [, name] of rawCollect.matchAll(runtimeRe)) lifted.add(name)
 	for (const [, name] of rawSummarize.matchAll(runtimeRe)) lifted.add(name)
 	const locals = [...lifted]
@@ -1958,11 +2159,28 @@ const writeStepObjectFastApply = (
 			src.replace(runtimeRe, (_, name: string) => `_r_${name}`)
 		:	src
 
+	const directFirst: DirectFirstApply | undefined =
+		canDirectFirst ?
+			{
+				build: unconfigured => {
+					const helpers = lift(
+						unconfigured ? rawDirectHelpersUnconf : rawDirectHelpersConf
+					)
+					const children = lift(rawDirectChildDefs)
+					return {
+						defs: [children, helpers].filter(Boolean).join(", "),
+						apply: lift(unconfigured ? rawDirectRootUnconf : rawDirectRootConf)
+					}
+				}
+			}
+		:	undefined
+
 	return {
-		stepCheck: lift(rawStepCheck),
+		stepCheck: canDirectFirst ? undefined : lift(rawStepCheck),
+		directFirst,
 		collect: lift(rawCollect),
 		summarize: lift(rawSummarize),
-		undeclaredPrefixes,
+		undeclaredPrefixes: canDirectFirst ? undefined : undeclaredPrefixes,
 		usesUndeclared: undeclaredSteps.length > 0,
 		startIdx: false,
 		locals
@@ -1973,7 +2191,8 @@ export const writeFastApply = (
 	root: BaseRoot,
 	firstIssue: boolean,
 	allowsElName?: string,
-	allowStepCheck = true
+	allowStepCheck = true,
+	allowDirectFirst = false
 ): FastApply | undefined => {
 	if (
 		root.tfs ||
@@ -1985,7 +2204,11 @@ export const writeFastApply = (
 		return undefined
 
 	if (!allowsElName && allowStepCheck) {
-		const stepFast = writeStepObjectFastApply(root, firstIssue)
+		const stepFast = writeStepObjectFastApply(
+			root,
+			firstIssue,
+			allowDirectFirst
+		)
 		if (stepFast) return stepFast
 	}
 

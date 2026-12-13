@@ -3394,6 +3394,7 @@ return namespace`
 						]
 					}
 				}
+				const isFirstCtx = passedCtx === ", runtime.FirstIssues"
 				const fast =
 					(
 						unreads &&
@@ -3405,11 +3406,11 @@ return namespace`
 							root,
 							this.baking.firstIssue,
 							undefined,
-							!this.baking.jsonInput
+							!this.baking.jsonInput,
+							isFirstCtx && valid === "data"
 						)
 					:	undefined
 				if (fast) {
-					const isFirstCtx = passedCtx === ", runtime.FirstIssues"
 					const fastFn =
 						isFirstCtx ?
 							fast.usesUndeclared ?
@@ -3421,6 +3422,20 @@ return namespace`
 					const fastCtx = isFirstCtx ? "" : passedCtx
 					const failTail =
 						unconfigured ? fastCtx && `, null${fastCtx}` : `, onFail${fastCtx}`
+					if (fast.directFirst) {
+						const { defs, apply } = fast.directFirst.build(unconfigured)
+						return [
+							this.emitApplier({
+								readsAllows,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }${defs ? `, ${defs}` : ""}`,
+								apply,
+								args: parts,
+								local
+							}),
+							parts,
+							true
+						]
+					}
 					if (fast.stepCheck) {
 						return [
 							this.emitApplier({

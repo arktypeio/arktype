@@ -188,14 +188,20 @@ type FusedBuilder = {
 	byCopyNode: Map<BaseRoot, string>
 }
 
+type InlinedFlatObj = {
+	stmts: string
+	lit?: string | undefined
+}
+
 // inline a simple flat fused object (required or defaulted-literal props only,
 // dot-accessible keys, no nested arrays/objects) directly into a parent or loop
 // to avoid a function call and dDis sentinel check per element/nested object
 const tryInlineFusedFlatObj = (
 	node: BaseRoot,
 	srcExpr: string,
-	prefix: string
-): { stmts: string; lit: string } | undefined => {
+	prefix: string,
+	outExpr?: string
+): InlinedFlatObj | undefined => {
 	if (
 		!node.tfs ||
 		node.hasAlias ||
@@ -211,6 +217,19 @@ const tryInlineFusedFlatObj = (
 		return undefined
 	const props = s.inOrder
 	if (props.length > 8) return undefined
+	let singleNumMorphIdx = -1
+	if (outExpr) {
+		for (let i = 0; i < props.length; i++) {
+			const p = props[i]
+			if (!p.is("optional") && isNumericParseMorph(p.value)) {
+				if (singleNumMorphIdx !== -1) {
+					singleNumMorphIdx = -1
+					break
+				}
+				singleNumMorphIdx = i
+			}
+		}
+	}
 	const dVar = `${prefix}d`
 	const p0 = props[0]
 	const hoist0 =
@@ -225,6 +244,7 @@ const tryInlineFusedFlatObj = (
 		:	`if (Object.getPrototypeOf(${dVar}) !== Object.prototype) return runtime.dDis;`
 	]
 	const fields: string[] = []
+	let numMorphSrc = ""
 	for (let i = 0; i < props.length; i++) {
 		const prop = props[i]
 		const key = prop.key
@@ -243,11 +263,21 @@ const tryInlineFusedFlatObj = (
 				)
 			}
 			if (isNumericParseMorph(prop.value)) {
-				const mv = `${prefix}${i}`
-				stmts.push(
-					`const ${mv} = runtime.tryParseNumericOrUndef(${read}); if (${mv} === void 0) return runtime.dDis;`
-				)
-				fields.push(`${key}: ${mv}`)
+				if (i === singleNumMorphIdx) {
+					numMorphSrc = i === 0 && hoist0 ? `${prefix}r0` : `${prefix}${i}s`
+					if (!(i === 0 && hoist0))
+						stmts.push(`const ${numMorphSrc} = ${read};`)
+					stmts.push(
+						`if (typeof ${numMorphSrc} !== "string") return runtime.dDis;`
+					)
+					fields.push(`${key}: __NUM__`)
+				} else {
+					const mv = `${prefix}${i}`
+					stmts.push(
+						`const ${mv} = runtime.tryParseNumericOrUndef(${read}); if (${mv} === void 0) return runtime.dDis;`
+					)
+					fields.push(`${key}: ${mv}`)
+				}
 			} else if (prop.value.tfs) return undefined
 			else {
 				const cond = inlineCondOf(prop.value, v, true)
@@ -284,6 +314,36 @@ const tryInlineFusedFlatObj = (
 			}
 			fields.push(`${key}: ${v}`)
 		} else return undefined
+	}
+	if (singleNumMorphIdx !== -1 && outExpr) {
+		// Separated 1..9-digit Smi fast path keeps the constructed object's numeric
+		// field in Smi representation instead of widening to Double/Tagged via
+		// tryParseNumericOrUndef's number | undefined return type.
+		const litWith = (expr: string) =>
+			`{ ${fields.join(", ").replace("__NUM__", expr)} }`
+		const pfx = `${prefix}${singleNumMorphIdx}`
+		const s = numMorphSrc
+		const mv = pfx
+		stmts.push(
+			`const ${pfx}l = ${s}.length;`,
+			`if (${pfx}l > 0 && ${pfx}l <= 9) {`,
+			`const ${pfx}c0 = ${s}.charCodeAt(0) - 48;`,
+			`if (${pfx}l === 1) { if (${pfx}c0 >>> 0 < 10) { ${outExpr} = ${litWith(`${pfx}c0`)}; continue; } }`,
+			`else if ((${pfx}c0 - 1) >>> 0 < 9) {`,
+			`const ${pfx}c1 = ${s}.charCodeAt(1) - 48;`,
+			`if (${pfx}c1 >>> 0 < 10) {`,
+			`let ${pfx}n = ${pfx}c0 * 10 + ${pfx}c1;`,
+			`if (${pfx}l === 2) { ${outExpr} = ${litWith(`${pfx}n`)}; continue; }`,
+			`let ${pfx}j = 2;`,
+			`for (; ${pfx}j < ${pfx}l; ${pfx}j++) { const ${pfx}c = ${s}.charCodeAt(${pfx}j) - 48; if (${pfx}c >>> 0 > 9) break; ${pfx}n = ${pfx}n * 10 + ${pfx}c; }`,
+			`if (${pfx}j === ${pfx}l) { ${outExpr} = ${litWith(`${pfx}n`)}; continue; }`,
+			`}`,
+			`}`,
+			`}`,
+			`const ${mv} = runtime.tryParseNumericOrUndef(${s}); if (${mv} === void 0) return runtime.dDis;`,
+			`${outExpr} = ${litWith(mv)};`
+		)
+		return { stmts: stmts.join(" ") }
 	}
 	return { stmts: stmts.join(" "), lit: `{ ${fields.join(", ")} }` }
 }
@@ -336,10 +396,14 @@ const emitFusedNode = (
 				deletes && failsUndefined(el) ? "new Array(len)" : (
 					"Array.prototype.slice.call(d)"
 				)
-			const inlined = tryInlineFusedFlatObj(el, "d[i]", "e")
-			if (inlined)
-				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${inlined.stmts} out[i] = ${inlined.lit}; } return out; }`
-			else {
+			const inlined = tryInlineFusedFlatObj(el, "d[i]", "e", "out[i]")
+			if (inlined) {
+				const loopBody =
+					inlined.lit ?
+						`${inlined.stmts} out[i] = ${inlined.lit};`
+					:	inlined.stmts
+				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${loopBody} } return out; }`
+			} else {
 				const elFn = emitFusedNode(el, b, inCopy || deletes)
 				if (!elFn) return undefined
 				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`

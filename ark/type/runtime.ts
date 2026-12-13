@@ -1668,7 +1668,8 @@ type FastUnreadClass = new (
 	walkers: FastWalkers,
 	startIdx: number,
 	key?: string,
-	owner?: Record<string, unknown>
+	owner?: Record<string, unknown>,
+	one?: WrittenIssue
 ) => ArkErrors
 
 let fastKey: string | undefined
@@ -1784,6 +1785,9 @@ const invalidFallback = (data: unknown): WrittenIssue => ({
 	message: "is invalid"
 })
 
+const undeclaredPathSlow = (p: FastUndeclaredPrefix, k: string): string[] =>
+	p ? (p as readonly string[]).concat(k) : [k]
+
 const undeclaredIssueOf = (
 	o: Record<string, unknown>,
 	k: string,
@@ -1793,10 +1797,7 @@ const undeclaredIssueOf = (
 	const p = prefixes[idx < 0 ? -idx : idx]
 	return {
 		code: "undeclared",
-		path:
-			p === undefined ? [k]
-			: typeof p === "string" ? [p, k]
-			: p.concat(k),
+		path: typeof p === "string" ? [p, k] : undeclaredPathSlow(p, k),
 		data: o[k],
 		expected: "removed",
 		message: "must be removed"
@@ -1830,7 +1831,8 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 			walkers: FastWalkers,
 			startIdx: number,
 			key?: string,
-			owner?: Record<string, unknown>
+			owner?: Record<string, unknown>,
+			one?: WrittenIssue
 		) {
 			this._d = data
 			this._w = walkers
@@ -1838,7 +1840,7 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 			this._k = key
 			this._o = owner
 			this._f = undefined
-			this._1 = undefined
+			this._1 = one
 			this._s = undefined
 		}
 
@@ -1897,7 +1899,14 @@ const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 	}
 	const seedObj: Record<string, unknown> = {}
 	for (let i = 0; i < 16; i++) {
-		const seed = new FastUnread(0, noopWalkers, 0, undefined, undefined)
+		const seed = new FastUnread(
+			0,
+			noopWalkers,
+			0,
+			undefined,
+			undefined,
+			undefined
+		)
 		seed._k = ""
 		seed._o = seedObj
 		seed._f = emptyList<ArkIssue>()
@@ -1968,9 +1977,10 @@ export const unreadFastCall = (
 		walkers,
 		startIdx,
 		undefined,
+		undefined,
 		undefined
 	)
-	return pipedFromCtx || callOnFail !== undefined || onFail ?
+	return pipedFromCtx || callOnFail || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
 }
@@ -1983,10 +1993,16 @@ export const unreadFastUndeclared = (
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
-	const errors = new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner)
-	fastKey = undefined
-	fastOwner = undefined
-	return pipedFromCtx || callOnFail !== undefined || onFail ?
+	const errors = new FastArkErrors(
+		data,
+		walkers,
+		startIdx,
+		fastKey,
+		fastOwner,
+		undefined
+	)
+	fastKey = fastOwner = undefined
+	return pipedFromCtx || callOnFail || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
 }
@@ -2004,12 +2020,46 @@ export const unreadFastFirst = (
 		walkers,
 		startIdx,
 		undefined,
+		undefined,
 		undefined
 	)
-	return pipedFromCtx || callOnFail !== undefined || onFail ?
+	return pipedFromCtx || callOnFail || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
 }
+
+export const finishFast = (
+	errors: ArkErrors,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null
+): unknown =>
+	pipedFromCtx || callOnFail || onFail ?
+		finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+	:	errors
+
+export const unreadFastFirstAt = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number
+): ArkErrors =>
+	new FastFirstIssues(data, walkers, startIdx, undefined, undefined, undefined)
+
+export const unreadFastFirstUndeclaredAt = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number,
+	path: string[],
+	key: string,
+	owner: Record<string, unknown>
+): ArkErrors =>
+	new FastFirstIssues(data, walkers, startIdx, key, owner, {
+		code: "undeclared",
+		path,
+		data: owner[key],
+		expected: "removed",
+		message: "must be removed"
+	})
 
 export const unreadFastFirstUndeclared = (
 	walkers: FastWalkers,
@@ -2019,16 +2069,22 @@ export const unreadFastFirstUndeclared = (
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
-	const errors = new FastFirstIssues(
-		data,
-		walkers,
-		startIdx,
-		fastKey,
-		fastOwner
-	)
-	fastKey = undefined
-	fastOwner = undefined
-	return pipedFromCtx || callOnFail !== undefined || onFail ?
+	const k = fastKey
+	const o = fastOwner
+	fastKey = fastOwner = undefined
+	let one: WrittenIssue | undefined
+	if (o !== undefined) {
+		const p = walkers.p![startIdx < 0 ? -startIdx : startIdx]
+		one = {
+			code: "undeclared",
+			path: typeof p === "string" ? [p, k!] : undeclaredPathSlow(p, k!),
+			data: o[k!],
+			expected: "removed",
+			message: "must be removed"
+		}
+	}
+	const errors = new FastFirstIssues(data, walkers, startIdx, k, o, one)
+	return pipedFromCtx || callOnFail || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
 }
@@ -2044,11 +2100,17 @@ export const unreadFastCallErrors = (
 ): unknown => {
 	const errors =
 		Ctx === undefined || Ctx === ArkErrors ?
-			new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner)
-		:	new (fastUnreadOf(Ctx))(data, walkers, startIdx, fastKey, fastOwner)
-	fastKey = undefined
-	fastOwner = undefined
-	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner, undefined)
+		:	new (fastUnreadOf(Ctx))(
+				data,
+				walkers,
+				startIdx,
+				fastKey,
+				fastOwner,
+				undefined
+			)
+	fastKey = fastOwner = undefined
+	return pipedFromCtx || callOnFail || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
 }
@@ -2102,23 +2164,19 @@ const firstIssueSlow = (errors: ArkErrors): WrittenIssue => {
  * on ArkErrors in young-generation allocation (reusing an old-space scratch
  * triggers remembered-set write barriers on every push).
  */
-const fastFirstCollect = (u: ArkErrors & UnreadFields): WrittenIssue =>
-	(u._w!.c(u._d, undefined, u._i!, u._k) as WrittenIssue | undefined) ??
-	invalidFallback(u._d)
-
-const fastFirstIssue = (u: ArkErrors & UnreadFields): WrittenIssue =>
-	u._1 ??
-	(u._f ?
-		(u._f[0] as WrittenIssue)
-	:	(u._1 =
-			u._o !== undefined ?
-				undeclaredIssueOf(u._o, u._k!, u._w!.p!, u._i!)
-			:	fastFirstCollect(u)))
-
-export const firstIssue = (errors: ArkErrors): WrittenIssue => {
+const firstIssueMiss = (errors: ArkErrors): WrittenIssue => {
 	const u = errors as ArkErrors & UnreadFields
-	return u._w ? fastFirstIssue(u) : firstIssueSlow(errors)
+	if (!u._w) return firstIssueSlow(errors)
+	if (u._f) return u._f[0] as WrittenIssue
+	if (u._o !== undefined)
+		return (u._1 = undeclaredIssueOf(u._o, u._k!, u._w.p!, u._i!))
+	return (u._1 =
+		(u._w.c(u._d, undefined, u._i!, u._k) as WrittenIssue | undefined) ??
+		invalidFallback(u._d))
 }
+
+export const firstIssue = (errors: ArkErrors): WrittenIssue =>
+	(errors as ArkErrors & UnreadFields)._1 ?? firstIssueMiss(errors)
 
 // errors "none"'s failure, its one issue built once read
 export const InvalidErrors: new (data: unknown) => ArkErrors =
