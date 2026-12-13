@@ -9,6 +9,7 @@ import type {
 
 import {
 	allowsInBranchBy,
+	applyAtKey,
 	applyRejected,
 	ArkErrors,
 	codedIssue,
@@ -92,6 +93,7 @@ export {
 	allowsInContext,
 	allowsUntracked,
 	appliesValues,
+	applyAtKey,
 	applyCyclic,
 	applyIssues,
 	applyRejected,
@@ -935,7 +937,12 @@ export const failsAtPath = ((
 ): boolean | undefined =>
 	!ctx?._e ||
 	(deeper.length ?
-		ctx._k((value, ctx) => !failsAtPath(ctx, site, value, deeper), data, k)
+		applyAtKey(
+			ctx,
+			(value, ctx) => !failsAtPath(ctx, site, value, deeper),
+			data,
+			k
+		)
 	:	failsKeySite(ctx, site, data, k))) satisfies Fn
 
 // passed what a missing key says after the key, as a ctx's _k is
@@ -947,7 +954,7 @@ export const failsIn = ((
 	...missing: MissingText
 ): boolean | undefined =>
 	ctx?._e ?
-		ctx._k(apply, data, key, ...missing)
+		applyAtKey(ctx, apply, data, key, ...missing)
 	:	!(apply as Fn)((data as Record<PropertyKey, unknown>)[key])) satisfies Fn
 
 // A key's check an object's Apply writes as a call, which names the key once
@@ -960,7 +967,8 @@ export const optKey = ((
 	apply: CompactApply,
 	data: object,
 	key: PropertyKey
-): boolean | undefined => key in data && ctx._k(apply, data, key)) satisfies Fn
+): boolean | undefined =>
+	key in data && applyAtKey(ctx, apply, data, key)) satisfies Fn
 
 // as optKey, applying a value its Allows rejected
 export const optKeyBy = ((
@@ -972,7 +980,7 @@ export const optKeyBy = ((
 ): boolean | undefined =>
 	key in data &&
 	!allows(data[key as never], ctx) &&
-	ctx._k(apply, data, key)) satisfies Fn
+	applyAtKey(ctx, apply, data, key)) satisfies Fn
 
 // as optKeyBy, for a required key, which fails as missing what it expects
 export const reqKeyBy = ((
@@ -984,7 +992,7 @@ export const reqKeyBy = ((
 	expected: string
 ): boolean | undefined =>
 	key in data ?
-		!allows(data[key as never], ctx) && ctx._k(apply, data, key)
+		!allows(data[key as never], ctx) && applyAtKey(ctx, apply, data, key)
 	:	failsKey(ctx, data, key, "required", expected)) satisfies Fn
 
 type ContextPath = {

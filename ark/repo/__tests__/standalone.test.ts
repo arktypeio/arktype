@@ -383,7 +383,7 @@ c must be a number`)
 			// each written as a shape, not an intersection or a domains call
 			attest(
 				code.match(/(?:runtime\.|_)(dSR|dNR|dArB?|dNu|dInt|dDom)\(/g)
-			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dArB("])
+			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dAr("])
 			const { T: Shaped } = await load(
 				{ T },
 				{ optimize: "size", shapes: true }

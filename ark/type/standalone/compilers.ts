@@ -154,7 +154,7 @@ class StandaloneCompiler extends TraversalCompiler {
 
 	// a validator's ctx enters a key by a name of its own
 	override failsIn(args: string): string {
-		return `ctx._k(${args})`
+		return this.forSize ? `runtime.applyAtKey(ctx, ${args})` : `ctx._k(${args})`
 	}
 
 	override failsEither(

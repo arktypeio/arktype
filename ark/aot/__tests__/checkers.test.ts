@@ -375,7 +375,7 @@ customerId: Choose a customer.
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
 			// each message is passed inline to the shared checker, whose RegExp is written once
-			attest(checkers.match(/\[89ABab]/g)?.length).equals(1)
+			attest(checkers.match(/\[89ab]/gi)?.length).equals(1)
 			attest(checkers.includes("dSay(")).equals(false)
 		})
 	})

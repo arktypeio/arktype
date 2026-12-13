@@ -575,6 +575,14 @@ type IssuesWithF = Issues & { _f?: ArkIssue[]; _a?: CompactApply }
  * value, with a code and what's expected. Pushes and pops the context's path
  * directly so failing a key allocates no closure and enters no _k frame
  */
+export const applyAtKey = (
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: unknown,
+	key: PropertyKey,
+	...missing: MissingText
+): boolean | undefined => ctx._k(apply, data, key, ...missing)
+
 export const failsKey = (
 	ctx: FailureContext,
 	data: unknown,
