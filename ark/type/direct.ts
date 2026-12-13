@@ -79,6 +79,8 @@ export interface DirectCheck {
 	_lo?: number | undefined
 	/** 1 when wrapped by dClosed */
 	_cl?: 1 | undefined
+	/** [code, desc, basisDesc?] for single-check leaves that need no re-check on error */
+	_u?: readonly [ArkErrorCode, string | undefined, string?] | undefined
 }
 
 type DirectDefaultWrite = (data: any, ctx?: any) => unknown

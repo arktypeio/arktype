@@ -637,7 +637,8 @@ var un = f => f._ ?? f.allows ?? f
 var errCount = ctx =>
 	readsContext || appliesValues ? (ctx.errN ?? ctx._.length) : ctx._.length
 var pathOf2 = ctx =>
-	readsContext || appliesValues ? (ctx._p ?? ctx.path) : ctx._p
+	ctx._p ??
+	(ctx._x === void 0 && (readsContext || appliesValues) ? ctx.path : void 0)
 var isStop = ctx => !!(stopsAtFirst || ctx.failFast)
 var probe = (v, target, flags = 0, ...extra) => {
 	const s = pr
@@ -671,6 +672,17 @@ var primVal = [void 0, "", 0, true]
 var primDesc = ["", "a string", "a number", "boolean"]
 var primCodeOf = tag => (tag === 3 ? "discriminant" : "domain")
 var tokRe = /[\w$.]+|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[()[,=]/g
+var dotKeyFn
+var pushX
+var failUndec = (data, k, removed, ctx, path) => {
+	const prev = ctx._x
+	if (prev === void 0) path.push(k)
+	else pushX(ctx, k)
+	const stop = ctx._e(data[k], "undeclared", removed)
+	if (prev === void 0) path.pop()
+	else ctx._x = prev
+	return !!stop
+}
 var engine = /* @__PURE__ */ (() => {
 	const plans = /* @__PURE__ */ new WeakMap()
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
@@ -785,16 +797,22 @@ var engine = /* @__PURE__ */ (() => {
 		if (out) return out
 		out = r(fn)
 		plans.set(fn, out)
+		const dots = dotKeyFn ? (out._d = []) : void 0
 		let pure = 1
 		for (const op of out) {
+			if (dots) dots.push(dotKeyFn(op[0]))
 			const f = op[2]
-			if (f & 8) pure = 0
+			if (f & 8 || (f & 16 && op[6])) pure = 0
 			const t = f & 64 ? f & 48 && op[3] : op[1]
 			if (!t) pure = 0
 			else {
 				const raw = t._sub ?? t
 				let rp = isPure(raw)
-				if (!rp && !raw.e && !raw.t && (raw.m ?? raw.d) === void 0) {
+				if (
+					!rp &&
+					((!raw.e && !raw.t && (raw.m ?? raw.d) === void 0) || raw._cl) &&
+					!plans.has(raw)
+				) {
 					o(raw)
 					rp = isPure(raw)
 				}
@@ -825,27 +843,38 @@ var engine = /* @__PURE__ */ (() => {
 			: a(fn, data, ctx, msg)
 		)
 	}
-	const failOp = (op, data, v, miss, ctx, path) => {
+	const failOp = (op, dot, data, v, miss, ktag, ctx, path) => {
+		const k = op[0]
 		const t = op[1]
 		const f = op[2]
-		const ktag = f >> 9
-		const m = f & 12 ? op[4] : op[3]
-		const val = miss ? data : v
-		path.push(op[0])
-		const ok =
-			f & 64 ? t(val, ctx, void 0, miss, op)
-			: miss || (ktag && ktag < 4) ?
-				!ctx._e(
-					val,
-					miss ? "required" : primCodeOf(ktag),
-					miss ? (t.m ?? t.d ?? "an object") : primDesc[ktag],
-					miss ? (op[3] ?? t.s) : m
-				)
-			:	d(t, v, ctx, m, 1)
-		path.pop()
+		const prev = ctx._x
+		if (prev === void 0) path.push(k)
+		else pushX(ctx, k, dot)
+		let ok
+		if (f & 64) ok = t(miss ? data : v, ctx, void 0, miss, op)
+		else if (miss)
+			ok = !ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+		else {
+			const m = f & 12 ? op[4] : op[3]
+			let u
+			if (ktag && ktag < 4) ok = !ctx._e(v, primCodeOf(ktag), primDesc[ktag], m)
+			else if (f & 128 && (u = t._u)) {
+				const dom = u[2] && typeof v !== "string"
+				ok = !ctx._e(v, dom ? "domain" : u[0], dom ? u[2] : u[1], m)
+			} else {
+				const sub = !t.t && planOf(t)
+				ok =
+					sub ? !!ao(sub, v, ctx, m)
+					: !t.t && t.e ? t.e(v, ctx, m)
+					: d(t, v, ctx, m, 1)
+			}
+		}
+		if (prev === void 0) path.pop()
+		else ctx._x = prev
 		return ok
 	}
 	const aoTail = (ops, data, ctx, path, i, removed) => {
+		const dots = ops._d
 		for (const len = ops.length; i < len; i++) {
 			const op = ops[i]
 			const k = op[0]
@@ -857,35 +886,37 @@ var engine = /* @__PURE__ */ (() => {
 			if (miss) {
 				if (f & 1) continue
 			} else if (ktag ? isK(ktag, v, t) : f & 128 && t(v)) continue
-			if (!failOp(op, data, v, miss, ctx, path)) return false
+			if (!failOp(op, dots && dots[i], data, v, miss, ktag, ctx, path))
+				return false
 		}
 		return rejectsKeys && removed ? 2 : true
 	}
 	const ao = (ops, data, ctx, msg, removed) => {
 		if (dNO(data)) return !ctx._e(data, "domain", "an object", msg)
-		const path = readsContext || appliesValues ? (ctx._p ?? ctx.path) : ctx._p
+		const path = pathOf2(ctx)
 		const len = ops.length
+		const dots = ops._d
 		let i = 0
 		if (!Array.isArray(data)) {
 			for (const k in data) {
 				if (i >= len) {
-					if (!rejectsKeys || !removed) break
-					if (!hasOwn(data, k)) continue
-					path.push(k)
-					const stop = ctx._e(data[k], "undeclared", removed)
-					path.pop()
-					if (stop) return false
-					continue
+					if (rejectsKeys && removed) {
+						if (hasOwn(data, k) && failUndec(data, k, removed, ctx, path))
+							return false
+						continue
+					}
+					break
 				}
 				const op = ops[i]
 				if (k !== op[0]) break
-				i++
+				const idx = i++
 				const t = op[1]
 				const f = op[2]
 				const ktag = f >> 9
 				const v = data[k]
 				if (ktag ? isK(ktag, v, t) : f & 128 && t(v)) continue
-				if (!failOp(op, data, v, false, ctx, path)) return false
+				if (!failOp(op, dots && dots[idx], data, v, false, ktag, ctx, path))
+					return false
 			}
 		}
 		return i === len ? true : aoTail(ops, data, ctx, path, i, removed)
@@ -897,6 +928,7 @@ var dClosed = (fn, desc = 1) => {
 	const removed = desc === 1 ? "removed" : desc
 	let ops
 	let ks
+	fn._cl = 1
 	fn.e = (data, ctx, msg) => {
 		const list = (ops ??= engine.o(fn))
 		const res = engine.ao(list, data, ctx, msg, removed)
@@ -904,11 +936,12 @@ var dClosed = (fn, desc = 1) => {
 		const keys = (ks ??= new Set(list.map(op => op[0])))
 		const path = pathOf2(ctx)
 		for (const k in data) {
-			if (!hasOwn(data, k) || keys.has(k)) continue
-			path.push(k)
-			const stop = ctx._e(data[k], "undeclared", removed)
-			path.pop()
-			if (stop) return false
+			if (
+				hasOwn(data, k) &&
+				!keys.has(k) &&
+				failUndec(data, k, removed, ctx, path)
+			)
+				return false
 		}
 		return true
 	}
@@ -970,7 +1003,8 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 		f._k = 4
 		f._hi = hi
 		f._lo = lo
-	}
+	} else if (test && max === void 0 && min === void 0)
+		f._u = [code, desc, bDesc]
 	return dPure(f, strDesc(missDesc))
 }
 var dSR = dStr
@@ -1008,13 +1042,25 @@ var arrCheck = (d, c, ctx, max, min, msg, key = c) => {
 	const nt = !c.t
 	const ktag = nt ? raw._k : 0
 	const co = nt && !raw.e ? engine.g(raw) : void 0
+	const ce = nt && !co && raw.e
+	if (pure && !hit && !ktag) {
+		for (; i < len; i++) if (!c(d[i])) break
+		if (i === len) return true
+	}
 	for (; i < len; i++) {
 		const v = d[i]
 		if (ktag ? isK(ktag, v, raw) : pure && (!hit || i !== failIdx) && c(v))
 			continue
-		path.push(i)
-		const ok = co ? !!engine.ao(co, v, ctx) : engine.d(c, v, ctx, void 0, 1)
-		path.pop()
+		const prev = ctx._x
+		if (prev === void 0) path.push(i)
+		else ctx._x = prev + `[${i}]`
+		const ok =
+			ktag && ktag < 4 ? !ctx._e(v, primCodeOf(ktag), primDesc[ktag])
+			: co ? !!engine.ao(co, v, ctx)
+			: ce ? ce(v, ctx)
+			: engine.d(c, v, ctx, void 0, 1)
+		if (prev === void 0) path.pop()
+		else ctx._x = prev
 		if (!ok) return false
 	}
 	return true
@@ -1026,7 +1072,7 @@ var arrOpErr = (v, ctx, msg, miss, op) =>
 var coldAr = [(v, el, max, min) => !!pr && probe(v, arrOpErr, 96, el, max, min)]
 var dAr = (v, el) => {
 	if (!Array.isArray(v)) return coldAr[0](v, el)
-	for (let i = 0; i < v.length; i++) if (!el(v[i])) return false
+	for (let i = 0, n = v.length; i < n; i++) if (!el(v[i])) return false
 	return true
 }
 var dArB = (v, el, max, min) =>
