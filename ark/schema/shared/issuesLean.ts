@@ -571,8 +571,8 @@ interface ThrownIssues extends Error {
 let definedThrown: (new (errors: Issues) => ThrownIssues) | undefined
 
 const ThrownIssues: new (errors: Issues) => ThrownIssues =
-	/* @__PURE__ */ (() =>
-		(definedThrown = class TraversalError extends Error {
+	/* @__PURE__ */ (() => {
+		const C = class TraversalError extends Error {
 			declare readonly name: "TraversalError"
 			declare arkErrors: Issues
 
@@ -584,7 +584,10 @@ const ThrownIssues: new (errors: Issues) => ThrownIssues =
 				// defined, so it's neither enumerable nor writable
 				defineProperty(this, "arkErrors", { value: errors })
 			}
-		}))()
+		}
+		if (mayDefineTraversalError && !namesTraversalError) definedThrown = C
+		return C
+	})()
 
 export { ThrownIssues as TraversalError }
 

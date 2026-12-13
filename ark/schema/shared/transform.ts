@@ -86,7 +86,7 @@ export const isDeletableKeyOf = (data: object, k: string | symbol): boolean =>
 
 export const copyOf = (data: object): object => {
 	if (isArray(data)) {
-		const copy: unknown[] = Array.prototype.slice.call(data)
+		const copy: unknown[] = [].slice.call(data)
 		const keys = Object.keys(data)
 		const n = copy.length
 		// an array's own keys list its indices first, which slice copies, and
@@ -111,7 +111,7 @@ export const copyOf = (data: object): object => {
 	// a builtin keeps state in internal slots, so it's written in place. Each
 	// has its own toString tag, as does a host object, where a class instance
 	// is tagged Object
-	if (Object.prototype.toString.call(data) === "[object Object]")
+	if ({}.toString.call(data) === "[object Object]")
 		return setPrototypeOf({ ...data }, prototype)
 	if (joinsKept && copiedInPlace) {
 		// each branch of a union joining what they keep writes a copy of the keys

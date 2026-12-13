@@ -8,10 +8,10 @@ const isHexCode = (code: number) =>
 export const uuidMatcher: RegExp =
 	/^(?:[\dA-Fa-f]{8}-[\dA-Fa-f]{4}-[1-8][\dA-Fa-f]{3}-[89ABab][\dA-Fa-f]{3}-[\dA-Fa-f]{12}|0{8}-(?:0{4}-){3}0{12}|[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12})$/
 
-// uuidMatcher, its classes written out: V8 loops a class counted past 3 through a
-// register, ~23 instructions per char against ~7, where charCodeAt costs ~37
+// uuidMatcher, its classes written out in {2}/{3} chunks V8 unrolls without a
+// loop (~15ns valid, ~3ns invalid via length check) at less than half the size
 const uuidWrittenOut =
-	/^(?:[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[1-8][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[89ABab][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]-[\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f][\dA-Fa-f]|0{8}-(?:0{4}-){3}0{12}|[Ff]{8}-(?:[Ff]{4}-){3}[Ff]{12})$/
+	/^(?:[\da-f]{3}[\da-f]{3}[\da-f]{2}-[\da-f]{2}[\da-f]{2}-[1-8][\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{3}[\da-f]{3}[\da-f]{3}[\da-f]{3}|([0f])\1{7}-(?:\1{4}-){3}\1{12})$/i
 
 // its length rejects most strings before the RegExp
 export const isUuid = (s: string): boolean =>
@@ -134,27 +134,19 @@ const isoYearEndDay = (y: number): number =>
 // Z: its first test compiles it in ~0.03ms, where iso8601Structure's takes a
 // cold process ~0.4ms
 const commonIso8601Subset =
-	/^\d{4}-\d\d-\d\d(?:T\d\d:[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
-
-// whether s starts as iso8601Matcher's strings do: a digit, + or -
-const startsIso8601 = (s: string): boolean => {
-	const code = s.charCodeAt(0)
-	return isDigitCode(code) || code === 43 || code === 45
-}
+	/^\d{4}-\d\d-\d\d(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
 
 // exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
 export const isIso8601Compact = (s: string): boolean => {
+	const c = s.charCodeAt(0)
+	// a string that can't start one is rejected before both RegExps
+	// (schemabenchmarks.dev's "invalid" in a size build, 20 -> 3ns)
+	if ((c - 48) >>> 0 > 9 && c !== 43 && c !== 45) return false
 	let m: RegExpExecArray | null | undefined
 	let y: number
 	let mo: number
 	let d: number
-	// a string that can't start one is rejected before both RegExps
-	// (schemabenchmarks.dev's "invalid" in a size build, 20 -> 3ns)
-	if (!startsIso8601(s)) return false
-	// a string of the subset with an hour iso8601Matcher reads as one, as it
-	// does any but 24, is one where its month and day are, which it checks
-	// below without iso8601Structure (days 29 to 31 took it 117ns, 17ns here)
-	if (commonIso8601Subset.test(s) && !(s.slice(11, 13) > "23")) {
+	if (commonIso8601Subset.test(s)) {
 		mo = +s.slice(5, 7)
 		d = +s.slice(8, 10)
 		// a day every month has
@@ -168,19 +160,21 @@ export const isIso8601Compact = (s: string): boolean => {
 		d = +(m[4] || m[6])
 	}
 	const leap = +(!(y & 3) && (y % 100 > 0 || !(y % 400)))
-	// absent capture groups, as m's are where the subset matched, coerce to
-	// NaN, for which `<` and `>` are false
-	const w = +(m?.[7] as string)
-	const ord = +(m?.[8] as string)
-	return !(
+	if (
 		mo < 1 ||
 		mo > 12 ||
 		d < 1 ||
-		d > (mo === 2 ? 28 + leap : 30 + ((mo ^ (mo >> 3)) & 1)) ||
+		d > (mo === 2 ? 28 + leap : 30 + ((mo ^ (mo >> 3)) & 1))
+	)
+		return false
+	if (!m) return true
+	const w = +m[7]
+	const ord = +m[8]
+	return !(
 		w < 1 ||
 		w > 53 ||
 		(w === 53 &&
-			(m![1] === "-" ||
+			(m[1] === "-" ||
 				(isoYearEndDay(y) !== 4 && (!y || isoYearEndDay(y - 1) !== 3)))) ||
 		ord < 1 ||
 		ord > 365 + leap
@@ -193,8 +187,13 @@ const commonIso8601 =
 	/^\d\d\d\d-(?:0[1-9]|1[0-2])-(?:1\d|0[1-9]|2[0-8])(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[,.]\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/
 
 // a string that can't start one is rejected before the RegExps
-export const isIso8601 = (s: string): boolean =>
-	startsIso8601(s) && (commonIso8601.test(s) || isIso8601Compact(s))
+export const isIso8601 = (s: string): boolean => {
+	const c = s.charCodeAt(0)
+	return (
+		((c - 48) >>> 0 < 10 || c === 43 || c === 45) &&
+		(commonIso8601.test(s) || isIso8601Compact(s))
+	)
+}
 
 // ISO 8601 / RFC 3339 calendar-valid YYYY-MM-DD date (years 0000-9999), without
 // lookaheads or backreferences so JSON Schema (RE2) and fast-check read it
