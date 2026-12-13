@@ -1,6 +1,6 @@
 import { hashOf } from "arktype/util"
 import MagicString, { type SourceMap } from "magic-string"
-import type { MemberExpression, Node, Span } from "oxc-parser"
+import type { CallExpression, MemberExpression, Node, Span } from "oxc-parser"
 import { SourceModule } from "./module.ts"
 import { writeImportsAhead } from "./output.ts"
 import {
@@ -393,7 +393,7 @@ const dedupOneModule = (code: string): string => {
 	}
 	if (hoistAt === -1) return code
 	const edits = new MagicString(code)
-	const hoisted: string[] = []
+	const hoisted: [key: string, decl: string][] = []
 	let changed = false
 	for (const [raw, { existingName, decl, nodes }] of regexes) {
 		const total = nodes.length + (existingName ? 1 : 0)
@@ -423,7 +423,7 @@ const dedupOneModule = (code: string): string => {
 		} else {
 			const name = `re${hashOf(raw)}`
 			if (name in scopes.root.bindings) continue
-			hoisted.push(`const ${name} = ${raw}\n`)
+			hoisted.push([`0\0${raw}`, `const ${name} = ${raw}\n`])
 			for (const node of nodes) {
 				edits.overwrite(node.start, node.end, name)
 				changed = true
@@ -434,7 +434,7 @@ const dedupOneModule = (code: string): string => {
 		if (nodes.length < 5 || (nodes.length - 1) * (raw.length - 4) < 64) continue
 		const name = `fn${hashOf(raw)}`
 		if (name in scopes.root.bindings) continue
-		hoisted.push(`const ${name} = ${raw}\n`)
+		hoisted.push([`1\0${raw}`, `const ${name} = ${raw}\n`])
 		for (const node of nodes) {
 			edits.overwrite(node.start, node.end, name)
 			changed = true
@@ -442,12 +442,382 @@ const dedupOneModule = (code: string): string => {
 	}
 	if (changed) {
 		if (hoisted.length) {
-			hoisted.sort()
-			edits.prependLeft(hoistAt, hoisted.join(""))
+			hoisted.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: 0
+			)
+			edits.prependLeft(hoistAt, hoisted.map(h => h[1]).join(""))
 		}
 		code = edits.toString()
 	}
-	return cacheHotAllows(code)
+	return cacheHotAllows(factorMessages(code))
+}
+
+type IdentNode = Extract<Node, { type: "Identifier" }>
+type LiteralNode = Extract<Node, { type: "Literal" }>
+
+type NaFactorSite = {
+	call: CallExpression
+	rtName: string
+	callee: string
+	pred: IdentNode
+	msgNode: LiteralNode
+	msg: string
+	hasExtra: boolean
+}
+
+type MsgLitSite = {
+	node: LiteralNode
+	value: string
+}
+
+type ChosenAffix = {
+	kind: "pre" | "suf"
+	str: string
+	name: string
+}
+
+type NuFactorSite = {
+	call: CallExpression
+	rtName: string
+	arg0: Node
+	kindLit: string
+}
+
+// factors repeated narrow (callee, pred, message suffix) wrappers, repeated
+// dNu(x, <kind>) wrappers, and common message prefix/suffix constants in
+// linked size-optimized modules
+const factorMessages = (code: string): string => {
+	if (
+		!code.includes(".dNaK(") &&
+		!code.includes(".dOptNa(") &&
+		!code.includes(".dSay(") &&
+		!code.includes(".dOpt(") &&
+		!code.includes(".dDef(") &&
+		!code.includes(".dNu(")
+	)
+		return code
+	const module = new SourceModule("msg.js", code, "msg.js")
+	if (module.parseErrors.length) return code
+	const { program, scopes } = module
+	let hoistAt = -1
+	for (const stmt of program.body) {
+		if (
+			stmt.type !== "ImportDeclaration" &&
+			stmt.type !== "ExpressionStatement"
+		) {
+			hoistAt = stmt.start
+			break
+		}
+	}
+	if (hoistAt === -1) return code
+	const runtimeNames = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (
+			importSourceOf(binding) === "arktype/runtime" &&
+			isNamespaceImport(binding)
+		)
+			runtimeNames.add(binding.name)
+	}
+	if (!runtimeNames.size) return code
+
+	const rtMember = (
+		node: Node | null | undefined
+	): [rtName: string, name: string] | undefined =>
+		(
+			node?.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			runtimeNames.has(node.object.name) &&
+			node.property.type === "Identifier"
+		) ?
+			[node.object.name, node.property.name]
+		:	undefined
+
+	const isStringLit = (node: Node | null | undefined): node is LiteralNode =>
+		node?.type === "Literal" && typeof node.value === "string"
+
+	const naSites: NaFactorSite[] = []
+	const nuSites: NuFactorSite[] = []
+	const msgSites: MsgLitSite[] = []
+	const pushMsg = (node: Node | null | undefined): void => {
+		if (!isStringLit(node)) return
+		const value = node.value as string
+		if (value.length >= 16 && value.includes(" "))
+			msgSites.push({ node, value })
+	}
+
+	walk(program, node => {
+		if (node.type !== "CallExpression") return true
+		const args = node.arguments
+		const rt = rtMember(node.callee)
+		if (rt) {
+			const [rtName, name] = rt
+			if ((name === "dNaK" || name === "dOptNa") && args.length >= 5) {
+				const pred = args[3]
+				const msgNode = args[4]
+				if (
+					pred.type === "Identifier" &&
+					pred.name !== "d" &&
+					pred.name !== "_$r" &&
+					pred.name in scopes.root.bindings &&
+					isStringLit(msgNode)
+				) {
+					naSites.push({
+						call: node,
+						rtName,
+						callee: name,
+						pred,
+						msgNode,
+						msg: msgNode.value as string,
+						hasExtra: args.length > 5
+					})
+				} else pushMsg(msgNode)
+				if (args.length > 5) pushMsg(args[5])
+			} else if (name === "dNu" && args.length === 2 && isStringLit(args[1])) {
+				nuSites.push({
+					call: node,
+					rtName,
+					arg0: args[0],
+					kindLit: JSON.stringify(args[1].value)
+				})
+			} else if (name === "dSay" && args.length === 2) pushMsg(args[1])
+			else if (name === "dOpt" && args.length === 4) pushMsg(args[3])
+			else if (name === "dDef" && args.length === 5) pushMsg(args[4])
+			else if (name === "dNa" && args.length >= 3) pushMsg(args[2])
+			return true
+		}
+		if (
+			node.callee.type === "Identifier" &&
+			args.length === 2 &&
+			node.callee.name in scopes.root.bindings &&
+			!runtimeNames.has(node.callee.name) &&
+			!node.callee.name.startsWith("create") &&
+			isStringLit(args[1])
+		) {
+			const a0 = args[0]
+			const isPropRead =
+				(a0.type === "MemberExpression" &&
+					!a0.computed &&
+					a0.object.type === "Identifier" &&
+					a0.object.name === "d") ||
+				(a0.type === "Identifier" && a0.name === "_$r")
+			if (isPropRead) pushMsg(args[1])
+		}
+		return true
+	})
+
+	const edits = new MagicString(code)
+	const decls: string[] = []
+	let changed = false
+	const usedNames = new Set(Object.keys(scopes.root.bindings))
+	const freshName = (prefix: string): string => {
+		let i = 0
+		while (usedNames.has(`${prefix}${i}`)) i++
+		const name = `${prefix}${i}`
+		usedNames.add(name)
+		return name
+	}
+
+	// Pass A0: factor repeated runtime.dNu(x, "<kind>") wrappers
+	if (nuSites.length >= 8) {
+		const byKind = new Map<string, NuFactorSite[]>()
+		for (const site of nuSites) {
+			const gk = `${site.rtName}\0${site.kindLit}`
+			let list = byKind.get(gk)
+			if (!list) byKind.set(gk, (list = []))
+			list.push(site)
+		}
+		for (const sites of byKind.values()) {
+			if (sites.length < 8) continue
+			const wName = freshName("_nu")
+			const { rtName, kindLit } = sites[0]
+			decls.push(`const ${wName} = _x => ${rtName}.dNu(_x, ${kindLit})\n`)
+			for (const s of sites) {
+				edits.overwrite(s.call.callee.start, s.call.callee.end, wName)
+				edits.remove(s.arg0.end, s.call.end - 1)
+			}
+			changed = true
+		}
+	}
+
+	// Pass A: factor repeated (rt, dNaK|dOptNa, pred, message suffix) wrappers
+	if (naSites.length >= 4) {
+		const byPred = new Map<string, NaFactorSite[]>()
+		for (const site of naSites) {
+			const gk = `${site.rtName}\0${site.callee}\0${site.pred.name}`
+			let list = byPred.get(gk)
+			if (!list) byPred.set(gk, (list = []))
+			list.push(site)
+		}
+		const naDecls: [key: string, decl: string][] = []
+		for (const sites of byPred.values()) {
+			if (sites.length < 4) {
+				for (const s of sites) pushMsg(s.msgNode)
+				continue
+			}
+			const predBinding = scopes.root.bindings[sites[0].pred.name]
+			const predDeclEnd = statementOf(predBinding.declaration).end
+			let rem = sites
+			for (;;) {
+				const sufCounts = new Map<string, number>()
+				for (const s of rem) {
+					const m = s.msg
+					for (let i = 0; i <= m.length - 8; i++) {
+						if (m[i] === " ") {
+							const suf = m.slice(i)
+							sufCounts.set(suf, (sufCounts.get(suf) ?? 0) + 1)
+						}
+					}
+				}
+				let bestSuf = ""
+				let bestCount = 0
+				let bestScore = 0
+				for (const [suf, count] of sufCounts) {
+					if (count < 4) continue
+					const score = (count - 1) * (suf.length - 2)
+					if (score > bestScore) {
+						bestScore = score
+						bestSuf = suf
+						bestCount = count
+					}
+				}
+				if (!bestSuf) break
+				const matched = rem.filter(s => s.msg.endsWith(bestSuf))
+				const minStart = Math.min(...matched.map(s => s.call.start))
+				if (
+					predDeclEnd >= minStart ||
+					(bestCount - 1) * (sites[0].pred.name.length + bestSuf.length - 4) <
+						48
+				) {
+					rem = rem.filter(s => !s.msg.endsWith(bestSuf))
+					for (const s of matched) pushMsg(s.msgNode)
+					continue
+				}
+				const hasExtra = matched.some(s => s.hasExtra)
+				const wName = freshName("_na")
+				const { rtName, callee, pred } = matched[0]
+				const params = hasExtra ? "(_d, _k, _b, _p, _x)" : "(_d, _k, _b, _p)"
+				const extraArg = hasExtra ? ", _x" : ""
+				naDecls.push([
+					`${callee}\0${bestSuf}\0${pred.name}`,
+					`const ${wName} = ${params} => ${rtName}.${callee}(_d, _k, _b, ${pred.name}, _p + ${JSON.stringify(bestSuf)}${extraArg})\n`
+				])
+				for (const s of matched) {
+					const pre = s.msg.slice(0, -bestSuf.length)
+					edits.overwrite(s.call.callee.start, s.call.callee.end, wName)
+					edits.remove(s.call.arguments[2].end, s.call.arguments[3].end)
+					edits.overwrite(s.msgNode.start, s.msgNode.end, JSON.stringify(pre))
+				}
+				changed = true
+				rem = rem.filter(s => !s.msg.endsWith(bestSuf))
+			}
+			for (const s of rem) pushMsg(s.msgNode)
+		}
+		if (naDecls.length) {
+			naDecls.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: 0
+			)
+			for (const [, d] of naDecls) decls.push(d)
+		}
+	} else for (const s of naSites) pushMsg(s.msgNode)
+
+	// Pass B: factor common space-aligned message prefixes/suffixes into constants
+	if (msgSites.length >= 8) {
+		let rem = msgSites
+		const chosen: ChosenAffix[] = []
+		for (let round = 0; round < 32; round++) {
+			const sufCounts = new Map<string, number>()
+			const preCounts = new Map<string, number>()
+			for (const { value } of rem) {
+				for (let i = 0; i <= value.length - 10; i++) {
+					if (value[i] === " ") {
+						const suf = value.slice(i)
+						sufCounts.set(suf, (sufCounts.get(suf) ?? 0) + 1)
+					}
+				}
+				for (let i = 12; i < value.length; i++) {
+					if (value[i - 1] === " ") {
+						const pre = value.slice(0, i)
+						preCounts.set(pre, (preCounts.get(pre) ?? 0) + 1)
+					}
+				}
+			}
+			let bestKind: "pre" | "suf" | undefined
+			let bestStr = ""
+			let bestScore = 0
+			for (const [str, count] of sufCounts) {
+				if (count < 8) continue
+				const score = (count - 1) * (str.length - 4)
+				if (score > bestScore) {
+					bestScore = score
+					bestKind = "suf"
+					bestStr = str
+				}
+			}
+			for (const [str, count] of preCounts) {
+				if (count < 8) continue
+				const score = (count - 1) * (str.length - 4)
+				if (score > bestScore) {
+					bestScore = score
+					bestKind = "pre"
+					bestStr = str
+				}
+			}
+			if (!bestKind || bestScore < 120) break
+			const name = freshName("_ms")
+			chosen.push({ kind: bestKind, str: bestStr, name })
+			rem = rem.filter(({ value }) =>
+				bestKind === "suf" ?
+					!value.endsWith(bestStr)
+				:	!value.startsWith(bestStr)
+			)
+		}
+		if (chosen.length) {
+			const msgDecls = chosen
+				.slice()
+				.sort((l, r) =>
+					l.str < r.str ? -1
+					: l.str > r.str ? 1
+					: 0
+				)
+				.map(a => `const ${a.name} = ${JSON.stringify(a.str)}\n`)
+			decls.unshift(...msgDecls)
+			for (const { node, value } of msgSites) {
+				for (const a of chosen) {
+					if (a.kind === "suf" && value.endsWith(a.str)) {
+						const pre = value.slice(0, -a.str.length)
+						edits.overwrite(
+							node.start,
+							node.end,
+							pre ? `${JSON.stringify(pre)} + ${a.name}` : a.name
+						)
+						changed = true
+						break
+					}
+					if (a.kind === "pre" && value.startsWith(a.str)) {
+						const suf = value.slice(a.str.length)
+						edits.overwrite(
+							node.start,
+							node.end,
+							suf ? `${a.name} + ${JSON.stringify(suf)}` : a.name
+						)
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if (changed) {
+		edits.prependLeft(hoistAt, decls.join(""))
+		return edits.toString()
+	}
+	return code
 }
 
 // caches frequently read `.allows` on top-level validators (e.g. Id.allows read 8+ times)
@@ -524,9 +894,6 @@ const cacheHotAllows = (code: string): string => {
 			)
 				allowsReads.push(p)
 		}
-		if (allowsReads.length < 8) continue
-		const alias = `${binding.name}_a`
-		if (alias in scopes.root.bindings) continue
 		const init =
 			binding.declaration.type === "VariableDeclarator" ?
 				binding.declaration.init
@@ -538,6 +905,9 @@ const cacheHotAllows = (code: string): string => {
 			init.arguments.length === 1 &&
 			init.arguments[0].type === "CallExpression" &&
 			creatorAllowsIsIdentity(init.callee.name)
+		if (allowsReads.length < (canHoistInner ? 2 : 3)) continue
+		const alias = `${binding.name}_a`
+		if (alias in scopes.root.bindings) continue
 		if (canHoistInner) {
 			const arg = init.arguments[0]
 			edits.prependLeft(
@@ -672,19 +1042,35 @@ const clusterKeyOf = (
 			) ?
 				"2"
 			:	"5"
-		if (innerKind === "1")
-			return [6, `${callee}\0${normalizeDeclText(inner, declared)}`]
 		const norm = normalizeDeclText(inner, declared)
 		const naMatch =
-			!norm.includes("runtime.dSay(") &&
 			/runtime\.d(?:Opt)?Na\w*\((?:[^()"']|\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*?, ((?:[^,"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+?), ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/.exec(
 				norm
 			)
-		if (naMatch) {
-			const msg = naMatch[2]
+		const sufOf = (msg: string): string => {
 			const mi = msg.indexOf("must ")
-			const suf = mi >= 0 ? msg.slice(mi) : msg.slice(-32)
-			return [5, `${callee}\0${innerKind}\x01${suf}\0${naMatch[1]}\0${norm}`]
+			return mi >= 0 ? msg.slice(mi) : msg.slice(-32)
+		}
+		const invOf = (s: string): string => {
+			let out = ""
+			for (let i = 0; i < s.length; i++)
+				out += String.fromCharCode(0xffff - s.charCodeAt(i))
+			return out
+		}
+		if (innerKind === "1") {
+			if (naMatch) {
+				return [
+					6,
+					`\0${callee}\0${invOf(sufOf(naMatch[2]))}\0${naMatch[1]}\0${norm}`
+				]
+			}
+			return [6, `\x01${callee}\0${norm}`]
+		}
+		if (naMatch) {
+			return [
+				5,
+				`${callee}\x01${sufOf(naMatch[2])}\0${naMatch[1]}\0${innerKind}\0${norm}`
+			]
 		}
 		return [5, `${callee}\0${innerKind}\0${norm}`]
 	}
@@ -1788,7 +2174,13 @@ const stripUnusedProbes = (
 
 	const keyEditedProps = new Set<number>()
 	for (const [wrapper, sites] of keyFormSites) {
-		if (sites.length < 16) continue
+		const hasOpt =
+			wrapper === "dArK" ? code.includes(".dOptA(") : code.includes(".dOptNa(")
+		const minSites =
+			hasOpt ? 1
+			: wrapper === "dArK" && code.includes(".dArB(") ? 2
+			: 16
+		if (sites.length < minSites) continue
 		for (const { prop, arg0, keyLit, unwrapArg, unwrapTarget } of sites) {
 			edits.overwrite(prop.start, prop.end, wrapper)
 			edits.overwrite(arg0.start, arg0.end, `d, ${keyLit}`)
@@ -1865,15 +2257,27 @@ const stripUnusedProbes = (
 			const dtVariants = new Map<string, string>()
 			let variantIdx = 0
 			const variantDecls: string[] = []
+			// count repeated leading required property checks `<head>(d.<prop>) && ` per variant
+			const leadPattern = /^([\w$]+)\((_\$r|d\.([\w$]+))\) && /
+			const sitePlan: {
+				site: CreateObjSite
+				foldDt: boolean
+				vName: string
+				lead:
+					| {
+							head: string
+							prop: string
+							len: number
+							rIdx: number | undefined
+					  }
+					| undefined
+			}[] = []
+			const leadCounts = new Map<string, number>()
+			const leadMinStart = new Map<string, number>()
 			for (const site of sites) {
 				const foldDt =
 					!!site.dtCall && (dtCounts.get(site.variantKey) ?? 0) >= 4
 				let vName: string
-				if (site.hoistKey) {
-					const rIdx = code.indexOf("_$r", site.bodyStart)
-					if (rIdx >= 0 && rIdx < site.bodyEnd && !replacedR.has(rIdx))
-						edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
-				}
 				if (foldDt) {
 					vName = dtVariants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1887,9 +2291,6 @@ const stripUnusedProbes = (
 							`\nconst ${vName} = allows => ${baseName}(${base.rtName}.dT(allows)${secondArg}, 1)`
 						)
 					}
-					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
-					edits.remove(site.bodyEnd, site.dtCall!.end)
 				} else {
 					vName = variants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1903,8 +2304,88 @@ const stripUnusedProbes = (
 							`\nconst ${vName} = allows => ${baseName}(allows${secondArg}, 1)`
 						)
 					}
-					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+				}
+				const bodyText = code.slice(site.bodyStart, site.bodyEnd)
+				let lead:
+					| {
+							head: string
+							prop: string
+							len: number
+							rIdx: number | undefined
+					  }
+					| undefined
+				const lm = leadPattern.exec(bodyText)
+				if (lm) {
+					const head = lm[1]
+					const isR = lm[2] === "_$r"
+					const prop = isR ? site.hoistKey : lm[3]
+					const headBinding = scopes.root.bindings[head]
+					if (
+						prop &&
+						headBinding &&
+						!head.startsWith("create") &&
+						!runtimeNames.has(head)
+					) {
+						const lk = `${vName}\0${head}\0${prop}`
+						leadCounts.set(lk, (leadCounts.get(lk) ?? 0) + 1)
+						const prevMin = leadMinStart.get(lk)
+						if (prevMin === undefined || site.fnNode.start < prevMin)
+							leadMinStart.set(lk, site.fnNode.start)
+						lead = {
+							head,
+							prop,
+							len: lm[0].length,
+							rIdx: isR ? site.bodyStart + lm[1].length + 1 : undefined
+						}
+					}
+				}
+				sitePlan.push({ site, foldDt, vName, lead })
+			}
+			const preVariants = new Map<string, string>()
+			let preIdx = 0
+			for (const { site, foldDt, vName, lead } of sitePlan) {
+				let targetCallee = vName
+				let trimLead = 0
+				if (lead) {
+					const lk = `${vName}\0${lead.head}\0${lead.prop}`
+					const headBinding = scopes.root.bindings[lead.head]!
+					const headEnd = statementOf(headBinding.declaration).end
+					if (
+						(leadCounts.get(lk) ?? 0) >= 16 &&
+						headEnd < (leadMinStart.get(lk) ?? 0)
+					) {
+						let pName = preVariants.get(lk)
+						if (!pName) {
+							pName = `${vName}_p${preIdx++}`
+							preVariants.set(lk, pName)
+							variantDecls.push(
+								`\nconst ${pName} = rest => ${vName}(${base.rtName}.dPre(${JSON.stringify(lead.prop)}, ${lead.head}, rest))`
+							)
+						}
+						targetCallee = pName
+						trimLead = lead.len
+					}
+				}
+				if (site.hoistKey) {
+					const rIdx = code.indexOf("_$r", site.bodyStart)
+					if (
+						rIdx >= 0 &&
+						rIdx < site.bodyEnd &&
+						!replacedR.has(rIdx) &&
+						!(trimLead && lead?.rIdx === rIdx)
+					)
+						edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
+				}
+				edits.overwrite(site.callee.start, site.callee.end, targetCallee)
+				if (foldDt) {
+					edits.overwrite(
+						site.dtCall!.start,
+						site.bodyStart + trimLead,
+						"d => "
+					)
+					edits.remove(site.bodyEnd, site.dtCall!.end)
+				} else {
+					edits.overwrite(site.fnNode.start, site.bodyStart + trimLead, "d => ")
 					if (site.bodyEnd < site.fnNode.end)
 						edits.remove(site.bodyEnd, site.fnNode.end)
 				}
