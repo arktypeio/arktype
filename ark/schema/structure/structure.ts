@@ -27,7 +27,11 @@ import {
 import type { Morph } from "../roots/morph.ts"
 import { typeOrTermExtends, type BaseRoot } from "../roots/root.ts"
 import type { BaseScope } from "../scope.ts"
-import type { NodeCompiler, TransformStep } from "../shared/compile.ts"
+import {
+	isDecidedByAllows,
+	type NodeCompiler,
+	type TransformStep
+} from "../shared/compile.ts"
 import type {
 	attachmentsOf,
 	BaseErrorContext,
@@ -1174,14 +1178,21 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
 						() => js.return(false)
 					)
-				).else(() =>
-					js
-						.line(`_p.push(${plan.key})`)
-						.if(`!${plan.apply}(_v, ctx)`, () =>
-							js.line("_p.pop()").return(false)
-						)
-						.line("_p.pop()")
-				)
+				).else(() => {
+					const run = () =>
+						js
+							.line(`_p.push(${plan.key})`)
+							.if(`!${plan.apply}(_v, ctx)`, () =>
+								js.line("_p.pop()").return(false)
+							)
+							.line("_p.pop()")
+					// a value its Allows decides enters its Apply only where it fails
+					return (
+							js.checksKeysAllowsFirst && isDecidedByAllows(plan.prop.value)
+						) ?
+							js.if(`!${js.traversal(plan.prop.value, "Allows")}(_v, ctx)`, run)
+						:	run()
+				})
 			} else if (plan.kind === "reqBy") {
 				const access = `data${js.prop(plan.prop.key)}`
 				js.line(`_v = ${access}`)

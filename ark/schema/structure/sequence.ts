@@ -476,7 +476,9 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 			return js.travKey(keyExpr, valExpr, node)
 		const checksAllowsFirst =
 			node.tfs ||
-			((js.loopDepth > 0 || (node.is("union") && !node.discriminant)) &&
+			((js.loopDepth > 0 ||
+				js.checksKeysAllowsFirst ||
+				(node.is("union") && !node.discriminant)) &&
 				isDecidedByAllows(node))
 		const cond =
 			node.is("union") && !checksAllowsFirst ?

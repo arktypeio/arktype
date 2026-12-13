@@ -24,7 +24,6 @@ import {
 	inContext,
 	isCustomIssue,
 	issueAt,
-	issuesOf,
 	labeledIssue,
 	labelsValues,
 	mergeIssues,
@@ -1281,27 +1280,58 @@ export const applyCallErrors = (
 	return onFail ? onFail(errors) : errors
 }
 
+const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
+
+// An empty list for issues or a path. The Array constructor builds one with
+// room for a few elements, where a first push onto [] grows its backing
+// store, and its site, trained where errors are first built to hold anything,
+// builds it so, where one built for numbers changes its kind at its first key
+// or issue. Each is about 8ns, nearly half of finding Moltar's one issue
+const emptyList = <t>(): t[] => new Array<t>()
+
 // Errors of a class no build wrote to find its issues once read, as an
 // unbundled runtime's or another build's: a class beside it that does, its
 // prototype the errors', built with what finds them as the class itself is
 // where a build wrote it to
 const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
+	const stop = (new Ctx() as { [stopKey]?: number })[stopKey] ? 1 : 0
+	// its own context, as errors a build writes to wait are: finding its
+	// issues into errors of Ctx would build those and their arrays too
 	class Unread {
 		// named as the fields of errors written to wait are
 		declare _a: CompactApply
 		declare _d: unknown
-		declare _f?: ArkIssue[] | undefined
-		declare _1?: WrittenIssue | undefined
+		declare _f: ArkIssue[] | undefined
+		declare _p: PropertyKey[] | undefined
+		declare _1: WrittenIssue | undefined
+		declare [stopKey]: number
+		// its prototype's, the errors'
+		declare _e: FailureContext["_e"]
 
 		constructor(data: unknown, config: unknown, apply: CompactApply) {
 			this._a = apply
 			this._d = data
 			this._f = undefined
+			this._p = undefined
 			this._1 = undefined
+			this[stopKey] = stop
 		}
 
 		get _(): ArkIssue[] {
-			return (this._f ??= issuesOf(this._a, this._d, new Ctx()))
+			if (!this._f) {
+				this._f = emptyList<ArkIssue>()
+				this._p = emptyList<PropertyKey>()
+				this._a(this._d, this as never)
+				// data a write or a getter has made valid since fails as a whole
+				if (!this._f.length)
+					this._e(this._d, "predicate", "valid", "is invalid")
+			}
+			return this._f
+		}
+
+		// read by errors stopping where they're told to, of any class
+		get failFast(): true | undefined {
+			return this[stopKey] ? true : undefined
 		}
 	}
 	// a Ctx, built without the fields its constructor sets
@@ -1309,9 +1339,11 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	// keeps the prototype's own constructor, still not enumerable
 	Unread.prototype.constructor = Ctx
 	// prime mutable nullable fields on Unread and ArkIssue maps once so later
-	// firstIssue writes never invalidate dependent TurboFan code mid-run
+	// writes never invalidate dependent TurboFan code mid-run
+	emptyList<unknown>().push("")
 	const seed = new Unread(0, 0, () => true)
 	seed._f = []
+	seed._p = []
 	seed._1 = {
 		code: "domain",
 		path: [],
@@ -1375,20 +1407,14 @@ export const emptyMeta: ArkEnv.meta = /* @__PURE__ */ freeze({})
 interface UnreadFields {
 	_a?: CompactApply
 	_d: unknown
-	_f?: ArkIssue[]
+	_f?: ArkIssue[] | undefined
+	_p?: PropertyKey[]
+	[stopKey]?: number
 	// the first issue, found alone
 	_1?: WrittenIssue
 }
 
 type WrittenIssue = ArkErrors["issues"][number]
-
-type FirstCtx = ArkErrors & {
-	[stopKey]?: number
-	failFast?: true | undefined
-}
-
-const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
-let hasStopKey: boolean | undefined
 
 /**
  * The first of `errors.issues`. Errors finding their issues once read find
@@ -1400,18 +1426,22 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	const ctx = new ArkErrors() as FirstCtx
-	hasStopKey ??= stopKey in ctx
-	if (hasStopKey) ctx[stopKey] = 1
-	else ctx.failFast = true
-	unread._a(unread._d, ctx)
-	const issue: ArkIssue = ctx._[0] ?? {
+	// the errors find their first issue themselves, then forget it, so their
+	// issues are found whole if read, and what finds them sees one class
+	const prevStop = unread[stopKey] ?? 0
+	unread._f = emptyList<ArkIssue>()
+	unread._p = emptyList<PropertyKey>()
+	unread[stopKey] = 1
+	unread._a(unread._d, unread as never)
+	const issue: ArkIssue = unread._f[0] ?? {
 		code: "predicate",
 		path: [],
 		data: unread._d,
 		expected: "valid",
 		message: "is invalid"
 	}
+	unread._f = undefined
+	unread[stopKey] = prevStop
 	issue.message ??= messageOf(issue)
 	return (unread._1 = issue as WrittenIssue)
 }

@@ -127,9 +127,13 @@ export interface FailureContext {
 	): boolean | undefined
 }
 
+// a path's copy, written as a literal to the depth most paths are: copying
+// one by slice or by spread is several times what building it is (~20ns)
 const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
 	p.length === 0 ? []
 	: p.length === 1 ? [p[0]]
+	: p.length === 2 ? [p[0], p[1]]
+	: p.length === 3 ? [p[0], p[1], p[2]]
 	: p.slice()
 
 const copyPathWith = (
@@ -138,6 +142,9 @@ const copyPathWith = (
 ): PropertyKey[] =>
 	p.length === 0 ? [k]
 	: p.length === 1 ? [p[0], k]
+	: p.length === 2 ? [p[0], p[1], k]
+	: p.length === 3 ? [p[0], p[1], p[2], k]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
 	: [...p, k]
 
 const addIssue = (
@@ -176,8 +183,13 @@ export interface SiteFailureContext {
 
 const dotCache = /* @__PURE__ */ new Map<string, string>()
 
+// an index's segment, written once: writing a number is most of what a
+// segment costs, and most indices are small
+const indexSegs: string[] = []
+
 const segOf = (k: PropertyKey, dot: boolean): string => {
-	if (reportsIndices && typeof k === "number") return `[${k}]`
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
 	if (typeof k === "string") {
 		if (bracketsKeys) {
 			let s = dotCache.get(k)
@@ -196,6 +208,23 @@ const segOf = (k: PropertyKey, dot: boolean): string => {
 	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
 }
 
+// what a line writes after its path where nothing configured its message,
+// by what's expected: one of few for each, so written once
+const tails = /* @__PURE__ */ new Map<string, string>()
+const missingTails = /* @__PURE__ */ new Map<string, string>()
+
+const tailOf = (issue: ArkIssue): string => {
+	const expected = issue.expected
+	if (expected === undefined) return " " + messageOf(issue)
+	const cache = issue.code === "required" ? missingTails : tails
+	let tail = cache.get(expected)
+	if (tail === undefined) {
+		tail = " " + messageOf(issue)
+		if (cache.size < 256) cache.set(expected, tail)
+	}
+	return tail
+}
+
 const summaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
 	for (let idx = 0; idx < issues.length; idx++) {
@@ -212,7 +241,7 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 		if (p.length) {
 			out += segOf(p[0], false)
 			for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
-			out += " " + messageOf(issue)
+			out += tailOf(issue)
 		} else out += messageOf(issue)
 	}
 	return out

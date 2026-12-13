@@ -84,6 +84,9 @@ class StandaloneCompiler extends TraversalCompiler {
 	override get directKeyApply(): boolean {
 		return !this.forSize && !this.shortest
 	}
+	override get checksKeysAllowsFirst(): boolean {
+		return !this.forSize && !this.shortest
+	}
 
 	// A site written from literals fails as them: its code, what it expects
 	// and its message, passed to the ctx where it fails, so a bundle holds no

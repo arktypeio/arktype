@@ -180,6 +180,12 @@ export class CompiledFunction<
 	}
 
 	loopDepth = 0
+	// whether a key's value Allows decides is checked by its Allows before
+	// it's applied outside a loop too, as a speed build's are: Apply then
+	// enters only the keys whose values fail, as a failing call's mostly don't
+	get checksKeysAllowsFirst(): boolean {
+		return false
+	}
 	loop(prefix: string, body: (self: this) => this): this {
 		this.loopDepth++
 		this.block(prefix, body)
@@ -546,7 +552,9 @@ export abstract class NodeCompiler extends CompiledFunction<
 		// transforming values are checked by Allows first
 		const checksAllowsFirst =
 			node.tfs ||
-			((this.loopDepth > 0 || (node.is("union") && !node.discriminant)) &&
+			((this.loopDepth > 0 ||
+				this.checksKeysAllowsFirst ||
+				(node.is("union") && !node.discriminant)) &&
 				isDecidedByAllows(node))
 		const condition =
 			node.is("union") && !checksAllowsFirst ?
