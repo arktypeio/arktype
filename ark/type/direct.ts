@@ -336,27 +336,24 @@ const engine = /* @__PURE__ */ (() => {
 		let out: (ObjOp[] & { p?: 1 }) | undefined = fn._o ?? plans.get(fn)
 		if (out) return out
 		out = r(fn)
-		if (Object.isExtensible(fn)) fn._o = out
+		const ext = Object.isExtensible(fn)
+		if (ext) fn._o = out
 		else plans.set(fn, out)
 		let pure = 1
 		for (const op of out as any[]) {
-			const t = op[1]
-			if (op[2] & 8) pure = 0
-			if (op[2] & 64) {
-				const ch = op[3]
-				if (op[2] & 48) {
-					if (!isPure(ch) && isObj(ch) && !ch._o && !plans.has(ch)) o(ch)
-					if (!isPure(ch)) pure = 0
-				} else pure = 0
-			} else {
+			const f = op[2]
+			if (f & 8) pure = 0
+			const t = f & 64 ? f & 48 && op[3] : op[1]
+			if (!t) pure = 0
+			else {
 				if (!isPure(t) && isObj(t) && !t._o && !plans.has(t)) o(t)
 				if (!isPure(t)) pure = 0
-				else if (!(appliesValues && t.t?.a) && !t._el)
+				else if (!(f & 64) && !(appliesValues && t.t?.a) && !t._el)
 					op[2] |= 128 | ((t._k ?? 0) << 9)
 			}
 		}
 		if (pure) {
-			if (Object.isExtensible(fn)) fn.p = 1
+			if (ext) fn.p = 1
 			else out.p = 1
 		}
 		return out
@@ -833,7 +830,6 @@ const dStr = (
 	isPred?: 1
 ): DirectCheck => {
 	const desc = description ?? (test && `matched by ${(test as RegExp).source}`)
-	const bDesc = basisDesc === 1 ? desc! : (basisDesc ?? "a string")
 	// bounds compared as numbers, never undefined, so each compare stays a float compare
 	const hi = max ?? Infinity
 	const lo = min ?? 0
@@ -841,10 +837,9 @@ const dStr = (
 	// from a check without one, which keeps feedback of its own, where one
 	// shared by both called a megamorphic test of either kind
 	const isFn = typeof test === "function"
-	const noLen = max === undefined && min === undefined
 	const t = isFn ? test : test && ((s: string) => test.test(s))
 	const f: DirectCheck =
-		noLen && test && !isFn ?
+		hi === Infinity && !lo && test && !isFn ?
 			(v, m) =>
 				typeof v === "string" ?
 					test.test(v)
@@ -858,14 +853,21 @@ const dStr = (
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo
 				:	pr.length > 0 && coldF[0](v, f, m)
-	const maxD = max !== undefined ? lenMax(max, "character") : ""
-	const minD = min !== undefined ? lenMin(min, "character") : ""
 	f.e = (v, c, m) => {
-		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
+		if (typeof v !== "string") {
+			return !c._e(
+				v,
+				"domain",
+				basisDesc === 1 ? desc! : (basisDesc ?? "a string"),
+				m
+			)
+		}
 		let ok = true
 		if (t && !t(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
-		if (ok && v.length > hi) ok = !c._e(v, "maxLength", maxD, m)
-		if (ok && v.length < lo) ok = !c._e(v, "minLength", minD, m)
+		if (ok && v.length > hi)
+			ok = !c._e(v, "maxLength", lenMax(hi, "character"), m)
+		if (ok && v.length < lo)
+			ok = !c._e(v, "minLength", lenMin(lo, "character"), m)
 		return ok
 	}
 	if (!t) {
@@ -973,22 +975,14 @@ export const dNR = ((
 		if (!pr.length) return false
 		return coldF[0](v, f, m)
 	}
-	const maxD =
-		most !== undefined ?
-			most ? `at most ${most}`
-			:	"non-positive"
-		:	""
-	const minD =
-		least !== undefined ?
-			least ? `at least ${least}`
-			:	"non-negative"
-		:	""
 	f.e = (v, c, m) => {
 		if (!Number.isFinite(v)) return !c._e(v, "domain", "a number", m)
 		let ok = true
 		if (int && v % 1) ok = !c._e(v, "divisor", "an integer", m)
-		if (ok && v > hi) ok = !c._e(v, "max", maxD, m)
-		if (ok && v < lo) ok = !c._e(v, "min", minD, m)
+		if (ok && v > hi)
+			ok = !c._e(v, "max", hi ? `at most ${hi}` : "non-positive", m)
+		if (ok && v < lo)
+			ok = !c._e(v, "min", lo ? `at least ${lo}` : "non-negative", m)
 		return ok
 	}
 	if (!int) {
@@ -2041,11 +2035,10 @@ const unwrapCases = (cases: Record<string, DirectCheck | 1>) => {
 // an object in fast mode, which setPrototypeOf(cases, null) made a dictionary
 // read at every call (parse discriminated 15.5ns, 7.4ns compared)
 const stringCaseOf = (
-	cases: Record<string, DirectCheck | 1>
+	cases: Record<string, DirectCheck | 1>,
+	keys = Object.keys(cases)
 ): ((v: unknown) => DirectCheck | 1 | undefined) => {
-	unwrapCases(cases)
-	const keys = Object.keys(cases)
-	const branches = keys.map(k => cases[k])
+	const branches = keys.map(k => (cases[k] = un(cases[k])))
 	return v => {
 		for (let i = 0; i < keys.length; i++) if (keys[i] === v) return branches[i]
 	}
@@ -2102,52 +2095,49 @@ export const dObjK = ((
 	fails?: DirectFailBranches,
 	areBooleans?: 1
 ): DirectCheck => {
-	const caseOf = stringCaseOf(cases)
-	const pick = (v: unknown) =>
+	const keys = Object.keys(cases)
+	const caseOf = stringCaseOf(cases, keys)
+	const pick =
 		discriminatesBooleans && areBooleans ?
-			v === true ? cases.true
-			: v === false ? cases.false
-			: undefined
-		:	caseOf(v)
+			(v: unknown) =>
+				v === true ? cases.true
+				: v === false ? cases.false
+				: undefined
+		:	caseOf
 	// the first four cases each compared and called at a site of their own,
 	// whose feedback is that case alone, so TurboFan inlines it there, where
 	// one site calling every case was megamorphic (parse discriminated
 	// 53 -> 28ns per four). An absent case's key is {}, which no value equals
 	const none = {}
-	const ks: unknown[] = [...Object.keys(cases), none, none, none]
-	const [k0, k1, k2, k3] = ks
-	const [b0, b1, b2, b3]: any[] = ks.map(k => {
-		const b = cases[k as string]
-		return b === 1 ? dTrue : b
-	})
-	const hasMore = ks.length > 7
+	const [k0 = none, k1 = none, k2 = none, k3 = none]: unknown[] = keys
+	const fnAt = (i: number): DirectCheck => {
+		const b = i < keys.length && cases[keys[i]]
+		return b === 1 ? dTrue : (b as DirectCheck)
+	}
+	const b0 = fnAt(0),
+		b1 = fnAt(1),
+		b2 = fnAt(2),
+		b3 = fnAt(3)
+	const hasMore = keys.length > 4
 	const f: DirectCheck =
 		discriminatesBooleans && areBooleans ?
 			(d, m) => {
-				if (d === null || d === undefined)
-					return pr.length > 0 && coldF[0](d, f, m)
-				const v = d[key]
-				if (!(d instanceof Object) && Object(d) !== d)
-					return pr.length > 0 && coldF[0](d, f, m)
-				const b =
-					v === true ? cases.true
-					: v === false ? cases.false
-					: undefined
-				return !!b && (b === 1 || b(d))
+				let v
+				return d != null &&
+					((v = d[key]), d instanceof Object || Object(d) === d) ?
+					runCase(pick(v), d)
+				:	pr.length > 0 && coldF[0](d, f, m)
 			}
 		:	(d, m) => {
-				if (d === null || d === undefined)
-					return pr.length > 0 && coldF[0](d, f, m)
-				const v = d[key]
-				if (!(d instanceof Object) && Object(d) !== d)
-					return pr.length > 0 && coldF[0](d, f, m)
-				return (
+				let v
+				return d != null &&
+					((v = d[key]), d instanceof Object || Object(d) === d) ?
 					v === k0 ? b0(d)
 					: v === k1 ? b1(d)
 					: v === k2 ? b2(d)
 					: v === k3 ? b3(d)
 					: hasMore && runCase(caseOf(v), d)
-				)
+				:	pr.length > 0 && coldF[0](d, f, m)
 			}
 	f.e = (d, c, msg) => {
 		if (dNO(d)) return !c._e(d, "union", missedDesc, msg)
@@ -2160,8 +2150,8 @@ export const dObjK = ((
 					description ??
 						describeValues(
 							discriminatesBooleans && areBooleans ?
-								Object.keys(cases).map(k => k === "true")
-							:	Object.keys(cases)
+								keys.map(k => k === "true")
+							:	keys
 						),
 					msg
 				)

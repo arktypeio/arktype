@@ -88,13 +88,14 @@ export const copyOf = (data: object): object => {
 	if (isArray(data)) {
 		const copy: unknown[] = Array.prototype.slice.call(data)
 		const keys = Object.keys(data)
+		const n = copy.length
 		// an array's own keys list its indices first, which slice copies, and
 		// are all the usual array holds. Each key one holds besides is defined
 		// from its spread, which reads the enumerable own keys in their order,
 		// as a value of its own. An empty array's is spread too, to no keys
 		return (
-				keys.length !== copy.length ||
-					keys[copy.length - 1] !== `${copy.length - 1}` ||
+				keys.length !== n ||
+					keys[n - 1] !== `${n - 1}` ||
 					Object.getOwnPropertySymbols(data).length
 			) ?
 				Object.defineProperties(
