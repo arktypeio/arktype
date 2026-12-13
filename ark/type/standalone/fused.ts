@@ -281,6 +281,13 @@ const tryInlineFusedFlatObj = (
 	return { stmts: stmts.join(" "), lit: `{ ${fields.join(", ")} }` }
 }
 
+const alwaysCopiesEl = (el: BaseRoot): boolean =>
+	el.is("intersection") &&
+	!!el.structure &&
+	el.structure.handlesUndeclared === "delete" &&
+	!el.structure.index &&
+	!el.structure.sequence
+
 const emitFusedNode = (
 	node: BaseRoot,
 	b: FusedBuilder,
@@ -296,6 +303,7 @@ const emitFusedNode = (
 		const el = node.structure!.sequence!.variadic!
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		const copyArr = inCopy && deletes && failsUndefined(el)
+		const ctorGuard = copyArr && el.tfs && alwaysCopiesEl(el)
 		const lenChecks: string[] = []
 		for (const c of node.preStruct) {
 			const { rule, exclusive } = c.inner as { rule: number; exclusive?: true }
@@ -305,12 +313,16 @@ const emitFusedNode = (
 				lenChecks.push(`d.length ${exclusive ? ">=" : ">"} ${rule}`)
 		}
 		const protoGuard =
-			copyArr ? " || Object.getPrototypeOf(d) !== Array.prototype" : ""
+			ctorGuard ? " || d.constructor !== Array"
+			: copyArr ? " || Object.getPrototypeOf(d) !== Array.prototype"
+			: ""
 		const guard = `!Array.isArray(d)${protoGuard}${lenChecks.length ? ` || ${lenChecks.join(" || ")}` : ""}`
 		let body: string
 		if (el.tfs) {
 			const emptyRet =
-				copyArr ? "[]"
+				ctorGuard ?
+					"Object.getPrototypeOf(d) === Array.prototype ? [] : runtime.dDis"
+				: copyArr ? "[]"
 				: deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis"
 				: "d"
 			const alloc =
@@ -331,7 +343,7 @@ const emitFusedNode = (
 			if (!elCond) return undefined
 			body =
 				copyArr ?
-					`d => { if (${guard}) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return Array.prototype.slice.call(d); }`
+					`d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return []; const out = new Array(len); for (let i = 0; i < len; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; out[i] = e; } return out; }`
 				:	`d => { if (${guard} || !runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
 		}
 		const name = `f${b.fns.length}`
