@@ -4,12 +4,7 @@ import { createRequire, isBuiltin } from "node:module"
 import { visitorKeys, type Node } from "oxc-parser"
 import { SourceModule } from "./module.ts"
 import { typeKeys, type Binding } from "./scope.ts"
-import {
-	minifiedLengthKeepingStrings,
-	minifiedLengthOf,
-	runtimeReadsOf
-} from "./smaller.ts"
-import { strategyOfSpecifier } from "./strategies.ts"
+import { minifiedLengthOf, runtimeReadsOf } from "./smaller.ts"
 
 // resolved as the precompiler's own arktype resolves it
 let runtimeFile: string | undefined
@@ -41,67 +36,18 @@ export const programSizeOf = (written: WrittenModules): number => {
 	return length
 }
 
-/**
- * about how many times the length of arktype a minifier leaves of a program's
- * validators and the runtime they read: more than once, and the program is
- * larger precompiled than creating its Types as it runs. A module one
- * function replaced, declaring its unit there, is still written, and isn't counted
- */
-export const validatorsToArktypeOf = (
-	written: WrittenModules,
-	replaced: ReadonlySet<string>
-): number => {
-	let validators = 0
-	// what a key or marker chose a strategy for is as its program asked, so
-	// only what the build's own options write is weighed
-	for (const declared of programReachOf(written, true).reached) {
-		// a program's module is read as `\0<program>:<specifier>`
-		const { id } = declared.module
-		if (!id.startsWith("\0") || !replaced.has(id.slice(id.indexOf(":") + 1)))
-			validators += textLengthOf(declared)
-	}
-	return validators / arktypeSizeOf()
+type WrittenModules = Record<
+	string,
+	Pick<StandaloneModules, "code" | "modules">
+>
+
+// a program's code's length, and what that reaches of its modules and the runtime
+interface ProgramReach {
+	code: number
+	reached: Set<Declared>
 }
 
-// what a bundle that isn't precompiled holds of arktype, as `type` reaches
-// nearly each of its declarations
-let arktypeSize: number | undefined
-
-const arktypeSizeOf = () => {
-	if (arktypeSize === undefined) {
-		arktypeSize = 0
-		const file = resolvedFileOf("arktype", import.meta.url)
-		for (const declared of reachedBy(file, ["type"]))
-			arktypeSize += textLengthOf(declared)
-		arktypeSize *= sourceToWritten
-	}
-	return arktypeSize
-}
-
-// a declaration's length with each string's text, as two programs compared
-// may differ in how much of each is messages
-const textLengthOf = (declared: Declared): number =>
-	(declared.textLength ??= minifiedLengthKeepingStrings(declared.text))
-
-// what the estimate leaves of arktype's source, next to what a minifier does,
-// over what it leaves of the code a build writes, whose names are short
-// already. Measured on esbuild and webpack bundles of 400 to 1600 number
-// ranges, and on a Next.js app of 231 validators with a message for each field
-const sourceToWritten = 1.4
-
-interface WrittenModule extends Pick<StandaloneModules, "code" | "modules"> {
-	// each local a site reads a validator by whose strategy its program chose
-	chosen?: readonly string[] | undefined
-}
-
-type WrittenModules = Record<string, WrittenModule>
-
-// a program's code's length, and what that reaches of its modules and the
-// runtime, from every validator or only those its program chose no strategy for
-const programReachOf = (
-	written: WrittenModules,
-	unchosenOnly = false
-): { code: number; reached: Set<Declared> } => {
+const programReachOf = (written: WrittenModules): ProgramReach => {
 	const program = `\0${++programs}:`
 	for (const id in written) {
 		for (const specifier in written[id].modules)
@@ -116,8 +62,7 @@ const programReachOf = (
 			length += minifiedLengthOf(code)
 			text += code
 			const site = moduleAt(program + id, code)
-			const chosen = unchosenOnly ? (written[id].chosen ?? []) : undefined
-			for (const declared of reachedBy(site.id, importedNamesOf(site, chosen)))
+			for (const declared of reachedBy(site.id, importedNamesOf(site)))
 				reached.add(declared)
 		}
 	} finally {
@@ -135,23 +80,13 @@ const programReachOf = (
 const virtualSources = new Map<string, string>()
 let programs = 0
 
-// what a site imports from a program's modules, each by its local name, but
-// for what its program chose a strategy for, where those are named: what
-// another strategy's modules declare, and the build's own a site reads by one
-// of those locals
-const importedNamesOf = (
-	site: SourceModule,
-	chosen?: readonly string[]
-): string[] =>
+// what a site imports from a program's modules, each by its local name
+const importedNamesOf = (site: SourceModule): string[] =>
 	Object.keys(site.scopes.root.bindings).filter(name => {
 		const binding = site.scopes.root.bindings[name]
-		if (binding.kind !== "import") return false
-		const id = declaredAs(binding)?.module.id
-		if (!id?.startsWith("\0")) return false
 		return (
-			!chosen ||
-			(!chosen.includes(name) &&
-				!strategyOfSpecifier(id.slice(id.indexOf(":") + 1)))
+			binding.kind === "import" &&
+			!!declaredAs(binding)?.module.id.startsWith("\0")
 		)
 	})
 
@@ -242,8 +177,6 @@ interface Declared {
 	module: SourceModule
 	text: string
 	length: number
-	// its length with each string's text
-	textLength?: number
 	reads?: Declared[]
 }
 

@@ -1,8 +1,11 @@
 import type { PrecompileOptions } from "./precompile.ts"
 
-export type Preset = "smallest" | "introspectable"
+export type Preset = "fastest" | "smallest" | "introspectable"
 
 export const presets: Record<Preset, PrecompileOptions> = {
+	// compiled to check fastest, each created at its first call
+	fastest: { optimize: "speed", lazy: true },
+	// what nothing set writes, named to say so
 	smallest: { optimize: "size", lazy: false },
 	introspectable: {
 		members: {
@@ -29,9 +32,6 @@ export interface Environment {
 	testing: boolean
 	// a dev server, which loads each module a page imports on its own
 	serving?: boolean
-	// whether a browser loads the bundle, so its size is what its users wait
-	// on, or undefined where the bundler doesn't say what it builds for
-	browser?: boolean | undefined
 }
 
 // a production build leaves out runtime checks, a test checks helpers too, and
@@ -53,21 +53,24 @@ export const withEnvironment = <opts extends PrecompileOptions>(
 export const isProductionEnv = (): boolean =>
 	process.env.NODE_ENV === "production"
 
-// a preset sets what nothing else does; runtime: "arktype" takes none of it
+// a preset sets what nothing else does; runtime: "arktype" takes none of it.
+// Unset, validators are written for size and created as their modules load:
+// a validator compiled to check fastest is created at its first call, as
+// most of a program's are never called on a given page
 export const withPreset = (opts: PrecompileOptions): PrecompileOptions => {
 	const { preset, ...set } = definedOf(opts)
 	if (set.runtime === "arktype") return set
 	const defaults = preset ? presets[preset] : {}
 	const members = { ...defaults.members, ...set.members }
-	const optimize = set.optimize ?? defaults.optimize
+	const optimize = set.optimize ?? defaults.optimize ?? "size"
 	return {
 		...defaults,
 		...set,
 		...(Object.keys(members).length && { members }),
+		optimize,
+		lazy: set.lazy ?? defaults.lazy ?? optimize === "speed",
 		// errors are written as validators are unless set apart
-		...((set.optimizeErrors ?? optimize) && {
-			optimizeErrors: set.optimizeErrors ?? optimize
-		})
+		optimizeErrors: set.optimizeErrors ?? defaults.optimizeErrors ?? optimize
 	}
 }
 

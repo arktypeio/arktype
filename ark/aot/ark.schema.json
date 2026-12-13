@@ -67,7 +67,7 @@
 				},
 				"lazy": {
 					"type": "boolean",
-					"description": "Create validators lazily on first read instead of eagerly at module load (default true, false under 'smallest')"
+					"description": "Create validators lazily on first read instead of eagerly at module load (default false, true under optimize: 'speed')"
 				},
 				"members": {
 					"type": "object",
@@ -130,7 +130,7 @@
 				"optimize": {
 					"type": "string",
 					"enum": ["size", "speed"],
-					"description": "Optimize generated validators for 'speed' (default, compiled per Type) or 'size' (shared runtime checkers)"
+					"description": "Optimize generated validators for 'size' (default, shared runtime checkers) or 'speed' (compiled per Type)"
 				},
 				"optimizeErrors": {
 					"type": "string",
@@ -139,8 +139,8 @@
 				},
 				"preset": {
 					"type": "string",
-					"enum": ["introspectable", "smallest"],
-					"description": "Named preset of defaults: 'smallest' minimizes bundle size, 'introspectable' keeps all introspection members"
+					"enum": ["fastest", "introspectable", "smallest"],
+					"description": "Named preset of defaults: 'fastest' compiles each validator for speed, created at its first call; 'smallest' is the default, sizes validators down and creates each as its module loads; 'introspectable' keeps all introspection members"
 				},
 				"prune": {
 					"type": "boolean",
