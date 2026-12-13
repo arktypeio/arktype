@@ -922,6 +922,8 @@ export const rejects = (
 
 // sticky matching only pays off on longer strings
 const minStickyLength = 16
+// charCodeAt loop beats Irregexp call overhead on short ASCII-range strings
+const maxShortAsciiLength = 12
 // SWAR Int32Array scan beats Irregexp sticky unrolling past ~256 chars
 const minSwarLength = 256
 // 4 bytes below buffer size (16384) so written === len implies read === len
@@ -1029,25 +1031,25 @@ const initSwarScan = (): SwarChunkScanner => {
 		// with len <= 16380 and 16384-byte buf, written === len proves read === len and ASCII-only
 		if (te.encodeInto(s, buf).written !== len) return false
 		const n32 = len >> 2
-		const blocks = n32 >> 3
-		for (let k = 0; k < blocks; k++) {
-			const b = (k << 3) & 4088
-			const w0 = a[b]
-			const w1 = a[b | 1]
-			const w2 = a[b | 2]
-			const w3 = a[b | 3]
-			const w4 = a[b | 4]
-			const w5 = a[b | 5]
-			const w6 = a[b | 6]
-			const w7 = a[b | 7]
+		const end = n32 - 7
+		let i = 0
+		for (; i < end; i += 8) {
+			const w0 = a[i]
+			const w1 = a[i + 1]
+			const w2 = a[i + 2]
+			const w3 = a[i + 3]
+			const w4 = a[i + 4]
+			const w5 = a[i + 5]
+			const w6 = a[i + 6]
+			const w7 = a[i + 7]
 			const b0 = (w0 - loM) | (w0 + hiM) | ((w1 - loM) | (w1 + hiM))
 			const b1 = (w2 - loM) | (w2 + hiM) | ((w3 - loM) | (w3 + hiM))
 			const b2 = (w4 - loM) | (w4 + hiM) | ((w5 - loM) | (w5 + hiM))
 			const b3 = (w6 - loM) | (w6 + hiM) | ((w7 - loM) | (w7 + hiM))
 			if ((b0 | b1 | (b2 | b3)) & swarSignMask) return false
 		}
-		for (let i = blocks << 3; i < n32; i++) {
-			const w = a[i & 4095]
+		for (; i < n32; i++) {
+			const w = a[i]
 			if (((w - loM) | (w + hiM)) & swarSignMask) return false
 		}
 		for (let j = n32 << 2; j < len; j++) {
@@ -1080,7 +1082,6 @@ let lastRepeatedPlan: RepeatedPlan | undefined
 
 export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
 	const len = data.length
-	if (len < minStickyLength) return pattern.test(data)
 	let plan: RepeatedPlan | undefined
 	if (pattern === lastRepeatedPat) plan = lastRepeatedPlan
 	else {
@@ -1092,8 +1093,20 @@ export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
 		lastRepeatedPat = pattern
 		lastRepeatedPlan = plan
 	}
-	if (len >= minSwarLength && plan!.lo >= 0)
-		return len >= plan!.min && matchesAsciiRangeSwar(data, len, plan!)
+	if (plan!.lo >= 0) {
+		if (len < maxShortAsciiLength) {
+			if (len < plan!.min) return false
+			const { lo, hi } = plan!
+			for (let i = 0; i < len; i++) {
+				const c = data.charCodeAt(i)
+				if (c < lo || c > hi) return false
+			}
+			return true
+		}
+		if (len >= minSwarLength)
+			return len >= plan!.min && matchesAsciiRangeSwar(data, len, plan!)
+	}
+	if (len < minStickyLength) return pattern.test(data)
 	const sticky = plan!.sticky
 	sticky.lastIndex = 0
 	return sticky.test(data) && sticky.lastIndex === len
