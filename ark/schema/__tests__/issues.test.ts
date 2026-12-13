@@ -8,6 +8,7 @@ import {
 import { UndetailedErrors } from "@ark/schema/errors"
 import { ArkErrors as LeanErrors } from "@ark/schema/internal/shared/issuesLean.ts"
 import {
+	applyAtKey,
 	ArkErrors,
 	codedIssue,
 	failsKey,
@@ -54,7 +55,13 @@ const failsUnder = (
 	code: ArkErrorCode,
 	expected: string,
 	message?: string
-) => ctx._k((value, ctx) => !ctx._e(value, code, expected, message), data, key)
+) =>
+	applyAtKey(
+		ctx,
+		(value, ctx) => !ctx._e(value, code, expected, message),
+		data,
+		key
+	)
 
 const issuesOf = (data: unknown) => {
 	const errors = new ArkErrors()

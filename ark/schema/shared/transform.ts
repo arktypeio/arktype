@@ -85,27 +85,23 @@ export const isDeletableKeyOf = (data: object, k: string | symbol): boolean =>
 	:	Object.prototype.propertyIsEnumerable.call(data, k)
 
 export const copyOf = (data: object): object => {
+	const O = Object
 	if (isArray(data)) {
 		const copy: unknown[] = [].slice.call(data)
-		const keys = Object.keys(data)
+		const keys = O.keys(data)
 		const n = copy.length
-		// an array's own keys list its indices first, which slice copies, and
-		// are all the usual array holds. Each key one holds besides is defined
-		// from its spread, which reads the enumerable own keys in their order,
-		// as a value of its own. An empty array's is spread too, to no keys
-		return (
-				keys.length !== n ||
-					keys[n - 1] !== `${n - 1}` ||
-					Object.getOwnPropertySymbols(data).length
-			) ?
-				Object.defineProperties(
-					copy,
-					Object.getOwnPropertyDescriptors({ ...data })
-				)
-			:	copy
+		if (
+			keys.length !== n ||
+			keys[n - 1] !== `${n - 1}` ||
+			O.getOwnPropertySymbols(data).length
+		) {
+			const extra: any = { ...data }
+			for (const k of Reflect.ownKeys(extra)) defineValue(copy, k, extra[k])
+		}
+		return copy
 	}
-	const prototype = Object.getPrototypeOf(data)
-	if (prototype === Object.prototype) return { ...data }
+	const prototype = O.getPrototypeOf(data)
+	if (prototype === O.prototype) return { ...data }
 	// a copy standing in for an object written in place is written as it is
 	if (joinsKept && copiedInPlace?.has(data)) return data
 	// a builtin keeps state in internal slots, so it's written in place. Each
@@ -117,7 +113,7 @@ export const copyOf = (data: object): object => {
 		// each branch of a union joining what they keep writes a copy of the keys
 		// it could delete, which the union writes from once it has joined them.
 		// Without a prototype, the copy is passed here again rather than spread
-		const copy = Object.create(null)
+		const copy = O.create(null)
 		for (const k of deletableKeysOf(data)) copy[k] = data[k as never]
 		copiedInPlace.set(copy, data)
 		return copy

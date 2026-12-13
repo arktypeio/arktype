@@ -130,11 +130,11 @@ const iso8601Structure =
 const isoYearEndDay = (y: number): number =>
 	(y + (y >> 2) - ((y / 100) | 0) + ((y / 400) | 0)) % 7
 
-// a subset of iso8601Matcher, YYYY-MM-DD or with THH:mm:ss, a .fraction and
-// Z: its first test compiles it in ~0.03ms, where iso8601Structure's takes a
-// cold process ~0.4ms
+// a subset of iso8601Matcher, YYYY-MM-DD (days 01-28) or with THH:mm:ss, a
+// .fraction and Z: its first test compiles it in ~0.03ms, where
+// iso8601Structure's takes a cold process ~0.3ms
 const commonIso8601Subset =
-	/^\d{4}-\d\d-\d\d(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
+	/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|1\d|2[0-8])(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
 
 // exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
 export const isIso8601Compact = (s: string): boolean => {
@@ -142,35 +142,20 @@ export const isIso8601Compact = (s: string): boolean => {
 	// a string that can't start one is rejected before both RegExps
 	// (schemabenchmarks.dev's "invalid" in a size build, 20 -> 3ns)
 	if ((c - 48) >>> 0 > 9 && c !== 43 && c !== 45) return false
-	let m: RegExpExecArray | null | undefined
-	let y: number
-	let mo: number
-	let d: number
-	if (commonIso8601Subset.test(s)) {
-		mo = +s.slice(5, 7)
-		d = +s.slice(8, 10)
-		// a day every month has
-		if ((mo - 1) >>> 0 < 12 && (d - 1) >>> 0 < 28) return true
-		y = +s.slice(0, 4)
-	} else {
-		m = iso8601Structure.exec(s)
-		if (!m) return false
-		y = +m[2]
-		mo = +(m[3] || m[5])
-		d = +(m[4] || m[6])
-	}
+	if (commonIso8601Subset.test(s)) return true
+	const m = iso8601Structure.exec(s)
+	if (!m) return false
+	const y = +m[2]
+	const mo = +(m[3] || m[5])
+	const d = +(m[4] || m[6])
 	const leap = +(!(y & 3) && (y % 100 > 0 || !(y % 400)))
-	if (
-		mo < 1 ||
-		mo > 12 ||
-		d < 1 ||
-		d > (mo === 2 ? 28 + leap : 30 + ((mo ^ (mo >> 3)) & 1))
-	)
-		return false
-	if (!m) return true
 	const w = +m[7]
 	const ord = +m[8]
 	return !(
+		mo < 1 ||
+		mo > 12 ||
+		d < 1 ||
+		d > (mo === 2 ? 28 + leap : 30 + ((mo ^ (mo >> 3)) & 1)) ||
 		w < 1 ||
 		w > 53 ||
 		(w === 53 &&

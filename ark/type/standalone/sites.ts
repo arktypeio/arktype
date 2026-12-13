@@ -200,7 +200,10 @@ export const addIssueFeatures = (
 		if (node.is("predicate") && testsOrRejects.has(node.predicate))
 			features.writesText = true
 		if (
-			(node.is("predicate") && !isKeyword(node.predicate)) ||
+			(node.is("predicate") &&
+				!isKeyword(node.predicate) &&
+				!raisesNothing(node.predicate) &&
+				(compiled.has(node) || !testsOrRejects.has(node.predicate))) ||
 			(node.is("morph") &&
 				node.morphs.some(m => typeof m === "function" && !isKeyword(m)))
 		)

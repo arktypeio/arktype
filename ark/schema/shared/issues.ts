@@ -581,7 +581,17 @@ export const applyAtKey = (
 	data: unknown,
 	key: PropertyKey,
 	...missing: MissingText
-): boolean | undefined => ctx._k(apply, data, key, ...missing)
+): boolean | undefined => {
+	if (ctx._k) return ctx._k(apply, data, key, ...missing)
+	const p = (ctx as { _p?: PropertyKey[] })._p!
+	p.push(key)
+	const stops =
+		missing.length && !(key in (data as object)) ?
+			ctx._e(data, "required", ...missing)
+		:	!apply((data as Keyed)[key], ctx)
+	p.pop()
+	return stops
+}
 
 export const failsKey = (
 	ctx: FailureContext,

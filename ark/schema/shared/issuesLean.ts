@@ -11,12 +11,14 @@ import type {
 	SiteContext
 } from "./issues.ts"
 import {
+	appliesValues,
 	bracketsKeys,
 	callsSiteText,
 	labelsValues,
 	listsUnions,
 	mayDefineTraversalError,
 	namesTraversalError,
+	readsContext,
 	readsErrors,
 	readsIssues,
 	readsSummary,
@@ -38,6 +40,7 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
 	let last: readonly PropertyKey[] = []
 	for (const issue of issues) {
+		if (out) out += "\n"
 		const path = issue.path
 		const len = path.length
 		if (
@@ -45,18 +48,15 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 			issue.message !== undefined ||
 			(listsUnions && issue._l !== undefined)
 		) {
-			out += (out && "\n") + issueLineOf(issue)
+			out += issueLineOf(issue)
 			continue
 		}
 		let i = 0
 		while (i < len && path[i] === last[i]) i++
 		let p = i ? memoOut[i - 1] : ""
-		for (; i < len; i++) {
-			p += segOf(path[i], i > 0)
-			memoOut[i] = p
-		}
+		for (; i < len; i++) memoOut[i] = p += segOf(path[i], i > 0)
 		last = path
-		out += (out && "\n") + p + " " + messageOf(issue)
+		out += p + " " + messageOf(issue)
 	}
 	return out
 }
@@ -109,7 +109,8 @@ export const applyAtKey = (
 	key: PropertyKey,
 	...missing: MissingText
 ): boolean | undefined => {
-	if (ctx._k) return ctx._k(apply, data, key, ...missing)
+	if ((readsContext || appliesValues || traversesUnions) && ctx._k)
+		return ctx._k(apply, data, key, ...missing)
 	const p = (ctx as { _p?: PropertyKey[] })._p!
 	p.push(key)
 	const stops =
@@ -470,7 +471,7 @@ const segOf = (k: PropertyKey, dot: boolean): string => {
 		}
 		return dot || s.charCodeAt(0) === 91 ? s : (k as string)
 	}
-	return dot ? "." + String(k) : String(k)
+	return dot ? "." + (k as string) : (k as string)
 }
 
 export const pathOf = (issue: {
@@ -524,17 +525,20 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
 	const msg = issue.message
-	if ((writesText || labelsValues) && msg !== undefined) {
-		const defaultMessage = messageOf(issue)
-		if (labelsValues && isLabeledIssue(issue, msg, defaultMessage))
-			return labeledPathOf(issue) + msg
-		if (
-			writesText &&
-			path &&
-			!(msg === "is invalid" && issue.expected === "valid") &&
-			!msg.startsWith(defaultMessage)
-		)
-			return path + ": " + msg
+	if (writesText || labelsValues) {
+		const d = messageOf(issue)
+		if (msg !== undefined) {
+			if (labelsValues && isLabeledIssue(issue, msg, d))
+				return labeledPathOf(issue) + msg
+			if (
+				writesText &&
+				path &&
+				!(msg === "is invalid" && issue.expected === "valid") &&
+				!msg.startsWith(d)
+			)
+				return path + ": " + msg
+		}
+		return (path ? path + " " : "") + (msg ?? d)
 	}
 	const message = msg ?? messageOf(issue)
 	return path ? path + " " + message : message

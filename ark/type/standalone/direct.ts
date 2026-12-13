@@ -846,7 +846,7 @@ const writeDirectProp = (
 				reachRootsOf(js, arr.element)
 				const elRef = readDirectHot(js, arr.element)
 				return arr.rules.some(r => r !== undefined) ?
-						`runtime.dAr(${formatInlineArgs(read, elRef, ...arr.rules)})`
+						`runtime.dArB(${formatInlineArgs(read, elRef, ...arr.rules)})`
 					:	`runtime.dAr(${read}, ${elRef})`
 			}
 		}
