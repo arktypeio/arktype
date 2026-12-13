@@ -957,8 +957,13 @@ const swarWasmBytes = /* @__PURE__ */ new Uint8Array([
 ])
 
 type SwarWasmExports = {
-	m: WebAssembly.Memory
+	m: { buffer: ArrayBufferLike }
 	f: (len: number, lo: number, span: number) => number
+}
+
+type SwarWebAssembly = {
+	Module: new (bytes: Uint8Array) => object
+	Instance: new (mod: object) => { exports: SwarWasmExports }
 }
 
 type RepeatedPlan = {
@@ -1056,14 +1061,13 @@ let swarScan: SwarChunkScanner | undefined
 
 const initSwarScan = (): SwarChunkScanner => {
 	const te = new TextEncoder()
-	if (typeof WebAssembly === "object") {
+	const wasm = (globalThis as { WebAssembly?: SwarWebAssembly }).WebAssembly
+	if (wasm) {
 		try {
-			const exports: SwarWasmExports = new WebAssembly.Instance(
-				new WebAssembly.Module(swarWasmBytes)
-			).exports as never
+			const exports = new wasm.Instance(new wasm.Module(swarWasmBytes)).exports
 			const mem = new Uint8Array(exports.m.buffer)
 			const scanWasm = exports.f
-			const scanChunk = (
+			const scanWasmChunk = (
 				s: string,
 				len: number,
 				lo: number,
@@ -1073,10 +1077,10 @@ const initSwarScan = (): SwarChunkScanner => {
 				te.encodeInto(s, mem).written === len && scanWasm(len, lo, span) === 1
 			return (swarScan = (s, len, lo, hi) => {
 				const span = hi - lo
-				if (len <= swarWasmChunkBytes) return scanChunk(s, len, lo, span)
+				if (len <= swarWasmChunkBytes) return scanWasmChunk(s, len, lo, span)
 				for (let off = 0; off < len; off += swarWasmChunkBytes) {
 					const chunk = s.slice(off, off + swarWasmChunkBytes)
-					if (!scanChunk(chunk, chunk.length, lo, span)) return false
+					if (!scanWasmChunk(chunk, chunk.length, lo, span)) return false
 				}
 				return true
 			})
@@ -1086,7 +1090,7 @@ const initSwarScan = (): SwarChunkScanner => {
 	}
 	const buf = new Uint8Array(16384)
 	const a = new Int32Array(buf.buffer)
-	const scanChunk: SwarChunkScanner = (s, len, lo, hi, loM, hiM) => {
+	const scanSwarChunk: SwarChunkScanner = (s, len, lo, hi, loM, hiM) => {
 		// with len <= 16380 and 16384-byte buf, written === len proves read === len and ASCII-only
 		if (te.encodeInto(s, buf).written !== len) return false
 		const n32 = len >> 2
@@ -1118,10 +1122,10 @@ const initSwarScan = (): SwarChunkScanner => {
 		return true
 	}
 	return (swarScan = (s, len, lo, hi, loM, hiM) => {
-		if (len <= swarChunkBytes) return scanChunk(s, len, lo, hi, loM, hiM)
+		if (len <= swarChunkBytes) return scanSwarChunk(s, len, lo, hi, loM, hiM)
 		for (let off = 0; off < len; off += swarChunkBytes) {
 			const chunk = s.slice(off, off + swarChunkBytes)
-			if (!scanChunk(chunk, chunk.length, lo, hi, loM, hiM)) return false
+			if (!scanSwarChunk(chunk, chunk.length, lo, hi, loM, hiM)) return false
 		}
 		return true
 	})

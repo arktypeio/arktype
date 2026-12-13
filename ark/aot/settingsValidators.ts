@@ -1325,8 +1325,8 @@ var union1b507ay1r7vryq = /* @__PURE__ */ (() => {
 	)
 	return [union1b507ay1r7vryqAllows]
 })()
-var intersection1eshgd9058bhfj = /* @__PURE__ */ ((_dNO, _dF, _dOpt, _dB) => {
-	const intersection1eshgd9058bhfjAllows = /* @__PURE__ */ dClosed(
+var intersectiongqk63p0smtqg6 = /* @__PURE__ */ ((_dNO, _dF, _dOpt, _dB) => {
+	const intersectiongqk63p0smtqg6Allows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
@@ -1344,7 +1344,6 @@ var intersection1eshgd9058bhfj = /* @__PURE__ */ ((_dNO, _dF, _dOpt, _dB) => {
 			))
 				return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "assert":
 					case "meta":
@@ -1359,41 +1358,40 @@ var intersection1eshgd9058bhfj = /* @__PURE__ */ ((_dNO, _dF, _dOpt, _dB) => {
 					case "~standard.jsonSchema":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	return [intersection1eshgd9058bhfjAllows]
+	return [intersectiongqk63p0smtqg6Allows]
 })(dNO, dF, dOpt, dB)
 var unionis1fix0xqqvx0 = [/* @__PURE__ */ dUs(["all", "first", "none"])]
 var union1cwjybh0b65bdp = [/* @__PURE__ */ dUs(["always", false, true])]
 var unionb8h75q1rtflk7 = [/* @__PURE__ */ dUs(["size", "speed"])]
-var intersection8tsutd103ezwp = /* @__PURE__ */ ((
+var intersectionxvr4ag1qzk1pp = /* @__PURE__ */ ((
 	[unionb8h75q1rtflk7Allows],
 	_dNO,
 	_dF,
 	_dOpt
 ) => {
-	const intersection1pynut417gz9ghAllows = /* @__PURE__ */ dClosed(
+	const intersectionaxb2xf02mmnyxAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!_dOpt(d, "optimize", unionb8h75q1rtflk7Allows)) return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "optimize":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	const intersection8tsutd103ezwpAllows = /* @__PURE__ */ dRec(
-		intersection1pynut417gz9ghAllows
+	const intersectionxvr4ag1qzk1ppAllows = /* @__PURE__ */ dRec(
+		intersectionaxb2xf02mmnyxAllows
 	)
-	return [intersection8tsutd103ezwpAllows]
+	return [intersectionxvr4ag1qzk1ppAllows]
 })(unionb8h75q1rtflk7, dNO, dF, dOpt)
 var intersectionelgucs0wiu7ed = /* @__PURE__ */ (() => {
 	const intersection1in9ssw0kzyfm7Allows = /* @__PURE__ */ dSR(void 0, 1)
@@ -1446,15 +1444,15 @@ var intersectionfll4no1jjnvxo = /* @__PURE__ */ (() => {
 	)
 	return [intersectionfll4no1jjnvxoAllows]
 })()
-var intersectionyjk2kx1d169p2 = /* @__PURE__ */ ((
+var intersection1hsmr001rbigtf = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersection1eshgd9058bhfjAllows],
+	[intersectiongqk63p0smtqg6Allows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection8tsutd103ezwpAllows],
+	[intersectionxvr4ag1qzk1ppAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1469,19 +1467,19 @@ var intersectionyjk2kx1d169p2 = /* @__PURE__ */ ((
 	_dS
 ) => {
 	const unionvjz4oo181flpwAllows = /* @__PURE__ */ dUs(["large", false, true])
-	const intersectionyjk2kx1d169p2Allows = /* @__PURE__ */ dClosed(
+	const intersection1hsmr001rbigtfAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersection1eshgd9058bhfjAllows) &&
+				_dOpt(d, "members", intersectiongqk63p0smtqg6Allows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection8tsutd103ezwpAllows) &&
+				_dOpt(d, "strategies", intersectionxvr4ag1qzk1ppAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1503,7 +1501,6 @@ var intersectionyjk2kx1d169p2 = /* @__PURE__ */ ((
 			))
 				return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1534,21 +1531,21 @@ var intersectionyjk2kx1d169p2 = /* @__PURE__ */ ((
 					case "defers":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	return [intersectionyjk2kx1d169p2Allows]
+	return [intersection1hsmr001rbigtfAllows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersection1eshgd9058bhfj,
+	intersectiongqk63p0smtqg6,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection8tsutd103ezwp,
+	intersectionxvr4ag1qzk1pp,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1575,15 +1572,15 @@ var create15r7lpw136bc2a = ([allows], id, holes = []) => {
 	validator.withContext = freeze(context => withContextOf2(validator, context))
 	return holdHoles(freeze(validator), id, holes)
 }
-var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
+var intersection9lq0mw0uauyvz = /* @__PURE__ */ ((
 	[union1bo9lkn01dlyk9Allows],
 	[unit1fq849x03fp17uAllows],
 	[union1b507ay1r7vryqAllows],
-	[intersection1eshgd9058bhfjAllows],
+	[intersectiongqk63p0smtqg6Allows],
 	[unionis1fix0xqqvx0Allows],
 	[union1cwjybh0b65bdpAllows],
 	[unionb8h75q1rtflk7Allows],
-	[intersection8tsutd103ezwpAllows],
+	[intersectionxvr4ag1qzk1ppAllows],
 	[intersectionelgucs0wiu7edAllows],
 	[intersectionoxrsvd11oeyj8Allows],
 	[unionxpylfe0yu5fmgAllows],
@@ -1597,19 +1594,19 @@ var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
 	_dOptA,
 	_dS
 ) => {
-	const intersection1qcez9r1dhipjoAllows = /* @__PURE__ */ dClosed(
+	const intersection9lq0mw0uauyvzAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "preset", union1bo9lkn01dlyk9Allows) &&
 				_dOpt(d, "runtime", unit1fq849x03fp17uAllows) &&
 				_dOpt(d, "config", union1b507ay1r7vryqAllows) &&
-				_dOpt(d, "members", intersection1eshgd9058bhfjAllows) &&
+				_dOpt(d, "members", intersectiongqk63p0smtqg6Allows) &&
 				_dOpt(d, "errors", unionis1fix0xqqvx0Allows) &&
 				_dOpt(d, "mutatesInput", union1cwjybh0b65bdpAllows) &&
 				_dOpt(d, "optimize", unionb8h75q1rtflk7Allows) &&
 				_dOpt(d, "optimizeErrors", unionb8h75q1rtflk7Allows) &&
-				_dOpt(d, "strategies", intersection8tsutd103ezwpAllows) &&
+				_dOpt(d, "strategies", intersectionxvr4ag1qzk1ppAllows) &&
 				_dOpt(d, "schemas", intersectionelgucs0wiu7edAllows) &&
 				_dOpt(d, "jsonInput", _dB) &&
 				_dOpt(d, "bakedLimit", intersectionoxrsvd11oeyj8Allows) &&
@@ -1627,7 +1624,6 @@ var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
 			))
 				return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "preset":
 					case "runtime":
@@ -1654,21 +1650,21 @@ var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
 					case "dependencies":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	return [intersection1qcez9r1dhipjoAllows]
+	return [intersection9lq0mw0uauyvzAllows]
 })(
 	union1bo9lkn01dlyk9,
 	unit1fq849x03fp17u,
 	union1b507ay1r7vryq,
-	intersection1eshgd9058bhfj,
+	intersectiongqk63p0smtqg6,
 	unionis1fix0xqqvx0,
 	union1cwjybh0b65bdp,
 	unionb8h75q1rtflk7,
-	intersection8tsutd103ezwp,
+	intersectionxvr4ag1qzk1pp,
 	intersectionelgucs0wiu7ed,
 	intersectionoxrsvd11oeyj8,
 	unionxpylfe0yu5fmg,
@@ -1682,72 +1678,70 @@ var intersection1qcez9r1dhipjo = /* @__PURE__ */ ((
 	dOptA,
 	dS
 )
-var intersection16vh4z70btijqa = /* @__PURE__ */ ((
-	[intersection1qcez9r1dhipjoAllows],
+var intersection1pnl92q0e2t2sh = /* @__PURE__ */ ((
+	[intersection9lq0mw0uauyvzAllows],
 	_dNO,
 	_dF,
 	_dOpt,
 	_dS
 ) => {
-	const intersection16vh4z70btijqaAllows = /* @__PURE__ */ dClosed(
+	const intersection1pnl92q0e2t2shAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
 				_dOpt(d, "$schema", _dS) &&
-				_dOpt(d, "precompile", intersection1qcez9r1dhipjoAllows)
+				_dOpt(d, "precompile", intersection9lq0mw0uauyvzAllows)
 			))
 				return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "$schema":
 					case "precompile":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	return [intersection16vh4z70btijqaAllows]
-})(intersection1qcez9r1dhipjo, dNO, dF, dOpt, dS)
-var intersection1n4et5y1wlli6g = /* @__PURE__ */ ((
-	[intersection1qcez9r1dhipjoAllows],
+	return [intersection1pnl92q0e2t2shAllows]
+})(intersection9lq0mw0uauyvz, dNO, dF, dOpt, dS)
+var intersectionys1inb1sdaeol = /* @__PURE__ */ ((
+	[intersection9lq0mw0uauyvzAllows],
 	_dNO,
 	_dF,
 	_dOpt
 ) => {
 	const unit4zvsui0k8q6ceAllows = /* @__PURE__ */ dU(true)
-	const intersection1n4et5y1wlli6gAllows = /* @__PURE__ */ dClosed(
+	const intersectionys1inb1sdaeolAllows = /* @__PURE__ */ dClosed(
 		function _$d(d) {
 			if (_dNO(d)) return _dF(d, _$d)
 			if (!(
-				_dOpt(d, "precompile", intersection1qcez9r1dhipjoAllows) &&
+				_dOpt(d, "precompile", intersection9lq0mw0uauyvzAllows) &&
 				_dOpt(d, "aot", unit4zvsui0k8q6ceAllows)
 			))
 				return false
 			for (const k in d) {
-				if (!Object.prototype.hasOwnProperty.call(d, k)) continue
 				switch (k) {
 					case "precompile":
 					case "aot":
 						continue
 				}
-				return false
+				if (Object.prototype.hasOwnProperty.call(d, k)) return false
 			}
 			return true
 		}
 	)
-	return [intersection1n4et5y1wlli6gAllows]
-})(intersection1qcez9r1dhipjo, dNO, dF, dOpt)
+	return [intersectionys1inb1sdaeolAllows]
+})(intersection9lq0mw0uauyvz, dNO, dF, dOpt)
 var created0
 var created1
 var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("1yiippn1xobcax", () =>
-					create15r7lpw136bc2a(intersectionyjk2kx1d169p2, "18dcf491")
+				const validator0 = interned("1q1hh5d0k9z7l2", () =>
+					create15r7lpw136bc2a(intersection1hsmr001rbigtf, "1aoopk41")
 				)
 				return validator0
 			})())
@@ -1756,8 +1750,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("4nnywh168vr24", () =>
-					create15r7lpw136bc2a(intersection16vh4z70btijqa, "hz4kc60k")
+				const validator0 = interned("r2p58714fxjbv", () =>
+					create15r7lpw136bc2a(intersection1pnl92q0e2t2sh, "1qh6m130")
 				)
 				return validator0
 			})())
@@ -1766,8 +1760,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("12plp9i04rr6my", () =>
-					create15r7lpw136bc2a(intersection1n4et5y1wlli6g, "q1fvx50f")
+				const validator0 = interned("1yzt2fv101wpjk", () =>
+					create15r7lpw136bc2a(intersectionys1inb1sdaeol, "yl0ja816")
 				)
 				return validator0
 			})())

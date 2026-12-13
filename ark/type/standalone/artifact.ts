@@ -3190,8 +3190,11 @@ return namespace`
 			const elements =
 				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
-				const elNode = root.structure!.sequence!.variadic!
-				const refinedPatEl = isRefinedPattern(elNode)
+				const elNode =
+					root.is("intersection") ?
+						root.structure?.sequence?.variadic
+					:	undefined
+				const refinedPatEl = elNode ? isRefinedPattern(elNode) : false
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
 				if (unreads && !this.baking.shortest) {
 					const fast =
@@ -3386,7 +3389,12 @@ return namespace`
 					}
 				}
 				const fast =
-					unreads && !this.baking.shortest && this.baking.readsCallErrors && !tfs ?
+					(
+						unreads &&
+						!this.baking.shortest &&
+						this.baking.readsCallErrors &&
+						!tfs
+					) ?
 						writeFastApply(root, this.baking.firstIssue)
 					:	undefined
 				if (fast) {

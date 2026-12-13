@@ -164,9 +164,8 @@ const emitSummarizeLeaf = (
 	const tail = `${pre.staticTail} ${msg}`
 	if (firstIssue)
 		return `{ return ${dynPrefixExpr(pre)} + ${JSON.stringify(tail)} }`
-	if (pre.dynInitExpr !== undefined) {
+	if (pre.dynInitExpr !== undefined)
 		return `{ if (!${pre.dynVar}) ${pre.dynVar} = ${pre.dynInitExpr}; s = s ? s + ${pre.dynVar} + ${JSON.stringify(tail)} : ${pre.dynVar}.slice(1) + ${JSON.stringify(tail)} }`
-	}
 	return `{ s = s ? s + ${pre.dynVar} + ${JSON.stringify(tail)} : ${pre.dynVar}.slice(1) + ${JSON.stringify(tail)} }`
 }
 

@@ -1657,8 +1657,7 @@ const fastUnreadClasses = /* @__PURE__ */ new Map<
 >()
 
 const fastUnreadOf = (Ctx: IssuesClass): FastUnreadClass => {
-	if (Ctx === ArkErrors)
-		return (fastUnreadArkErrors ??= fastUnreadClassOf(Ctx))
+	if (Ctx === ArkErrors) return (fastUnreadArkErrors ??= fastUnreadClassOf(Ctx))
 	if (Ctx === FirstIssues)
 		return (fastUnreadFirstIssues ??= fastUnreadClassOf(Ctx))
 	let cls = fastUnreadClasses.get(Ctx)
