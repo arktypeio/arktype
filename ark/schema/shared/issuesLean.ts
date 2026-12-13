@@ -37,10 +37,33 @@ const summaryOf = (issues: readonly ArkIssue[]): string => {
 	if (!(reportsIndices || bracketsKeys))
 		return issues.map(issueLineOf).join("\n")
 	let out = ""
-	if (issues.length > 1) pathMemo = [[], []]
-	for (let i = 0; i < issues.length; i++)
-		out += (i ? "\n" : "") + issueLineOf(issues[i])
-	pathMemo = undefined
+	let last: readonly PropertyKey[] | undefined
+	for (let idx = 0; idx < issues.length; idx++) {
+		const issue = issues[idx]
+		const path = issue.path
+		const len = path.length
+		if (
+			!len ||
+			issue.message !== undefined ||
+			(listsUnions && issue._l !== undefined)
+		) {
+			out += (idx ? "\n" : "") + issueLineOf(issue)
+			continue
+		}
+		let p = idx ? "\n" : ""
+		let i = 0
+		if (last) {
+			const n = len < last.length ? len : last.length
+			while (i < n && path[i] === last[i]) i++
+			if (i) p = memoOut[i - 1]
+		}
+		last = path
+		for (; i < len; i++) {
+			p += segOf(path[i], i > 0)
+			if (i + 1 < len) memoOut[i] = idx ? p : "\n" + p
+		}
+		out += p + " " + messageOf(issue)
+	}
 	return out
 }
 
@@ -433,37 +456,29 @@ const isIdent = (k: string): boolean => {
 	return true
 }
 
-// the last path a summary wrote, and what it wrote through each of its keys
-type PathMemo = [last: readonly PropertyKey[], written: string[]]
+const memoOut: string[] = []
+const segCache = /* @__PURE__ */ new Map<PropertyKey, string>()
 
-let pathMemo: PathMemo | undefined
+const segOf = (k: PropertyKey, dot: boolean): string => {
+	if (reportsIndices && typeof k === "number") return "[" + k + "]"
+	if (bracketsKeys) {
+		let s = segCache.get(k)
+		if (s === undefined) {
+			const ks = String(k)
+			s = isIdent(ks) ? "." + ks : `[${JSON.stringify(k) ?? ks}]`
+			if (segCache.size < 256) segCache.set(k, s)
+		}
+		return dot || s.charCodeAt(0) === 91 ? s : (k as string)
+	}
+	return dot ? "." + String(k) : String(k)
+}
 
-// the path as issues.ts writes it, from the keys it shares with the last a
-// summary wrote, where each string added costs about what a key's test does
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
 	const { path } = issue
-	const memo = pathMemo
 	let out = ""
-	let i = 0
-	if (memo) {
-		const last = memo[0]
-		const n = path.length < last.length ? path.length : last.length
-		while (i < n && path[i] === last[i]) i++
-		if (i) out = memo[1][i - 1]
-		memo[0] = path
-	}
-	for (; i < path.length; i++) {
-		const k = path[i]
-		out =
-			reportsIndices && typeof k === "number" ? out + "[" + k + "]"
-			: bracketsKeys && !isIdent(String(k)) ?
-				out + `[${JSON.stringify(k) ?? String(k)}]`
-			: out ? out + "." + String(k)
-			: String(k)
-		if (memo) memo[1][i] = out
-	}
+	for (let i = 0; i < path.length; i++) out += segOf(path[i], i > 0)
 	return out
 }
 
