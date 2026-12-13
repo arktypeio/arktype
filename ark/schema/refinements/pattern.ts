@@ -1,6 +1,8 @@
 import {
+	emailMatcher,
 	ipv4Matcher,
 	ipv6Matcher,
+	isEmail,
 	isIpv4,
 	isIpv6,
 	isIso8601,
@@ -76,6 +78,7 @@ const implementation: nodeImplementationOf<Pattern.Declaration> =
 
 // a function testing the strings a RegExp matches, by its expression
 const testsByExpression: { [expression: string]: (s: string) => boolean } = {
+	[`${emailMatcher}`]: isEmail,
 	[`${numericStringMatcher}`]: isNumericString,
 	[`${wellFormedIntegerMatcher}`]: isWellFormedInteger,
 	[`${uuidMatcher}`]: isUuid,

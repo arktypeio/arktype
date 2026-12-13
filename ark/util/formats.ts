@@ -237,3 +237,64 @@ export const isIso8601Date = (s: string): boolean => {
 		day <= (month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31)
 	)
 }
+
+// lookahead-free (RE2 & fast-check safe) dot-atom local part and RFC 1123 domain labels:
+// rejects leading/trailing/consecutive dots and leading/trailing domain hyphens while
+// allowing apostrophes (RFC 5322 atext) and punycode labels (xn--)
+export const emailMatcher: RegExp =
+	/^[\w%'+-]+(?:\.[\w%'+-]+)*@(?:[\dA-Za-z]+(?:-+[\dA-Za-z]+)*\.)+?[A-Za-z]{2,}$/
+
+// exact runtime equivalent of emailMatcher for short strings without Irregexp entry overhead;
+// stays < 380 B bytecode so TurboFan inlines it into compiled object validators
+export const isEmail = (s: string): boolean => {
+	const len = s.length
+	if (len > 16) return emailMatcher.test(s)
+	if (len < 6) return false
+	let i = 0
+	let prevDot = 1
+	let c: number
+	while (i < len - 4) {
+		c = s.charCodeAt(i++)
+		if (((c | 32) - 97) >>> 0 < 26) {
+			prevDot = 0
+			continue
+		}
+		if (c === 64) {
+			if (prevDot) return false
+			let ls = i
+			let ok = 0
+			while (i < len) {
+				c = s.charCodeAt(i++)
+				if (((c | 32) - 97) >>> 0 < 26) continue
+				if (c === 46) {
+					if (i - 1 === ls || s.charCodeAt(i - 2) === 45) return false
+					ls = i
+					ok = 1
+					continue
+				}
+				if ((c - 48) >>> 0 < 10) {
+					ok = 0
+					continue
+				}
+				if (c === 45 && i - 1 !== ls) {
+					ok = 0
+					continue
+				}
+				return false
+			}
+			return ok === 1 && len - ls >= 2
+		}
+		if (c === 46) {
+			if (prevDot) return false
+			prevDot = 1
+			continue
+		}
+		// ASCII [37..57] mask for `%` (37), `'` (39), `+` (43), `-` (45), and `0-9` (48-57)
+		if (c === 95 || ((c - 37) >>> 0 < 21 && (0x1ff945 >>> (c - 37)) & 1)) {
+			prevDot = 0
+			continue
+		}
+		return false
+	}
+	return false
+}

@@ -185,6 +185,7 @@ export {
 	baseNameOf,
 	functionNameOf,
 	hasOwnKeys,
+	isEmail,
 	isIpv4,
 	isIpv6,
 	isIso8601,
