@@ -655,7 +655,7 @@ const writeDescribedCheck = (
 				js.ref(node.shortestTest)
 			)
 		}
-		const instance = js.ref(node.instance)
+		const instance = js.ref(js.shortest ? node.smallTested : node.instance)
 		if (condition === `${instance}.test(data)`) {
 			return writeCall(
 				"pattern",

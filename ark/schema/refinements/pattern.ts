@@ -264,6 +264,12 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 	readonly instance: RegExp = regexOf(this.rule, this.flags)
 	// what a speed build and arktype test
 	readonly tested: RegExp = writtenOut(this.instance)
+	// what a size build tests: written out where that adds little, as V8
+	// tests it faster (parse constraints 29.6 -> 25.6ns for \d{4} written out)
+	readonly smallTested: RegExp =
+		this.tested.source.length <= this.instance.source.length + 16 ?
+			this.tested
+		:	this.instance
 	readonly expression: string = writeRegexLiteral(this.rule, this.flags)
 	readonly test: ((s: string) => boolean) | undefined =
 		testsByExpression[`${this.instance}`]
@@ -292,7 +298,7 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 			const fixed = fixedAsciiCond(this.rule, this.flags, data)
 			if (fixed) return fixed
 		}
-		const instance = js.ref(js.shortest ? this.instance : this.tested)
+		const instance = js.ref(js.shortest ? this.smallTested : this.tested)
 		if (this.isRepeated)
 			return `${js.ref(matchesRepeated)}(${instance}, ${data})`
 		return this.resetsLastIndex ?

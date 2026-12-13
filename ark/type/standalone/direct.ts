@@ -1144,6 +1144,33 @@ const writeNonPlainSpec = (
 	return [`[${entries.join(", ")}]`, held, writes]
 }
 
+// a discriminated case's prop checks alone, which dObjK calls only on an
+// object, so the case needn't check it is one again. Its own function also
+// keeps its checks' feedback apart from other reads of its node, e.g. where
+// it is a union's branch too (parse discriminated 4.2 -> 2.8ns)
+const leanCaseOf = (js: DirectCompiler, branch: BaseRoot): string | undefined => {
+	if (
+		!branch.is("intersection") ||
+		branch.tfs ||
+		saidByNode.has(branch) ||
+		(branch.inner.domain && branch.inner.domain.domain !== "object") ||
+		Object.keys(branch.inner).some(k => k !== "domain" && k !== "structure")
+	)
+		return
+	const { structure } = branch
+	if (
+		!structure ||
+		structure.index ||
+		structure.sequence ||
+		structure.handlesUndeclared
+	)
+		return
+	const checks = structure.inOrder.map(prop =>
+		writeDirectProp(js, prop, false, false)
+	)
+	return checks.length ? `d => ${checks.join(" && ")}` : "1"
+}
+
 const writeIsDeclared = (keys: readonly string[]): string =>
 	keys.length ?
 		`k => { switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} return 1 } }`
@@ -1384,7 +1411,7 @@ const writeDirectShape = (
 	const stringPatPred = stringPatternPredOf(node)
 	if (stringPatPred) {
 		const [pat, pred] = stringPatPred
-		const instance = js.ref(pat.instance)
+		const instance = js.ref(js.shortest ? pat.smallTested : pat.instance)
 		if (pat.jsCond!(js, "data") === `${instance}.test(data)`) {
 			const patSite = checkOf(pat)!
 			const predSite = predicateSiteOf(pred)!
@@ -1407,9 +1434,10 @@ const writeDirectShape = (
 		if (!pat) return writeCall("dSR", ...writeRules(rules))
 		if (node.brief === "a string") {
 			const patSite = checkOf(pat)!
-			const instance = js.ref(pat.instance)
+			const re = js.shortest ? pat.smallTested : pat.instance
+			const instance = js.ref(re)
 			if (pat.jsCond!(js, "data") === `${instance}.test(data)`) {
-				const defDesc = `matched by ${pat.instance.source}`
+				const defDesc = `matched by ${re.source}`
 				return writeCall(
 					"dSR",
 					rules[0] !== undefined ? `${rules[0]}` : "void 0",
@@ -1456,12 +1484,13 @@ const writeDirectShape = (
 				missArg
 			)
 		}
-		const instance = js.ref(pat.instance)
+		const re = js.shortest ? pat.smallTested : pat.instance
+		const instance = js.ref(re)
 		if (
 			pat.isRepeated ||
 			pat.jsCond!(js, "data") === `${instance}.test(data)`
 		) {
-			const defDesc = `matched by ${pat.instance.source}`
+			const defDesc = `matched by ${re.source}`
 			return writeCall(
 				pat.isRepeated ? "dRep" : "dSPt",
 				instance,
@@ -1656,7 +1685,10 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 		const descArg = unlessDerived(runtime.describeValues(parsedKeys), site)
 		const entries = keys.map(k => {
 			const branch = discriminated.cases[k]
-			const ref = branch === true ? "1" : readDirectInit(js, branch)
+			const ref =
+				branch === true ? "1" : (
+					(!otherwise && leanCaseOf(js, branch)) || readDirectInit(js, branch)
+				)
 			return `${writeKey(k)}: ${ref}`
 		})
 		return otherwise ?
