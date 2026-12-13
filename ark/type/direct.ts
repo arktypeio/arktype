@@ -1250,6 +1250,13 @@ export const dHas = (
 export const dOpt = (d: any, k: string, fn: DirectCheck, m?: string): boolean =>
 	pr.length > 0 && probeK(d, k, fn, 1, m) ? true : !(k in d) || fn(d[k])
 
+export const dOptV = (
+	d: any,
+	k: string,
+	fn: DirectCheck,
+	m?: string
+): boolean => dOpt(d, k, un(fn), m)
+
 export const dDef = (
 	d: any,
 	k: string,
@@ -1258,9 +1265,9 @@ export const dDef = (
 	msg?: string,
 	defsUndef?: 1
 ): boolean =>
-	pr.length > 0 && probeK(d, k, fn, 5 | (defsUndef ? 2 : 0), def, msg) ?
+	pr.length > 0 && probeK(d, k, un(fn), 5 | (defsUndef ? 2 : 0), def, msg) ?
 		true
-	:	!(k in d) || fn(d[k])
+	:	!(k in d) || un(fn)(d[k])
 
 export const dDefF = (
 	d: any,
@@ -1270,9 +1277,9 @@ export const dDefF = (
 	msg?: string,
 	defsUndef?: 1
 ): boolean =>
-	pr.length > 0 && probeK(d, k, fn, 9 | (defsUndef ? 2 : 0), write, msg) ?
+	pr.length > 0 && probeK(d, k, un(fn), 9 | (defsUndef ? 2 : 0), write, msg) ?
 		true
-	:	!(k in d) || fn(d[k])
+	:	!(k in d) || un(fn)(d[k])
 
 // array checks
 
@@ -1357,6 +1364,8 @@ export const dAr = (v: any, el: DirectCheck): boolean => {
 	return true
 }
 
+export const dArV = (v: any, el: DirectCheck): boolean => dAr(v, un(el))
+
 // bounded nested array loop (max/min length)
 export const dArB = (
 	v: any,
@@ -1378,9 +1387,9 @@ export const dOptA = (
 	max?: number,
 	min?: number
 ): boolean =>
-	pr.length > 0 && probeK(d, k, arrOpErr, 97, el, max, min) ?
+	pr.length > 0 && probeK(d, k, arrOpErr, 97, un(el), max, min) ?
 		true
-	:	!(k in d) || arrCheck(d[k], el, undefined, max, min)
+	:	!(k in d) || arrCheck(d[k], un(el), undefined, max, min)
 
 // zero-wrapper array loop attachment (returns loop itself)
 export const dArrL = ((loop: DirectCheck, el: DirectCheck): DirectCheck => {

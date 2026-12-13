@@ -1,6 +1,7 @@
 import {
 	hasArkKind,
 	madeMorphs,
+	missingValueDescriptionOf,
 	type BaseNode,
 	type BaseRoot,
 	type IntersectionNode,
@@ -225,7 +226,7 @@ const directMissDescOf = (node: BaseNode): string | undefined => {
 		if (domainCasesOf(node)) return discriminantSiteOf(node)!.description
 		const discriminated = discriminatedOf(node)
 		if (discriminated) return discriminated.missed.description
-		return checkerDescriptionOf(node)
+		return missingValueDescriptionOf(node)
 	}
 }
 
@@ -1722,13 +1723,13 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 		return writeCall(
 			"dAlike",
 			branches,
-			JSON.stringify(checkerDescriptionOf(node))
+			JSON.stringify(missingValueDescriptionOf(node))
 		)
 	}
 	return writeCall(
 		"dUnion",
 		branches,
-		JSON.stringify(checkerDescriptionOf(node)),
+		JSON.stringify(missingValueDescriptionOf(node)),
 		issueOf !== undefined ? issueOf : (
 			`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`
 		),
