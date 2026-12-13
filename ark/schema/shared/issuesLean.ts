@@ -32,8 +32,12 @@ type Keyed = Record<PropertyKey, unknown>
 
 const summaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
+	// a walk adds issues in order, so each path is written from the last's,
+	// in arrays young as this summary is, as each holds the strings it writes
+	if ((reportsIndices || bracketsKeys) && issues.length > 1) pathMemo = [[], []]
 	for (let i = 0; i < issues.length; i++)
 		out += (i ? "\n" : "") + issueLineOf(issues[i])
+	if (reportsIndices || bracketsKeys) pathMemo = undefined
 	return out
 }
 
@@ -403,21 +407,57 @@ export const movedIssue = (issue: ArkIssue, path: PropertyKey[]): ArkIssue =>
 		message: issue.message
 	})
 
-const identMatcher = /^[$_a-z][\w$]*$/i
+// whether a key matches /^[$_a-z][\w$]*$/i, read by char code, as a summary
+// tests each key of each path, where the regex cost Product's ~18ns a key
+const isIdent = (k: string): boolean => {
+	let i = k.length
+	if (!i) return false
+	while (i--) {
+		const c = k.charCodeAt(i)
+		const l = c | 32
+		if (!(
+			(l > 96 && l < 123) ||
+			c === 36 ||
+			c === 95 ||
+			(i && c > 47 && c < 58)
+		))
+			return false
+	}
+	return true
+}
 
-// the path as issues.ts writes it
+// the last path a summary wrote, and what it wrote through each of its keys
+type PathMemo = [last: readonly PropertyKey[], written: string[]]
+
+let pathMemo: PathMemo | undefined
+
+// the path as issues.ts writes it, from the keys it shares with the last a
+// summary wrote, where each string added costs about what a key's test does
 export const pathOf = (issue: {
 	readonly path: readonly PropertyKey[]
 }): string => {
-	let path = ""
-	for (const k of issue.path) {
-		path +=
-			reportsIndices && typeof k === "number" ? `[${k}]`
-			: bracketsKeys && !identMatcher.test(String(k)) ?
-				`[${JSON.stringify(k) ?? String(k)}]`
-			:	(path && ".") + String(k)
+	const { path } = issue
+	const memo = pathMemo
+	let out = ""
+	let i = 0
+	if (memo) {
+		const last = memo[0]
+		const n = path.length < last.length ? path.length : last.length
+		while (i < n && path[i] === last[i]) i++
+		if (i) out = memo[1][i - 1]
+		memo[0] = path
 	}
-	return path
+	for (; i < path.length; i++) {
+		const k = path[i]
+		out =
+			reportsIndices && typeof k === "number" ? out + "[" + k + "]"
+			: bracketsKeys && !isIdent(String(k)) ?
+				out + `[${JSON.stringify(k) ?? String(k)}]`
+			: out ? out + "." + String(k)
+			: String(k)
+		if (memo) memo[1][i] = out
+	}
+	return out
 }
 
 let formatArkError: ((error: ReadableIssue) => string | undefined) | undefined
