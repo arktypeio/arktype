@@ -278,16 +278,13 @@ const primJson = ["null", '""', "0", "true"]
 const primDesc = ["", "a string", "a number", "boolean"]
 
 const srcParam = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/
+const srcHoist = /([\w$]+)\s*=\s*([\w$]+)\.([\w$]+)/
 const srcFor = /(?<!\.)\bfor\s*\(/
 const srcScan =
-	/"((?:\\.|[^"\\])*)"(?:\s*in\s+([\w$]+))?|'((?:\\.|[^'\\])*)'(?:\s*in\s+([\w$]+))?|(?:([\w$.]+)\(\s*)?([\w$]+)(?:\.([\w$]+)(\s*\))?|\[\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\d+))\s*\]|\s*,\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'))?/g
-
-const unquoteSingle = (s: string): string =>
-	JSON.parse(`"${s.replace(/\\'|"/g, c => (c === '"' ? '\\"' : "'"))}"`)
+	/(?:([\w$.]+)\(\s*)?([\w$]+)(?:\.([\w$]+)(\s*\))?|\s*(\)))?|["']((?:\\.|[^"'\\])*)["'](?:\s*in\s+([\w$]+))?/g
 
 const primOf = (callee: string): DirectCheck | undefined => {
-	const dot = callee.lastIndexOf(".")
-	const name = dot >= 0 ? callee.slice(dot + 1) : callee
+	const name = callee.slice(callee.lastIndexOf(".") + 1)
 	return (
 		primById[name] ??
 		(name.charCodeAt(0) === 95 ? primById[name.slice(1)] : undefined)
@@ -306,12 +303,10 @@ const engine = /* @__PURE__ */ (() => {
 	const probed = new WeakMap<DirectCheck, ObjOp[]>()
 
 	// fn's own ops, as a transform reads them, without what o finds of its
-	// children. Scans fn's source with one static RegExp (no per-check RegExp
-	// compilation, avoiding ~0.4ms on shop's cold parse) to recognize dS/dN/dB
-	// leaves and "k" in p optional guards without running fn at all when every
-	// read is a known primitive; otherwise probes fn with a plain JSON-parsed
-	// fast-properties box (never a Proxy, which permanently poisons every d.k
-	// LoadIC in fn to generic loads)
+	// children. Scans fn's source with static RegExps (no per-check RegExp
+	// compilation) to recognize dS/dN/dB leaves without running fn at all when
+	// every field is a known primitive; otherwise probes fn with a plain
+	// JSON-parsed box (never a Proxy, which poisons every d.k LoadIC in fn)
 	const r = (fn: DirectCheck): ObjOp[] => {
 		let out = probed.get(fn)
 		if (out) return out
@@ -321,77 +316,69 @@ const engine = /* @__PURE__ */ (() => {
 		const held = new Set<string>()
 		const pairs: string[] = []
 		const unk: string[] = []
-		const unkSet = new Set<string>()
-		let needsProbe = !p
+		let head = src.split(srcFor)[0]
+		let hr = ""
+		let hk = ""
+		if (p) {
+			const hm = srcHoist.exec(head)
+			if (hm && hm[2] === p) {
+				hr = hm[1]
+				hk = hm[3]
+				head = head.slice(hm.index + hm[0].length)
+			}
+		}
+		let quoteOrBracket = false
 		out = []
 		if (p) {
-			const ai = src.indexOf("=>")
-			const bi = src.indexOf("{")
-			const start =
-				ai >= 0 && (bi < 0 || ai < bi) ? ai + 2
-				: bi >= 0 ? bi + 1
-				: 0
-			const head = src.slice(start).split(srcFor)[0]
 			srcScan.lastIndex = 0
 			let m: RegExpExecArray | null
 			while ((m = srcScan.exec(head))) {
-				if (m[1] !== undefined) {
-					if (m[2] === p) held.add(JSON.parse(`"${m[1]}"`))
-					continue
-				}
-				if (m[3] !== undefined) {
-					if (m[4] === p) held.add(unquoteSingle(m[3]))
-					continue
-				}
-				if (m[6] !== p) continue
-				if (!m[5] && m.index > 0 && head.charCodeAt(m.index - 1) === 46)
-					continue
-				const keyArg =
-					m[12] !== undefined ? JSON.parse(`"${m[12]}"`)
-					: m[13] !== undefined ? unquoteSingle(m[13])
-					: undefined
-				if (keyArg !== undefined) {
-					needsProbe = true
-					if (!hasOwn(slots, keyArg)) {
-						slots[keyArg] = out.length
-						out.push(0 as never)
+				if (m[6] !== undefined) {
+					if (m[7] === p) held.add(m[6])
+					else {
+						quoteOrBracket = true
+						const ch = head.charCodeAt(m.index - 1)
+						if (ch === 91) {
+							if (!hasOwn(slots, m[6])) {
+								slots[m[6]] = out.length
+								out.push(0 as never)
+								pairs.push(`${JSON.stringify(m[6])}:null`)
+								unk.push(m[6])
+							}
+						} else if (
+							(ch === 32 || ch === 44) &&
+							head.slice(Math.max(0, m.index - 12), m.index).includes(",") &&
+							!hasOwn(slots, m[6])
+						) {
+							slots[m[6]] = out.length
+							out.push(0 as never)
+						}
 					}
 					continue
 				}
-				const k =
-					m[7] ??
-					(m[9] !== undefined ? JSON.parse(`"${m[9]}"`)
-					: m[10] !== undefined ? unquoteSingle(m[10])
-					: m[11])
-				if (k === undefined) {
-					needsProbe = true
-					continue
-				}
-				const prim = m[5] && m[7] && m[8] ? primOf(m[5]) : undefined
-				if (hasOwn(slots, k)) {
-					if (!unkSet.has(k)) {
-						needsProbe = true
-						unkSet.add(k)
-						unk.push(k)
-						pairs[slots[k]] = `${JSON.stringify(k)}:null`
-					}
-					continue
-				}
-				const idx = out.length
-				slots[k] = idx
+				const isHoist = hr && m[2] === hr && !m[3]
+				if (!isHoist && (m[2] !== p || !m[3])) continue
+				const k = isHoist ? hk : m[3]
+				if (hasOwn(slots, k)) continue
+				const prim = m[1] && (isHoist ? m[5] : m[4]) ? primOf(m[1]) : undefined
+				slots[k] = out.length
 				if (prim) {
 					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k!]}`)
 					out.push([k, prim, 128 | (prim._k! << 9)])
 				} else {
-					needsProbe = true
 					out.push(0 as never)
 					pairs.push(`${JSON.stringify(k)}:null`)
-					unkSet.add(k)
 					unk.push(k)
 				}
 			}
 		}
-		if (needsProbe || !out.length) {
+		if (
+			!p ||
+			unk.length ||
+			!out.length ||
+			quoteOrBracket ||
+			head.includes("[")
+		) {
 			const box: any = pairs.length ? JSON.parse(`{${pairs}}`) : {}
 			for (const k of unk) box[k] = undefined
 			const map = new Map<symbol, string>()
