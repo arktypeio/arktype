@@ -242,6 +242,45 @@ export const firstOf = (cards: Cards) => cards.filter(card => card.id)[0]
 		])
 	})
 
+	it("reads a module binding no Type as one that holds none", () => {
+		// each reads members named like a Type's off values it can't follow,
+		// which are data where no import binds a Type
+		const root = writeFixture({
+			"schemas.ts": `import { type } from "arktype"
+export const Shape = type({ size: "number" })
+export type Shape = typeof Shape.infer
+export const SIZES = [1, 2] as const
+`,
+			"panel.ts": `import type { Shape } from "./schemas.ts"
+class Component<P> {
+	declare props: P
+}
+export class Panel extends Component<{ shape: Shape; label: string }> {
+	render() {
+		const { label } = this.props
+		return label + this.props.shape.size
+	}
+}
+`,
+			"sizes.ts": `import { SIZES, type Shape } from "./schemas.ts"
+export const labelsOf = (shapes: Shape[], each: (item: any) => string) =>
+	shapes.map(shape => each(shape) + SIZES.length)
+export const labelOf = (run: (read: (item: any) => string) => string) =>
+	run(item => item.label)
+`,
+			// one reading a Type it imports may hold it anywhere
+			"held.ts": `import { Shape } from "./schemas.ts"
+const held: any = { schema: Shape }
+export const nullable = () => held.schema.or("null")
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"held.ts:3:31  accepted",
+			"schemas.ts:2:22  accepted",
+			"2 sites in 4 files: 2 accepted (100.0%)"
+		])
+	})
+
 	it("reports refusals while writing a site", () => {
 		attest(
 			check([], {

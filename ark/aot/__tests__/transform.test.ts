@@ -1352,10 +1352,21 @@ export const T = type("string[]")`,
 			"/math.ts": "export const add = (a: number, b: number) => a + b"
 		}
 		const precompiler = new Precompiler(memoryHost(files))
+		// what a module reads of each, as an import it doesn't read binds nothing
+		const read: Record<string, string> = {
+			"/ark.ts": "type",
+			"/schemas.ts": "User",
+			"/helpers.ts": "field",
+			"/all.ts": "User",
+			"/forms.ts": "make",
+			"/errors.ts": "ArkErrors",
+			"/check.ts": "isUser",
+			"/math.ts": "add"
+		}
 		attest(
 			Object.keys(files).map(
 				file =>
-					`${file} ${precompiler.importsArk(`import { x } from ".${file}"`, "/main.ts")}`
+					`${file} ${precompiler.importsArk(`import { ${read[file]} } from ".${file}"\nexport const read = ${read[file]}`, "/main.ts")}`
 			)
 		).snap([
 			"/ark.ts true",
@@ -1367,6 +1378,42 @@ export const T = type("string[]")`,
 			"/check.ts false",
 			"/math.ts false"
 		])
+	})
+
+	it("modules binding no Type of one defining Types", () => {
+		const files = {
+			"/schemas.ts": `import { type } from "arktype"
+export const User = type({ name: "string" })
+export type User = typeof User.infer
+export const ROLES = ["admin", "member"] as const`
+		}
+		const precompiler = new Precompiler(memoryHost(files))
+		const importsArk = (source: string) =>
+			precompiler.importsArk(source, "/main.ts")
+		attest([
+			// a type is data, whatever the module it's from defines
+			importsArk(`import type { User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			importsArk(`import { type User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			// as is a value that's no Type
+			importsArk(`import { ROLES } from "./schemas.ts"
+export const count = ROLES.length`),
+			// and an import nothing reads
+			importsArk(`import { User } from "./schemas.ts"`)
+		]).equals([false, false, false, false])
+		attest([
+			// a typeof query names the Type itself
+			importsArk(`import type { User } from "./schemas.ts"
+export const nullable = (t: typeof User) => t.or("null")`),
+			importsArk(`import { User, ROLES } from "./schemas.ts"
+export const isUser = (data: unknown) => User.allows(data) && ROLES.length`),
+			importsArk(`import * as schemas from "./schemas.ts"
+export const isUser = (data: unknown) => schemas.User.allows(data)`),
+			importsArk(`export { User } from "./schemas.ts"`),
+			importsArk(`export * from "./schemas.ts"`),
+			importsArk(`export const load = () => import("./schemas.ts")`)
+		]).equals([true, true, true, true, true, true])
 	})
 
 	it("keeps sites apart by scope config", () => {
