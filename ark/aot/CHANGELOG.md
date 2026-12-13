@@ -1,5 +1,13 @@
 # @ark/aot
 
+## 3.0.7
+
+- Made size + eager (`{ optimize: "size", lazy: false }`) the default precompile build and added `preset: "fastest"` (`{ optimize: "speed", lazy: true }`), keeping `preset: "smallest"` as an alias of the default. Removed the automatic browser size-estimate fallback now that builds optimize for size by default. Under the new default, `// @ark-runtime` islands and `dependencies: { pkg: "arktype" }` require `optimizeErrors: "speed"` or `preset: "fastest"` (and `ark emit` defaults `optimizeErrors` to `"speed"`).
+- Optimized both the new default (`size`) and `fastest` (`speed`) builds across codegen, linking, error paths, and pruning (#1839):
+  - **Default (`size`)**: beats Valibot gzipped across all four `n=1000` `sizeScale` corpora (`models` -650 B, `messages` -2,720 B, `narrows` -1,265 B, `forms` -3,353 B gz; 58–110 KB smaller raw) via `dPre` leading-property factoring, `factorMessages` prefix/suffix factoring, `dNaK`/`dArK` key-form rewrites, and improved LZ77 clustering, while ranking 1st overall in speed vs every external validator (1.52x faster than ajv, 5.8x faster than Typia, 15x faster than Valibot) and 1st in `moltar` minified size (`3,059 B`).
+  - **`fastest` (`speed`)**: wins 32/32 validation benchmarks outright against every external validator (`28.30 ns` all-32 geomean, 3.47x faster than ajv, 13.2x faster than Typia) via step-indexed `fastApply`, lean `FastUnread` / `FastFirstIssues`, direct first-issue strict checks, WASM SIMD128 ASCII range scanning (with CSP/jitless SWAR fallback), inlined `<= 30 B` email/URL/date fast paths, Smi-separated fused numeric parsing, and assert-only `readsCallErrors` pruning.
+- Fixed four size-mode bugs exposed by making size + eager the default: Vite parenthesized return normalization in `unwrite.ts`, missing local bindings in `declareAsCreated`, cell module folding in `linkBundle`, and double-invoking user narrows under `"+": "delete"` in fused direct writes. Also fixed exclusive numeric ranges (`dNRX`) accepting `NaN` and `failVal` skipping nested `dClosed` undeclared-key checks.
+
 ## 3.0.5
 
 - Optimized both `default` (`optimize: "speed"`) and `smallest` (`{ optimize: "size", lazy: false }`) presets across validation speed, error paths, linker clustering/dedup, and pruning: `default` is 1.49x faster overall (1.10x valid) and 11–20% smaller gzipped at n=1000; `smallest` is 2.10x faster overall (1.63x valid) while staying below Valibot gzipped across all four n=1000 corpora, and `sizeScale` build time is cut ~48% (#1829).

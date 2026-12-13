@@ -1,5 +1,16 @@
 # arktype
 
+## 3.0.7
+
+### Standalone & runtime performance
+
+- Optimized standalone validation and error paths for both size-optimized (`direct.ts`, new `@ark/aot` default) and speed-optimized (`fastApply.ts`, `fused.ts`, `preset: "fastest"`) builds, plus WASM SIMD128 ASCII range scanning (with JS SWAR fallback for `--jitless`/CSP) and `<= 30 B` `isEmail` / `isParsableUrl` / `isValidDate` fast paths (#1839).
+
+### Bug fixes
+
+- Fixed exclusive numeric range checks (`dNRX`) in size-optimized standalone builds accepting `NaN`, nested closed objects (`dClosed`) skipping undeclared-key errors once cached on `_o`, and fused `"+": "delete"` structures invoking user narrows twice.
+- Fixed a TypeScript `lib: ["dom"]` cast error on `globalThis.WebAssembly` in `ark/schema/shared/traversal.ts`.
+
 ## 3.0.2
 
 ### Bug fixes
