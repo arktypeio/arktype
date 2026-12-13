@@ -591,9 +591,9 @@ console.log(describe(User))
 				.join("\n")
 				.match(/const validator0 = [^]*?\n\)/)?.[0]
 		attest(createdIn(written)).snap(`const validator0 = createq9mqok0g6fsz1(
-	intersectionbnk17l05dpnph,
+	intersectionnuqq6604nw8u1,
 	{ expression: expression1dlmq9v0vwoz4a() },
-	"xkav9b0o"
+	"1p98ma60"
 )`)
 		attest(createdIn(rewritten)).equals(createdIn(written))
 	})

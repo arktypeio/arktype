@@ -1062,7 +1062,8 @@ let swarScan: SwarChunkScanner | undefined
 
 const initSwarScan = (): SwarChunkScanner => {
 	const te = new TextEncoder()
-	const wasm = (globalThis as { WebAssembly?: SwarWebAssembly }).WebAssembly
+	const swarGlobal: { WebAssembly?: SwarWebAssembly } = globalThis as never
+	const wasm = swarGlobal.WebAssembly
 	if (wasm) {
 		try {
 			const exports = new wasm.Instance(new wasm.Module(swarWasmBytes)).exports

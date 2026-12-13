@@ -216,7 +216,9 @@ console.log(${Array.from({ length: types }, (_, i) => `String(T${i}(${i % 2 ? "5
 		it("writes once the literals its failures repeat for bytes enough", async () => {
 			const [js] = await bundle({}, options)
 			attest(js.match(/"domain", "a number"/g)?.length).equals(1)
-			attest(js).satisfies(/\bfails\d+\(\w+, \w+, "b0"\)/)
+			attest(js).satisfies(
+				/_p\.push\("b0"\);\s*if \([^?]+\? fails\d+\(\w+, \w+\) : fails\d+\(\w+, \w+\)\)/
+			)
 			attest(run(js)).equals(run((await bundle({ prune: false }, options))[0]))
 		})
 

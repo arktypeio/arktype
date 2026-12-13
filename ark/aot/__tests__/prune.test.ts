@@ -3182,7 +3182,7 @@ ${read}
 				tempPath("throwsOnly")
 			)
 			const built = (entry: string) =>
-				bundle({ preset: undefined }, { entryPoints: [join(files, entry)] })
+				bundle({ preset: "fastest" }, { entryPoints: [join(files, entry)] })
 			const asserts = await built("asserts.ts")
 			const reads = await built("reads.ts")
 			attest(run(asserts)).equals(run(reads))
