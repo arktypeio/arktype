@@ -222,11 +222,13 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	f
 )
 
+// registered by dDate so bundles without Date schemas tree-shake isValidDate
+let checkDate: ((v: Date) => boolean) | undefined
 const isK = (k: number, v: unknown, t?: DirectCheck): boolean =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
 	: k === 3 ? v === true || v === false
-	: k === 4 ? v instanceof Date && isValidDate(v)
+	: k === 4 ? v instanceof Date && checkDate!(v)
 	: k === 5 ?
 		typeof v === "string" && v.length <= t!._hi! && v.length >= t!._lo!
 	:	typeof v === "number" && v <= t!._hi! && v >= t!._lo!
@@ -749,6 +751,7 @@ export const dA: DirectCheck = /* @__PURE__ */ (() => {
 })()
 
 export const dDate: DirectCheck = /* @__PURE__ */ (() => {
+	checkDate = isValidDate
 	const f: DirectCheck = (v, m) => {
 		if (v instanceof Date && isValidDate(v)) return true
 		if (!pr.length) return false
