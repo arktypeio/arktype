@@ -1487,8 +1487,12 @@ export const dElsF = ((el: DirectCheck, deletes?: 1): DirectCheck =>
 export const dRec = ((val: DirectCheck): DirectCheck => {
 	const c = un(val)
 	const f: DirectCheck = (d, ctx, msg) => {
-		if (dNO(d)) return dFail(d, f, ctx, "domain", msg)
 		const err = isCtx(ctx)
+		if (dNO(d)) {
+			return err ?
+					!ctx._e(d, "domain", "an object", msg)
+				:	pr.length > 0 && coldF[0](d, f, ctx)
+		}
 		const isArr = err && Array.isArray(d)
 		for (const k of Object.keys(d)) {
 			if (
@@ -2022,7 +2026,7 @@ export const dNu = ((
 	}
 	f.d =
 		desc ??
-		`${ch !== 1 && ch.d ? ch.d : `${d === "object" ? "an" : "a"} ${d}`} or null`
+		`${ch !== 1 && ch.d ? ch.d : `${isObj ? "an" : "a"} ${d}`} or null`
 	if (ch === 1 || ch.p) f.p = 1
 	return f
 }) satisfies Fn
