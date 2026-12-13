@@ -194,12 +194,12 @@ contextualize(() => {
 		})
 		attest(
 			code.includes(
-				`typeof data.flag === "boolean" || !runtime.failsKey(ctx, data, "flag", "discriminant", "boolean")`
+				`ctx._e(_v, "discriminant", "boolean")`
 			)
 		).equals(true)
 		attest(
 			code.includes(
-				`!runtime.failsKey(ctx, data, "kind", "discriminant", "\\"a\\" or \\"b\\"")`
+				`ctx._e(_v, "discriminant", "\\"a\\" or \\"b\\"")`
 			)
 		).equals(true)
 		// an optional key's is applied directly without megamorphic ctx._k

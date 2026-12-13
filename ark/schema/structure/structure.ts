@@ -1086,6 +1086,7 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					prop: Prop.Node
 					key: string
 					allows?: string
+					cond?: string
 					apply: string
 			  }
 			| { kind: "fallback"; prop: Prop.Node }
@@ -1172,6 +1173,21 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					prop,
 					apply: opt[1],
 					key: opt[2]
+				})
+				continue
+			}
+			const optCond =
+				/^!\((?:"(?:[^"\\]|\\.)*"|[\w$]+) in data\) \|\| !\( *!\((.+)\) && ctx\._k\(([\w$]+), data, ("(?:[^"\\]|\\.)*"|[\w$]+)\)\)$/.exec(
+					expr
+				)
+			if (optCond) {
+				needsDirect = true
+				plans.push({
+					kind: "opt",
+					prop,
+					cond: optCond[1],
+					apply: optCond[2],
+					key: optCond[3]
 				})
 				continue
 			}
@@ -1294,17 +1310,21 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				}
 			} else if (plan.kind === "opt") {
 				const access = `data${js.prop(plan.prop.key)}`
-				js.line(`_v = ${access}`)
-				js.if(`_v !== undefined || ${plan.key} in data`, () => {
-					const run = () =>
-						js
-							.line(`_p.push(${plan.key})`)
-							.if(`!${plan.apply}(_v, ctx)`, () =>
-								js.line("_p.pop()").return(false)
-							)
-							.line("_p.pop()")
-					return plan.allows ? js.if(`!${plan.allows}(_v, ctx)`, run) : run()
-				})
+				const run = (valExpr: string) =>
+					js
+						.line(`_p.push(${plan.key})`)
+						.if(`!${plan.apply}(${valExpr}, ctx)`, () =>
+							js.line("_p.pop()").return(false)
+						)
+						.line("_p.pop()")
+				if (plan.cond) {
+					js.if(`${plan.key} in data && !(${plan.cond})`, () => run(access))
+				} else {
+					js.line(`_v = ${access}`)
+					js.if(`_v !== undefined || ${plan.key} in data`, () =>
+						plan.allows ? js.if(`!${plan.allows}(_v, ctx)`, () => run("_v")) : run("_v")
+					)
+				}
 			} else js.check(plan.prop)
 		}
 
