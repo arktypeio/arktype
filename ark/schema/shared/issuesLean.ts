@@ -34,33 +34,6 @@ type Keyed = Record<PropertyKey, unknown>
 
 // in place of issues.ts, written for size, whose tiers it's chosen from as issues.ts's are
 
-const memoOut: string[] = []
-
-const summaryOf = (issues: readonly ArkIssue[]): string => {
-	let out = ""
-	let last: readonly PropertyKey[] = []
-	for (const issue of issues) {
-		if (out) out += "\n"
-		const path = issue.path
-		const len = path.length
-		if (
-			!len ||
-			issue.message !== undefined ||
-			(listsUnions && issue._l !== undefined)
-		) {
-			out += issueLineOf(issue)
-			continue
-		}
-		let i = 0
-		while (i < len && path[i] === last[i]) i++
-		let p = i ? memoOut[i - 1] : ""
-		for (; i < len; i++) memoOut[i] = p += segOf(path[i], i > 0)
-		last = path
-		out += p + " " + messageOf(issue)
-	}
-	return out
-}
-
 class ReadIssues {
 	/** @internal each issue in the order it was added */
 	_: ArkIssue[] = []
@@ -213,9 +186,7 @@ const Issues: new () => Issues = (
 			}
 
 			get summary(): string {
-				return reportsIndices || bracketsKeys ?
-						summaryOf(this._)
-					:	this._.map(issueLineOf).join("\n")
+				return this._.map(issueLineOf).join("\n")
 			}
 
 			summaryIn(locale?: unknown): string {
@@ -257,10 +228,6 @@ const Issues: new () => Issues = (
 			_p: PropertyKey[] = []
 			declare failFast: true | undefined
 
-			get count(): number {
-				return this._.length
-			}
-
 			_e(
 				data: unknown,
 				code: ArkErrorCode,
@@ -274,17 +241,13 @@ const Issues: new () => Issues = (
 			}
 
 			get summary(): string {
-				return reportsIndices || bracketsKeys ?
-						summaryOf(this._)
-					:	this._.map(issueLineOf).join("\n")
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	: readsSummary ?
 		class extends ReadIssues {
 			get summary(): string {
-				return reportsIndices || bracketsKeys ?
-						summaryOf(this._)
-					:	this._.map(issueLineOf).join("\n")
+				return this._.map(issueLineOf).join("\n")
 			}
 		}
 	:	ReadIssues) as never
@@ -411,7 +374,7 @@ export const applyIssues = (
 	const errors = new Ctx()
 	apply(data, errors as never)
 	return (
-		!errors.count ? data
+		!errors._.length ? data
 		: onFail ? onFail(errors)
 		: errors
 	)
@@ -484,7 +447,16 @@ export const pathOf = (issue: {
 }): string => {
 	const { path } = issue
 	let out = ""
-	for (let i = 0; i < path.length; i++) out += segOf(path[i], i > 0)
+	if (bracketsKeys)
+		for (let i = 0; i < path.length; i++) out += segOf(path[i], i > 0)
+	else {
+		for (const k of path) {
+			out +=
+				reportsIndices && typeof k === "number" ? `[${k}]`
+				: out ? "." + (k as string)
+				: (k as string)
+		}
+	}
 	return out
 }
 
@@ -529,8 +501,8 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 	// as issues.ts's, joined where every key is an identifier
 	const path =
 		reportsIndices || bracketsKeys ? pathOf(issue) : issue.path.join(".")
-	const msg = issue.message
 	if (writesText || labelsValues) {
+		const msg = issue.message
 		const d = messageOf(issue)
 		if (msg !== undefined) {
 			if (labelsValues && isLabeledIssue(issue, msg, d))
@@ -544,9 +516,7 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 				return path + ": " + msg
 		}
 		return (path ? path + " " : "") + (msg ?? d)
-	}
-	const message = msg ?? messageOf(issue)
-	return path ? path + " " + message : message
+	} else return (path ? path + " " : "") + (issue.message ?? messageOf(issue))
 }
 
 // an issue's line of a summary, as issues.ts's lineOf
