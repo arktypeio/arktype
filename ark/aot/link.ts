@@ -256,6 +256,7 @@ const oneModuleOf = (
 
 const directPredicateArg: Record<string, number> = {
 	dNa: 2,
+	dNaK: 3,
 	dOptNa: 3,
 	dNaFR: 1,
 	dNaP: 2,
@@ -664,12 +665,28 @@ const clusterKeyOf = (
 			/^[\w$]+$/.test(inner) ? "0"
 			: /^runtime\.dT\(/.test(inner) ? "4"
 			: /^runtime\./.test(inner) ? "1"
-			: openProbeHeaderRe.test(inner) || openArrowHeaderRe.test(inner) ? "2"
-			: inner.startsWith("function _$d(") ? "3"
-			: "5"
+			: (
+				openProbeHeaderRe.test(inner) ||
+				openArrowHeaderRe.test(inner) ||
+				inner.startsWith("function _$d(")
+			) ?
+				"2"
+			:	"5"
 		if (innerKind === "1")
 			return [6, `${callee}\0${normalizeDeclText(inner, declared)}`]
-		return [5, `${callee}\0${innerKind}\0${normalizeDeclText(inner, declared)}`]
+		const norm = normalizeDeclText(inner, declared)
+		const naMatch =
+			!norm.includes("runtime.dSay(") &&
+			/runtime\.d(?:Opt)?Na\w*\((?:[^()"']|\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*?, ((?:[^,"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+?), ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/.exec(
+				norm
+			)
+		if (naMatch) {
+			const msg = naMatch[2]
+			const mi = msg.indexOf("must ")
+			const suf = mi >= 0 ? msg.slice(mi) : msg.slice(-32)
+			return [5, `${callee}\0${innerKind}\x01${suf}\0${naMatch[1]}\0${norm}`]
+		}
+		return [5, `${callee}\0${innerKind}\0${norm}`]
 	}
 	return [7, normalizeDeclText(rhs, declared)]
 }
@@ -831,7 +848,9 @@ interface BaseCreatorInfo {
 // helpers whose check argument is unwrapped by un(); hot-loop helpers (dAr, dOpt) keep
 // a separate unwrapping wrapper (dArV, dOptV) so TurboFan still inlines DirectCheck callees
 const directUnwrapArg: Record<string, number> = {
+	dOpt: 2,
 	dOptA: 2,
+	dArK: 2,
 	dDef: 2,
 	dDefF: 2,
 	dArr: 0,
@@ -857,8 +876,7 @@ const directUnwrapWrapper: Record<
 	string,
 	readonly [argIdx: number, wrapper: string]
 > = {
-	dAr: [1, "dArV"],
-	dOpt: [2, "dOptV"]
+	dAr: [1, "dArV"]
 }
 
 interface ExternalProbeUsage {
@@ -1283,6 +1301,50 @@ const stripUnusedProbes = (
 		string,
 		{ prop: Node; arg: Node; target: string }[]
 	>()
+	const keyFormSites = new Map<
+		string,
+		{
+			prop: Node
+			arg0: Node
+			keyLit: string
+			unwrapArg?: Node | undefined
+			unwrapTarget?: string | undefined
+		}[]
+	>()
+	const replacedR = new Set<number>()
+
+	const keyOfPropArg = (arg: Node | undefined): string | undefined => {
+		if (!arg) return undefined
+		if (
+			arg.type === "MemberExpression" &&
+			arg.object.type === "Identifier" &&
+			arg.object.name === "d"
+		) {
+			if (!arg.computed && arg.property.type === "Identifier")
+				return JSON.stringify(arg.property.name)
+			if (
+				arg.computed &&
+				arg.property.type === "Literal" &&
+				typeof arg.property.value === "string"
+			)
+				return JSON.stringify(arg.property.value)
+		}
+		if (arg.type === "Identifier" && arg.name === "_$r") {
+			for (
+				let cur: Node | null | undefined = arg.parent;
+				cur;
+				cur = cur.parent
+			) {
+				if (cur.type === "FunctionExpression" && cur.id?.name === "_$d") {
+					const m = /\(_\$r = d\.([\w$]+),/.exec(
+						code.slice(cur.start, cur.start + 120)
+					)
+					return m ? JSON.stringify(m[1]) : undefined
+				}
+			}
+		}
+		return undefined
+	}
 
 	const tryRecordCreateObj = (
 		fnNode: Node,
@@ -1394,6 +1456,38 @@ const stripUnusedProbes = (
 				}
 			}
 			return true
+		}
+		if (isComplete && node.type === "CallExpression") {
+			const fn = rtMember(node.callee)
+			if (fn === "dNa" || fn === "dAr" || fn === "dArB") {
+				const keyLit = keyOfPropArg(node.arguments[0])
+				if (keyLit) {
+					const wrapper = fn === "dNa" ? "dNaK" : "dArK"
+					const arg1 = fn !== "dNa" ? node.arguments[1] : undefined
+					const unwrapArg =
+						(
+							arg1?.type === "MemberExpression" &&
+							!arg1.computed &&
+							arg1.object.type === "Identifier" &&
+							arg1.property.type === "Identifier" &&
+							(arg1.property.name === "_" || arg1.property.name === "allows")
+						) ?
+							arg1
+						:	undefined
+					let list = keyFormSites.get(wrapper)
+					if (!list) keyFormSites.set(wrapper, (list = []))
+					list.push({
+						prop: (node.callee as MemberExpression).property,
+						arg0: node.arguments[0],
+						keyLit,
+						unwrapArg,
+						unwrapTarget:
+							unwrapArg ?
+								(unwrapArg.object as { name: string }).name
+							:	undefined
+					})
+				}
+			}
 		}
 		if (
 			node.type === "MemberExpression" &&
@@ -1692,9 +1786,25 @@ const stripUnusedProbes = (
 		return true
 	})
 
-	for (const [wrapper, sites] of unwrapWrapperSites) {
+	const keyEditedProps = new Set<number>()
+	for (const [wrapper, sites] of keyFormSites) {
 		if (sites.length < 16) continue
-		for (const { prop, arg, target } of sites) {
+		for (const { prop, arg0, keyLit, unwrapArg, unwrapTarget } of sites) {
+			edits.overwrite(prop.start, prop.end, wrapper)
+			edits.overwrite(arg0.start, arg0.end, `d, ${keyLit}`)
+			if (unwrapArg && unwrapTarget)
+				edits.overwrite(unwrapArg.start, unwrapArg.end, unwrapTarget)
+			keyEditedProps.add(prop.start)
+			if (arg0.type === "Identifier" && arg0.name === "_$r")
+				replacedR.add(arg0.start)
+		}
+		changed = true
+	}
+
+	for (const [wrapper, sites] of unwrapWrapperSites) {
+		const remaining = sites.filter(s => !keyEditedProps.has(s.prop.start))
+		if (remaining.length < 16) continue
+		for (const { prop, arg, target } of remaining) {
 			edits.overwrite(prop.start, prop.end, wrapper)
 			edits.overwrite(arg.start, arg.end, target)
 		}
@@ -1761,7 +1871,7 @@ const stripUnusedProbes = (
 				let vName: string
 				if (site.hoistKey) {
 					const rIdx = code.indexOf("_$r", site.bodyStart)
-					if (rIdx >= 0 && rIdx < site.bodyEnd)
+					if (rIdx >= 0 && rIdx < site.bodyEnd && !replacedR.has(rIdx))
 						edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
 				}
 				if (foldDt) {
@@ -1819,7 +1929,7 @@ const stripUnusedProbes = (
 			}
 			if (site.hoistKey) {
 				const rIdx = code.indexOf("_$r", site.bodyStart)
-				if (rIdx >= 0 && rIdx < site.bodyEnd)
+				if (rIdx >= 0 && rIdx < site.bodyEnd && !replacedR.has(rIdx))
 					edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
 			}
 			if (site.dtCall) {

@@ -228,10 +228,6 @@ const Issues: new () => Issues = (
 			_p: PropertyKey[] = []
 			declare failFast: true | undefined
 
-			get count(): number {
-				return this._.length
-			}
-
 			_e(
 				data: unknown,
 				code: ArkErrorCode,
@@ -378,7 +374,7 @@ export const applyIssues = (
 	const errors = new Ctx()
 	apply(data, errors as never)
 	return (
-		!errors.count ? data
+		!errors._.length ? data
 		: onFail ? onFail(errors)
 		: errors
 	)
@@ -451,7 +447,16 @@ export const pathOf = (issue: {
 }): string => {
 	const { path } = issue
 	let out = ""
-	for (let i = 0; i < path.length; i++) out += segOf(path[i], i > 0)
+	if (bracketsKeys)
+		for (let i = 0; i < path.length; i++) out += segOf(path[i], i > 0)
+	else {
+		for (const k of path) {
+			out +=
+				reportsIndices && typeof k === "number" ? `[${k}]`
+				: out ? "." + (k as string)
+				: (k as string)
+		}
+	}
 	return out
 }
 
@@ -511,9 +516,7 @@ export const issueLineOf = (issue: ReadableIssue): string => {
 				return path + ": " + msg
 		}
 		return (path ? path + " " : "") + (msg ?? d)
-	}
-	const message = issue.message ?? messageOf(issue)
-	return path ? path + " " + message : message
+	} else return (path ? path + " " : "") + (issue.message ?? messageOf(issue))
 }
 
 // an issue's line of a summary, as issues.ts's lineOf
