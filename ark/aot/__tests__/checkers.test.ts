@@ -1918,6 +1918,27 @@ const tagged = new Tagged()
 console.log(Env(tagged) === tagged, Object.keys(tagged))
 `
 		)
+
+		// the case above compares builds with each other, which agree where each
+		// runs a narrow twice, so this counts against arktype's once per check
+		it("runs a narrow once where it deletes", async () => {
+			const root = fixture(
+				"deletes-once",
+				appOf(
+					unproved,
+					`const Del = type({ "+": "delete", a: N, c: "string = 'x'", d: { "+": "delete", e: N } })
+run(() => Del({ a: "abc", d: { e: "abc", x: 1 }, x: 1 }))
+const Listed = type({ "+": "delete", l: N.array() })
+run(() => Listed({ l: ["abc", "abcd"], x: 1 }))
+run(() => Listed.array()([{ l: ["abc"] }, { l: ["abcd"], x: 1 }]))`
+				)
+			)
+			attest(behaviorOf(await bundle(root)))
+				.snap(`{"a":"abc","c":"x","d":{"e":"abc"}} 2
+{"l":["abc","abcd"]} 2
+[{"l":["abc"]},{"l":["abcd"]}] 2
+`)
+		})
 	})
 
 	it("leaves a key a Type ignores, whatever the program's config does", async () => {

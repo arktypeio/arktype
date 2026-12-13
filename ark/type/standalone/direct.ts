@@ -406,6 +406,14 @@ export const isNumericParseMorph = (node: BaseNode): boolean => {
 	)
 }
 
+// a fused write checks again what Allows checked, so a narrow it reached would
+// run twice where arktype runs it once
+const isNarrow = (node: BaseNode): boolean =>
+	node.is("predicate") && !isKeyword(node.predicate)
+
+const runsNarrow = (node: BaseNode): boolean =>
+	node.selectReferences(isNarrow).length !== 0
+
 const canFuseDelStructure = (structure: StructureNode): boolean =>
 	structure.handlesUndeclared === "delete" &&
 	!structure.index &&
@@ -416,7 +424,7 @@ const canFuseDelStructure = (structure: StructureNode): boolean =>
 		if (typeof k !== "string" || k in Object.prototype) return false
 		if (prop.is("optional") && prop.hasDef() && !isLiteralDefault(prop))
 			return false
-		if (!prop.value.tfs && inlineNarrowOf(prop.value)) return false
+		if (!prop.value.tfs && runsNarrow(prop.value)) return false
 		return !prop.value.tfs || hasDirectFused(prop.value)
 	})
 
@@ -435,7 +443,7 @@ export const hasDirectFused = (node: BaseNode): boolean => {
 			if (rules[0] !== undefined || rules[1] !== undefined) return false
 			const el = node.structure!.sequence!.variadic!
 			const deletes = node.structure!.handlesUndeclared === "delete"
-			return el.tfs ? hasDirectFused(el) : deletes
+			return el.tfs ? hasDirectFused(el) : deletes && !runsNarrow(el)
 		}
 		if (
 			node.structure &&
