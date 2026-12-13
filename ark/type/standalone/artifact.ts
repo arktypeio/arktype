@@ -3190,6 +3190,8 @@ return namespace`
 			const elements =
 				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
+				const elNode = root.structure!.sequence!.variadic!
+				const refinedPatEl = isRefinedPattern(elNode)
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
 				if (unreads && !this.baking.shortest) {
 					const fast =
@@ -3197,12 +3199,16 @@ return namespace`
 							writeFastApply(root, this.baking.firstIssue, "allowsElement")
 						:	undefined
 					if (fast?.startIdx) {
+						const rejectedLoop =
+							refinedPatEl ?
+								`for (let i = 0; i < data.length; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
+							:	`for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i`
 						return [
 							this.emitApplier({
 								readsAllows,
 								// monomorphic per-validator element loop + compiled static-path error walkers
 								params: `{ 2: allowsElement }, onFail, rejectedIn = data => {
-	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+	${rejectedLoop}
 }, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
 								apply: `(data, ...args) => {
 	if (!Array.isArray(data)) return runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1], onFail${passedCtx})
@@ -3216,11 +3222,12 @@ return namespace`
 							true
 						]
 					}
-					return [
-						this.emitApplier({
-							readsAllows,
-							// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
-							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
+					if (!refinedPatEl) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
+								params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
 	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
 }, applyFrom = (i, data, ctx) => {
 	const p = ctx._p ?? ctx.path
@@ -3238,10 +3245,31 @@ return namespace`
 	}
 	return true
 }`,
-							apply: `(data, ...args) => {
+								apply: `(data, ...args) => {
 	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
 	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args[0], args[1], onFail${passedCtx})
+}`,
+								args,
+								local
+							}),
+							args,
+							true
+						]
+					}
+				}
+				if (!refinedPatEl) {
+					return [
+						this.emitApplier({
+							readsAllows,
+							// a minifier inlines a const read once, but not a default
+							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
+	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+}`,
+							apply: `(data, ...args) => {
+	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
+	const i = rejectedIn(data)
+	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args[0], args[1], onFail${passedCtx})
 }`,
 							args,
 							local
@@ -3250,24 +3278,6 @@ return namespace`
 						true
 					]
 				}
-				return [
-					this.emitApplier({
-						readsAllows,
-						// a minifier inlines a const read once, but not a default
-						params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
-	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
-}`,
-						apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
-	const i = rejectedIn(data)
-	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args[0], args[1], onFail${passedCtx})
-}`,
-						args,
-						local
-					}),
-					args,
-					true
-				]
 			}
 			if (asValidator) {
 				if (direct) {
@@ -3719,7 +3729,8 @@ return namespace`
 		if (!isVariadicArray(root)) return
 		const element = root.structure!.sequence!.variadic!
 		if (
-			isRefinedPattern(element) ||
+			(isRefinedPattern(element) &&
+				(this.baking.shortest || !this.baking.readsCallErrors)) ||
 			// its Allows runs again where it rejects, which a callback would see
 			declares(
 				element,

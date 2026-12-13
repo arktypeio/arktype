@@ -497,7 +497,54 @@ const emitNode = (
 						dynInit: `(${preVar} || (${preVar} = ${preVarInit}))`,
 						staticTail: ""
 					}
-			const elBody = emitNode(elNode, elVar, elPath, elPre, state, depth + 1)
+			const refinedPatternEl =
+				!!allowsElName && isRefinedPattern(elNode) && hasNoCustomMeta(elNode)
+			let elBody: DualCode | undefined
+			if (refinedPatternEl) {
+				const elBasis = elNode.basis!
+				const pat = elNode.preStruct[0]
+				const elBasisCond = cheapAllowsCond(elBasis, elVar, false)
+				const elBasisSite = plainNodeSiteOf(elBasis)
+				const patSite = plainNodeSiteOf(pat)
+				if (
+					elBasisCond &&
+					elBasisSite &&
+					patSite &&
+					hasNoCustomMeta(elBasis) &&
+					hasNoCustomMeta(pat) &&
+					++state.leafCount <= state.maxLeaves
+				) {
+					const elBasisLeaf = emitLeafPair(
+						elPath,
+						elPre,
+						elVar,
+						elBasisSite.code,
+						elBasisSite.description
+					)
+					const patLeaf = emitLeafPair(
+						elPath,
+						elPre,
+						elVar,
+						patSite.code,
+						patSite.description
+					)
+					elBody = {
+						collect: `if (!(${elBasisCond})) ${elBasisLeaf.collect} else ${patLeaf.collect}`,
+						summarize: `if (!(${elBasisCond})) ${elBasisLeaf.summarize} else ${patLeaf.summarize}`
+					}
+				}
+			} else {
+				elBody = emitNode(
+					elNode,
+					elVar,
+					elPath,
+					elPre,
+					state,
+					depth + 1,
+					undefined,
+					!!elGuard
+				)
+			}
 			if (!elBody) return undefined
 
 			const basisLeaf = emitLeafPair(
@@ -517,6 +564,14 @@ const emitNode = (
 				:	basisLeaf.summarize
 			const initIdx = startVar ?? "0"
 			const peelStart = !!(startVar && allowsElName && state.leafCount <= 12)
+			const startCollectBody =
+				refinedPatternEl ?
+					`if (runtime.rejects(${allowsElName}, ${elVar})) { ${elBody.collect} }`
+				:	elBody.collect
+			const startSummarizeBody =
+				refinedPatternEl ?
+					`if (runtime.rejects(${allowsElName}, ${elVar})) { const ${preVar} = ${preVarInit}; ${elBody.summarize} }`
+				:	`const ${preVar} = ${preVarInit}; ${elBody.summarize}`
 			const guardCond =
 				elGuard ?
 					startVar && !peelStart ?
@@ -525,13 +580,13 @@ const emitNode = (
 				:	undefined
 			const collectLoop =
 				peelStart ?
-					`if (${startVar} < ${v}.length) { { const ${idxVar} = ${startVar}; const ${elVar} = ${v}[${idxVar}]; ${elBody.collect} } for (let ${idxVar} = ${startVar} + 1; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (!(${elGuard})) { ${elBody.collect} } } }`
+					`if (${startVar} < ${v}.length) { { const ${idxVar} = ${startVar}; const ${elVar} = ${v}[${idxVar}]; ${startCollectBody} } for (let ${idxVar} = ${startVar} + 1; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (!(${elGuard})) { ${elBody.collect} } } }`
 				: guardCond ?
 					`for (let ${idxVar} = ${initIdx}; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (${guardCond}) { ${elBody.collect} } }`
 				:	`for (let ${idxVar} = ${initIdx}; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; ${elBody.collect} }`
 			const summarizeLoop =
 				peelStart ?
-					`if (${startVar} < ${v}.length) { { const ${idxVar} = ${startVar}; const ${elVar} = ${v}[${idxVar}]; const ${preVar} = ${preVarInit}; ${elBody.summarize} } for (let ${idxVar} = ${startVar} + 1; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (!(${elGuard})) { const ${preVar} = ${preVarInit}; ${elBody.summarize} } } }`
+					`if (${startVar} < ${v}.length) { { const ${idxVar} = ${startVar}; const ${elVar} = ${v}[${idxVar}]; ${startSummarizeBody} } for (let ${idxVar} = ${startVar} + 1; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (!(${elGuard})) { const ${preVar} = ${preVarInit}; ${elBody.summarize} } } }`
 				: guardCond ?
 					`for (let ${idxVar} = ${initIdx}; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; if (${guardCond}) { const ${preVar} = ${preVarInit}; ${elBody.summarize} } }`
 				:	`for (let ${idxVar} = ${initIdx}; ${idxVar} < ${v}.length; ${idxVar}++) { const ${elVar} = ${v}[${idxVar}]; let ${preVar} = ""; ${elBody.summarize} }`

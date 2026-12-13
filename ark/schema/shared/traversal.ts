@@ -928,7 +928,34 @@ const maxShortAsciiLength = 12
 const minSwarLength = 256
 // 4 bytes below buffer size (16384) so written === len implies read === len
 const swarChunkBytes = 16380
+const swarWasmChunkBytes = 65532
 const swarSignMask = 0x80808080 | 0
+
+// 259-byte WebAssembly SIMD128 ASCII range scanner:
+// (memory (export "m") 1)
+// (func (export "f") (param $len i32) (param $lo i32) (param $span i32) (result i32))
+// returns 1 iff every byte in m[0..len-1] satisfies (byte - lo) u<= span,
+// using 64-byte unrolled v128 i8x16.sub + i8x16.gt_u loops with early exit
+const swarWasmBytes = /* @__PURE__ */ new Uint8Array([
+	0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 1, 96, 3, 127, 127, 127, 1, 127, 3, 2, 1,
+	0, 5, 3, 1, 0, 1, 7, 9, 2, 1, 109, 2, 0, 1, 102, 0, 0, 10, 218, 1, 1, 215, 1,
+	2, 2, 127, 2, 123, 32, 1, 253, 15, 33, 5, 32, 2, 253, 15, 33, 6, 32, 0, 65,
+	64, 79, 4, 64, 32, 0, 65, 63, 107, 33, 4, 3, 64, 32, 3, 253, 0, 0, 0, 32, 5,
+	253, 113, 32, 6, 253, 40, 32, 3, 253, 0, 0, 16, 32, 5, 253, 113, 32, 6, 253,
+	40, 253, 80, 32, 3, 253, 0, 0, 32, 32, 5, 253, 113, 32, 6, 253, 40, 253, 80,
+	32, 3, 253, 0, 0, 48, 32, 5, 253, 113, 32, 6, 253, 40, 253, 80, 253, 83, 4,
+	64, 65, 0, 15, 11, 32, 3, 65, 64, 106, 34, 3, 32, 4, 73, 13, 0, 11, 11, 32, 3,
+	65, 16, 106, 32, 0, 77, 4, 64, 32, 0, 65, 15, 107, 33, 4, 3, 64, 32, 3, 253,
+	0, 0, 0, 32, 5, 253, 113, 32, 6, 253, 40, 253, 83, 4, 64, 65, 0, 15, 11, 32,
+	3, 65, 16, 106, 34, 3, 32, 4, 73, 13, 0, 11, 11, 32, 3, 32, 0, 73, 4, 64, 3,
+	64, 32, 3, 45, 0, 0, 32, 1, 107, 32, 2, 75, 4, 64, 65, 0, 15, 11, 32, 3, 65,
+	1, 106, 34, 3, 32, 0, 73, 13, 0, 11, 11, 65, 1, 11
+])
+
+type SwarWasmExports = {
+	m: WebAssembly.Memory
+	f: (len: number, lo: number, span: number) => number
+}
 
 type RepeatedPlan = {
 	sticky: RegExp
@@ -1025,9 +1052,37 @@ let swarScan: SwarChunkScanner | undefined
 
 const initSwarScan = (): SwarChunkScanner => {
 	const te = new TextEncoder()
+	if (typeof WebAssembly === "object") {
+		try {
+			const exports: SwarWasmExports = new WebAssembly.Instance(
+				new WebAssembly.Module(swarWasmBytes)
+			).exports as never
+			const mem = new Uint8Array(exports.m.buffer)
+			const scanWasm = exports.f
+			const scanChunk = (
+				s: string,
+				len: number,
+				lo: number,
+				span: number
+			): boolean =>
+				// with len <= 65532 and 65536-byte memory, written === len proves read === len and ASCII-only
+				te.encodeInto(s, mem).written === len && scanWasm(len, lo, span) === 1
+			return (swarScan = (s, len, lo, hi) => {
+				const span = hi - lo
+				if (len <= swarWasmChunkBytes) return scanChunk(s, len, lo, span)
+				for (let off = 0; off < len; off += swarWasmChunkBytes) {
+					const chunk = s.slice(off, off + swarWasmChunkBytes)
+					if (!scanChunk(chunk, chunk.length, lo, span)) return false
+				}
+				return true
+			})
+		} catch {
+			// fall back to JS Int32Array SWAR under --jitless or strict CSP
+		}
+	}
 	const buf = new Uint8Array(16384)
 	const a = new Int32Array(buf.buffer)
-	return (swarScan = (s, len, lo, hi, loM, hiM) => {
+	const scanChunk: SwarChunkScanner = (s, len, lo, hi, loM, hiM) => {
 		// with len <= 16380 and 16384-byte buf, written === len proves read === len and ASCII-only
 		if (te.encodeInto(s, buf).written !== len) return false
 		const n32 = len >> 2
@@ -1057,6 +1112,14 @@ const initSwarScan = (): SwarChunkScanner => {
 			if (c < lo || c > hi) return false
 		}
 		return true
+	}
+	return (swarScan = (s, len, lo, hi, loM, hiM) => {
+		if (len <= swarChunkBytes) return scanChunk(s, len, lo, hi, loM, hiM)
+		for (let off = 0; off < len; off += swarChunkBytes) {
+			const chunk = s.slice(off, off + swarChunkBytes)
+			if (!scanChunk(chunk, chunk.length, lo, hi, loM, hiM)) return false
+		}
+		return true
 	})
 }
 
@@ -1068,13 +1131,7 @@ const matchesAsciiRangeSwar = (
 	const { lo, hi, loM, hiM } = plan
 	const c0 = data.charCodeAt(0)
 	if (c0 < lo || c0 > hi) return false
-	const scan = swarScan ?? initSwarScan()
-	if (len <= swarChunkBytes) return scan(data, len, lo, hi, loM, hiM)
-	for (let off = 0; off < len; off += swarChunkBytes) {
-		const chunk = data.slice(off, off + swarChunkBytes)
-		if (!scan(chunk, chunk.length, lo, hi, loM, hiM)) return false
-	}
-	return true
+	return (swarScan ?? initSwarScan())(data, len, lo, hi, loM, hiM)
 }
 
 let lastRepeatedPat: RegExp | undefined
