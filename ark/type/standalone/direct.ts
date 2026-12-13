@@ -867,18 +867,19 @@ const writeFusedPropRead = (
 	val: BaseRoot,
 	read: string,
 	target: string,
-	declareConst: boolean
+	declareConst: boolean,
+	fusedChildOf: (value: BaseRoot) => string
 ): string => {
 	const prefix = declareConst ? "const " : ""
 	if (isNumericParseMorph(val))
 		return `${prefix}${target} = runtime.tryParseNumeric(${read}); if (${target} !== ${target}) return runtime.dDis;`
 	if (val.tfs) {
-		const ref = readDirectHot(js, val)
 		if (isDirectChildStripArr(val)) {
+			const ref = readDirectHot(js, val)
 			const tmp = `_${target.replace(/\W/g, "")}`
 			return `const ${tmp} = ${read}; if (!Array.isArray(${tmp}) || Object.getPrototypeOf(${tmp}) !== Array.prototype || !${ref}(${tmp})) return runtime.dDis; ${prefix}${target} = Array.prototype.slice.call(${tmp});`
 		}
-		return `${prefix}${target} = ${ref}.f(${read}); if (${target} === runtime.dDis) return runtime.dDis;`
+		return `${prefix}${target} = ${fusedChildOf(val)}(${read}); if (${target} === runtime.dDis) return runtime.dDis;`
 	}
 	return `${prefix}${target} = ${read}; if (${writeFusedCheck(js, val, target)}) return runtime.dDis;`
 }
@@ -913,6 +914,17 @@ const writeDirectDelFused = (
 			if (optSplitIdx === -1) optSplitIdx = i
 		}
 	}
+	const childFns = new Map<string, string>()
+	const fusedChildOf = (value: BaseRoot): string => {
+		const ref = readDirectHot(js, value)
+		let name = childFns.get(ref)
+		if (!name) childFns.set(ref, (name = `_f${childFns.size}`))
+		return name
+	}
+	const wrapChildFns = (fn: string): string =>
+		childFns.size ?
+			`((${[...childFns.values()].join(", ")}) => ${fn})(${[...childFns.keys()].map(r => `${r}.f`).join(", ")})`
+		:	fn
 	const canSplitSingleOpt =
 		optBeforeLast === 1 &&
 		props.every(p => writeAccess(p.key as string) === `.${p.key as string}`)
@@ -936,11 +948,11 @@ const writeDirectDelFused = (
 				const holds = writeDirectHolds(prop)
 				if (isDirectChildStripArr(prop.value)) {
 					tailWrites.push(
-						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r.${key}`, false)} }`
+						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r.${key}`, false, fusedChildOf)} }`
 					)
 				} else {
 					tailWrites.push(
-						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true)} r.${key} = ${v}; }`
+						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true, fusedChildOf)} r.${key} = ${v}; }`
 					)
 				}
 				continue
@@ -948,13 +960,15 @@ const writeDirectDelFused = (
 			if (!prop.is("optional")) {
 				if (!failsUndefined(prop.value))
 					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
-				stmts.push(writeFusedPropRead(js, prop.value, read, v, true))
+				stmts.push(
+					writeFusedPropRead(js, prop.value, read, v, true, fusedChildOf)
+				)
 			} else {
 				const holds = writeDirectHolds(prop)
 				const defLit = writeLiteral(js, prop.default)
 				stmts.push(`let ${v} = ${defLit};`)
 				stmts.push(
-					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false)} }`
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false, fusedChildOf)} }`
 				)
 			}
 			if (i < optSplitIdx) preLit.push(`${key}: ${v}`)
@@ -968,7 +982,8 @@ const writeDirectDelFused = (
 			optProp.value,
 			`d.${optKey}`,
 			optV,
-			true
+			true,
+			fusedChildOf
 		)
 		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
 		const withoutOpt = [...preLit, ...postLit].join(", ")
@@ -976,7 +991,7 @@ const writeDirectDelFused = (
 			tailWrites.length ?
 				`let r; if (${optHolds}) { ${optCheck} r = { ${withOpt} }; } else { r = { ${withoutOpt} }; } ${tailWrites.join(" ")} return r;`
 			:	`if (${optHolds}) { ${optCheck} return { ${withOpt} }; } return { ${withoutOpt} };`
-		return `d => { ${stmts.join(" ")} ${finish} }`
+		return wrapChildFns(`d => { ${stmts.join(" ")} ${finish} }`)
 	}
 	let hasOptNoDef = false
 	for (let i = 0; i < props.length; i++) {
@@ -989,7 +1004,9 @@ const writeDirectDelFused = (
 		if (!prop.is("optional")) {
 			if (!failsUndefined(prop.value))
 				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
-			stmts.push(writeFusedPropRead(js, prop.value, read, v, true))
+			stmts.push(
+				writeFusedPropRead(js, prop.value, read, v, true, fusedChildOf)
+			)
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
 		} else if (prop.hasDef()) {
@@ -997,7 +1014,7 @@ const writeDirectDelFused = (
 			const defLit = writeLiteral(js, prop.default)
 			stmts.push(`let ${v} = ${defLit};`)
 			stmts.push(
-				`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false)} }`
+				`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false, fusedChildOf)} }`
 			)
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
@@ -1006,18 +1023,22 @@ const writeDirectDelFused = (
 			const holds = writeDirectHolds(prop)
 			if (isDirectChildStripArr(prop.value)) {
 				writes.push(
-					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r${access}`, false)} }`
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r${access}`, false, fusedChildOf)} }`
 				)
 			} else {
 				writes.push(
-					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true)} r${access} = ${v}; }`
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true, fusedChildOf)} r${access} = ${v}; }`
 				)
 			}
 		}
 	}
 	if (!writes.length)
-		return `d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
-	return `d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
+		return wrapChildFns(
+			`d => { ${stmts.join(" ")} return { ${literal.join(", ")} }; }`
+		)
+	return wrapChildFns(
+		`d => { ${stmts.join(" ")} const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r; }`
+	)
 }
 
 const writeDirectDelFn = (
@@ -1496,7 +1517,7 @@ const writeDirectShape = (
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
 			const fusedArr =
 				element.tfs && hasDirectFused(element) ?
-					`d => { if (!Array.isArray(d)) return runtime.dDis; const len = d.length; if (!len) return ${deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"}; const out = ${deletes && failsUndefined(element) ? "new Array(len)" : "Array.prototype.slice.call(d)"}; const ef = ${elRef}.f; for (let i = 0; i < len; i++) { const v = ef(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
+					`(ef => d => { if (!Array.isArray(d)) return runtime.dDis; const len = d.length; if (!len) return ${deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"}; const out = ${deletes && failsUndefined(element) ? "new Array(len)" : "Array.prototype.slice.call(d)"}; for (let i = 0; i < len; i++) { const v = ef(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; })(${elRef}.f)`
 				:	undefined
 			if (!directTransformFlags(element) && !deletes)
 				return writeCall("dArrLT", loop, elRef, fusedArr)
