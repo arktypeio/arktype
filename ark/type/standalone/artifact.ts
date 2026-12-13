@@ -3404,31 +3404,36 @@ return namespace`
 			const Traversal = refOf("Traversal")
 			const local = !Traversal.startsWith("runtime.")
 			if (canFuse && !root.allowsCtx) {
-				const failCall = `${refOf("applyRejected")}(node, data, ${refOf("config")}, onFail, ${Traversal})`
+				const compact = asValidator && !this.baking.defers && !appliesErrors
+				const args = compact ? `[${shape}.allows, ${shape}]` : shape
+				const head =
+					compact ? `[, node]${unconfigured ? "" : ", onFail"}` : "node"
+				const sig = compact ? "(data, ...args)" : "(data, onFail)"
+				const failCall =
+					compact ?
+						`runtime.applyRejectedCall(node, data, args[0], args[1], ${unconfigured ? "null" : "onFail"}, ${Traversal})`
+					:	`${refOf("applyRejected")}(node, data, ${refOf("config")}, onFail, ${Traversal})`
+				const finish = (
+					params: string,
+					applyExpr: string
+				): [string | RootApplier, string, boolean] => {
+					const applier = { params, apply: applyExpr, args, local }
+					return compact ?
+							[this.emitApplier({ ...applier, readsAllows }), args, true]
+						:	[applier, `${shape}.allows`, false]
+				}
 				if (isNumericParseMorph(root)) {
-					return [
-						{
-							params: "node, _tryNum = runtime.tryParseNumeric",
-							apply: `(data, onFail) => { const out = _tryNum(data); return out === out ? out : ${failCall} }`,
-							args: shape,
-							local
-						},
-						`${shape}.allows`,
-						false
-					]
+					return finish(
+						`${head}, _tryNum = runtime.tryParseNumeric`,
+						`${sig} => { const out = _tryNum(data); return out === out ? out : ${failCall} }`
+					)
 				}
 				const fused = writeDefaultFused(root)
 				if (fused) {
-					return [
-						{
-							params: `node, fused = ${fused}, _dDis = runtime.dDis`,
-							apply: `(data, onFail) => { const out = fused(data); return out !== _dDis ? out : node.allows(data) ? node.tTransform(data) : ${failCall} }`,
-							args: shape,
-							local
-						},
-						`${shape}.allows`,
-						false
-					]
+					return finish(
+						`${head}, fused = ${fused}, _dDis = runtime.dDis`,
+						`${sig} => { const out = fused(data); return out !== _dDis ? out : node.allows(data) ? node.tTransform(data) : ${failCall} }`
+					)
 				}
 			}
 			return [
@@ -3459,28 +3464,31 @@ return namespace`
 				selfTreeFastPathOf(root)
 			:	undefined
 		if (selfTree) {
-			return [
-				{
-					params: [
-						"node",
-						...reads,
-						...(/\bTransformErrors\b/.test(apply) ?
-							[
-								`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`
-							]
-						:	[]),
-						...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
-						"_ip = runtime.inProgress",
-						`fastTree = ${selfTree}`
-					].join(", "),
-					apply: `((fallback => (data, onFail) => (!_ip.cyclic && fastTree(data)) ? data : fallback(data, onFail))(${apply}))`,
-					args: shape,
-					local: !refOf("Traversal").startsWith("runtime."),
-					ownsCalls: true
-				},
-				`${shape}.allows`,
-				false
-			]
+			const compact = !this.baking.defers
+			const args = compact ? `[${shape}.allows, ${shape}]` : shape
+			const applier: RootApplier = {
+				params: [
+					compact ? `[, node]${unconfigured ? "" : ", onFail"}` : "node",
+					...reads,
+					...(/\bTransformErrors\b/.test(apply) ?
+						[`TransformErrors = ${this.emit(rootApplyRuntime.TransformErrors)}`]
+					:	[]),
+					...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
+					"_ip = runtime.inProgress",
+					`fastTree = ${selfTree}`
+				].join(", "),
+				apply: `((fallback => ${
+					compact ?
+						`(data, ...args) => (!_ip.cyclic && fastTree(data)) ? data : fallback(data, args[0] ? runtime.pipedInto(args[0]) : args[1] !== undefined ? args[1] : ${unconfigured ? "null" : "onFail"})`
+					:	"(data, onFail) => (!_ip.cyclic && fastTree(data)) ? data : fallback(data, onFail)"
+				})(${apply}))`,
+				args,
+				local: !refOf("Traversal").startsWith("runtime."),
+				ownsCalls: true
+			}
+			return compact ?
+					[this.emitApplier({ ...applier, readsAllows }), args, true]
+				:	[applier, `${shape}.allows`, false]
 		}
 		// read as defaults, since minifiers inline a call that only takes node
 		return [

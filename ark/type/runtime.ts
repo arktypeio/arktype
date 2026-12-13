@@ -9,6 +9,7 @@ import type {
 
 import {
 	allowsInBranchBy,
+	applyRejected,
 	ArkErrors,
 	codedIssue,
 	defineProperty,
@@ -516,6 +517,24 @@ export const pipedIntoUndetailed = (
 	}
 	return errors
 }
+
+export const applyRejectedCall = (
+	node: any,
+	data: unknown,
+	pipedFromCtx: Traversal | undefined,
+	callOnFail: FailHandler | null | undefined,
+	onFail: FailHandler | null,
+	Ctx: new (data: unknown, config: typeof runtimeConfig) => InternalTraversal
+): unknown =>
+	applyRejected(
+		node,
+		data,
+		runtimeConfig,
+		pipedFromCtx ? pipedInto(pipedFromCtx)
+		: callOnFail !== undefined ? callOnFail
+		: onFail,
+		Ctx
+	)
 
 // a non-compact root apply's validator, declaring only data
 export const callingRootApply = ((

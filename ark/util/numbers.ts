@@ -183,12 +183,13 @@ const parseNumericSlow = (v: string): number => {
 export const tryParseNumeric = (v: unknown): number => {
 	if (typeof v !== "string") return NaN
 	const len = v.length
+	if (len === 0) return NaN
 	const code = v.charCodeAt(0)
 	if (len === 1) {
 		const d = code - 48
-		return d >= 0 && d <= 9 ? d : NaN
+		return d >>> 0 < 10 ? d : NaN
 	}
-	if (code > 48 && code <= 57 && len <= 15) {
+	if ((code - 49) >>> 0 < 9 && len <= 15) {
 		let n = code - 48
 		const d1 = v.charCodeAt(1) - 48
 		if (d1 >>> 0 > 9) return parseNumericSlow(v)
@@ -209,7 +210,7 @@ export const tryParseNumeric = (v: unknown): number => {
 		}
 		return n
 	}
-	return len ? parseNumericSlow(v) : NaN
+	return parseNumericSlow(v)
 }
 
 export const numberLikeMatcher = /^-?\d*\.?\d*$/
