@@ -1235,32 +1235,46 @@ export const applyNodeErrors = (
 	Ctx: new (data: unknown, config: unknown) => ArkErrors | InternalTraversal
 ): unknown => applyErrors(node.tApply, data, config, onFail, Ctx)
 
+type UnreadApply = CompactApply & { _x?: 1; _s?: () => boolean }
+type UnreadSummaryState = {
+	_x: string | undefined
+	_s: string | undefined
+}
+type UnreadSummaryCtx = FailureContext & Partial<UnreadSummaryState>
+
 // a root array's Apply from i, the first element `allows` rejected
-const elementsFrom =
-	(
-		allows: (data: unknown) => boolean,
-		apply: CompactApply,
-		i: number,
-		data: readonly unknown[]
-	): CompactApply =>
-	(_, ctx) => {
-		const path =
-			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] })._p ??
-			(ctx as { _p?: PropertyKey[]; path?: PropertyKey[] }).path!
-		path.push(i)
+const elementsFrom = (
+	allows: (data: unknown) => boolean,
+	apply: CompactApply,
+	i: number,
+	data: readonly unknown[]
+): CompactApply => {
+	const fn: UnreadApply = (_, ctx) => {
+		const u = ctx as UnreadSummaryCtx
+		const p =
+			u._x === undefined ?
+				((ctx as ContextPath)._p ?? (ctx as ContextPath).path!)
+			:	undefined
+		if (p) p.push(i)
+		else u._x = `[${i}]`
 		const firstOk = apply(data[i], ctx)
-		path.pop()
+		if (p) p.pop()
 		if (!firstOk) return false
-		for (let j = i + 1; j < data.length; j++) {
+		for (let j = i + 1, n = data.length; j < n; j++) {
 			if (!allows(data[j])) {
-				path.push(j)
+				if (p) p.push(j)
+				else u._x = `[${j}]`
 				const ok = apply(data[j], ctx)
-				path.pop()
+				if (p) p.pop()
 				if (!ok) return false
 			}
 		}
 		return true
 	}
+	const a = apply as UnreadApply
+	if (a._x || a._s?.()) fn._x = 1
+	return fn
+}
 
 export const applyElements = (
 	allows: (data: unknown) => boolean,
@@ -1307,29 +1321,61 @@ const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
 // or issue. Each is about 8ns, nearly half of finding Moltar's one issue
 const emptyList = <t>(): t[] => new Array<t>()
 
+const addUnreadSummary = (
+	u: UnreadSummaryState,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string
+): void => {
+	const pre = u._x!
+	const text =
+		message !== undefined ? message
+		: expected !== undefined ?
+			code === "required" ?
+				`must be ${expected} (was missing)`
+			:	"must be " + expected
+		:	messageOf({ code })
+	u._s +=
+		(u._s ? "\n" : "") +
+		(pre ?
+			(
+				message !== undefined &&
+				!(message === "is invalid" && expected === "valid") &&
+				!message.startsWith(messageOf({ code, expected }))
+			) ?
+				pre + ": " + text
+			:	pre + " " + text
+		:	text)
+}
+
 // Errors of a class no build wrote to find its issues once read, as an
 // unbundled runtime's or another build's: a class beside it that does, its
 // prototype the errors', built with what finds them as the class itself is
 // where a build wrote it to
 const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
-	const stop = (new Ctx() as { [stopKey]?: number })[stopKey] ? 1 : 0
+	const sample = new Ctx() as { [stopKey]?: number; failFast?: boolean }
+	const stop = stopsAtFirst || sample[stopKey] || sample.failFast ? 1 : 0
 	// its own context, as errors a build writes to wait are: finding its
 	// issues into errors of Ctx would build those and their arrays too
 	class Unread {
 		// named as the fields of errors written to wait are
-		declare _a: CompactApply
+		declare _a: UnreadApply
 		declare _d: unknown
 		declare _f: ArkIssue[] | undefined
 		declare _p: PropertyKey[] | undefined
 		declare _1: WrittenIssue | undefined
+		declare _s: string | undefined
+		declare _x: string | undefined
 		declare [stopKey]: number
 
-		constructor(data: unknown, config: unknown, apply: CompactApply) {
+		constructor(data: unknown, config: unknown, apply: UnreadApply) {
 			this._a = apply
 			this._d = data
 			this._f = undefined
 			this._p = undefined
 			this._1 = undefined
+			this._s = undefined
+			this._x = undefined
 			this[stopKey] = stop
 		}
 
@@ -1343,6 +1389,18 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 					this._e(this._d, "predicate", "valid", "is invalid")
 			}
 			return this._f
+		}
+
+		get summary(): string {
+			if (this._s !== undefined) return this._s
+			if (!this._f && this._a._x) {
+				this._s = ""
+				this._x = ""
+				this._a(this._d, this as never)
+				this._x = undefined
+				return (this._s = this._s || "is invalid")
+			}
+			return (this._s = Reflect.get(Ctx.prototype, "summary", this))
 		}
 
 		// read by errors stopping where they're told to, of any class
@@ -1359,14 +1417,16 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 			message?: string,
 			text?: SiteContext["text"]
 		): true | undefined {
+			if (this._x !== undefined) {
+				addUnreadSummary(this, code, expected, message)
+				return stopsAtFirst || (this[stopKey] ? true : undefined)
+			}
 			const p = this._p!
 			const path =
 				p.length === 0 ? []
 				: p.length === 1 ? [p[0]]
 				: p.length === 2 ? [p[0], p[1]]
 				: p.length === 3 ? [p[0], p[1], p[2]]
-				: p.length === 4 ? [p[0], p[1], p[2], p[3]]
-				: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
 				: p.slice()
 			const issue: ArkIssue = { code, path, data, expected, message }
 			const list = this._f
@@ -1413,7 +1473,11 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	const seed = new Unread(0, 0, () => true)
 	seed._f = emptyList<ArkIssue>()
 	seed._p = emptyList<PropertyKey>()
+	seed._s = ""
+	seed._x = "a"
 	seed[stopKey] = 1
+	seed._e(0, "domain", "", undefined)
+	seed._x = undefined
 	seed._e(0, "domain", "", undefined)
 	seed._e("", "domain", undefined, "")
 	seed._f[0].message = ""

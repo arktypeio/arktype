@@ -44,7 +44,11 @@ import { failsBranches, stops, unreadCallErrors } from "./runtime.ts"
 
 export { hasOwn }
 
-type DirectErrorApply = (data: any, ctx: any, msg?: string) => boolean
+type DirectErrorApply = {
+	(data: any, ctx: any, msg?: string): boolean
+	/** 1 when eligible for direct prefix-string summary without allocating _p/_f */
+	_x?: 1 | undefined
+}
 
 /** a Direct allows-convention check; c is either a failure ctx (error mode) or msg (allows/probe mode) */
 export interface DirectCheck {
@@ -77,6 +81,8 @@ export interface DirectCheck {
 	_hi?: number | undefined
 	/** lower bound for inline strRange/numRange checks */
 	_lo?: number | undefined
+	/** 1 when wrapped by dClosed */
+	_cl?: 1 | undefined
 }
 
 type DirectDefaultWrite = (data: any, ctx?: any) => unknown
@@ -140,7 +146,7 @@ type ObjOp = readonly [
 	...extra: any[]
 ]
 
-type ObjPlan = ObjOp[] & { p?: 1 }
+type ObjPlan = ObjOp[] & { p?: 1; _d?: string[] }
 
 type ProbeState = [
 	box: any,
@@ -184,8 +190,9 @@ const un = ((f: any): DirectCheck => f._ ?? f.allows ?? f) satisfies Fn
 
 const errCount = (ctx: any): number => ctx.errN ?? ctx._.length
 
-// the path a ctx is at: issues' _p, or a Traversal's path
-const pathOf = (ctx: any): PropertyKey[] => ctx._p ?? ctx.path
+// the path a ctx is at: issues' _p, or a Traversal's path (skipped in direct summary mode)
+const pathOf = (ctx: any): PropertyKey[] =>
+	ctx._p ?? (ctx._x === undefined ? ctx.path : undefined)
 
 const isStop = (ctx: any): boolean => !!(stopsAtFirst || ctx.failFast)
 
@@ -299,6 +306,43 @@ const primOf = (callee: string | undefined): DirectCheck | undefined => {
 		primById[name] ??
 		(name.charCodeAt(0) === 95 ? primById[name.slice(1)] : undefined)
 	)
+}
+
+// registered by dCallErrors / dAsEl so bundles without unread errors tree-shake prefix formatting
+let dotKeyFn: ((k: string) => string) | undefined
+let pushX: ((ctx: any, k: string, dot?: string) => void) | undefined
+
+const initX = (): void => {
+	if (dotKeyFn) return
+	const dk = (k: string): string =>
+		/^[$_a-z][\w$]*$/i.test(k) ? "." + k : `[${JSON.stringify(k)}]`
+	let uKey = ""
+	let uDotSeg = ""
+	dotKeyFn = dk
+	pushX = (ctx, k, dot) => {
+		const prev: string = ctx._x
+		const seg = dot ?? (k === uKey ? uDotSeg : ((uKey = k), (uDotSeg = dk(k))))
+		ctx._x =
+			prev ? prev + seg
+			: seg.charCodeAt(0) === 46 ? k
+			: seg
+	}
+}
+
+const failUndec = (
+	data: any,
+	k: string,
+	removed: string,
+	ctx: any,
+	path: PropertyKey[]
+): boolean => {
+	const prev = ctx._x
+	if (prev === undefined) path.push(k)
+	else pushX!(ctx, k)
+	const stop = ctx._e(data[k], "undeclared", removed)
+	if (prev === undefined) path.pop()
+	else ctx._x = prev
+	return !!stop
 }
 
 // single self-contained engine factory so runtimeCyclesOf sees zero top-level cycles
@@ -435,16 +479,18 @@ const engine = /* @__PURE__ */ (() => {
 		const ext = Object.isExtensible(fn)
 		if (ext) fn._o = out
 		else plans.set(fn, out)
+		const dots = dotKeyFn ? (out._d = [] as string[]) : undefined
 		let pure = 1
 		for (const op of out as any[]) {
+			if (dots) dots.push(dotKeyFn!(op[0]))
 			const f = op[2]
-			if (f & 8) pure = 0
+			if (f & 8 || (f & 16 && op[6])) pure = 0
 			const t = f & 64 ? f & 48 && op[3] : op[1]
 			if (!t) pure = 0
 			else {
 				const raw = t._sub ?? t
 				let rp = isPure(raw)
-				if (!rp && isObj(raw) && !raw._o && !plans.has(raw)) {
+				if (!rp && (isObj(raw) || raw._cl) && !raw._o && !plans.has(raw)) {
 					o(raw)
 					rp = isPure(raw)
 				}
@@ -493,7 +539,7 @@ const engine = /* @__PURE__ */ (() => {
 
 	const failOp = (
 		op: ObjOp,
-		k: string,
+		dot: string | undefined,
 		data: any,
 		v: unknown,
 		miss: boolean,
@@ -501,48 +547,45 @@ const engine = /* @__PURE__ */ (() => {
 		ctx: any,
 		path: PropertyKey[]
 	): boolean => {
+		const k = op[0]
 		const t: any = op[1]
 		const f = op[2]
-		path.push(k)
+		const prev = ctx._x
+		if (prev === undefined) path.push(k)
+		else pushX!(ctx, k, dot)
 		let ok: boolean
 		if (f & 64) ok = t(miss ? data : v, ctx, undefined, miss, op)
-		else if (miss || (ktag && ktag < 5) || (f & 128 && t._u)) {
-			const u = !miss && !ktag ? t._u : undefined
-			const dom = u?.[2] && typeof v !== "string"
-			ok = !ctx._e(
-				miss ? data : v,
-				miss ? "required"
-				: ktag ? primCodeOf(ktag)
-				: dom ? "domain"
-				: u![0],
-				miss ? (t.m ?? t.d ?? "an object")
-				: ktag ? primDesc[ktag]
-				: dom ? u![2]
-				: u![1],
-				miss ? (op[3] ?? t.s)
-				: f & 12 ? op[4]
-				: op[3]
-			)
-		} else {
+		else if (miss)
+			ok = !ctx._e(data, "required", t.m ?? t.d ?? "an object", op[3] ?? t.s)
+		else {
 			const m = f & 12 ? op[4] : op[3]
-			const sub = !t.t ? planOf(t) : undefined
-			ok =
-				sub ? !!ao(sub, v, ctx, m)
-				: !t.t && t.e ? t.e(v, ctx, m)
-				: d(t, v, ctx, m, 1)
+			let u: any
+			if (ktag && ktag < 5) ok = !ctx._e(v, primCodeOf(ktag), primDesc[ktag], m)
+			else if (f & 128 && (u = t._u)) {
+				const dom = u[2] && typeof v !== "string"
+				ok = !ctx._e(v, dom ? "domain" : u[0], dom ? u[2] : u[1], m)
+			} else {
+				const sub = !t.t && planOf(t)
+				ok =
+					sub ? !!ao(sub, v, ctx, m)
+					: !t.t && t.e ? t.e(v, ctx, m)
+					: d(t, v, ctx, m, 1)
+			}
 		}
-		path.pop()
+		if (prev === undefined) path.pop()
+		else ctx._x = prev
 		return ok
 	}
 
 	const aoTail = (
-		ops: readonly ObjOp[],
+		ops: ObjPlan,
 		data: any,
 		ctx: any,
 		path: PropertyKey[],
 		i: number,
 		removed?: string
 	): boolean | 2 => {
+		const dots = ops._d
 		for (const len = ops.length; i < len; i++) {
 			const op = ops[i]
 			const k = op[0]
@@ -559,13 +602,14 @@ const engine = /* @__PURE__ */ (() => {
 				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
 			)
 				continue
-			if (!failOp(op, k, data, v, miss, ktag, ctx, path)) return false
+			if (!failOp(op, dots && dots[i], data, v, miss, ktag, ctx, path))
+				return false
 		}
 		return rejectsKeys && removed ? 2 : true
 	}
 
 	const ao = (
-		ops: readonly ObjOp[],
+		ops: ObjPlan,
 		data: any,
 		ctx: any,
 		msg?: string,
@@ -575,6 +619,7 @@ const engine = /* @__PURE__ */ (() => {
 			return !ctx._e(data, "domain", "an object", msg)
 		const path = pathOf(ctx)
 		const len = ops.length
+		const dots = ops._d
 		let i = 0
 		// an array's for..in has no enum cache, and once one is walked here
 		// data[k] below deopts on every plain object after it, ~300 times: a
@@ -583,17 +628,16 @@ const engine = /* @__PURE__ */ (() => {
 		if (!Array.isArray(data)) {
 			for (const k in data) {
 				if (i >= len) {
-					if (!rejectsKeys || !removed) break
-					if (!hasOwn(data, k)) continue
-					path.push(k)
-					const stop = ctx._e(data[k], "undeclared", removed)
-					path.pop()
-					if (stop) return false
-					continue
+					if (rejectsKeys && removed) {
+						if (hasOwn(data, k) && failUndec(data, k, removed, ctx, path))
+							return false
+						continue
+					}
+					break
 				}
 				const op = ops[i]
 				if (k !== op[0]) break
-				i++
+				const idx = i++
 				const t: any = op[1]
 				const f = op[2]
 				const ktag = f >> 9
@@ -604,7 +648,8 @@ const engine = /* @__PURE__ */ (() => {
 					: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
 				)
 					continue
-				if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
+				if (!failOp(op, dots && dots[idx], data, v, false, ktag, ctx, path))
+					return false
 			}
 		}
 		return i === len ? true : aoTail(ops, data, ctx, path, i, removed)
@@ -638,6 +683,7 @@ export const dClosed = ((
 	const removed = desc === 1 ? "removed" : desc
 	let ops: ObjPlan | undefined
 	let ks: Set<string> | undefined
+	fn._cl = 1
 	fn.e = (data, ctx, msg) => {
 		const list = (ops ??= engine.o(fn))
 		const res = engine.ao(list, data, ctx, msg, removed)
@@ -645,11 +691,12 @@ export const dClosed = ((
 		const keys = (ks ??= new Set(list.map(op => op[0])))
 		const path = pathOf(ctx)
 		for (const k in data) {
-			if (!hasOwn(data, k) || keys.has(k)) continue
-			path.push(k)
-			const stop = ctx._e(data[k], "undeclared", removed)
-			path.pop()
-			if (stop) return false
+			if (
+				hasOwn(data, k) &&
+				!keys.has(k) &&
+				failUndec(data, k, removed, ctx, path)
+			)
+				return false
 		}
 		return true
 	}
@@ -673,12 +720,9 @@ export const dErrors = (
 // a check calling no user code reports only into its errors, so its issues
 // wait until they're read, as a speed build's do: a call leaving them unread
 // walks nothing, and firstIssue walks only to the first
-const errWraps = /* @__PURE__ */ new WeakMap<
-	DirectCheck,
-	(d: unknown, ctx: any) => boolean
->()
+const errWraps = /* @__PURE__ */ new WeakMap<DirectCheck, DirectErrorApply>()
 let lastErrCheck: DirectCheck | undefined
-let lastErrWrap: ((d: unknown, ctx: any) => boolean) | undefined
+let lastErrWrap: DirectErrorApply | undefined
 
 export const dCallErrors = (
 	check: DirectCheck,
@@ -695,12 +739,17 @@ export const dCallErrors = (
 		lastErrCheck = check
 		let w = errWraps.get(check)
 		if (!w) {
-			if (check.e) w = check.e
-			else if ((check.m ?? check.d) !== undefined) w = (d, ctx) => check(d, ctx)
+			initX()
+			if (check.e) {
+				w = check.e
+				if (check._cl) engine.o(check)
+			} else if ((check.m ?? check.d) !== undefined)
+				w = (d, ctx) => check(d, ctx)
 			else {
-				let ops: ReturnType<typeof engine.o> | undefined
-				w = (d, ctx) => !!engine.ao(ops ?? (ops = engine.o(check)), d, ctx)
+				const ops = engine.o(check)
+				w = (d, ctx) => !!engine.ao(ops, d, ctx)
 			}
+			if (engine.p(check)) w._x = 1
 			errWraps.set(check, w)
 		}
 		lastErrWrap = w
@@ -779,6 +828,21 @@ export const dAsChecker = ((
 		}
 	}
 	if (description !== undefined) checker.description = description
+	return checker
+}) satisfies Fn
+
+export const dAsEl = ((check: DirectCheck): Checker => {
+	const plainObj = !check.e && !check.t && (check.m ?? check.d) === undefined
+	let ops: ObjPlan | undefined
+	const checker: Checker & { _s?: () => boolean } = (data, ctx) =>
+		plainObj ?
+			!!engine.ao((ops ??= engine.o(check)), data, ctx)
+		:	engine.d(check, data, ctx)
+	checker._s = () => (
+		initX(),
+		plainObj && (ops ??= engine.o(check)),
+		engine.p(check)
+	)
 	return checker
 }) satisfies Fn
 
@@ -1054,8 +1118,8 @@ export const dRep = ((
 		typeof v !== "string" ?
 			!c._e(v, "domain", bDesc, m)
 		:	!rejects(test, v) || !c._e(v, "pattern", desc, m)
-	f.m = missDesc === 1 ? desc : (missDesc ?? "a string")
-	return f
+	f._u = ["pattern", desc, bDesc]
+	return dPure(f, missDesc === 1 ? desc : (missDesc ?? "a string"))
 }) satisfies Fn
 
 // flat string + pattern + keyword predicate (e.g. string.numeric)
@@ -1318,7 +1382,7 @@ const arrCheck = (
 	const path = pathOf(ctx)
 	const nt = !c.t
 	const ktag = nt ? raw._k : 0
-	const co = nt && !raw.e ? engine.g(raw) : undefined
+	const co = nt && !raw.e ? (raw._o ?? engine.g(raw)) : undefined
 	const ce = nt && !co && raw.e
 	if (pure && !hit && !ktag) {
 		for (; i < len; i++) if (!c(d[i])) break
@@ -1329,13 +1393,16 @@ const arrCheck = (
 		const v = d[i]
 		if (ktag ? isK(ktag, v, raw) : pure && len > 2 && i !== firstFail && c(v))
 			continue
-		path.push(i)
+		const prev = ctx._x
+		if (prev === undefined) path.push(i)
+		else ctx._x = prev + `[${i}]`
 		const ok =
 			ktag && ktag < 5 ? !ctx._e(v, primCodeOf(ktag), primDesc[ktag])
 			: co ? !!engine.ao(co, v, ctx)
 			: ce ? ce(v, ctx)
 			: engine.d(c, v, ctx, undefined, 1)
-		path.pop()
+		if (prev === undefined) path.pop()
+		else ctx._x = prev
 		if (!ok) return false
 	}
 	return true
@@ -1353,7 +1420,7 @@ const coldAr: readonly [
 // unbounded nested array loop: kept tiny so TurboFan inlines every array field
 export const dAr = (v: any, el: DirectCheck): boolean => {
 	if (!Array.isArray(v)) return coldAr[0](v, el)
-	for (let i = 0; i < v.length; i++) if (!el(v[i])) return false
+	for (let i = 0, n = v.length; i < n; i++) if (!el(v[i])) return false
 	return true
 }
 
