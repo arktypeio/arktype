@@ -1,5 +1,10 @@
 import { attest, contextualize } from "@ark/attest"
-import { isIso8601Date, iso8601DateMatcher, iso8601Matcher } from "@ark/util"
+import {
+	isIso8601Compact,
+	isIso8601Date,
+	iso8601DateMatcher,
+	iso8601Matcher
+} from "@ark/util"
 import { fromJsonSchema, keywords, type } from "arktype"
 
 contextualize(() => {
@@ -147,6 +152,21 @@ contextualize(() => {
 		attest(IsoDate.allows("-2023-02-29")).equals(false)
 		attest(IsoDate.allows("2023-02-29T10:00-05:00")).equals(false)
 		attest(IsoDate.allows("20230229T1030")).equals(false)
+	})
+
+	it("isIso8601Compact reads the last days of a month as iso8601Matcher does", () => {
+		// its subset's days 29 to 31 are checked without iso8601Structure
+		const pad = (n: number) => `${n}`.padStart(2, "0")
+		for (const year of ["0000", "1900", "2000", "2023", "2024"]) {
+			for (let month = 0; month <= 13; month++) {
+				for (const day of [0, 1, 28, 29, 30, 31, 32]) {
+					for (const time of ["", "T23:59:59.5Z", "T24:00:00"]) {
+						const s = `${year}-${pad(month)}-${pad(day)}${time}`
+						attest([s, isIso8601Compact(s)]).equals([s, iso8601Matcher.test(s)])
+					}
+				}
+			}
+		}
 	})
 
 	it("string.date rejects a day its month doesn't have in either ISO form", () => {

@@ -131,29 +131,38 @@ const isoYearEndDay = (y: number): number =>
 	(y + (y >> 2) - ((y / 100) | 0) + ((y / 400) | 0)) % 7
 
 // a subset of iso8601Matcher, YYYY-MM-DD or with THH:mm:ss, a .fraction and
-// Z, for days every month has: its first test compiles it in ~0.03ms, where
-// iso8601Structure's takes a cold process ~0.4ms
+// Z: its first test compiles it in ~0.03ms, where iso8601Structure's takes a
+// cold process ~0.4ms
 const commonIso8601Subset =
 	/^\d{4}-\d\d-\d\d(?:T\d\d:[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
 
 // exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
 export const isIso8601Compact = (s: string): boolean => {
-	if (
-		commonIso8601Subset.test(s) &&
-		(+s.slice(5, 7) - 1) >>> 0 < 12 &&
-		(+s.slice(8, 10) - 1) >>> 0 < 28 &&
-		!(s.slice(11, 13) > "23")
-	)
-		return true
-	const m = iso8601Structure.exec(s)
-	if (!m) return false
-	const y = +m[2]
+	let m: RegExpExecArray | null | undefined
+	let y: number
+	let mo: number
+	let d: number
+	// a string of the subset with an hour iso8601Matcher reads as one, as it
+	// does any but 24, is one where its month and day are, which it checks
+	// below without iso8601Structure (days 29 to 31 took it 117ns, 17ns here)
+	if (commonIso8601Subset.test(s) && !(s.slice(11, 13) > "23")) {
+		mo = +s.slice(5, 7)
+		d = +s.slice(8, 10)
+		// a day every month has
+		if ((mo - 1) >>> 0 < 12 && (d - 1) >>> 0 < 28) return true
+		y = +s.slice(0, 4)
+	} else {
+		m = iso8601Structure.exec(s)
+		if (!m) return false
+		y = +m[2]
+		mo = +(m[3] || m[5])
+		d = +(m[4] || m[6])
+	}
 	const leap = +(!(y & 3) && (y % 100 > 0 || !(y % 400)))
-	// absent capture groups coerce to NaN, for which `<` and `>` are false
-	const mo = +(m[3] || m[5])
-	const d = +(m[4] || m[6])
-	const w = +m[7]
-	const ord = +m[8]
+	// absent capture groups, as m's are where the subset matched, coerce to
+	// NaN, for which `<` and `>` are false
+	const w = +(m?.[7] as string)
+	const ord = +(m?.[8] as string)
 	return !(
 		mo < 1 ||
 		mo > 12 ||
@@ -162,7 +171,7 @@ export const isIso8601Compact = (s: string): boolean => {
 		w < 1 ||
 		w > 53 ||
 		(w === 53 &&
-			(m[1] === "-" ||
+			(m![1] === "-" ||
 				(isoYearEndDay(y) !== 4 && (!y || isoYearEndDay(y - 1) !== 3)))) ||
 		ord < 1 ||
 		ord > 365 + leap
