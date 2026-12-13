@@ -3143,6 +3143,16 @@ return namespace`
 			isArrow && appliesErrors && !root.allowsCtx ?
 				this.compactPartsOf(root, tfs ? [0, 1, 2] : [0, 1], asValidator)
 			:	[]
+		const canFuse =
+			asValidator &&
+			tfs &&
+			(!hasFailingMorph || pureDefaultMorph) &&
+			!writesInPlace(root, this.baking.mutatesInput) &&
+			!runsNarrow &&
+			!declares(
+				root,
+				node => node.is("predicate") && !raisesNothing(node.predicate)
+			)
 		if (traversals) {
 			// errors that wait are of the class compiled code reports into, and a
 			// build holding one writes its errors to find their issues once read
@@ -3306,16 +3316,7 @@ return namespace`
 						true
 					]
 				}
-				if (
-					tfs &&
-					(!hasFailingMorph || pureDefaultMorph) &&
-					!writesInPlace(root, this.baking.mutatesInput) &&
-					!runsNarrow &&
-					!declares(
-						root,
-						node => node.is("predicate") && !raisesNothing(node.predicate)
-					)
-				) {
+				if (canFuse) {
 					const failCall = `${callErrors}(${apply}, data, args[0], args[1]${
 						unconfigured ? passedCtx && ", null" : ", onFail"
 					}${passedCtx})`
@@ -3401,13 +3402,42 @@ return namespace`
 		const shape = this.shapeOf(root)
 		if (isArrow) {
 			const Traversal = refOf("Traversal")
+			const local = !Traversal.startsWith("runtime.")
+			if (canFuse && !root.allowsCtx) {
+				const failCall = `${refOf("applyRejected")}(node, data, ${refOf("config")}, onFail, ${Traversal})`
+				if (isNumericParseMorph(root)) {
+					return [
+						{
+							params: "node, _tryNum = runtime.tryParseNumeric",
+							apply: `(data, onFail) => { const out = _tryNum(data); return out === out ? out : ${failCall} }`,
+							args: shape,
+							local
+						},
+						`${shape}.allows`,
+						false
+					]
+				}
+				const fused = writeDefaultFused(root)
+				if (fused) {
+					return [
+						{
+							params: `node, fused = ${fused}, _dDis = runtime.dDis`,
+							apply: `(data, onFail) => { const out = fused(data); return out !== _dDis ? out : node.allows(data) ? node.tTransform(data) : ${failCall} }`,
+							args: shape,
+							local
+						},
+						`${shape}.allows`,
+						false
+					]
+				}
+			}
 			return [
 				{
 					params: "node",
 					// a checker's transform is its node's too, as it reads ctx
 					apply: `(data, onFail) => node.allows(data) ? ${strategy === "transform" ? "node.tTransform(data)" : "data"} : ${refOf("applyRejected")}(node, data, ${refOf("config")}, onFail, ${Traversal})`,
 					args: shape,
-					local: !Traversal.startsWith("runtime.")
+					local
 				},
 				`${shape}.allows`,
 				false

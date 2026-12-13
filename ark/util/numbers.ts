@@ -106,10 +106,77 @@ export const isNumericString = (s: string): boolean => {
 	return (code === 45 || code === 46) && isNumericTail(s, 0, code)
 }
 
-const parseNumericSlow = (v: string): number => {
+const numericPow10 = [
+	1, 10, 100, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14
+]
+
+const parseNumericFallback = (v: string): number => {
 	if (!isNumericString(v)) return NaN
 	const parsed = Number(v)
 	return Number.isFinite(parsed) ? parsed : NaN
+}
+
+const parseSimpleDecimal = (
+	v: string,
+	len: number,
+	neg: number,
+	intPart: number,
+	dotIdx: number
+): number => {
+	if (v.charCodeAt(dotIdx) !== 46) return parseNumericFallback(v)
+	const fracStart = dotIdx + 1
+	const fracLen = len - fracStart
+	if (fracLen === 0 || fracLen > 14 || dotIdx - neg + fracLen > 15)
+		return parseNumericFallback(v)
+	let num = intPart
+	for (let i = fracStart; i < len; i++) {
+		const d = v.charCodeAt(i) - 48
+		if (d >>> 0 > 9) return parseNumericFallback(v)
+		num = num * 10 + d
+	}
+	if (neg && num === 0) return NaN
+	const val = num / numericPow10[fracLen]
+	return neg ? -val : val
+}
+
+const parseNumericSlow = (v: string): number => {
+	const len = v.length
+	const c0 = v.charCodeAt(0)
+	if (c0 > 48 && c0 <= 57 && len <= 15) {
+		let n = c0 - 48
+		for (let i = 1; i < len; i++) {
+			const c = v.charCodeAt(i)
+			if (c === 46) return parseSimpleDecimal(v, len, 0, n, i)
+			const d = c - 48
+			if (d >>> 0 > 9) return parseNumericFallback(v)
+			n = n * 10 + d
+		}
+		return n
+	}
+	if (c0 === 45 && len >= 2 && len <= 16) {
+		const d1 = v.charCodeAt(1) - 48
+		if (d1 >= 1 && d1 <= 9) {
+			let n = d1
+			for (let i = 2; i < len; i++) {
+				const c = v.charCodeAt(i)
+				if (c === 46) return parseSimpleDecimal(v, len, 1, n, i)
+				const d = c - 48
+				if (d >>> 0 > 9) return parseNumericFallback(v)
+				n = n * 10 + d
+			}
+			return -n
+		}
+		if (len >= 4 && v.charCodeAt(1) === 48 && v.charCodeAt(2) === 46)
+			return parseSimpleDecimal(v, len, 1, 0, 2)
+		if (len >= 3 && v.charCodeAt(1) === 46)
+			return parseSimpleDecimal(v, len, 1, 0, 1)
+	}
+	if (len <= 15) {
+		if (c0 === 48 && len >= 3 && v.charCodeAt(1) === 46)
+			return parseSimpleDecimal(v, len, 0, 0, 1)
+		if (c0 === 46 && len >= 2) return parseSimpleDecimal(v, len, 0, 0, 0)
+	}
+	return parseNumericFallback(v)
 }
 
 // single-pass validate + parse for string.numeric.parse; returns finite number or NaN
@@ -123,7 +190,19 @@ export const tryParseNumeric = (v: unknown): number => {
 	}
 	if (code > 48 && code <= 57 && len <= 15) {
 		let n = code - 48
-		for (let i = 1; i < len; i++) {
+		const d1 = v.charCodeAt(1) - 48
+		if (d1 >>> 0 > 9) return parseNumericSlow(v)
+		n = n * 10 + d1
+		if (len === 2) return n
+		const d2 = v.charCodeAt(2) - 48
+		if (d2 >>> 0 > 9) return parseNumericSlow(v)
+		n = n * 10 + d2
+		if (len === 3) return n
+		const d3 = v.charCodeAt(3) - 48
+		if (d3 >>> 0 > 9) return parseNumericSlow(v)
+		n = n * 10 + d3
+		if (len === 4) return n
+		for (let i = 4; i < len; i++) {
 			const d = v.charCodeAt(i) - 48
 			if (d >>> 0 > 9) return parseNumericSlow(v)
 			n = n * 10 + d
