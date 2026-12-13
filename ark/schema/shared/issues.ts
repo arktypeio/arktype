@@ -8,6 +8,7 @@ import {
 	listsUnions,
 	mayDefineTraversalError,
 	namesTraversalError,
+	readsCallErrors,
 	readsErrors,
 	readsIssues,
 	readsSummary,
@@ -128,9 +129,11 @@ export interface FailureContext {
 }
 
 // a path's copy, written as a literal to the depth most paths are: copying
-// one by slice or by spread is several times what building it is (~20ns)
+// one by slice or by spread is several times what building it is (~20ns).
+// Errors only an assert throws copy by slice, as their Error costs more
 const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
-	p.length === 0 ? []
+	!readsCallErrors ? p.slice()
+	: p.length === 0 ? []
 	: p.length === 1 ? [p[0]]
 	: p.length === 2 ? [p[0], p[1]]
 	: p.length === 3 ? [p[0], p[1], p[2]]
@@ -142,7 +145,8 @@ const copyPathWith = (
 	p: readonly PropertyKey[],
 	k: PropertyKey
 ): PropertyKey[] =>
-	p.length === 0 ? [k]
+	!readsCallErrors ? [...p, k]
+	: p.length === 0 ? [k]
 	: p.length === 1 ? [p[0], k]
 	: p.length === 2 ? [p[0], p[1], k]
 	: p.length === 3 ? [p[0], p[1], p[2], k]
@@ -338,32 +342,32 @@ const multiSummaryOf = (issues: readonly ArkIssue[]): string => {
 	return out
 }
 
-const summaryOf = (issues: readonly ArkIssue[]): string => {
-	if (reportsIndices || bracketsKeys) {
-		if (issues.length === 1) {
-			const issue = issues[0]
-			if (
-				(listsUnions && issue._l !== undefined) ||
-				issue.message !== undefined
-			)
-				return issueLineOf(issue)
-			const p = issue.path
-			const len = p.length
-			if (len === 0) return messageOf(issue)
-			if (len === 1) return headSegOf(p[0]) + tailOf(issue)
-			if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
-			let out = headSegOf(p[0])
-			for (let i = 1; i < len; i++) out += dotSegOf(p[i])
-			return out + tailOf(issue)
+// written from each key's segment and cached tails, as errors a call returns
+// are read; an assert's are joined, as their Error costs more than either.
+// Chosen as an expression, which a bundler folds, so a bundle of the join
+// holds neither
+const summaryOf: (issues: readonly ArkIssue[]) => string =
+	!readsCallErrors ?
+		issues => issues.map(issueLineOf).join("\n")
+	:	issues => {
+			if (issues.length === 1) {
+				const issue = issues[0]
+				if (
+					(listsUnions && issue._l !== undefined) ||
+					issue.message !== undefined
+				)
+					return issueLineOf(issue)
+				const p = issue.path
+				const len = p.length
+				if (len === 0) return messageOf(issue)
+				if (len === 1) return headSegOf(p[0]) + tailOf(issue)
+				if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
+				let out = headSegOf(p[0])
+				for (let i = 1; i < len; i++) out += dotSegOf(p[i])
+				return out + tailOf(issue)
+			}
+			return multiSummaryOf(issues)
 		}
-		return multiSummaryOf(issues)
-	}
-	if (issues.length === 1) return issueLineOf(issues[0])
-	let out = ""
-	for (let i = 0; i < issues.length; i++)
-		out += (i ? "\n" : "") + issueLineOf(issues[i])
-	return out
-}
 
 /** @internal symbol key for first-only stop flag, kept off own string keys */
 const stopKey: unique symbol = Symbol.for("ark.s") as never

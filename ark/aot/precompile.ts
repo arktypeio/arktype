@@ -460,6 +460,7 @@ type ProgramReads = Pick<
 	| "readsAllows"
 	| "exposesCheck"
 	| "piped"
+	| "readsCallErrors"
 	| "combines"
 	| "shapes"
 	| "stopsAtFirst"
@@ -495,6 +496,9 @@ interface ProgramUsage {
 	exposesCheck?: boolean
 	// false where no call passes a second argument, a traversal to pipe into
 	piped: boolean
+	// false where no read hands code the errors a call returns, as an assert
+	// only throws its own
+	readsCallErrors: boolean
 	sources: Record<string, string>
 	// each module as the bundle is written, linked across it
 	written: Record<string, PrecompiledModule>
@@ -1233,6 +1237,7 @@ export class Precompiler {
 			readsAllows,
 			exposesCheck: false,
 			piped,
+			readsCallErrors: readsCallErrorsWhole.some(isRead),
 			sources: plan.sources,
 			written: {},
 			unscanned: new Map(),
@@ -2871,6 +2876,7 @@ export class Precompiler {
 				called: true,
 				readsAllows: true,
 				piped: true,
+				readsCallErrors: true,
 				cells: usage?.cells
 			}
 		}
@@ -4421,6 +4427,7 @@ export class Precompiler {
 			readsAllows,
 			exposesCheck,
 			piped,
+			readsCallErrors,
 			combines,
 			shapes,
 			stopsAtFirst,
@@ -4518,6 +4525,7 @@ export class Precompiler {
 								readsAllows,
 								exposesCheck,
 								piped,
+								readsCallErrors,
 								combines,
 								shapes,
 								stopsAtFirst,
@@ -9265,6 +9273,18 @@ const hasNonDirectCombinators = (
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]
 
+// each hands a program's code the errors a call returns, which it may read
+// as often as it validates, where an assert only throws its own
+const readsCallErrorsWhole: UsedMember[] = [
+	"call",
+	"errors",
+	"issues",
+	"summary",
+	"~standard",
+	"methods",
+	"piped"
+]
+
 // a bundle's issues, holding what each read of a validator needs of its errors
 const issuesReading = (
 	issues: IssueFeatures,
@@ -9274,6 +9294,8 @@ const issuesReading = (
 	return {
 		...issues,
 		readsErrors,
+		readsCallErrors:
+			issues.readsCallErrors || readsCallErrorsWhole.some(isRead),
 		readsIssues:
 			issues.readsIssues ||
 			readsErrors ||
@@ -9339,6 +9361,7 @@ const anyIssues: IssueFeatures = {
 	readsIssues: true,
 	readsSummary: true,
 	readsErrors: true,
+	readsCallErrors: true,
 	holdsExpression: true,
 	namesTraversalError: true,
 	mayDefineTraversalError: true,

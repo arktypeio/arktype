@@ -1525,6 +1525,7 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1555,6 +1556,7 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1588,6 +1590,7 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1682,6 +1685,7 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1750,6 +1754,30 @@ o.run()`
 			// written where it's read, so the validator holds none
 			attest(await holdsExpression("User.expression")).equals(false)
 			attest(await holdsExpression("User({})")).equals(false)
+		})
+
+		it("errors written for reading often only where a call returns them, as an assert throws its own once", async () => {
+			const readsCallErrors = async (read: string) => {
+				const issues = await issuesOf(
+					`import { type } from "arktype"\n\nconst User = type({ name: "string" })\n\n${read}\n`
+				)
+				return (
+					typeof issues === "object" &&
+					!Array.isArray(issues) &&
+					issues.readsCallErrors
+				)
+			}
+			attest(
+				await readsCallErrors(
+					`try {\n\tUser.assert({})\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
+				)
+			).equals(false)
+			attest(await readsCallErrors(`console.log(String(User({})))`)).equals(
+				true
+			)
+			attest(
+				await readsCallErrors(`console.log(User["~standard"].validate({}))`)
+			).equals(true)
 		})
 
 		it("TraversalError's class only where a program may name it, to test what an assert threw", async () => {
@@ -3218,6 +3246,39 @@ console.log(out instanceof type.errors ? out.summary : out)
 			attest(run(bracketed)).snap(`a["b-c"][0] must be a string
 `)
 			attest(bracketed.includes('.join(".")')).equals(false)
+		})
+
+		it("writes errors only an assert throws as arktype does, without what a call's reads repay", async () => {
+			const program = (read: string) => `import { type } from "arktype"
+
+const T = type({ a: { b: "string" }, c: "string > 1" })
+${read}
+`
+			const files = writeFixture(
+				{
+					"asserts.ts": program(
+						`try {\n\tT.assert({ a: { b: 1 }, c: "" })\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
+					),
+					"reads.ts": program(
+						`const out = T({ a: { b: 1 }, c: "" })\nconsole.log(out instanceof type.errors ? out.summary : out)`
+					)
+				},
+				tempPath("throwsOnly")
+			)
+			const built = (entry: string) =>
+				bundle({ preset: undefined }, { entryPoints: [join(files, entry)] })
+			const asserts = await built("asserts.ts")
+			const reads = await built("reads.ts")
+			attest(run(asserts)).equals(run(reads))
+			// a call's errors are applied key by key past what Allows checks
+			// first and summarized from cached tails; an assert's enter each key
+			// by _k and join their lines
+			attest([
+				asserts.includes('.push("a")'),
+				reads.includes('.push("a")'),
+				asserts.includes("new Map"),
+				reads.includes("new Map")
+			]).equals([false, true, false, true])
 		})
 
 		it("throws an Error only where no module, a dependency included, imports TraversalError", async () => {

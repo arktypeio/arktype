@@ -1035,6 +1035,24 @@ export const shapedForSize: number =
 		}
 	) - 1
 
+// a speed build whose errors only an assert throws applies each key's value
+// by its ctx's _k, as arktype does: the Error its errors build costs more
+// than checking keys by their Allows first saves, and the forms that do
+// are ~560B minified on valibot.dev's login form. Its in-place variant follows
+const throwsOnly = (compiler: typeof StandaloneCompiler) =>
+	class extends compiler {
+		override get directKeyApply(): boolean {
+			return false
+		}
+		override get checksKeysAllowsFirst(): boolean {
+			return false
+		}
+	}
+
+export const throwingOnly: number =
+	compilers.push(throwsOnly(StandaloneCompiler), throwsOnly(InPlaceCompiler)) -
+	2
+
 // jsonInput variants follow in the same order, each trusting data to be plain
 const jsonOffset = compilers.length
 
@@ -1086,7 +1104,14 @@ export const rootUnitsOf = (
 		const base = baseVariantOf(variant)
 		for (const unit of units) {
 			variantsOfUnits.set(unit, variant)
-			if (base % 3 === 2 || base >= compiledForSize) unifyMembers(unit)
+			// the unified variants: each third below compiledForSize, then the
+			// size builds' own
+			if (
+				base < compiledForSize ?
+					base % 3 === 2
+				:	base === compiledForSize || base === shapedForSize
+			)
+				unifyMembers(unit)
 		}
 	}
 	return units

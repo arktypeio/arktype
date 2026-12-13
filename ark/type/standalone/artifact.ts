@@ -99,6 +99,7 @@ import {
 	assertReportsIssues,
 	compiledForSize,
 	shapedForSize,
+	throwingOnly,
 	isChecker,
 	isCheckerIn,
 	isDirectChecker,
@@ -982,7 +983,8 @@ export class StandaloneArtifact {
 			3 * +this.baking.firstIssue +
 			6 * +this.baking.shortest
 		const compiled =
-			variant !== 8 ? variant
+			variant < 2 && !this.baking.readsCallErrors ? throwingOnly + variant
+			: variant !== 8 ? variant
 			: !this.baking.combines || this.baking.compiledInputs.has(root.hash) ?
 				// read only for allows, a validator writes no issues
 				this.readsOnlyAllows ?
@@ -3190,11 +3192,10 @@ return namespace`
 			if (elements) {
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
 				if (unreads && !this.baking.shortest) {
-					const fast = writeFastApply(
-						root,
-						this.baking.firstIssue,
-						"allowsElement"
-					)
+					const fast =
+						this.baking.readsCallErrors ?
+							writeFastApply(root, this.baking.firstIssue, "allowsElement")
+						:	undefined
 					if (fast?.startIdx) {
 						return [
 							this.emitApplier({
@@ -3375,7 +3376,7 @@ return namespace`
 					}
 				}
 				const fast =
-					unreads && !this.baking.shortest && !tfs ?
+					unreads && !this.baking.shortest && this.baking.readsCallErrors && !tfs ?
 						writeFastApply(root, this.baking.firstIssue)
 					:	undefined
 				if (fast) {
