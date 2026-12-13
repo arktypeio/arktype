@@ -3207,7 +3207,9 @@ return namespace`
 								`for (let i = 0, len = data.length; i < len; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
 							:	`for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i`
 						const fastFn =
-							passedCtx ? "runtime.unreadFastCallErrors" : "runtime.unreadFastCall"
+							passedCtx ?
+								"runtime.unreadFastCallErrors"
+							:	"runtime.unreadFastCall"
 						return [
 							this.emitApplier({
 								readsAllows,

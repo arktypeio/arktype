@@ -1168,7 +1168,6 @@ const tryBuildStepObj = (
 		node.tfs ||
 		node.hasAlias ||
 		node.allowsCtx ||
-		isRefinedPattern(node) ||
 		!hasNoCustomMeta(node)
 	)
 		return undefined
@@ -1586,7 +1585,9 @@ const writeStepObjectFastApply = (
 						`{ const _c = ${acc}; if (_c !== void 0 || ${keyLit} in d) { const _s = ${childCk}(_c); if (_s !== 0) return _s } }`
 					)
 				} else {
-					lines.push(`{ const _s = ${childCk}(${acc}); if (_s !== 0) return _s }`)
+					lines.push(
+						`{ const _s = ${childCk}(${acc}); if (_s !== 0) return _s }`
+					)
 				}
 				itemIdx++
 			} else {
@@ -1681,8 +1682,9 @@ const writeStepObjectFastApply = (
 					:	""
 				const sHead =
 					basisLeaf ?
-						firstIssue ? `if (!${fastObjectCondition("d")}) ${basisLeaf.summarize}`
-						: `if (!${fastObjectCondition("d")}) { ${basisLeaf.summarize}; return s }`
+						firstIssue ?
+							`if (!${fastObjectCondition("d")}) ${basisLeaf.summarize}`
+						:	`if (!${fastObjectCondition("d")}) { ${basisLeaf.summarize}; return s }`
 					:	""
 				const cBody = `{\n${cHead}\n${cLeaves}\n}`
 				const sBody = `{\n${sHead}\n${sLeaves}\n}`
@@ -1694,7 +1696,8 @@ const writeStepObjectFastApply = (
 				const parentVar = obj.parent!.varName
 				const keyLit = JSON.stringify(obj.key!)
 				const xVar = `_x${obj.id}`
-				const assignVar = nestedObjVars.has(obj) ? `${obj.varName} = ${xVar}; ` : ""
+				const assignVar =
+					nestedObjVars.has(obj) ? `${obj.varName} = ${xVar}; ` : ""
 				const basisLeaf =
 					obj.basisSite ?
 						emitLeafPair(
@@ -1707,7 +1710,9 @@ const writeStepObjectFastApply = (
 						)
 					:	undefined
 				const wrapParent = (inner: string) =>
-					parentVar === "d" ? `{ ${inner} }` : `if (${parentVar} !== void 0) { ${inner} }`
+					parentVar === "d" ?
+						`{ ${inner} }`
+					:	`if (${parentVar} !== void 0) { ${inner} }`
 				if (obj.optional) {
 					const cInner =
 						basisLeaf ?
@@ -1820,12 +1825,7 @@ const writeStepObjectFastApply = (
 			let sAfter = firstIssue ? 'return ""' : "return s"
 			if (hasNext) {
 				if (nextIsRootUndeclared) {
-					const tailU = emitUndeclaredCode(
-						lastStep.obj,
-						"d",
-						"_rk",
-						firstIssue
-					)
+					const tailU = emitUndeclaredCode(lastStep.obj, "d", "_rk", firstIssue)
 					const tailCollectList = tailU.collect.replace(
 						/\{ const _e = (\{[^}]+\}); if \(!list\) return _e; list\.push\(_e\) \}/g,
 						"list.push($1)"
@@ -1849,14 +1849,13 @@ const writeStepObjectFastApply = (
 			const tail = obj.pre.staticTail
 			const sLine =
 				tail ?
-					isDefaultMsg ?
-						`${JSON.stringify(tail)} + runtime.uDotRem(_uk)`
+					isDefaultMsg ? `${JSON.stringify(tail)} + runtime.uDotRem(_uk)`
 					:	`${JSON.stringify(tail)} + runtime.uDot(_uk) + ${JSON.stringify(uTail)}`
 				: isDefaultMsg ? `runtime.uHeadRem(_uk)`
 				: `runtime.uHead(_uk) + ${JSON.stringify(uTail)}`
-			if (firstIssue || !hasNext) {
+			if (firstIssue || !hasNext)
 				sHotBranches.push(`if (_st === ${matchStepId}) return ${sLine}`)
-			} else {
+			else {
 				sHotBranches.push(
 					`if (_st === ${matchStepId}) {\nlet s = ${sLine}\n${sAfter}\n}`
 				)
@@ -1870,7 +1869,10 @@ const writeStepObjectFastApply = (
 		const leaf = termSingleLeaf.leaves[0]
 		const prop = leaf.prop
 		const keyLit = JSON.stringify(leaf.key)
-		const propPath: PathSeg[] = [...lastObj.path, { kind: "lit", key: leaf.key }]
+		const propPath: PathSeg[] = [
+			...lastObj.path,
+			{ kind: "lit", key: leaf.key }
+		]
 		const propPre = appendKeyPrefix(lastObj.pre, leaf.key)
 		const simpleLeaf = singleLeafSiteOf(prop.value)!
 		const missingDesc = missingDescriptionOf(issueSiteOf(prop.failSite))!
@@ -1893,7 +1895,8 @@ const writeStepObjectFastApply = (
 		const chain = chainAccessOf(lastObj)
 		const objInit =
 			lastObj.depth === 0 ? "" : `const ${lastObj.varName} = ${chain}\n`
-		const guard = lastObj.depth === 0 ? "" : `if (${lastObj.varName} !== void 0) `
+		const guard =
+			lastObj.depth === 0 ? "" : `if (${lastObj.varName} !== void 0) `
 		const cBody = `${guard}{\nconst _v = ${lastObj.varName}${writeAccess(leaf.key)}\nif (!(${propFastGuard})) return _v === void 0 && !(${keyLit} in ${lastObj.varName}) ? { code: "required", path: ${pathLit}, data: ${lastObj.varName}, expected: ${missExp}, message: ${JSON.stringify(missMsg)} } : { code: ${JSON.stringify(simpleLeaf.code)}, path: ${pathLit}, data: _v, expected: ${valExp}, message: ${JSON.stringify(valMsg)} }\n}`
 		const sBody = `${guard}{\nconst _v = ${lastObj.varName}${writeAccess(leaf.key)}\nif (!(${propFastGuard})) return _v === void 0 && !(${keyLit} in ${lastObj.varName}) ? ${JSON.stringify(missLine)} : ${JSON.stringify(valLine)}\n}\nreturn ""`
 		rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nconst _fcLast = d => {\n${objInit}${cBody}\n}\nreturn (d, list, _st) => _st === -${termSingleLeaf.stepId} ? _fcLast(d) : _fcFull(d, list, _st)\n})()`
@@ -1911,9 +1914,7 @@ const writeStepObjectFastApply = (
 			const lastObj = lastStep.obj
 			const chain = chainAccessOf(lastObj)
 			const objInit =
-				lastObj.depth === 0 ? "" : (
-					`const ${lastObj.varName} = ${chain}\n`
-				)
+				lastObj.depth === 0 ? "" : `const ${lastObj.varName} = ${chain}\n`
 			rawCollect = `(() => {\nconst _fcFull = ${rawFullCollect}\nconst _fcLast = (d, list) => {\n${objInit}${cCaseBodies[lastIdx]}\n}\nreturn (d, list, _st) => _st === ${lastStep.stepId} ? _fcLast(d, list) : _fcFull(d, list, _st)\n})()`
 			rawSummarize = `(() => {\nconst _fzFull = ${rawFullSummarize}\nconst _fzLast = (d, stop) => {\n${sumHeader}${objInit}${sCaseBodies[lastIdx]}\n${sumFooter}\n}\nreturn (d, stop, _st) => _st === ${lastStep.stepId} ? _fzLast(d, stop) : _fzFull(d, stop, _st)\n})()`
 		}

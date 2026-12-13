@@ -1853,7 +1853,13 @@ export const unreadFastCall = (
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
-	const errors = new FastArkErrors(data, walkers, startIdx, undefined, undefined)
+	const errors = new FastArkErrors(
+		data,
+		walkers,
+		startIdx,
+		undefined,
+		undefined
+	)
 	return pipedFromCtx || callOnFail !== undefined || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
@@ -1867,14 +1873,9 @@ export const unreadFastUndeclared = (
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
-	const key = fastKey
-	let owner: Record<string, unknown> | undefined
-	if (key !== undefined) {
-		owner = fastOwner
-		fastKey = undefined
-		fastOwner = undefined
-	}
-	const errors = new FastArkErrors(data, walkers, startIdx, key, owner)
+	const errors = new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner)
+	fastKey = undefined
+	fastOwner = undefined
 	return pipedFromCtx || callOnFail !== undefined || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
@@ -1889,17 +1890,12 @@ export const unreadFastCallErrors = (
 	onFail?: ArkErrors.Handler | null,
 	Ctx?: IssuesClass
 ): unknown => {
-	const key = fastKey
-	let owner: Record<string, unknown> | undefined
-	if (key !== undefined) {
-		owner = fastOwner
-		fastKey = undefined
-		fastOwner = undefined
-	}
 	const errors =
 		Ctx === undefined || Ctx === ArkErrors ?
-			new FastArkErrors(data, walkers, startIdx, key, owner)
-		:	new (fastUnreadOf(Ctx))(data, walkers, startIdx, key, owner)
+			new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner)
+		:	new (fastUnreadOf(Ctx))(data, walkers, startIdx, fastKey, fastOwner)
+	fastKey = undefined
+	fastOwner = undefined
 	return pipedFromCtx || callOnFail !== undefined || onFail ?
 			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
 		:	errors
