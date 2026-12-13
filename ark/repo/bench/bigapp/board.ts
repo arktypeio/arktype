@@ -6,7 +6,7 @@ import { median, signTest } from "../stats.ts"
 export const boardSizes = [11, 46, 92, 230, 1012]
 
 const labels: Record<string, string> = {
-	precompiled: "precompiled",
+	precompiled: "precompiled fastest",
 	smallest: "precompiled smallest",
 	arktype: "plain arktype",
 	zod: "zod 4.6.7",
@@ -138,7 +138,7 @@ export const writeBoard = (resultPath: string, outPath: string) => {
 					.join("\n")}\n`
 			)
 		}
-		return `${won} wins, ${tied} ties, ${lost} losses of ${won + tied + lost} cells. An app ships one build: alone, against every rival, the default wins ${alone.precompiled} cells and \`smallest\` ${alone.smallest}.
+		return `${won} wins, ${tied} ties, ${lost} losses of ${won + tied + lost} cells. An app ships one build: alone, against every rival, \`fastest\` wins ${alone.precompiled} cells and \`smallest\` ${alone.smallest}.
 
 | app | ${categories.map(c => c[0]).join(" | ")} |
 |---|${categories.map(() => "---").join("|")}|
@@ -160,7 +160,7 @@ ${summary.join("\n")}
 
 \`${stored.commit}\`, ${stored.at}, node ${stored.node}. ${stored.rounds} interleaved rounds in fresh processes, 1-minute load ${Math.min(...stored.loads).toFixed(1)}-${Math.max(...stored.loads).toFixed(1)}. Medians.
 
-Each cell compares precompiled's better build (default or \`smallest\`) with the best arm. A two-sided sign test paired by round decides a tie, at p 0.05, so 9 rounds can't go below p 0.004. Bytes are exact. Instructions are perf's instructions:u in a window opening before the import. Hot path is ns per call after warm-up: \`ThreadView\` on ntwine, \`checkProject\` on generated apps. A row marked narrows has a narrow on two base Types per 46.
+Each cell compares precompiled's better build (\`fastest\` or \`smallest\`) with the best arm. A two-sided sign test paired by round decides a tie, at p 0.05, so 9 rounds can't go below p 0.004. Bytes are exact. Instructions are perf's instructions:u in a window opening before the import. Hot path is ns per call after warm-up: \`ThreadView\` on ntwine, \`checkProject\` on generated apps. A row marked narrows has a narrow on two base Types per 46.
 
 ## esbuild
 

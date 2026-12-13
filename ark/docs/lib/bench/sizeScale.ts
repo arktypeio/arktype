@@ -17,7 +17,7 @@
  */
 import data from "./sizeScale.json" with { type: "json" }
 
-/** ArkType precompiled with `preset: "smallest"` and with the default options, ArkType creating its Types at runtime, then the other libraries */
+/** ArkType precompiled with `preset: "smallest"`, the default build, and with `preset: "fastest"` (stored as "default", the default build when first measured), ArkType creating its Types at runtime, then the other libraries */
 export const sizeBuilds = [
 	"smallest",
 	"default",
@@ -31,7 +31,7 @@ export type SizeBuild = (typeof sizeBuilds)[number]
 
 export const sizeBuildLabels: Record<SizeBuild, string> = {
 	smallest: 'ArkType precompiled, "smallest"',
-	default: "ArkType precompiled, default",
+	default: 'ArkType precompiled, "fastest"',
 	dynamic: "ArkType dynamic",
 	valibot: "Valibot",
 	zod: "Zod",
@@ -551,7 +551,7 @@ export type SizeTable = {
 
 const shortLabels: Record<SizeBuild, string> = {
 	smallest: '"smallest"',
-	default: "Default",
+	default: '"fastest"',
 	dynamic: "Dynamic",
 	valibot: "Valibot",
 	zod: "Zod",
@@ -842,16 +842,16 @@ export const sizeTexts = {
 	method: `Each app is modules of ${data.perModule} Types, no two alike, written the same way in each library and bundled whole by esbuild ${data.versions.esbuild}, tree-shaken and minified, with ArkType ${data.versions.arktype} (${data.commit}), Valibot ${data.versions.valibot} and Zod ${data.versions.zod}. Every number is the mean of ${sizeScale.seeds.length} apps generated from different seeds.`,
 	range: `${countText(data.scales[0])} to ${typesText(sizeScaleLargest)}`,
 	formsRates: `${shareText(formsOptions.messages)} of their fields that aren't references or arrays have a message of their own and ${shareText(formsOptions.narrows)} of their plain strings and integers a narrow, about ${corpora.forms.messagesPerSchema.toFixed(1)} messages and ${corpora.forms.narrowsPerSchema.toFixed(1)} narrows a Type`,
-	fixed: `With one Type of a model, the "smallest" build gzips to ${fixedText("models", "smallest")} and the default build to ${fixedText("models", "default")}, where dynamic arktype is ${fixedText("models", "dynamic")}, Valibot ${fixedText("models", "valibot")}, Zod Mini ${fixedText("models", "zodMini")} and Zod ${fixedText("models", "zod")}.`,
+	fixed: `With one Type of a model, the "smallest" build gzips to ${fixedText("models", "smallest")} and the "fastest" build to ${fixedText("models", "default")}, where dynamic arktype is ${fixedText("models", "dynamic")}, Valibot ${fixedText("models", "valibot")}, Zod Mini ${fixedText("models", "zodMini")} and Zod ${fixedText("models", "zod")}.`,
 	fitNote: `Each line is fitted to the counts from ${countText(sizeFitFrom)} Types up, where growth is steady, and is within ${percentText(sizeFitResidual, Math.ceil)} of every mean it's fitted to. The range after each Type's bytes is the seeds', each fitted alone.`,
 	modelsValibot: `Against Valibot on models, "smallest" gzips ${sizeStandingText("models", "smallest", "valibot", "gzip")}. In raw bytes it's ${sizeStandingText("models", "smallest", "valibot", "raw")}.`,
 	formsValibot: `On forms, "smallest" gzips ${sizeStandingText("forms", "smallest", "valibot", "gzip")}. In raw bytes it's ${sizeStandingText("forms", "smallest", "valibot", "raw")}.`,
 	messagesValibot: `With messages alone, "smallest" gzips ${sizeStandingText("messages", "smallest", "valibot", "gzip")}. With narrows alone, it gzips ${sizeStandingText("narrows", "smallest", "valibot", "gzip")}.`,
-	modelsDynamic: `On models, "smallest" gzips ${dynamicText("models", "smallest", "gzip")}. The default build gzips ${dynamicText("models", "default", "gzip")}.`,
-	formsDynamic: `On forms, "smallest" gzips ${dynamicText("forms", "smallest", "gzip")}. In raw bytes it's ${dynamicText("forms", "smallest", "raw")}. The default build gzips ${dynamicText("forms", "default", "gzip")}.`,
+	modelsDynamic: `On models, "smallest" gzips ${dynamicText("models", "smallest", "gzip")}. The "fastest" build gzips ${dynamicText("models", "default", "gzip")}.`,
+	formsDynamic: `On forms, "smallest" gzips ${dynamicText("forms", "smallest", "gzip")}. In raw bytes it's ${dynamicText("forms", "smallest", "raw")}. The "fastest" build gzips ${dynamicText("forms", "default", "gzip")}.`,
 	brotli: `Compressed with brotli, "smallest" on models is ${sizeStandingText("models", "smallest", "valibot", "brotli")}. On forms it's ${sizeStandingText("forms", "smallest", "valibot", "brotli")}.`,
 	smallestUntil: `Built "smallest", a bundle gzips smaller than it would shipping arktype ${untilText("smallest", "gzip")}.`,
-	defaultUntil: `The default build gzips smaller than dynamic arktype ${untilText("default", "gzip")}, and in raw bytes ${untilText("default", "raw")}.`,
+	defaultUntil: `The "fastest" build gzips smaller than dynamic arktype ${untilText("default", "gzip")}, and in raw bytes ${untilText("default", "raw")}.`,
 	costs: `At ${typesText(sizeScaleLargest)}, a message adds ${bytesText(sizeScale.marginal.smallest.message.gzip)} gzipped to a "smallest" bundle and ${bytesText(sizeScale.marginal.valibot.message.gzip)} to Valibot's, and a narrow adds ${bytesText(sizeScale.marginal.smallest.narrow.gzip)} and ${bytesText(sizeScale.marginal.valibot.narrow.gzip)}.`,
 	breakEven: breakEvenText,
 	costRatios: `Gzipped, a narrow costs a "smallest" bundle ${timesText(costRatio("narrow"))} what it costs Valibot's, and a message ${timesText(costRatio("message"))}.`,

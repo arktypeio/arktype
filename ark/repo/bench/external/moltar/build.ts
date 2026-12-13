@@ -1,5 +1,6 @@
 // precompiles types.ts into out/<build>.cjs for cjs/cases.ts, as a production
-// esbuild build: b1 is the default build, b2 the "smallest" preset
+// esbuild build: b1 is the "fastest" preset, the default build when these were
+// first measured, b2 the "smallest" preset
 // node moltar/build.ts
 import { precompile } from "@ark/aot/unplugin"
 import { build } from "esbuild"
@@ -8,7 +9,7 @@ import { join } from "node:path"
 const dir = import.meta.dirname
 
 export const builds = {
-	b1: {},
+	b1: { preset: "fastest" },
 	b2: { preset: "smallest" }
 } as const
 

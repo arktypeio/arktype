@@ -2,8 +2,9 @@
 // (ark/docs/lib/claims.ts): the homepage's login and shop apps, then
 // synthetic apps of 10 to 1000 Types written alike in ArkType and Valibot,
 // each bundled as bundle.ts bundles the homepage apps (esbuild, minified,
-// production) and gzipped. ArkType is precompiled with the default options
-// and with preset: "smallest", and Valibot's bundle adds the functions its
+// production) and gzipped. ArkType is precompiled with preset: "fastest"
+// (stored as "default", the default build when first measured) and with
+// preset: "smallest", and Valibot's bundle adds the functions its
 // schemas need to do what a validator does. Each series is three seeds of the
 // mixed app, then an app of arrays of references, whose Types form a graph.
 // Writes ark/docs/lib/bench/presetScale.json.

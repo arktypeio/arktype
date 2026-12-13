@@ -113,13 +113,15 @@ export const ClaimCharts = () => (
 	</>
 )
 
-/** "smallest" against the default build and Valibot, from lib/bench/presetScale.json */
+/** "smallest", the default build, against "fastest" and Valibot, from lib/bench/presetScale.json */
 export const PresetSizeTable = () => (
 	<Table>
 		<thead>
 			<tr>
 				<th>App, gzipped production bundle</th>
-				<th>Default</th>
+				<th>
+					<code>"fastest"</code>
+				</th>
 				<th>
 					<code>"smallest"</code>
 				</th>

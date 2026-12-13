@@ -4,7 +4,8 @@
 // has unless it's set false and the download arm's ARK_OPTIONS pass too (reproduce.ts). Without it the
 // module isn't the default build: its runtime is arktype's as written, not as the build would write it
 // for what the module reads. arktype is bundled in, as the precompiler resolves its imports to
-// arktype/runtime only where the bundle holds them.
+// arktype/runtime only where the bundle holds them. optimize: "speed" and lazy: true are the "fastest"
+// preset, the default build when this arm was first measured, set as options an older @ark/aot reads too.
 // ARK_AOT=<arktype checkout's ark/aot> node ./libraries/arktype/precompiled/generate.ts
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -26,7 +27,14 @@ const config: UserConfig = {
   // bundled, as an app's bundler would, so the precompiler resolves arktype's imports to its runtime
   deps: { ...baseTsdownConfig.deps, alwaysBundle: [/^arktype/, /^@ark\//, /^arkregex/, /^arksets/] },
   plugins: [
-    precompile.rolldown({ freeze: false, creationChecks: "none", config: false, prune: true }),
+    precompile.rolldown({
+      optimize: "speed",
+      lazy: true,
+      freeze: false,
+      creationChecks: "none",
+      config: false,
+      prune: true,
+    }),
   ],
 };
 

@@ -397,7 +397,7 @@ const jsxToMarkdown = (node: Jsx): RootContent[] => {
 				table(
 					[
 						"App, gzipped production bundle",
-						"Default",
+						{ type: "inlineCode", value: '"fastest"' },
 						{ type: "inlineCode", value: '"smallest"' },
 						"Valibot"
 					],

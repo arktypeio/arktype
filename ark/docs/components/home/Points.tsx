@@ -129,7 +129,7 @@ const PresetRows = () => (
 			<thead>
 				<tr>
 					<th scope="col">gzipped production bundle</th>
-					<th scope="col">default</th>
+					<th scope="col">"fastest"</th>
 					<th scope="col">"smallest"</th>
 					<th scope="col">Valibot</th>
 				</tr>

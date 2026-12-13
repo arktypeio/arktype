@@ -17,5 +17,5 @@ await build({
 	platform: "node",
 	conditions: ["production"],
 	logLevel: "warning",
-	plugins: [precompile.esbuild({ cwd: here })]
+	plugins: [precompile.esbuild({ cwd: here, preset: "fastest" })]
 })

@@ -16,7 +16,8 @@ import {
 	type PrecompileResponse
 } from "./precompiledState.ts"
 
-const optimizations: Optimization[] = ["speed", "size"]
+// what @ark/aot writes with nothing set first
+const optimizations: Optimization[] = ["size", "speed"]
 
 // edits settle before the program runs twice more
 const settleMs = 250
@@ -109,7 +110,7 @@ export const PrecompiledResult = ({
 	source: string
 	js: string
 }) => {
-	const [optimize, setOptimize] = useState<Optimization>("speed")
+	const [optimize, setOptimize] = useState<Optimization>("size")
 	const [shown, setShown] = useState<Shown>(unwritten)
 
 	useEffect(() => {
