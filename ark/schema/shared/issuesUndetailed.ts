@@ -4,6 +4,7 @@ import type { ArkErrors } from "./issuesNone.ts"
 import type { ArkErrorCode } from "./errors.ts"
 import type {
 	ArkIssue,
+	CompactApply,
 	FailureContext,
 	FailureSite,
 	MissingText,
@@ -14,6 +15,14 @@ import { bracketsKeys, reportsIndices } from "./issueFeatures.ts"
 
 // as issues.ts's failsKey, failsSite, failsKeySite and missingTextOf, for a
 // traversal a validator's Apply is piped into
+export const applyAtKey = (
+	ctx: FailureContext,
+	apply: CompactApply,
+	data: unknown,
+	key: PropertyKey,
+	...missing: MissingText
+): boolean | undefined => ctx._k(apply, data, key, ...missing)
+
 export const failsKey = (
 	ctx: FailureContext,
 	data: unknown,

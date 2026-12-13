@@ -89,7 +89,7 @@ export class RequiredNode extends BaseProp<"required"> {
 	get errorCtx(): NodeErrorContextInput<"required"> {
 		return (this._errorCtx ??= Object.freeze({
 			code: "required",
-			missingValueDescription: missingDescriptionOf(this.value),
+			missingValueDescription: missingValueDescriptionOf(this.value),
 			missing: missingValueOf(this.value),
 			// a missing union is named as its branches are when it's present
 			valueMeta:
@@ -123,24 +123,24 @@ const unknownValue: MissingValue = Object.freeze({ code: "intersection" })
 
 // what a missing required property expects in English: a user-authored
 // description on the value (or its branches) before falling back to brief
-const missingDescriptionOf = (value: BaseRoot): string => {
+export const missingValueDescriptionOf = (value: BaseRoot): string => {
 	const authored = authoredDescriptionOf(value.meta)
 	if (authored !== undefined) return authored
 	if (value.is("union"))
-		return value.distribute(missingDescriptionOf, describeBranches)
+		return value.distribute(missingValueDescriptionOf, describeBranches)
 	if (value.is("intersection"))
-		return value.basis ? missingDescriptionOf(value.basis) : "present"
+		return value.basis ? missingValueDescriptionOf(value.basis) : "present"
 	if (value.is("morph")) {
 		return (
 				value._in.meta.description !== undefined &&
 					value._in.meta.expected === undefined
 			) ?
 				value._in.meta.description
-			:	missingDescriptionOf(value._in)
+			:	missingValueDescriptionOf(value._in)
 	}
 	if (value.is("alias")) {
 		return isResolutionFinal() ?
-				missingDescriptionOf(value.resolution)
+				missingValueDescriptionOf(value.resolution)
 			:	"an object"
 	}
 	return value.brief

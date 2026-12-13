@@ -1,6 +1,7 @@
 import {
 	hasArkKind,
 	madeMorphs,
+	missingValueDescriptionOf,
 	type BaseNode,
 	type BaseRoot,
 	type IntersectionNode,
@@ -225,7 +226,7 @@ const directMissDescOf = (node: BaseNode): string | undefined => {
 		if (domainCasesOf(node)) return discriminantSiteOf(node)!.description
 		const discriminated = discriminatedOf(node)
 		if (discriminated) return discriminated.missed.description
-		return checkerDescriptionOf(node)
+		return missingValueDescriptionOf(node)
 	}
 }
 
@@ -589,17 +590,48 @@ interface InlineNarrow {
 	baseMsg: string | undefined
 	pred: nodeOfKind<"predicate">
 	isRejecting: boolean
+	nullable?: true
 }
 
-// single non-keyword pure/rejecting narrow on an unnarrowed base
+const nullableNarrowBaseByNode = new WeakMap<BaseRoot, BaseRoot>()
+
+// single non-keyword pure/rejecting narrow on an unnarrowed base (or nullable union of one)
 const inlineNarrowOf = (node: BaseRoot): InlineNarrow | undefined => {
-	if (
-		!isDirect(node) ||
-		saidByNode.has(node) ||
-		!node.is("intersection") ||
-		node.inner.predicate?.length !== 1
-	)
-		return
+	if (!isDirect(node) || saidByNode.has(node)) return
+	if (node.is("union")) {
+		if (node.tfs) return
+		const domains = domainCasesOf(node)
+		if (!domains) return
+		const entries = Object.entries(domains)
+		if (
+			entries.length !== 2 ||
+			!entries.some(
+				([d, b]) =>
+					d === "null" && (b === true || (b.is("unit") && b.unit === null))
+			)
+		)
+			return
+		const [domain, other] = entries.find(([d]) => d !== "null")!
+		if (domain === "symbol" || other === true) return
+		const inner = inlineNarrowOf(other)
+		if (!inner || inner.baseMsg !== undefined || inner.nullable) return
+		let nullableBase = nullableNarrowBaseByNode.get(node)
+		if (!nullableBase) {
+			nullableBase = node.$.node("union", {
+				branches: [inner.base, node.$.node("unit", { unit: null })]
+			})
+			nullableNarrowBaseByNode.set(node, nullableBase)
+		}
+		if (
+			!nullableBase.is("union") ||
+			!isDirect(nullableBase) ||
+			discriminantSiteOf(nullableBase)?.description !==
+				discriminantSiteOf(node)?.description
+		)
+			return
+		return { ...inner, base: nullableBase, nullable: true }
+	}
+	if (!node.is("intersection") || node.inner.predicate?.length !== 1) return
 	const pred = node.inner.predicate[0]
 	if (isKeyword(pred.predicate) || predicateSiteOf(pred)!.message !== undefined)
 		return
@@ -619,14 +651,18 @@ const inlineNarrowOf = (node: BaseRoot): InlineNarrow | undefined => {
 const writeInlineNarrowCall = (
 	js: DirectCompiler,
 	read: string,
-	{ base, baseMsg, pred, isRejecting }: InlineNarrow
+	{ base, baseMsg, pred, isRejecting, nullable }: InlineNarrow
 ): string => {
 	reachRootsOf(js, base)
 	const baseRef = readDirectHot(js, base)
 	const fn = js.ref(pred.predicate)
+	const baseMsgArg =
+		nullable ? "1"
+		: baseMsg !== undefined ? JSON.stringify(baseMsg)
+		: undefined
 	if (isRejecting) {
-		return baseMsg !== undefined ?
-				`runtime.dNaRej(${read}, ${baseRef}, () => ${fn}, ${JSON.stringify(baseMsg)})`
+		return baseMsgArg !== undefined ?
+				`runtime.dNaRej(${read}, ${baseRef}, () => ${fn}, ${baseMsgArg})`
 			:	`runtime.dNaRej(${read}, ${baseRef}, () => ${fn})`
 	}
 	const desc =
@@ -638,21 +674,25 @@ const writeInlineNarrowCall = (
 		baseRef,
 		`() => ${fn}`,
 		desc,
-		baseMsg !== undefined ? JSON.stringify(baseMsg) : undefined
+		baseMsgArg
 	)})`
 }
 
 const writeInlineOptNarrowCall = (
 	js: DirectCompiler,
 	keyLit: string,
-	{ base, baseMsg, pred, isRejecting }: InlineNarrow
+	{ base, baseMsg, pred, isRejecting, nullable }: InlineNarrow
 ): string => {
 	reachRootsOf(js, base)
 	const baseRef = readDirectHot(js, base)
 	const fn = js.ref(pred.predicate)
+	const baseMsgArg =
+		nullable ? "1"
+		: baseMsg !== undefined ? JSON.stringify(baseMsg)
+		: undefined
 	if (isRejecting) {
-		return baseMsg !== undefined ?
-				`runtime.dOptNaRej(d, ${keyLit}, ${baseRef}, () => ${fn}, ${JSON.stringify(baseMsg)})`
+		return baseMsgArg !== undefined ?
+				`runtime.dOptNaRej(d, ${keyLit}, ${baseRef}, () => ${fn}, ${baseMsgArg})`
 			:	`runtime.dOptNaRej(d, ${keyLit}, ${baseRef}, () => ${fn})`
 	}
 	const desc =
@@ -665,7 +705,7 @@ const writeInlineOptNarrowCall = (
 		baseRef,
 		`() => ${fn}`,
 		desc,
-		baseMsg !== undefined ? JSON.stringify(baseMsg) : undefined
+		baseMsgArg
 	)})`
 }
 
@@ -1722,13 +1762,13 @@ const writeDirectUnion = (js: DirectCompiler, node: UnionNode): string => {
 		return writeCall(
 			"dAlike",
 			branches,
-			JSON.stringify(checkerDescriptionOf(node))
+			JSON.stringify(missingValueDescriptionOf(node))
 		)
 	}
 	return writeCall(
 		"dUnion",
 		branches,
-		JSON.stringify(checkerDescriptionOf(node)),
+		JSON.stringify(missingValueDescriptionOf(node)),
 		issueOf !== undefined ? issueOf : (
 			`runtime.ownIssue(runtime.siteOf("union", ${JSON.stringify(unionSiteOf(node)!.description)}))`
 		),

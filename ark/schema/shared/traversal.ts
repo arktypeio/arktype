@@ -929,7 +929,8 @@ const minSwarLength = 256
 // 4 bytes below buffer size (16384) so written === len implies read === len
 const swarChunkBytes = 16380
 const swarWasmChunkBytes = 65532
-const swarSignMask = 0x80808080 | 0
+// 0x80808080 | 0 written as a literal so esbuild tree-shakes it when SWAR is unused
+const swarSignMask = -2139062144
 
 // 326-byte WebAssembly SIMD128 ASCII range scanner:
 // (memory (export "m") 1)

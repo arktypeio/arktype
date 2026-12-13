@@ -828,9 +828,12 @@ interface BaseCreatorInfo {
 	rtName: string
 }
 
-// factory helpers whose argument is unwrapped once by un() at construction time;
-// per-call helpers (dOpt, dDef, dAr, dNa, ...) call their check directly and must keep ._ / .allows
+// helpers whose check argument is unwrapped by un(); hot-loop helpers (dAr, dOpt) keep
+// a separate unwrapping wrapper (dArV, dOptV) so TurboFan still inlines DirectCheck callees
 const directUnwrapArg: Record<string, number> = {
+	dOptA: 2,
+	dDef: 2,
+	dDefF: 2,
 	dArr: 0,
 	dArrT: 0,
 	dArrF: 0,
@@ -848,6 +851,14 @@ const directUnwrapArg: Record<string, number> = {
 	dNaF: 0,
 	dNaRejF: 0,
 	dObjKOr: 0
+}
+
+const directUnwrapWrapper: Record<
+	string,
+	readonly [argIdx: number, wrapper: string]
+> = {
+	dAr: [1, "dArV"],
+	dOpt: [2, "dOptV"]
 }
 
 interface ExternalProbeUsage {
@@ -1268,6 +1279,10 @@ const stripUnusedProbes = (
 	const createObjSites: CreateObjSite[] = []
 	const createDiscSites: CreateDiscSite[] = []
 	const subObjSites: SubObjSite[] = []
+	const unwrapWrapperSites = new Map<
+		string,
+		{ prop: Node; arg: Node; target: string }[]
+	>()
 
 	const tryRecordCreateObj = (
 		fnNode: Node,
@@ -1385,11 +1400,27 @@ const stripUnusedProbes = (
 			!node.computed &&
 			node.object.type === "Identifier" &&
 			node.property.type === "Identifier" &&
-			(node.property.name === "_" || node.property.name === "allows") &&
-			isDirectUnwrapPosition(node)
+			(node.property.name === "_" || node.property.name === "allows")
 		) {
-			edits.overwrite(node.start, node.end, node.object.name)
-			changed = true
+			if (isDirectUnwrapPosition(node)) {
+				edits.overwrite(node.start, node.end, node.object.name)
+				changed = true
+				return true
+			}
+			const p = node.parent
+			if (p?.type === "CallExpression" && p.callee !== node) {
+				const fn = rtMember(p.callee)
+				const wrap = fn ? directUnwrapWrapper[fn] : undefined
+				if (wrap && p.arguments[wrap[0]] === node) {
+					let list = unwrapWrapperSites.get(wrap[1])
+					if (!list) unwrapWrapperSites.set(wrap[1], (list = []))
+					list.push({
+						prop: (p.callee as MemberExpression).property,
+						arg: node,
+						target: node.object.name
+					})
+				}
+			}
 			return true
 		}
 		if (
@@ -1483,7 +1514,7 @@ const stripUnusedProbes = (
 				src
 			)
 		if (hoistOpenMatch) {
-			const [, prefix, hoistKey, dNOExpr, body, suffix, dFExpr] = hoistOpenMatch
+			const [, prefix, hoistKey, dNOExpr, , suffix, dFExpr] = hoistOpenMatch
 			const bodyStart = node.start + prefix.length
 			const bodyEnd = node.end - suffix.length
 			if (
@@ -1501,11 +1532,11 @@ const stripUnusedProbes = (
 			)
 				return true
 			if (!needs && isObjKCaseValue(cur)) {
-				edits.overwrite(
-					node.start,
-					node.end,
-					`d => ${body.replace("_$r", `d.${hoistKey}`)}`
-				)
+				const rIdx = code.indexOf("_$r", bodyStart)
+				if (rIdx >= 0 && rIdx < bodyEnd)
+					edits.overwrite(rIdx, rIdx + 3, `d.${hoistKey}`)
+				edits.overwrite(node.start, bodyStart, "d => ")
+				edits.remove(bodyEnd, node.end)
 				changed = true
 			} else if (
 				isComplete &&
@@ -1661,6 +1692,15 @@ const stripUnusedProbes = (
 		return true
 	})
 
+	for (const [wrapper, sites] of unwrapWrapperSites) {
+		if (sites.length < 16) continue
+		for (const { prop, arg, target } of sites) {
+			edits.overwrite(prop.start, prop.end, wrapper)
+			edits.overwrite(arg.start, arg.end, target)
+		}
+		changed = true
+	}
+
 	let usedDSub = false
 	if (createObjSites.length) {
 		const byBase = new Map<string, CreateObjSite[]>()
@@ -1719,6 +1759,11 @@ const stripUnusedProbes = (
 				const foldDt =
 					!!site.dtCall && (dtCounts.get(site.variantKey) ?? 0) >= 4
 				let vName: string
+				if (site.hoistKey) {
+					const rIdx = code.indexOf("_$r", site.bodyStart)
+					if (rIdx >= 0 && rIdx < site.bodyEnd)
+						edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
+				}
 				if (foldDt) {
 					vName = dtVariants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1733,19 +1778,8 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					if (site.hoistKey) {
-						const body = code
-							.slice(site.bodyStart, site.bodyEnd)
-							.replace("_$r", `d.${site.hoistKey}`)
-						edits.overwrite(
-							site.dtCall!.start,
-							site.dtCall!.end,
-							`d => ${body}`
-						)
-					} else {
-						edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
-						edits.remove(site.bodyEnd, site.dtCall!.end)
-					}
+					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
+					edits.remove(site.bodyEnd, site.dtCall!.end)
 				} else {
 					vName = variants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1760,16 +1794,9 @@ const stripUnusedProbes = (
 						)
 					}
 					edits.overwrite(site.callee.start, site.callee.end, vName)
-					if (site.hoistKey) {
-						const body = code
-							.slice(site.bodyStart, site.bodyEnd)
-							.replace("_$r", `d.${site.hoistKey}`)
-						edits.overwrite(site.fnNode.start, site.fnNode.end, `d => ${body}`)
-					} else {
-						edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
-						if (site.bodyEnd < site.fnNode.end)
-							edits.remove(site.bodyEnd, site.fnNode.end)
-					}
+					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+					if (site.bodyEnd < site.fnNode.end)
+						edits.remove(site.bodyEnd, site.fnNode.end)
 				}
 			}
 			edits.appendRight(base.declEnd, variantDecls.join(""))
