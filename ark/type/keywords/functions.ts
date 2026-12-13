@@ -400,8 +400,8 @@ export const raisedErrorPhrases = {
 	"string.regex": regexPattern
 } as const satisfies Record<string, Locale.KeywordPhrase>
 
-// lowercase http(s) with alphabetic host labels always parses; digits, hyphens, ports or uppercase fall through to URL.canParse
-const plainUrl = /^https?:\/\/[a-z]+(?:\.[a-z]+)*(?:[#/?]|$)/
+// lowercase http(s) with alphabetic/dot host always parses under WHATWG URL (non-strict IDNA, no digits so IPv4 never runs, no '-' so punycode never runs); other hosts fall through to URL.canParse
+const plainUrl = /^https?:\/\/[a-z][a-z.]*(?:[#/?]|$)/
 
 // a string without a colon has no scheme, so fails
 export const isParsableUrl = ((s: string): boolean =>
