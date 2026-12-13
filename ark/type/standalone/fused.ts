@@ -661,11 +661,11 @@ export const selfTreeFastPathOf = (root: BaseRoot): string | undefined => {
 	}
 	if (!selfArrKey) return undefined
 	const touch = touchKey ?? selfArrKey
-	const checkC =
+	const checkX = (v: string) =>
 		scalarChecks.length ?
-			`((c instanceof Object || Object(c) === c) && ${scalarChecks.join(" && ")})`
-		:	`(c instanceof Object || Object(c) === c)`
-	return `(() => { let n = 0; const walk = (ch, depth) => { const len = ch.length; if (len === 0) return true; const next = depth + 1; if (depth >= 64 || (n += len) > 1000) return false; for (let i = 0; i < len; i++) { const c = ch[i]; switch (c) { case null: case undefined: return false } c.${touch}; if (!${checkC}) return false; const g = c.${selfArrKey}; if (!Array.isArray(g)) return false; if (g.length > 0 && !walk(g, next)) return false; } return true; }; return c => { n = 0; switch (c) { case null: case undefined: return false } c.${touch}; if (!${checkC}) return false; const ch = c.${selfArrKey}; return Array.isArray(ch) && walk(ch, 0); }; })()`
+			`((${v} instanceof Object || Object(${v}) === ${v}) && ${scalarChecks.map(c => c.replace(/\bc\./g, `${v}.`)).join(" && ")})`
+		:	`(${v} instanceof Object || Object(${v}) === ${v})`
+	return `(() => { const walk = (ch, depth, left) => { const len = ch.length; left -= len; if (depth >= 64 || left < 0) return -1; for (let i = 0; i < len; i++) { const c = ch[i]; if (c == null) return -1; c.${touch}; if (!${checkX("c")}) return -1; const g = c.${selfArrKey}; if (!Array.isArray(g)) return -1; const glen = g.length; if (glen > 0) { left -= glen; if (depth >= 63 || left < 0) return -1; for (let j = 0; j < glen; j++) { const c2 = g[j]; if (c2 == null) return -1; c2.${touch}; if (!${checkX("c2")}) return -1; const g2 = c2.${selfArrKey}; if (!Array.isArray(g2)) return -1; if (g2.length > 0 && (left = walk(g2, depth + 2, left)) < 0) return -1; } } } return left; }; return c => { if (c == null) return false; c.${touch}; if (!${checkX("c")}) return false; const ch = c.${selfArrKey}; if (!Array.isArray(ch)) return false; const len = ch.length; if (len === 0) return true; let left = 1000 - len; if (left < 0) return false; for (let i = 0; i < len; i++) { const x = ch[i]; if (x == null) return false; x.${touch}; if (!${checkX("x")}) return false; const g = x.${selfArrKey}; if (!Array.isArray(g)) return false; if (g.length > 0 && (left = walk(g, 1, left)) < 0) return false; } return true; }; })()`
 }
 
 /** single-pass validate + transform function expression for pure transforming roots in speed builds */
