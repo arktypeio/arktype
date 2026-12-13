@@ -34,7 +34,8 @@ type Keyed = Record<PropertyKey, unknown>
 // arrays young as this summary is, as each holds the strings it writes. A
 // bundle whose paths are only joined has nothing to remember, and joins
 const summaryOf = (issues: readonly ArkIssue[]): string => {
-	if (!(reportsIndices || bracketsKeys)) return issues.map(issueLineOf).join("\n")
+	if (!(reportsIndices || bracketsKeys))
+		return issues.map(issueLineOf).join("\n")
 	let out = ""
 	if (issues.length > 1) pathMemo = [[], []]
 	for (let i = 0; i < issues.length; i++)
