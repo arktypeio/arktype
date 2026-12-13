@@ -358,16 +358,14 @@ c must be a number`)
 				},
 				{ optimize: "size" }
 			)
-			// a case is written without the key, even beside its branch's own
-			// checker, as gzip shrinks what they share
-			const unionBlock =
-				code.match(/const union\w+ = [\S\s]*?runtime\.dObjK\([^\n]+/)?.[0] ?? ""
+			// a case is written as its prop checks alone, without the key, even
+			// beside its branch's own checker
+			const cases = code.match(/runtime\.dObjK\([^\n]+/)?.[0] ?? ""
 			attest([
-				unionBlock
-					.match(/function _\$d\(d\) {[^}]*}/g)
-					?.some(fn => fn.includes("d.type")),
+				cases.includes("d.last4"),
+				cases.includes("d.type"),
 				code.match(/\/\^\(\?:\[\\dA-Fa-f]/g)?.length
-			]).equals([false, 1])
+			]).equals([true, false, 1])
 		})
 
 		it("write common intersections as shapes where asked", async () => {

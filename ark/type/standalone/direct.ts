@@ -1148,7 +1148,10 @@ const writeNonPlainSpec = (
 // object, so the case needn't check it is one again. Its own function also
 // keeps its checks' feedback apart from other reads of its node, e.g. where
 // it is a union's branch too (parse discriminated 4.2 -> 2.8ns)
-const leanCaseOf = (js: DirectCompiler, branch: BaseRoot): string | undefined => {
+const leanCaseOf = (
+	js: DirectCompiler,
+	branch: BaseRoot
+): string | undefined => {
 	if (
 		!branch.is("intersection") ||
 		branch.tfs ||
