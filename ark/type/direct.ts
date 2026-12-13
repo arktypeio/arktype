@@ -222,8 +222,6 @@ const dPure = (f: DirectCheck, m: string, d?: string): DirectCheck => (
 	f
 )
 
-const primById: Record<string, DirectCheck> = {}
-
 const isK = (k: number, v: unknown, t?: DirectCheck): boolean =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
@@ -241,15 +239,10 @@ const dLeaf = (
 	code: ArkErrorCode,
 	desc: string,
 	k?: 1 | 2 | 3 | 4,
-	idFn?: () => unknown,
 	m: string = desc
 ): DirectCheck => {
 	f.e = (v, c, msg) => (k ? isK(k, v) : f(v)) || !c._e(v, code, desc, msg)
-	if (k) {
-		f._k = k
-		const id = idFn && /[\w$]+$/.exec("" + idFn)?.[0]
-		if (id) primById[id] = f
-	}
+	if (k) f._k = k
 	return dPure(f, m)
 }
 
@@ -271,7 +264,6 @@ const withCtxMsg = <t>(ctx: any, msg: string | undefined, fn: () => t): t => {
 	}
 }
 
-const primJson = ["null", '""', "0", "true"]
 const primDesc = ["", "a string", "a number", "boolean"]
 
 // single self-contained engine factory so runtimeCyclesOf sees zero top-level cycles
@@ -283,91 +275,64 @@ const engine = /* @__PURE__ */ (() => {
 
 	const isObj = (t: any): boolean => !t.e && !t.t && (t.m ?? t.d) === undefined
 
+	const probed = new WeakMap<DirectCheck, ObjOp[]>()
+
+	// fn's own ops, as a transform reads them, without what o finds of its
+	// children (shop's first parse found every object it holds). It probes
+	// fn with a Proxy whose reads stand for its keys: undefined, each read's
+	// key taken in order by the check that fails on it, or where a check
+	// passes undefined, a symbol per read, mapped back to its key. Reading
+	// fn's source with RegExps instead cost shop's first parse ~0.4ms
+	const r = (fn: DirectCheck): ObjOp[] => {
+		let out = probed.get(fn)
+		if (out) return out
+		const map = new Map<symbol, string>()
+		const reads: string[] = []
+		const found: ObjOp[] = []
+		// keys fn checks with in, which it reads only where they are present
+		const held = new Set<PropertyKey>()
+		let syms = 0
+		const box = new Proxy(
+			{},
+			{
+				get: (_, k) => {
+					if (typeof k !== "string") return
+					if (!syms) return void reads.push(k)
+					const sym = Symbol()
+					map.set(sym, k)
+					return sym
+				},
+				has: (_, k) => !!held.add(k)
+			}
+		)
+		const st: ProbeState = [box, found, map, probe, reads, 0]
+		pr.unshift(st)
+		try {
+			fn(box)
+			if (st[5] !== reads.length) {
+				found.length = 0
+				st[4] = []
+				syms = 1
+				fn(box)
+			}
+		} finally {
+			pr.shift()
+		}
+		const slots: Record<string, number> = {}
+		out = []
+		for (const op of found) {
+			if (held.has(op[0]) && !(op[2] & 65)) (op as any)[2] |= 1
+			if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
+			else slots[op[0]] = out.push(op) - 1
+		}
+		probed.set(fn, out)
+		return out
+	}
+
 	const o = (fn: DirectCheck): readonly ObjOp[] => {
 		let out: (ObjOp[] & { p?: 1 }) | undefined = fn._o ?? plans.get(fn)
 		if (out) return out
-		const src = "" + fn
-		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
-		const pe = p === "$" ? "\\$" : p
-		const hm = pe && new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(src)
-		const head = (
-			hm ?
-				src
-					.slice(hm.index + hm[0].length)
-					.replace(
-						new RegExp(
-							`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`,
-							"g"
-						),
-						`${p}.${hm[2]}`
-					)
-			:	src).split(/\bfor\b/)[0]
-		const pairs: string[] = []
-		const map = new Map<symbol, string>()
-		const slots: Record<string, number> = {}
-		const unk: string[] = []
-		out = []
-		if (pe) {
-			for (const m of head.matchAll(
-				new RegExp(
-					`(?:([\\w$.]+)\\(\\s*)?(?<![\\w$.])${pe}\\.([\\w$]+)(\\s*\\))?|,\\s*["']([\\w$]+)["']\\s*,`,
-					"g"
-				)
-			)) {
-				const k = m[2] ?? m[4]
-				if (hasOwn(slots, k)) continue
-				const prim =
-					m[1] && m[3] ?
-						(primById[m[1]] ?? primById[m[1].replace(/^(?:_|runtime\.)/, "")])
-					:	undefined
-				slots[k] = out.length
-				if (prim) {
-					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k!]}`)
-					out.push([k, prim, 128 | (prim._k! << 9)])
-				} else {
-					out.push(0 as never)
-					if (m[2]) {
-						pairs.push(`${JSON.stringify(k)}:null`)
-						unk.push(k)
-					}
-				}
-			}
-		}
-		if (!pe || unk.length || !out.length || /["'[]/.test(head)) {
-			const box: any = pairs.length ? JSON.parse(`{${pairs}}`) : {}
-			for (const k of unk) setOwnValue(box, k, undefined)
-			const found: ObjOp[] = []
-			const st: ProbeState = [box, found, map, probe, unk, 0]
-			pr.unshift(st)
-			try {
-				fn(box)
-				if (st[5] !== unk.length) {
-					found.length = 0
-					st[4] = []
-					for (const k of unk) {
-						const sym = Symbol()
-						map.set(sym, k)
-						setOwnValue(box, k, sym)
-					}
-					fn(box)
-				}
-			} finally {
-				pr.shift()
-			}
-			for (const op of found) {
-				if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
-				else out.push(op)
-			}
-		}
-		out = out.filter(Boolean)
-		if (pe) {
-			for (const m of src.matchAll(
-				new RegExp(`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${pe}\\s*\\)`, "g")
-			)) {
-				for (const op of out as any[])
-					if (op[0] === m[1] && !(op[2] & 65)) op[2] |= 1
-			}
-		}
+		out = r(fn)
 		if (Object.isExtensible(fn)) fn._o = out
 		else plans.set(fn, out)
 		let pure = 1
@@ -511,7 +476,7 @@ const engine = /* @__PURE__ */ (() => {
 	const a = (fn: DirectCheck, data: any, ctx: any, msg?: string): boolean =>
 		!!ao(o(fn), data, ctx, msg)
 
-	return { o, a, ao, d, p: isPure }
+	return { o, a, ao, d, p: isPure, r }
 })()
 
 // sub-object wrapper for object validators whose top-level creator hoists !dNO(data)
@@ -727,8 +692,7 @@ export const dS: DirectCheck = /* @__PURE__ */ dLeaf(
 	},
 	"domain",
 	"a string",
-	1,
-	() => dS
+	1
 )
 
 export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -739,8 +703,7 @@ export const dN: DirectCheck = /* @__PURE__ */ dLeaf(
 	},
 	"domain",
 	"a number",
-	2,
-	() => dN
+	2
 )
 
 export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -752,8 +715,7 @@ export const dB: DirectCheck = /* @__PURE__ */ dLeaf(
 	},
 	"discriminant",
 	"boolean",
-	3,
-	() => dB
+	3
 )
 
 export const dO: DirectCheck = /* @__PURE__ */ dLeaf(
@@ -805,7 +767,7 @@ export const dCheck = ((
 	missDesc?: string
 ): DirectCheck => {
 	const f: DirectCheck = (v, m) => (isTok(v) ? probe(v, f, 0, m) : !!test(v))
-	return dLeaf(f, code, description, undefined, undefined, missDesc)
+	return dLeaf(f, code, description, undefined, missDesc)
 }) satisfies Fn
 
 export const dMin = ((
@@ -2568,7 +2530,7 @@ const runFailSpec = (
 
 export const dT = ((check: DirectCheck): DirectCheck => {
 	let ops: readonly ObjOp[] | undefined
-	check.t = data => runKeepOps((ops ??= engine.o(check)), data)
+	check.t = data => runKeepOps((ops ??= engine.r(check)), data)
 	return check
 }) satisfies Fn
 
@@ -2579,7 +2541,7 @@ export const dTF = ((check: DirectCheck, flags = 0): DirectCheck => {
 		const values = new DirectWritten(ctx)
 		return values.resolved(
 			data,
-			runFailOps((ops ??= engine.o(check)), data, values)
+			runFailOps((ops ??= engine.r(check)), data, values)
 		)
 	}
 	if (flags & 2) t.c = 1

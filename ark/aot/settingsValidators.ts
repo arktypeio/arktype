@@ -18,13 +18,6 @@ var domainOf = data => {
 // ark/util/records.ts
 var hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 var defineProperty = /* @__PURE__ */ (() => Object.defineProperty)()
-var defineValue = (o, k, value) =>
-	defineProperty(o, k, {
-		value,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	})
 
 // ark/util/objectKinds.ts
 var dateGetTime = /* @__PURE__ */ (() => Date.prototype.getTime)()
@@ -467,13 +460,6 @@ var labeledPathOf = issue => {
 	return prefix && prefix + ": "
 }
 
-// ark/schema/shared/transform.ts
-var setOwnValue = (out, k, value) => {
-	"use strict"
-	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
-	else out[k] = value
-}
-
 // ark/schema/shared/traversal.ts
 var callContext
 var inContext = (context, run) => {
@@ -551,7 +537,6 @@ var dFail = (v, fn, c, code, msg, desc = fn.m ?? fn.d) =>
 	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 var coldF = [dF]
 var dPure = (f, m, d) => ((f.m = m), (f.p = 1), d && (f.d = d), f)
-var primById = {}
 var isK = (k, v, t) =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
@@ -559,107 +544,67 @@ var isK = (k, v, t) =>
 	: k === 4 ? v instanceof Date && isValidDate(v)
 	: k === 5 ? typeof v === "string" && v.length <= t._hi && v.length >= t._lo
 	: typeof v === "number" && v <= t._hi && v >= t._lo
-var dLeaf = (f, code, desc, k, idFn, m = desc) => {
+var dLeaf = (f, code, desc, k, m = desc) => {
 	f.e = (v, c, msg) => (k ? isK(k, v) : f(v)) || !c._e(v, code, desc, msg)
-	if (k) {
-		f._k = k
-		const id = idFn && /[\w$]+$/.exec("" + idFn)?.[0]
-		if (id) primById[id] = f
-	}
+	if (k) f._k = k
 	return dPure(f, m)
 }
 var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
 var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
-var primJson = ["null", '""', "0", "true"]
 var primDesc = ["", "a string", "a number", "boolean"]
 var engine = /* @__PURE__ */ (() => {
 	const plans = /* @__PURE__ */ new WeakMap()
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
 	const isObj = t => !t.e && !t.t && (t.m ?? t.d) === void 0
+	const probed = /* @__PURE__ */ new WeakMap()
+	const r = fn => {
+		let out = probed.get(fn)
+		if (out) return out
+		const map = /* @__PURE__ */ new Map()
+		const reads = []
+		const found = []
+		const held = /* @__PURE__ */ new Set()
+		let syms = 0
+		const box = new Proxy(
+			{},
+			{
+				get: (_, k) => {
+					if (typeof k !== "string") return
+					if (!syms) return void reads.push(k)
+					const sym = Symbol()
+					map.set(sym, k)
+					return sym
+				},
+				has: (_, k) => !!held.add(k)
+			}
+		)
+		const st = [box, found, map, probe, reads, 0]
+		pr.unshift(st)
+		try {
+			fn(box)
+			if (st[5] !== reads.length) {
+				found.length = 0
+				st[4] = []
+				syms = 1
+				fn(box)
+			}
+		} finally {
+			pr.shift()
+		}
+		const slots = {}
+		out = []
+		for (const op of found) {
+			if (held.has(op[0]) && !(op[2] & 65)) op[2] |= 1
+			if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
+			else slots[op[0]] = out.push(op) - 1
+		}
+		probed.set(fn, out)
+		return out
+	}
 	const o = fn => {
 		let out = fn._o ?? plans.get(fn)
 		if (out) return out
-		const src = "" + fn
-		const p = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/.exec(src)?.[1]
-		const pe = p === "$" ? "\\$" : p
-		const hm = pe && new RegExp(`([\\w$]+)\\s*=\\s*${pe}\\.([\\w$]+)`).exec(src)
-		const head = (
-			hm ?
-				src
-					.slice(hm.index + hm[0].length)
-					.replace(
-						new RegExp(
-							`(?<![\\w$.])${hm[1].replace(/\$/g, "\\$")}(?![\\w$])`,
-							"g"
-						),
-						`${p}.${hm[2]}`
-					)
-			:	src).split(/\bfor\b/)[0]
-		const pairs = []
-		const map = /* @__PURE__ */ new Map()
-		const slots = {}
-		const unk = []
-		out = []
-		if (pe) {
-			for (const m of head.matchAll(
-				new RegExp(
-					`(?:([\\w$.]+)\\(\\s*)?(?<![\\w$.])${pe}\\.([\\w$]+)(\\s*\\))?|,\\s*["']([\\w$]+)["']\\s*,`,
-					"g"
-				)
-			)) {
-				const k = m[2] ?? m[4]
-				if (hasOwn(slots, k)) continue
-				const prim =
-					m[1] && m[3] ?
-						(primById[m[1]] ?? primById[m[1].replace(/^(?:_|runtime\.)/, "")])
-					:	void 0
-				slots[k] = out.length
-				if (prim) {
-					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k]}`)
-					out.push([k, prim, 128 | (prim._k << 9)])
-				} else {
-					out.push(0)
-					if (m[2]) {
-						pairs.push(`${JSON.stringify(k)}:null`)
-						unk.push(k)
-					}
-				}
-			}
-		}
-		if (!pe || unk.length || !out.length || /["'[]/.test(head)) {
-			const box = pairs.length ? JSON.parse(`{${pairs}}`) : {}
-			for (const k of unk) setOwnValue(box, k, void 0)
-			const found = []
-			const st = [box, found, map, probe, unk, 0]
-			pr.unshift(st)
-			try {
-				fn(box)
-				if (st[5] !== unk.length) {
-					found.length = 0
-					st[4] = []
-					for (const k of unk) {
-						const sym = Symbol()
-						map.set(sym, k)
-						setOwnValue(box, k, sym)
-					}
-					fn(box)
-				}
-			} finally {
-				pr.shift()
-			}
-			for (const op of found) {
-				if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
-				else out.push(op)
-			}
-		}
-		out = out.filter(Boolean)
-		if (pe) {
-			for (const m of src.matchAll(
-				new RegExp(`!\\(\\s*["']([\\w$]+)["']\\s*in\\s+${pe}\\s*\\)`, "g")
-			)) {
-				for (const op of out) if (op[0] === m[1] && !(op[2] & 65)) op[2] |= 1
-			}
-		}
+		out = r(fn)
 		if (Object.isExtensible(fn)) fn._o = out
 		else plans.set(fn, out)
 		let pure = 1
@@ -774,7 +719,7 @@ var engine = /* @__PURE__ */ (() => {
 		return removed ? 2 : true
 	}
 	const a = (fn, data, ctx, msg) => !!ao(o(fn), data, ctx, msg)
-	return { o, a, ao, d, p: isPure }
+	return { o, a, ao, d, p: isPure, r }
 })()
 var dClosed = (fn, desc = 1) => {
 	const removed = desc === 1 ? "removed" : desc
@@ -811,8 +756,7 @@ var dS = /* @__PURE__ */ dLeaf(
 	},
 	"domain",
 	"a string",
-	1,
-	() => dS
+	1
 )
 var dB = /* @__PURE__ */ dLeaf(
 	(v, m) => {
@@ -823,12 +767,11 @@ var dB = /* @__PURE__ */ dLeaf(
 	},
 	"discriminant",
 	"boolean",
-	3,
-	() => dB
+	3
 )
 var dCheck = (code, description, test, missDesc) => {
 	const f = (v, m) => (isTok(v) ? probe(v, f, 0, m) : !!test(v))
-	return dLeaf(f, code, description, void 0, void 0, missDesc)
+	return dLeaf(f, code, description, void 0, missDesc)
 }
 var dGt = (r, d = r === 0 ? "positive" : `more than ${r}`) =>
 	dCheck("min", d, v => v > r)
