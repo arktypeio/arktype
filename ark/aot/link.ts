@@ -194,15 +194,56 @@ const oneModuleOf = (
 		for (const [, specifier] of text.matchAll(virtualSource))
 			if (specifier in codes && !(specifier in renamed)) return
 	}
+	// collapse trivial `const A = B` aliases (e.g. from withOneCreator) before clustering
+	// so aliased creators merge into one block and drop redundant identifiers
+	const aliases = new Map<string, string>()
+	for (const name of reachable) {
+		const m = /^const ([\w$]+) = ([\w$]+)$/.exec(declared.get(name)!.text)
+		if (m && m[1] === name && m[2] !== name && reachable.has(m[2]))
+			aliases.set(name, m[2])
+	}
+	const resolveAlias = (name: string): string => {
+		let cur = name
+		const seen = new Set<string>()
+		while (aliases.has(cur) && !seen.has(cur)) {
+			seen.add(cur)
+			cur = aliases.get(cur)!
+		}
+		return cur
+	}
+	if (aliases.size) {
+		const aliasRe = new RegExp(
+			`"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?<!\\.)\\b(${[...aliases.keys()].join("|")})\\b(?!\\s*:)`,
+			"g"
+		)
+		for (const alias of aliases.keys()) reachable.delete(alias)
+		for (const name of reachable) {
+			const entry = declared.get(name)!
+			if (!entry.reads.some(([read]) => aliases.has(read))) continue
+			declared.set(name, {
+				text: entry.text.replace(aliasRe, (match, id?: string) =>
+					id ? resolveAlias(id) : match
+				),
+				reads: entry.reads.map(([read, isEager]) => [
+					resolveAlias(read),
+					isEager
+				])
+			})
+		}
+	}
 	const order = clusteredOrderOf(declared, reachable)
 	if (!order) return
+	const exportList = exported.map(name => {
+		const target = resolveAlias(name)
+		return target === name ? name : `${target} as ${name}`
+	})
 	const code = dedupOneModule(
 		stripUnusedProbes(
 			[
 				...imported.values(),
 				...statements,
 				...order.map(name => declared.get(name)!.text),
-				`export { ${exported.join(", ")} }`
+				`export { ${exportList.join(", ")} }`
 			].join("\n"),
 			true,
 			externalProbeUsageOf(siteTexts, codes)
@@ -273,7 +314,10 @@ const dedupOneModule = (code: string): string => {
 	}
 	// first non-import, non-effect-statement position for hoisting zero-dep helpers
 	let hoistAt = -1
-	const regexes = new Map<string, { existingName?: string; nodes: Node[] }>()
+	const regexes = new Map<
+		string,
+		{ existingName?: string; decl?: Node; nodes: Node[] }
+	>()
 	const arrows = new Map<string, Node[]>()
 	for (const statement of module.program.body) {
 		if (
@@ -299,12 +343,14 @@ const dedupOneModule = (code: string): string => {
 				const raw = code.slice(lit.start, lit.end)
 				const entry = regexes.get(raw)
 				if (entry) {
-					if (!entry.existingName && !entry.nodes.length)
+					if (!entry.existingName && !entry.nodes.length) {
 						entry.existingName = statement.declarations[0].id.name
-					else entry.nodes.push(lit)
+						entry.decl = statement
+					} else entry.nodes.push(lit)
 				} else {
 					regexes.set(raw, {
 						existingName: statement.declarations[0].id.name,
+						decl: statement,
 						nodes: []
 					})
 				}
@@ -348,8 +394,25 @@ const dedupOneModule = (code: string): string => {
 	const edits = new MagicString(code)
 	const hoisted: string[] = []
 	let changed = false
-	for (const [raw, { existingName, nodes }] of regexes) {
+	for (const [raw, { existingName, decl, nodes }] of regexes) {
 		const total = nodes.length + (existingName ? 1 : 0)
+		if (total === 1 && existingName && decl) {
+			const binding = scopes.root.bindings[existingName]
+			if (
+				binding &&
+				!binding.exportNames.length &&
+				binding.references.length === 1
+			) {
+				const ref = binding.references[0].id
+				if (!isDeferred(ref, statementOf(ref))) {
+					const end = code[decl.end] === "\n" ? decl.end + 1 : decl.end
+					edits.remove(decl.start, end)
+					edits.overwrite(ref.start, ref.end, raw)
+					changed = true
+				}
+			}
+			continue
+		}
 		if (total < 2) continue
 		if (existingName) {
 			for (const node of nodes) {
@@ -376,12 +439,117 @@ const dedupOneModule = (code: string): string => {
 			changed = true
 		}
 	}
-	if (!changed) return code
-	if (hoisted.length) {
-		hoisted.sort()
-		edits.prependLeft(hoistAt, hoisted.join(""))
+	if (changed) {
+		if (hoisted.length) {
+			hoisted.sort()
+			edits.prependLeft(hoistAt, hoisted.join(""))
+		}
+		code = edits.toString()
 	}
-	return edits.toString()
+	return cacheHotAllows(code)
+}
+
+// caches frequently read `.allows` on top-level validators (e.g. Id.allows read 8+ times)
+const cacheHotAllows = (code: string): string => {
+	if (!code.includes(".allows")) return code
+	const module = new SourceModule("allows.js", code, "allows.js")
+	if (module.parseErrors.length) return code
+	const { scopes } = module
+	const creatorAllowsIsIdentity = (
+		name: string,
+		passedArgs = 1,
+		seen = new Set<string>()
+	): boolean => {
+		if (seen.has(name)) return false
+		seen.add(name)
+		const b = scopes.root.bindings[name]
+		if (!b || b.declaration.type !== "VariableDeclarator") return false
+		const fn = b.declaration.init
+		if (!fn) return false
+		if (fn.type === "Identifier")
+			return creatorAllowsIsIdentity(fn.name, passedArgs, seen)
+		if (fn.type !== "ArrowFunctionExpression") return false
+		if (
+			fn.body.type === "CallExpression" &&
+			fn.params.length === 1 &&
+			fn.params[0].type === "Identifier" &&
+			fn.body.callee.type === "Identifier" &&
+			fn.body.arguments[0]?.type === "Identifier" &&
+			fn.body.arguments[0].name === fn.params[0].name
+		) {
+			return creatorAllowsIsIdentity(
+				fn.body.callee.name,
+				fn.body.arguments.length,
+				seen
+			)
+		}
+		if (
+			fn.params.length < 1 ||
+			fn.params[0].type !== "Identifier" ||
+			fn.params[0].name !== "allows"
+		)
+			return false
+		const src = code.slice(fn.start, fn.end)
+		if (
+			/(?:validator\.allows\s*=\s*|allows:\s*)allows\b/.test(src) &&
+			!src.includes("dSub(allows)")
+		)
+			return true
+		const lastParam = fn.params[fn.params.length - 1]
+		return (
+			passedArgs < fn.params.length &&
+			lastParam.type === "Identifier" &&
+			lastParam.name === "_o" &&
+			src.includes("validator.allows = _o ?") &&
+			src.includes(": allows")
+		)
+	}
+	const edits = new MagicString(code)
+	let changed = false
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (binding.kind !== "const") continue
+		const stmt = statementOf(binding.declaration)
+		const allowsReads: Node[] = []
+		for (const { id } of binding.references) {
+			const p = id.parent
+			if (
+				p?.type === "MemberExpression" &&
+				!p.computed &&
+				p.object === id &&
+				p.property.type === "Identifier" &&
+				p.property.name === "allows" &&
+				!isWriteTarget(p) &&
+				(p.start > stmt.end || isDeferred(p, statementOf(p)))
+			)
+				allowsReads.push(p)
+		}
+		if (allowsReads.length < 8) continue
+		const alias = `${binding.name}_a`
+		if (alias in scopes.root.bindings) continue
+		const init =
+			binding.declaration.type === "VariableDeclarator" ?
+				binding.declaration.init
+			:	undefined
+		const canHoistInner =
+			init?.type === "CallExpression" &&
+			init.callee.type === "Identifier" &&
+			init.callee.name.startsWith("create") &&
+			init.arguments.length === 1 &&
+			init.arguments[0].type === "CallExpression" &&
+			creatorAllowsIsIdentity(init.callee.name)
+		if (canHoistInner) {
+			const arg = init.arguments[0]
+			edits.prependLeft(
+				stmt.start,
+				`const ${alias} = /* @__PURE__ */ ${code.slice(arg.start, arg.end)}\n`
+			)
+			edits.overwrite(arg.start, arg.end, alias)
+		} else
+			edits.appendRight(stmt.end, `\nconst ${alias} = ${binding.name}.allows`)
+		for (const node of allowsReads) edits.overwrite(node.start, node.end, alias)
+		changed = true
+	}
+	return changed ? edits.toString() : code
 }
 
 const minOneModuleCall = 32
@@ -438,11 +606,18 @@ const normalizeDeclText = (
 			if (openArrow) s = `d => ${openArrow[1]}`
 		}
 	}
-	return s.replace(declTokenRe, token =>
-		token[0] === '"' || !declared.has(token) || token.startsWith("create") ?
-			token
-		:	"_"
-	)
+	return s.replace(declTokenRe, token => {
+		if (token[0] === '"' || !declared.has(token) || token.startsWith("create"))
+			return token
+		const text = declared.get(token)!.text
+		const eq = text.indexOf(" = ")
+		if (eq !== -1) {
+			let rhs = text.slice(eq + 3)
+			if (rhs.startsWith(pureMarker)) rhs = rhs.slice(pureMarker.length)
+			if (rhs.startsWith("runtime.") && rhs.length < 128) return rhs
+		}
+		return "_"
+	})
 }
 
 const clusterKeyOf = (
@@ -487,14 +662,16 @@ const clusterKeyOf = (
 			:	rawInner
 		const innerKind =
 			/^[\w$]+$/.test(inner) ? "0"
-			: /^runtime\.dT\(/.test(inner) ? "3"
+			: /^runtime\.dT\(/.test(inner) ? "4"
 			: /^runtime\./.test(inner) ? "1"
 			: openProbeHeaderRe.test(inner) || openArrowHeaderRe.test(inner) ? "2"
-			: inner.startsWith("function _$d(") ? "4"
+			: inner.startsWith("function _$d(") ? "3"
 			: "5"
+		if (innerKind === "1")
+			return [6, `${callee}\0${normalizeDeclText(inner, declared)}`]
 		return [5, `${callee}\0${innerKind}\0${normalizeDeclText(inner, declared)}`]
 	}
-	return [6, normalizeDeclText(rhs, declared)]
+	return [7, normalizeDeclText(rhs, declared)]
 }
 
 // Kahn's topological sort over eager dependencies only, breaking ties by LZ77
@@ -615,6 +792,30 @@ interface CreateObjSite {
 	dNOExpr: string
 	dFExpr: string | undefined
 	hoistKey?: string | undefined
+}
+
+interface CreateDiscSite {
+	call: Node
+	casesNode: Node
+	calleeName: string
+	baseName: string
+	finder: string | undefined
+	hasFound: boolean
+	rtName: string
+	keyRaw: string
+	declEnd: number
+}
+
+interface SubObjSite {
+	fnNode: Node
+	dtCall: Node | undefined
+	bodyStart: number
+	bodyEnd: number
+	rtName: string
+	hoistKey?: string | undefined
+	selfExpr?: string | undefined
+	dNOExpr?: string | undefined
+	dFExpr?: string | undefined
 }
 
 interface BaseCreatorInfo {
@@ -1065,6 +1266,8 @@ const stripUnusedProbes = (
 	const edits = new MagicString(code)
 	let changed = false
 	const createObjSites: CreateObjSite[] = []
+	const createDiscSites: CreateDiscSite[] = []
+	const subObjSites: SubObjSite[] = []
 
 	const tryRecordCreateObj = (
 		fnNode: Node,
@@ -1139,6 +1342,44 @@ const stripUnusedProbes = (
 	}
 
 	walk(module.program, node => {
+		if (
+			isComplete &&
+			node.type === "CallExpression" &&
+			node.callee.type === "Identifier" &&
+			node.callee.name.startsWith("create") &&
+			node.arguments.length === 1 &&
+			node.arguments[0].type === "CallExpression" &&
+			rtMember(node.arguments[0].callee) === "dObjK" &&
+			node.arguments[0].arguments.length === 2 &&
+			node.arguments[0].arguments[0].type === "Literal" &&
+			typeof node.arguments[0].arguments[0].value === "string"
+		) {
+			const calleeBinding = scopes.root.bindings[node.callee.name]
+			if (calleeBinding) {
+				const discCall = node.arguments[0]
+				const rtObj = (discCall.callee as MemberExpression).object
+				if (rtObj.type === "Identifier") {
+					const resolved = resolveCreator(node.callee.name)
+					createDiscSites.push({
+						call: node,
+						casesNode: discCall.arguments[1],
+						calleeName: node.callee.name,
+						baseName: resolved?.base.name ?? node.callee.name,
+						finder: resolved?.finder,
+						hasFound: resolved?.base.hasFound ?? false,
+						rtName: rtObj.name,
+						keyRaw: code.slice(
+							discCall.arguments[0].start,
+							discCall.arguments[0].end
+						),
+						declEnd:
+							resolved?.base.declEnd ??
+							statementOf(calleeBinding.declaration).end
+					})
+				}
+			}
+			return true
+		}
 		if (
 			node.type === "MemberExpression" &&
 			!node.computed &&
@@ -1266,6 +1507,28 @@ const stripUnusedProbes = (
 					`d => ${body.replace("_$r", `d.${hoistKey}`)}`
 				)
 				changed = true
+			} else if (
+				isComplete &&
+				defaultRt &&
+				!wrappedByCreate &&
+				isOnlyDT &&
+				!isObjKCaseValue(cur)
+			) {
+				subObjSites.push({
+					fnNode: node,
+					dtCall:
+						(
+							node.parent?.type === "CallExpression" &&
+							node.parent.arguments[0] === node &&
+							rtMember(node.parent.callee) === "dT"
+						) ?
+							node.parent
+						:	undefined,
+					bodyStart,
+					bodyEnd,
+					rtName: defaultRt,
+					hoistKey
+				})
 			}
 			return true
 		}
@@ -1290,6 +1553,34 @@ const stripUnusedProbes = (
 				)
 			)
 				return true
+			if (
+				isComplete &&
+				defaultRt &&
+				!wrappedByCreate &&
+				isOnlyDT &&
+				needs &&
+				body !== "true" &&
+				!isObjKCaseValue(cur)
+			) {
+				subObjSites.push({
+					fnNode: node,
+					dtCall:
+						(
+							node.parent?.type === "CallExpression" &&
+							node.parent.arguments[0] === node &&
+							rtMember(node.parent.callee) === "dT"
+						) ?
+							node.parent
+						:	undefined,
+					bodyStart,
+					bodyEnd,
+					rtName: defaultRt,
+					selfExpr,
+					dNOExpr,
+					dFExpr
+				})
+				return true
+			}
 			if (needs && !selfExpr) return true
 			if (!needs && body === "true")
 				edits.overwrite(node.start, node.end, `d => !${dNOExpr}(d)`)
@@ -1370,6 +1661,7 @@ const stripUnusedProbes = (
 		return true
 	})
 
+	let usedDSub = false
 	if (createObjSites.length) {
 		const byBase = new Map<string, CreateObjSite[]>()
 		for (const site of createObjSites) {
@@ -1403,6 +1695,7 @@ const stripUnusedProbes = (
 				`(!_o || !${base.rtName}.dNO(data)) && `
 			)
 			if (base.subAllowsStart !== undefined) {
+				usedDSub = true
 				edits.overwrite(
 					base.subAllowsStart,
 					base.subAllowsStart + 6,
@@ -1480,6 +1773,69 @@ const stripUnusedProbes = (
 				}
 			}
 			edits.appendRight(base.declEnd, variantDecls.join(""))
+			changed = true
+		}
+	}
+	if (subObjSites.length) {
+		for (const site of subObjSites) {
+			if (!usedDSub) {
+				if (!site.hoistKey && site.selfExpr && site.dNOExpr && site.dFExpr) {
+					edits.overwrite(
+						site.fnNode.start,
+						site.bodyStart,
+						`d => ${site.dNOExpr}(d) ? ${site.dFExpr}(d, ${site.selfExpr}) : `
+					)
+					edits.remove(site.bodyEnd, site.fnNode.end)
+					changed = true
+				}
+				continue
+			}
+			if (site.hoistKey) {
+				const rIdx = code.indexOf("_$r", site.bodyStart)
+				if (rIdx >= 0 && rIdx < site.bodyEnd)
+					edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
+			}
+			if (site.dtCall) {
+				edits.prependLeft(
+					site.dtCall.start,
+					`/* @__PURE__ */ ${site.rtName}.dSub(`
+				)
+				edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+				edits.remove(site.bodyEnd, site.fnNode.end)
+				edits.appendRight(site.dtCall.end, ")")
+			} else {
+				edits.overwrite(
+					site.fnNode.start,
+					site.bodyStart,
+					`/* @__PURE__ */ ${site.rtName}.dSub(d => `
+				)
+				edits.overwrite(site.bodyEnd, site.fnNode.end, ")")
+			}
+			changed = true
+		}
+	}
+	if (createDiscSites.length) {
+		const byGroup = new Map<string, CreateDiscSite[]>()
+		for (const site of createDiscSites) {
+			const k = `${site.baseName}\0${site.finder ?? ""}\0${site.rtName}\0${site.keyRaw}`
+			let list = byGroup.get(k)
+			if (!list) byGroup.set(k, (list = []))
+			list.push(site)
+		}
+		let discIdx = 0
+		for (const sites of byGroup.values()) {
+			if (sites.length < 4) continue
+			const { baseName, finder, rtName, keyRaw, declEnd } = sites[0]
+			const vName = `${baseName}_k${discIdx++}`
+			const secondArg = finder !== undefined ? `, ${finder}` : ""
+			edits.appendRight(
+				declEnd,
+				`\nconst ${vName} = cases => ${baseName}(${rtName}.dObjK(${keyRaw}, cases)${secondArg})`
+			)
+			for (const site of sites) {
+				edits.overwrite(site.call.start, site.casesNode.start, `${vName}(`)
+				edits.overwrite(site.casesNode.end, site.call.end, ")")
+			}
 			changed = true
 		}
 	}
