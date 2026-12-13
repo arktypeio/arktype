@@ -3209,7 +3209,7 @@ return namespace`
 								// monomorphic per-validator element loop + compiled static-path error walkers
 								params: `{ 2: allowsElement }, onFail, rejectedIn = data => {
 	${rejectedLoop}
-}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
+}${fast.locals ? `, ${fast.locals}` : ""}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
 								apply: `(data, ...args) => {
 	if (!Array.isArray(data)) return runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
@@ -3393,7 +3393,7 @@ return namespace`
 					return [
 						this.emitApplier({
 							readsAllows,
-							params: `${pattern}${unconfigured ? "" : ", onFail"}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
+							params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
 							apply: `(data, ...args) => allows(data) ? ${valid} : runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1]${
 								unconfigured ? passedCtx && ", null" : ", onFail"
 							}${passedCtx})`,

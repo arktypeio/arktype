@@ -1326,8 +1326,8 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 				prop => typeof prop.key === "string"
 			)
 			js.forIn("data", () => {
-				js.line("if (!Object.prototype.hasOwnProperty.call(data, k)) continue")
 				if (stringProps.length) compileDeclaredKeySwitch(js, stringProps)
+				js.line("if (!Object.prototype.hasOwnProperty.call(data, k)) continue")
 				return js
 					.line("_p.push(k)")
 					.if('ctx._e(data[k], "undeclared", "removed")', () =>

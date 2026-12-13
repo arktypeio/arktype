@@ -1259,8 +1259,8 @@ const writeDirectStructure = (
 		removed ?
 			keys.length ?
 				hoistKey ?
-					`function _$d(d) { let _$r; if (d == null || (_$r = d.${hoistKey}, !(d instanceof Object || Object(d) === d))) return runtime.dF(d, _$d); if (!(${checks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
-				:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { if (!Object.prototype.hasOwnProperty.call(d, k)) continue; switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } return false } return true }`
+					`function _$d(d) { let _$r; if (d == null || (_$r = d.${hoistKey}, !(d instanceof Object || Object(d) === d))) return runtime.dF(d, _$d); if (!(${checks.join(" && ")})) return false; for (const k in d) { switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } if (Object.prototype.hasOwnProperty.call(d, k)) return false } return true }`
+				:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); if (!(${propChecks.join(" && ")})) return false; for (const k in d) { switch (k) { ${keys.map(k => `case ${JSON.stringify(k)}:`).join(" ")} continue } if (Object.prototype.hasOwnProperty.call(d, k)) return false } return true }`
 			:	`function _$d(d) { if (runtime.dNO(d)) return runtime.dF(d, _$d); for (const k in d) if (runtime.hasOwn(d, k)) return false; return true }`
 		: propChecks.length ?
 			hoistKey ?

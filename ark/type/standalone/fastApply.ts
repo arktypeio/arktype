@@ -32,6 +32,7 @@ export interface FastApply {
 	collect: string
 	summarize: string
 	startIdx: boolean
+	locals: string
 }
 
 type PathSeg = { kind: "lit"; key: string } | { kind: "idx"; varName: string }
@@ -39,6 +40,7 @@ type PathSeg = { kind: "lit"; key: string } | { kind: "idx"; varName: string }
 type SummaryPrefix = {
 	dynVar: string | undefined
 	dynInit?: string | undefined
+	dynInitExpr?: string | undefined
 	staticTail: string
 }
 
@@ -126,6 +128,7 @@ const summaryKeySeg = (key: string, hasPrefix: boolean): string =>
 const appendKeyPrefix = (pre: SummaryPrefix, key: string): SummaryPrefix => ({
 	dynVar: pre.dynVar,
 	dynInit: pre.dynInit,
+	dynInitExpr: pre.dynInitExpr,
 	staticTail:
 		pre.staticTail +
 		summaryKeySeg(key, pre.dynVar !== undefined || pre.staticTail.length > 0)
@@ -148,15 +151,23 @@ const emitCollectLeaf = (
 const emitSummarizeLeaf = (
 	pre: SummaryPrefix,
 	code: ArkErrorCode,
-	expected: string | undefined
+	expected: string | undefined,
+	firstIssue: boolean
 ): string => {
 	const msg = messageOf({ code, expected })
 	if (pre.dynVar === undefined) {
 		const line = pre.staticTail ? `${pre.staticTail} ${msg}` : msg
-		return `{ s = s ? s + ${JSON.stringify("\n" + line)} : ${JSON.stringify(line)}; if (stop) return s }`
+		return firstIssue ?
+				`{ return ${JSON.stringify(line)} }`
+			:	`{ s = s ? s + ${JSON.stringify("\n" + line)} : ${JSON.stringify(line)} }`
 	}
 	const tail = `${pre.staticTail} ${msg}`
-	return `{ s = (s ? s + "\\n" : "") + ${dynPrefixExpr(pre)} + ${JSON.stringify(tail)}; if (stop) return s }`
+	if (firstIssue)
+		return `{ return ${dynPrefixExpr(pre)} + ${JSON.stringify(tail)} }`
+	if (pre.dynInitExpr !== undefined) {
+		return `{ if (!${pre.dynVar}) ${pre.dynVar} = ${pre.dynInitExpr}; s = s ? s + ${pre.dynVar} + ${JSON.stringify(tail)} : ${pre.dynVar}.slice(1) + ${JSON.stringify(tail)} }`
+	}
+	return `{ s = s ? s + ${pre.dynVar} + ${JSON.stringify(tail)} : ${pre.dynVar}.slice(1) + ${JSON.stringify(tail)} }`
 }
 
 type DualCode = {
@@ -169,10 +180,11 @@ const emitLeafPair = (
 	pre: SummaryPrefix,
 	dataExpr: string,
 	code: ArkErrorCode,
-	expected: string | undefined
+	expected: string | undefined,
+	firstIssue: boolean
 ): DualCode => ({
 	collect: emitCollectLeaf(path, dataExpr, code, expected),
-	summarize: emitSummarizeLeaf(pre, code, expected)
+	summarize: emitSummarizeLeaf(pre, code, expected, firstIssue)
 })
 
 // pure inline boolean expression for leaf / simple-object fast-guards (never calls
@@ -364,13 +376,15 @@ const emitNode = (
 		return undefined
 	if (!hasNoCustomMeta(node)) return undefined
 
+	const fi = state.firstIssue
+
 	// domain leaf
 	if (node.is("domain")) {
 		const cond = cheapAllowsCond(node, v, false)
 		const site = plainNodeSiteOf(node)
 		if (!cond || !site) return undefined
 		if (++state.leafCount > state.maxLeaves) return undefined
-		const leaf = emitLeafPair(path, pre, v, site.code, site.description)
+		const leaf = emitLeafPair(path, pre, v, site.code, site.description, fi)
 		return {
 			collect: `if (!(${cond})) ${leaf.collect}`,
 			summarize: `if (!(${cond})) ${leaf.summarize}`
@@ -383,7 +397,7 @@ const emitNode = (
 		const site = plainNodeSiteOf(node)
 		if (!cond || !site) return undefined
 		if (++state.leafCount > state.maxLeaves) return undefined
-		const leaf = emitLeafPair(path, pre, v, site.code, site.description)
+		const leaf = emitLeafPair(path, pre, v, site.code, site.description, fi)
 		return {
 			collect: `if (!(${cond})) ${leaf.collect}`,
 			summarize: `if (!(${cond})) ${leaf.summarize}`
@@ -396,7 +410,7 @@ const emitNode = (
 		const site = unitSiteOf(node)
 		if (lit === undefined || !site) return undefined
 		if (++state.leafCount > state.maxLeaves) return undefined
-		const leaf = emitLeafPair(path, pre, v, site.code, site.description)
+		const leaf = emitLeafPair(path, pre, v, site.code, site.description, fi)
 		return {
 			collect: `if (${v} !== ${lit}) ${leaf.collect}`,
 			summarize: `if (${v} !== ${lit}) ${leaf.summarize}`
@@ -412,7 +426,7 @@ const emitNode = (
 			const site = discriminantSiteOf(node)
 			if (!cond || !site) return undefined
 			if (++state.leafCount > state.maxLeaves) return undefined
-			const leaf = emitLeafPair(path, pre, v, site.code, site.description)
+			const leaf = emitLeafPair(path, pre, v, site.code, site.description, fi)
 			return {
 				collect: `if (!(${cond})) ${leaf.collect}`,
 				summarize: `if (!(${cond})) ${leaf.summarize}`
@@ -436,14 +450,24 @@ const emitNode = (
 			const other = node.branches[1 - nullIdx]
 			const basis = other.is("intersection") ? other.basis : other
 			if (!basis?.is("domain") || basis.domain === "object") return undefined
-			const inner = emitNode(other, v, path, pre, state, depth + 1)
+			const inner = emitNode(
+				other,
+				v,
+				path,
+				pre,
+				state,
+				depth + 1,
+				undefined,
+				true
+			)
 			if (!inner) return undefined
 			const miss = emitLeafPair(
 				path,
 				pre,
 				v,
 				discSite.code,
-				discSite.description
+				discSite.description,
+				fi
 			)
 			return {
 				collect: `if (${v} !== ${nullLit}) { if (typeof ${v} === ${JSON.stringify(basis.domain)}) { ${inner.collect} } else ${miss.collect} }`,
@@ -473,10 +497,13 @@ const emitNode = (
 			const elVar = `_e${state.varId++}`
 			const preVar = `_p${state.varId++}`
 			const elPath: PathSeg[] = [...path, { kind: "idx", varName: idxVar }]
+			// in all-errors mode, bake leading "\n" into the outermost dynamic prefix
+			// so appending a line after the first allocates 2 ConsStrings instead of 3
+			const nlPrefix = fi ? "" : "\n"
 			const preVarInit =
 				pre.dynVar === undefined ?
-					pre.staticTail ?
-						`${JSON.stringify(pre.staticTail)} + runtime.iSeg(${idxVar})`
+					pre.staticTail || nlPrefix ?
+						`${JSON.stringify(nlPrefix + pre.staticTail)} + runtime.iSeg(${idxVar})`
 					:	`runtime.iSeg(${idxVar})`
 				: pre.staticTail ?
 					`${dynPrefixExpr(pre)} + ${JSON.stringify(pre.staticTail)} + runtime.iSeg(${idxVar})`
@@ -488,13 +515,14 @@ const emitNode = (
 			const elGuard =
 				allowsElName ?
 					`${allowsElName}(${elVar})`
-				:	cheapAllowsCond(elNode, elVar, true, state.firstIssue)
+				:	cheapAllowsCond(elNode, elVar, true, fi)
 			const elPre: SummaryPrefix =
 				elGuard ?
 					{ dynVar: preVar, staticTail: "" }
 				:	{
 						dynVar: preVar,
 						dynInit: `(${preVar} || (${preVar} = ${preVarInit}))`,
+						dynInitExpr: preVarInit,
 						staticTail: ""
 					}
 			const refinedPatternEl =
@@ -519,14 +547,16 @@ const emitNode = (
 						elPre,
 						elVar,
 						elBasisSite.code,
-						elBasisSite.description
+						elBasisSite.description,
+						fi
 					)
 					const patLeaf = emitLeafPair(
 						elPath,
 						elPre,
 						elVar,
 						patSite.code,
-						patSite.description
+						patSite.description,
+						fi
 					)
 					elBody = {
 						collect: `if (!(${elBasisCond})) ${elBasisLeaf.collect} else ${patLeaf.collect}`,
@@ -552,7 +582,8 @@ const emitNode = (
 				pre,
 				v,
 				basisSite.code,
-				basisSite.description
+				basisSite.description,
+				fi
 			)
 			const basisFailCollect =
 				missingGuard ?
@@ -606,7 +637,8 @@ const emitNode = (
 					pre,
 					v,
 					pc.site.code,
-					pc.site.description
+					pc.site.description,
+					fi
 				)
 				preCollect.push(`if (!(${pc.cond})) { ${badVar} = 1; ${leaf.collect} }`)
 				preSummarize.push(
@@ -653,7 +685,8 @@ const emitNode = (
 				pre,
 				v,
 				basisSite.code,
-				basisSite.description
+				basisSite.description,
+				fi
 			)
 			const basisFailCollect =
 				missingGuard ?
@@ -705,14 +738,16 @@ const emitNode = (
 				pre,
 				v,
 				basisSite!.code,
-				basisSite!.description
+				basisSite!.description,
+				fi
 			)
 			const predLeaf = emitLeafPair(
 				path,
 				pre,
 				v,
 				predChecks[0].site.code,
-				predChecks[0].site.description
+				predChecks[0].site.description,
+				fi
 			)
 			return {
 				collect: `if (!(${basisCond} && ${predChecks[0].expr})) { if (!(${basisCond})) ${basisLeaf.collect} else ${predLeaf.collect} }`,
@@ -727,14 +762,16 @@ const emitNode = (
 				pre,
 				v,
 				basisSite!.code,
-				basisSite!.description
+				basisSite!.description,
+				fi
 			)
 			const cLeaf = emitLeafPair(
 				path,
 				pre,
 				v,
 				preChecks[0].site.code,
-				preChecks[0].site.description
+				preChecks[0].site.description,
+				fi
 			)
 			return {
 				collect: `if (!(${basisCond} && (${preChecks[0].cond}))) { if (!(${basisCond})) ${basisLeaf.collect} else ${cLeaf.collect} }`,
@@ -761,12 +798,13 @@ const emitNode = (
 						pre,
 						v,
 						pc.site.code,
-						pc.site.description
+						pc.site.description,
+						fi
 					)
 					cParts.push(`if (!(${pc.cond})) { ${badVar} = 1; ${leaf.collect} }`)
 					sParts.push(`if (!(${pc.cond})) { ${badVar} = 1; ${leaf.summarize} }`)
 				}
-				const predChain = buildPredChain(predChecks, path, pre, v)
+				const predChain = buildPredChain(predChecks, path, pre, v, fi)
 				cParts.push(`if (!${badVar}) { ${predChain.collect} }`)
 				sParts.push(`if (!${badVar}) { ${predChain.summarize} }`)
 			} else if (preChecks.length) {
@@ -776,13 +814,14 @@ const emitNode = (
 						pre,
 						v,
 						pc.site.code,
-						pc.site.description
+						pc.site.description,
+						fi
 					)
 					cParts.push(`if (!(${pc.cond})) ${leaf.collect}`)
 					sParts.push(`if (!(${pc.cond})) ${leaf.summarize}`)
 				}
 			} else if (predChecks.length) {
-				const predChain = buildPredChain(predChecks, path, pre, v)
+				const predChain = buildPredChain(predChecks, path, pre, v, fi)
 				cParts.push(predChain.collect)
 				sParts.push(predChain.summarize)
 			}
@@ -795,7 +834,8 @@ const emitNode = (
 				pre,
 				v,
 				basisSite!.code,
-				basisSite!.description
+				basisSite!.description,
+				fi
 			)
 			const bodyCollect = `if (!(${basisCond})) ${basisLeaf.collect} else { ${inner.collect} }`
 			const bodySummarize = `if (!(${basisCond})) ${basisLeaf.summarize} else { ${inner.summarize} }`
@@ -821,14 +861,22 @@ const buildPredChain = (
 	preds: readonly { expr: string; site: IssueContext }[],
 	path: readonly PathSeg[],
 	pre: SummaryPrefix,
-	v: string
+	v: string,
+	firstIssue: boolean
 ): DualCode => {
 	// predicates run in order and the first failing predicate stops the chain
 	let collect = ""
 	let summarize = ""
 	for (let i = preds.length - 1; i >= 0; i--) {
 		const { expr, site } = preds[i]
-		const leaf = emitLeafPair(path, pre, v, site.code, site.description)
+		const leaf = emitLeafPair(
+			path,
+			pre,
+			v,
+			site.code,
+			site.description,
+			firstIssue
+		)
 		collect =
 			collect ?
 				`if (!${expr}) ${leaf.collect} else { ${collect} }`
@@ -900,7 +948,8 @@ const emitStructure = (
 				propPre,
 				d,
 				"required",
-				missingDesc
+				missingDesc,
+				state.firstIssue
 			)
 			const valBody = emitNode(
 				prop.value,
@@ -930,7 +979,8 @@ const emitStructure = (
 						propPre,
 						valVar,
 						simpleLeaf.code,
-						simpleLeaf.description
+						simpleLeaf.description,
+						state.firstIssue
 					)
 					cStmts.push(
 						`${readStmt}; if (!(${propFastGuard})) { if (${valVar} === void 0 && !(${keyLit} in ${d})) ${missingLeaf.collect} else ${valLeaf.collect} }`
@@ -970,17 +1020,33 @@ const emitStructure = (
 			declaredCases ? `switch (${kVar}) { ${declaredCases} continue }` : ""
 		const uPath: PathSeg[] = [...path, { kind: "idx", varName: kVar }]
 		const uCollect = `{ const _e = { code: "undeclared", path: ${pathLiteral(uPath)}, data: ${d}[${kVar}], expected: ${JSON.stringify(uExpected)}, message: ${JSON.stringify(uMsg)} }; if (!list) return _e; list.push(_e) }`
-		const uSummarize =
-			pre.dynVar === undefined ?
+		const staticTailPlus =
+			pre.staticTail ? `${JSON.stringify(pre.staticTail)} + ` : ""
+		let uSummarize: string
+		if (state.firstIssue) {
+			uSummarize =
+				pre.dynVar === undefined ?
+					pre.staticTail ?
+						`return ${JSON.stringify(pre.staticTail)} + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+					:	`return runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+				:	`return ${dynPrefixExpr(pre)} + ${staticTailPlus}runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+		} else if (pre.dynVar === undefined) {
+			uSummarize =
 				pre.staticTail ?
-					`{ s = (s ? s + ${JSON.stringify("\n" + pre.staticTail)} : ${JSON.stringify(pre.staticTail)}) + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}; if (stop) return s }`
-				:	`{ s = (s ? s + "\\n" : "") + runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}; if (stop) return s }`
-			:	`{ s = (s ? s + "\\n" : "") + ${dynPrefixExpr(pre)} + ${pre.staticTail ? `${JSON.stringify(pre.staticTail)} + ` : ""}runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}; if (stop) return s }`
+					`s = (s ? s + ${JSON.stringify("\n" + pre.staticTail)} : ${JSON.stringify(pre.staticTail)}) + runtime.uDot(${kVar}) + ${JSON.stringify(uTail)}`
+				:	`s = (s ? s + "\\n" : "") + runtime.uHead(${kVar}) + ${JSON.stringify(uTail)}`
+		} else {
+			const ensureDyn =
+				pre.dynInitExpr !== undefined ?
+					`if (!${pre.dynVar}) ${pre.dynVar} = ${pre.dynInitExpr}; `
+				:	""
+			uSummarize = `{ ${ensureDyn}s = (s ? s + ${pre.dynVar} : ${pre.dynVar}.slice(1)) + ${staticTailPlus}runtime.uDot(${kVar}) + ${JSON.stringify(uTail)} }`
+		}
 		cStmts.push(
-			`for (const ${kVar} in ${d}) { if (!Object.prototype.hasOwnProperty.call(${d}, ${kVar})) continue; ${skipDeclared} ${uCollect} }`
+			`for (const ${kVar} in ${d}) { ${skipDeclared} if (!Object.prototype.hasOwnProperty.call(${d}, ${kVar})) continue; ${uCollect} }`
 		)
 		sStmts.push(
-			`for (const ${kVar} in ${d}) { if (!Object.prototype.hasOwnProperty.call(${d}, ${kVar})) continue; ${skipDeclared} ${uSummarize} }`
+			`for (const ${kVar} in ${d}) { ${skipDeclared} if (!Object.prototype.hasOwnProperty.call(${d}, ${kVar})) continue; ${uSummarize} }`
 		)
 	}
 
@@ -1035,16 +1101,36 @@ export const writeFastApply = (
 	)
 	if (!body) return undefined
 
+	const lifted = new Set<string>()
+	const runtimeRe = /\bruntime\.([A-Za-z_$][\w$]*)\b/g
+	for (const [, name] of body.collect.matchAll(runtimeRe)) lifted.add(name)
+	for (const [, name] of body.summarize.matchAll(runtimeRe)) lifted.add(name)
+	const locals = [...lifted]
+		.map(name => `_r_${name} = runtime.${name}`)
+		.join(", ")
+	const collectBody =
+		lifted.size ?
+			body.collect.replace(runtimeRe, (_, name: string) => `_r_${name}`)
+		:	body.collect
+	const summarizeBody =
+		lifted.size ?
+			body.summarize.replace(runtimeRe, (_, name: string) => `_r_${name}`)
+		:	body.summarize
+
+	const sumHeader = firstIssue ? "" : 'let s = ""\n'
+	const sumFooter = firstIssue ? 'return ""' : "return s"
 	if (isRootArray) {
 		return {
-			collect: `(d, list, _start) => {\n${body.collect}\n}`,
-			summarize: `(d, stop, _start) => {\nlet s = ""\n${body.summarize}\nreturn s\n}`,
-			startIdx: true
+			collect: `(d, list, _start) => {\n${collectBody}\n}`,
+			summarize: `(d, stop, _start) => {\n${sumHeader}${summarizeBody}\n${sumFooter}\n}`,
+			startIdx: true,
+			locals
 		}
 	}
 	return {
-		collect: `(d, list) => {\n${body.collect}\n}`,
-		summarize: `(d, stop) => {\nlet s = ""\n${body.summarize}\nreturn s\n}`,
-		startIdx: false
+		collect: `(d, list) => {\n${collectBody}\n}`,
+		summarize: `(d, stop) => {\n${sumHeader}${summarizeBody}\n${sumFooter}\n}`,
+		startIdx: false,
+		locals
 	}
 }

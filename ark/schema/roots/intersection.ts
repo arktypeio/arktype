@@ -360,9 +360,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 							() =>
 								js
 									.forIn("data", () => {
-										const isOwn =
-											"Object.prototype.hasOwnProperty.call(data, k)"
-										js.line(`if (!${isOwn}) continue`)
 										const keys = struct.props
 											.filter(p => typeof p.key === "string")
 											.map(p => `case ${js.serialize(p.key)}:`)
@@ -371,7 +368,10 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 												js.line(`${keys.join(" ")} continue`)
 											)
 										}
-										return js.return(false)
+										return js.if(
+											"Object.prototype.hasOwnProperty.call(data, k)",
+											() => js.return(false)
+										)
 									})
 									.return(true)
 						)
@@ -429,12 +429,17 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 					child.is("predicate")
 			)
 		) {
+			const boundedNumber =
+				this.basis?.is("domain") &&
+				this.basis.domain === "number" &&
+				!!this.inner.min &&
+				!!this.inner.max
 			js.return(
 				this.children
 					.map(child =>
-						child.is("predicate") ?
-							`!!(${js.condition(child)})`
-						:	`(${js.condition(child)})`
+						child === this.basis && boundedNumber ? '(typeof data === "number")'
+						: child.is("predicate") ? `!!(${js.condition(child)})`
+						: `(${js.condition(child)})`
 					)
 					.join(" && ") || "true"
 			)

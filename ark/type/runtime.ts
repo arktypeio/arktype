@@ -1478,7 +1478,7 @@ type FastCollect = (
 
 type FastSummarize = (data: unknown, stop: number, startIdx: number) => string
 
-type FastUnreadFactory = (
+type FastUnreadClass = new (
 	data: unknown,
 	collect: FastCollect,
 	summarize: FastSummarize,
@@ -1546,7 +1546,7 @@ const fastIdxSegs: readonly string[] = /* @__PURE__ */ Array.from(
 export const iSeg = (i: number): string =>
 	i >= 0 && i < 64 ? fastIdxSegs[i] : `[${i}]`
 
-const fastUnreadFactoryOf = (Ctx: IssuesClass): FastUnreadFactory => {
+const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
 	const stop = stopsAtFirst || Ctx === FirstIssues ? 1 : 0
 	let superSummary: (() => string) | undefined
 	for (
@@ -1634,8 +1634,6 @@ const fastUnreadFactoryOf = (Ctx: IssuesClass): FastUnreadFactory => {
 	emptyList<unknown>().push("")
 	const noopCollect: FastCollect = () => undefined
 	const noopSummarize: FastSummarize = () => ""
-	const create: FastUnreadFactory = (data, collect, summarize, startIdx) =>
-		new FastUnread(data, collect, summarize, startIdx) as never
 	for (let i = 0; i < 16; i++) {
 		const seed = new FastUnread(0, noopCollect, noopSummarize, 0)
 		seed._f = emptyList<ArkIssue>()
@@ -1648,25 +1646,24 @@ const fastUnreadFactoryOf = (Ctx: IssuesClass): FastUnreadFactory => {
 		}
 		seed._s = ""
 	}
-	return create
+	return FastUnread as never
 }
 
-let fastUnreadArkErrors: FastUnreadFactory | undefined
-let fastUnreadFirstIssues: FastUnreadFactory | undefined
-const fastUnreadFactories = /* @__PURE__ */ new Map<
+let fastUnreadArkErrors: FastUnreadClass | undefined
+let fastUnreadFirstIssues: FastUnreadClass | undefined
+const fastUnreadClasses = /* @__PURE__ */ new Map<
 	IssuesClass,
-	FastUnreadFactory
+	FastUnreadClass
 >()
 
-const fastUnreadOf = (Ctx: IssuesClass): FastUnreadFactory => {
+const fastUnreadOf = (Ctx: IssuesClass): FastUnreadClass => {
 	if (Ctx === ArkErrors)
-		return (fastUnreadArkErrors ??= fastUnreadFactoryOf(Ctx))
+		return (fastUnreadArkErrors ??= fastUnreadClassOf(Ctx))
 	if (Ctx === FirstIssues)
-		return (fastUnreadFirstIssues ??= fastUnreadFactoryOf(Ctx))
-	let factory = fastUnreadFactories.get(Ctx)
-	if (!factory)
-		fastUnreadFactories.set(Ctx, (factory = fastUnreadFactoryOf(Ctx)))
-	return factory
+		return (fastUnreadFirstIssues ??= fastUnreadClassOf(Ctx))
+	let cls = fastUnreadClasses.get(Ctx)
+	if (!cls) fastUnreadClasses.set(Ctx, (cls = fastUnreadClassOf(Ctx)))
+	return cls
 }
 
 export const unreadFastErrors = (
@@ -1676,7 +1673,11 @@ export const unreadFastErrors = (
 	onFail: ArkErrors.Handler | null,
 	Ctx: IssuesClass = ArkErrors
 ): unknown => {
-	const errors = fastUnreadOf(Ctx)(data, collect, summarize, 0)
+	const Cls =
+		Ctx === ArkErrors && fastUnreadArkErrors ?
+			fastUnreadArkErrors
+		:	fastUnreadOf(Ctx)
+	const errors = new Cls(data, collect, summarize, 0)
 	return onFail ? onFail(errors) : errors
 }
 
@@ -1696,7 +1697,11 @@ export const unreadFastCallErrors = (
 		for (const [x, y, z] of collect as any) return [x, y, z]
 		for (const [x, y, z] of summarize as any) return [x, y, z]
 	}
-	const errors = fastUnreadOf(Ctx)(data, collect, summarize, startIdx)
+	const Cls =
+		Ctx === ArkErrors && fastUnreadArkErrors ?
+			fastUnreadArkErrors
+		:	fastUnreadOf(Ctx)
+	const errors = new Cls(data, collect, summarize, startIdx)
 	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
 	if (callOnFail !== undefined) onFail = callOnFail as never
 	return onFail ? onFail(errors) : errors
