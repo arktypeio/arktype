@@ -361,10 +361,11 @@ c must be a number`)
 			// a case is written as its prop checks alone, without the key, even
 			// beside its branch's own checker
 			const cases = code.match(/runtime\.dObjK\([^\n]+/)?.[0] ?? ""
+			// a size build tests a UUID by the runtime's isUuid, read once
 			attest([
 				cases.includes("d.last4"),
 				cases.includes("d.type"),
-				code.match(/\/\^\(\?:\[\\dA-Fa-f]/g)?.length
+				code.match(/runtime\.isUuid\b/g)?.length
 			]).equals([true, false, 1])
 		})
 

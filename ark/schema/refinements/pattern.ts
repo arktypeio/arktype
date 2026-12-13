@@ -85,11 +85,16 @@ const testsByExpression: { [expression: string]: (s: string) => boolean } = {
 	[`${iso8601DateMatcher}`]: isIso8601Date
 }
 
-// patterns whose runtime check is smaller than their RE2-safe RegExp
+// patterns a size build tests by a function: smaller than their RE2-safe
+// RegExp, or, as isUuid, a little larger (~25B gzipped) and much faster (a
+// length rejecting most strings, 10 -> 3ns, and its classes written out, 34 ->
+// 15ns). isIpv4 and isIpv6 aren't: ~1kB minified more than their RegExps,
+// past the size bench's saas app's budget, which reads string.ip
 const shortestTestsByExpression: {
 	[expression: string]: (s: string) => boolean
 } = {
-	[`${iso8601Matcher}`]: isIso8601Compact
+	[`${iso8601Matcher}`]: isIso8601Compact,
+	[`${uuidMatcher}`]: isUuid
 }
 
 export const hasFastPatternTest = (

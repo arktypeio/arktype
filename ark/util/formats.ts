@@ -136,12 +136,21 @@ const isoYearEndDay = (y: number): number =>
 const commonIso8601Subset =
 	/^\d{4}-\d\d-\d\d(?:T\d\d:[0-5]\d:[0-5]\d(?:\.\d+)?Z?)?$/
 
+// whether s starts as iso8601Matcher's strings do: a digit, + or -
+const startsIso8601 = (s: string): boolean => {
+	const code = s.charCodeAt(0)
+	return isDigitCode(code) || code === 43 || code === 45
+}
+
 // exact runtime equivalent of iso8601Matcher without the 400-year RE2 table
 export const isIso8601Compact = (s: string): boolean => {
 	let m: RegExpExecArray | null | undefined
 	let y: number
 	let mo: number
 	let d: number
+	// a string that can't start one is rejected before both RegExps
+	// (schemabenchmarks.dev's "invalid" in a size build, 20 -> 3ns)
+	if (!startsIso8601(s)) return false
 	// a string of the subset with an hour iso8601Matcher reads as one, as it
 	// does any but 24, is one where its month and day are, which it checks
 	// below without iso8601Structure (days 29 to 31 took it 117ns, 17ns here)
@@ -184,13 +193,8 @@ const commonIso8601 =
 	/^\d\d\d\d-(?:0[1-9]|1[0-2])-(?:1\d|0[1-9]|2[0-8])(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:[,.]\d+)?(?:[Zz]|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/
 
 // a string that can't start one is rejected before the RegExps
-export const isIso8601 = (s: string): boolean => {
-	const code = s.charCodeAt(0)
-	return (
-		(isDigitCode(code) || code === 43 || code === 45) &&
-		(commonIso8601.test(s) || isIso8601Compact(s))
-	)
-}
+export const isIso8601 = (s: string): boolean =>
+	startsIso8601(s) && (commonIso8601.test(s) || isIso8601Compact(s))
 
 // ISO 8601 / RFC 3339 calendar-valid YYYY-MM-DD date (years 0000-9999), without
 // lookaheads or backreferences so JSON Schema (RE2) and fast-check read it
