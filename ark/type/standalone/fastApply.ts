@@ -28,7 +28,7 @@ import {
 } from "./sites.ts"
 import { runtimePathsByValue } from "./values.ts"
 
-export type DirectFirstApply = {
+type DirectFirstApply = {
 	build: (unconfigured: boolean) => { defs: string; apply: string }
 }
 
