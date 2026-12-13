@@ -1332,28 +1332,81 @@ const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
 // or issue. Each is about 8ns, nearly half of finding Moltar's one issue
 const emptyList = <t>(): t[] => new Array<t>()
 
-const summaryPath: PropertyKey[] = /* @__PURE__ */ emptyList<PropertyKey>()
-const unreadSegCache = /* @__PURE__ */ new Map<PropertyKey, string>()
 const unreadIdx = /* @__PURE__ */ Array.from({ length: 16 }, (_, i) => `[${i}]`)
+const unreadRootCache = /* @__PURE__ */ new Map<PropertyKey, string>()
+const unreadDotCache = /* @__PURE__ */ new Map<PropertyKey, string>()
+let lastRootK: PropertyKey = ""
+let lastRootV = ""
+let lastDotK: PropertyKey = ""
+let lastDotV = ""
+let lp0: PropertyKey = ""
+let lp1: PropertyKey = ""
+let lp2: PropertyKey = ""
+let lp3: PropertyKey = ""
+let lpLen = 0
+let lpStr = ""
 
-const unreadSegOf = (k: PropertyKey, dot: boolean): string => {
+const unreadRootSeg = (k: PropertyKey): string => {
 	if (reportsIndices && typeof k === "number")
 		return k >= 0 && k < 16 && (k | 0) === k ? unreadIdx[k] : "[" + k + "]"
-	let s = unreadSegCache.get(k)
+	if (k === lastRootK) return lastRootV
+	let s = unreadRootCache.get(k)
+	if (s === undefined) {
+		const ks = String(k)
+		s = /^[$_a-z][\w$]*$/i.test(ks) ? ks : `[${JSON.stringify(k) ?? ks}]`
+		if (unreadRootCache.size < 256) unreadRootCache.set(k, s)
+	}
+	lastRootK = k
+	return (lastRootV = s)
+}
+
+const unreadDotSeg = (k: PropertyKey): string => {
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 16 && (k | 0) === k ? unreadIdx[k] : "[" + k + "]"
+	if (k === lastDotK) return lastDotV
+	let s = unreadDotCache.get(k)
 	if (s === undefined) {
 		const ks = String(k)
 		s = /^[$_a-z][\w$]*$/i.test(ks) ? "." + ks : `[${JSON.stringify(k) ?? ks}]`
-		if (unreadSegCache.size < 256) unreadSegCache.set(k, s)
+		if (unreadDotCache.size < 256) unreadDotCache.set(k, s)
 	}
-	return dot || s.charCodeAt(0) === 91 ? s : (k as string)
+	lastDotK = k
+	return (lastDotV = s)
 }
 
 const unreadPathOf = (p: readonly PropertyKey[]): string => {
 	const n = p.length
 	if (!n) return ""
 	if (bracketsKeys) {
-		let out = unreadSegOf(p[0], false)
-		for (let i = 1; i < n; i++) out += unreadSegOf(p[i], true)
+		if (n === 1) return unreadRootSeg(p[0])
+		if (n === 2) return unreadRootSeg(p[0]) + unreadDotSeg(p[1])
+		const plen = n - 1
+		if (plen <= 4) {
+			if (
+				lpLen === plen &&
+				lp0 === p[0] &&
+				lp1 === p[1] &&
+				(plen < 3 || lp2 === p[2]) &&
+				(plen < 4 || lp3 === p[3])
+			)
+				return lpStr + unreadDotSeg(p[plen])
+			lpLen = plen
+			lp0 = p[0]
+			lp1 = p[1]
+			let pre = unreadRootSeg(p[0]) + unreadDotSeg(p[1])
+			if (plen >= 3) {
+				lp2 = p[2]
+				pre += unreadDotSeg(p[2])
+				if (plen === 4) {
+					lp3 = p[3]
+					pre += unreadDotSeg(p[3])
+				}
+			}
+			lpStr = pre
+			return pre + unreadDotSeg(p[plen])
+		}
+		let out = unreadRootSeg(p[0])
+		for (let i = 1; i < n; i++) out += unreadDotSeg(p[i])
 		return out
 	}
 	let out =
@@ -1375,14 +1428,15 @@ const addUnreadSummary = (
 	const pre = unreadPathOf(u._p!)
 	let line: string
 	if (message === undefined) {
-		const text =
+		line =
 			expected !== undefined ?
 				code === "required" ?
-					`must be ${expected} (was missing)`
-				:	"must be " + expected
-			: code === "required" ? "is missing"
-			: "is invalid"
-		line = pre ? pre + " " + text : text
+					pre ? pre + " must be " + expected + " (was missing)"
+					:	"must be " + expected + " (was missing)"
+				: pre ? pre + " must be " + expected
+				: "must be " + expected
+			:	(pre ? pre + " " : "") +
+				(code === "required" ? "is missing" : "is invalid")
 	} else {
 		line =
 			pre ?
@@ -1443,12 +1497,10 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		get summary(): string {
 			if (this._s !== undefined) return this._s
 			if (!this._f && this._a._x) {
-				const p = summaryPath.length ? emptyList<PropertyKey>() : summaryPath
 				this._s = ""
-				this._p = p
+				this._p = emptyList<PropertyKey>()
 				this._x = 1
 				this._a(this._d, this as never)
-				if (p.length) p.length = 0
 				this._x = undefined
 				this._p = undefined
 				return (this._s = this._s || "is invalid")
@@ -1480,6 +1532,8 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 				: p.length === 1 ? [p[0]]
 				: p.length === 2 ? [p[0], p[1]]
 				: p.length === 3 ? [p[0], p[1], p[2]]
+				: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+				: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
 				: p.slice()
 			const issue: ArkIssue = { code, path, data, expected, message }
 			const list = this._f

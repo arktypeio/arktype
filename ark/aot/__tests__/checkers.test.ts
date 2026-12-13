@@ -2525,5 +2525,29 @@ ${repaying}
 			)
 			attest(behaviorOf(await bundle(root, smallest))).equals(expected)
 		})
+
+		it("rejects undeclared keys on both nested and parent closed shapes in size mode", async () => {
+			const root = fixture(
+				"deep-reject-closed",
+				`import { type } from "arktype"
+
+const Deep = type({
+	name: "string",
+	nested: { foo: "string", num: "number" }
+}).onDeepUndeclaredKey("reject")
+
+const show = (out: unknown) =>
+	console.log(out instanceof type.errors ? out.summary : JSON.stringify(out))
+
+show(Deep({ name: "ok", nested: { foo: "bar", num: 1 } }))
+show(Deep({ name: "ok", extra: "x", nested: { foo: "bar", num: 1, innerExtra: "y" } }))
+show(Deep({ name: "ok", nested: { foo: "bar", num: "bad", innerExtra: "y" } }))
+${repaying}
+`
+			)
+			const plain = runPlain(root)
+			attest(behaviorOf(await bundle(root, { optimize: "size" }))).equals(plain)
+			attest(behaviorOf(await bundle(root, smallest))).equals(plain)
+		})
 	})
 })
