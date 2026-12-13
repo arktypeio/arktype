@@ -467,6 +467,9 @@ export const createValidator = ((
 		holes
 	)) satisfies Fn
 
+// frozen once on first validator creation so runtimeDevelopment can patch Validator.prototype at load
+let frozenValidatorProto: Validator | undefined
+
 // make returns the validator itself, so each site calls it directly
 export const createValidatorWith = ((
 	make: (parts: readonly Fn[], onFail: FailHandler | null) => Fn,
@@ -478,7 +481,7 @@ export const createValidatorWith = ((
 	const validator: Validator = setPrototypeOf(
 		// a meta's onFail (e.g. a matcher's) overrides the configured one
 		make(parts, attributes.meta.onFail ?? runtimeConfig.onFail),
-		freeze(Validator.prototype)
+		(frozenValidatorProto ??= freeze(Validator.prototype))
 	)
 	// an own arrow function, since it is often detached, e.g. when passing to tRPC
 	validator.assert = freeze((data: unknown, pipedFromCtx?: Traversal) =>

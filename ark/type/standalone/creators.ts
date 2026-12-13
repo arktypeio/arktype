@@ -356,7 +356,7 @@ const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 		: baking.readsConfig ?
 			`const configuredOnFail = ${metaOf}.onFail ?? runtime.runtimeConfig.onFail`
 		:	`const configuredOnFail = ${metaOf}.onFail`,
-		`const validator = ${members.has("methods") ? `runtime.setPrototypeOf(${call}, runtime.freeze(runtime.Validator.prototype))` : call}`,
+		`const validator = ${members.has("methods") ? `runtime.setPrototypeOf(${call}, ${frozen(baking, "runtime.Validator.prototype")})` : call}`,
 		members.has("assert") && isCalled ?
 			`validator.assert = ${frozen(baking, form.assertion)}`
 		:	"",
