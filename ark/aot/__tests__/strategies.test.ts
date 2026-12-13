@@ -148,7 +148,7 @@ contextualize(function (this: Mocha.Suite) {
 		const defersIssues = (opts: PrecompileOptions) => {
 			const { code, modules } = precompile(composed, {}, opts)
 			return [code, ...Object.values(modules)].some(written =>
-				written.includes("unreadCallErrors")
+				/unread(?:CallErrors|Fast(?:Call|Undeclared))/.test(written)
 			)
 		}
 

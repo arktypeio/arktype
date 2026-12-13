@@ -139,6 +139,45 @@ ip must be an IP address
 list[0] must be a string
 `)
 		})
+
+		it("rejects NaN and Infinity on exclusive numeric ranges", async () => {
+			const root = fixture(
+				"exclusiveNonFinite",
+				`import { type } from "arktype"
+
+const T = type({
+	pos: "number > 0",
+	neg: "number < 0",
+	intPos: "number.integer > 0",
+	between: "0 < number < 10"
+})
+for (const n of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+	console.log(T.allows({ pos: n, neg: -1, intPos: 1, between: 5 }), T.allows({ pos: 1, neg: n, intPos: 1, between: 5 }), T.allows({ pos: 1, neg: -1, intPos: n, between: 5 }), T.allows({ pos: 1, neg: -1, intPos: 1, between: n }))
+	console.log(String(T({ pos: n, neg: n, intPos: n, between: n })))
+}
+console.log(T.allows({ pos: 1, neg: -1, intPos: 1, between: 5 }))
+${repaying}
+`
+			)
+			attest(behaviorOf(await bundle(root, smallest)))
+				.snap(`false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+true
+`)
+		})
 	})
 
 	it("describes a union told apart by domain from its cases", async () => {

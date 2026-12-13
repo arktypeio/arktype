@@ -14,6 +14,7 @@ export * from "./shared/enWriters.ts"
 export * from "./shared/errorReaders.ts"
 export {
 	appliesValues,
+	bracketsKeys,
 	deletesKeys,
 	discriminatesBooleans,
 	failsInBranches,
@@ -23,6 +24,7 @@ export {
 	listsUnions,
 	readsContext,
 	rejectsKeys,
+	reportsIndices,
 	rewritesUnions,
 	stopsAtFirst,
 	transformsBranches,

@@ -71,8 +71,12 @@ export interface DirectCheck {
 	_sub?: DirectCheck | undefined
 	/** element check for dArrL loops */
 	_el?: DirectCheck | undefined
-	/** 1=string, 2=number, 3=boolean for inline error checks */
-	_k?: 1 | 2 | 3 | undefined
+	/** 1=string, 2=number, 3=boolean, 4=strRange, 5=numRange for inline error checks */
+	_k?: 1 | 2 | 3 | 4 | 5 | undefined
+	/** upper bound for inline strRange/numRange checks */
+	_hi?: number | undefined
+	/** lower bound for inline strRange/numRange checks */
+	_lo?: number | undefined
 	/** 1 when wrapped by dClosed */
 	_cl?: 1 | undefined
 	/** [code, desc, basisDesc?] for single-check leaves that need no re-check on error */
@@ -235,10 +239,13 @@ const primDesc = ["", "a string", "a number", "boolean"]
 const primCodeOf = (tag: number): ArkErrorCode =>
 	tag === 3 ? "discriminant" : "domain"
 
-const isK = (k: number, v: unknown): boolean =>
+const isK = (k: number, v: unknown, t?: DirectCheck): boolean =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
-	: v === true || v === false
+	: k === 3 ? v === true || v === false
+	: k === 4 ?
+		typeof v === "string" && v.length <= t!._hi! && v.length >= t!._lo!
+	:	typeof v === "number" && v <= t!._hi! && v >= t!._lo!
 
 const primById: Record<string, DirectCheck> = {}
 
@@ -428,7 +435,7 @@ const engine = /* @__PURE__ */ (() => {
 				)
 					rp = !!o(raw).p
 				if (!rp) pure = 0
-				else if (!(f & 64) && !(appliesValues && t.t?.a))
+				else if (!(f & 64) && !(appliesValues && t.t?.a) && !t._el)
 					op[2] |= 128 | ((t._k ?? 0) << 9)
 			}
 		}
@@ -473,10 +480,16 @@ const engine = /* @__PURE__ */ (() => {
 		m?: string
 	): boolean => {
 		let u: any
-		if (ktag) return !ctx._e(v, primCodeOf(ktag), primDesc[ktag], m)
-		if (pure && (u = (t._sub ?? t)._u)) {
+		if (ktag && ktag < 4) return !ctx._e(v, primCodeOf(ktag), primDesc[ktag], m)
+		const raw = t._sub ?? t
+		if (ktag) return raw.e!(v, ctx, m)
+		if (pure && (u = raw._u)) {
 			const dom = u[2] && typeof v !== "string"
 			return !ctx._e(v, dom ? "domain" : u[0], dom ? u[2] : u[1], m)
+		}
+		if (!t.t) {
+			if (raw._o) return !!ao(raw._o, v, ctx, m)
+			if (raw.e) return raw.e(v, ctx, m)
 		}
 		return d(t, v, ctx, m, 1)
 	}
@@ -519,7 +532,7 @@ const engine = /* @__PURE__ */ (() => {
 			const ktag = f >> 9
 			if (miss) {
 				if (f & 1) continue
-			} else if (ktag ? isK(ktag, v) : f & 128 && t(v)) continue
+			} else if (ktag ? isK(ktag, v, t) : f & 128 && t(v)) continue
 			if (!failOp(op, data, v, miss, ctx, path)) return false
 		}
 		return rejectsKeys && removed ? 2 : true
@@ -557,7 +570,7 @@ const engine = /* @__PURE__ */ (() => {
 				const f = op[2]
 				const ktag = f >> 9
 				const v = data[k]
-				if (ktag ? isK(ktag, v) : f & 128 && t(v)) continue
+				if (ktag ? isK(ktag, v, t) : f & 128 && t(v)) continue
 				if (!failOp(op, data, v, false, ctx, path)) return false
 			}
 		}
@@ -917,7 +930,11 @@ const dStr = ((
 		:	(!run || !!run(v) || !c._e(v, code, desc, m)) &&
 			(v.length <= hi || !c._e(v, "maxLength", lenMax(hi, "character"), m)) &&
 			(v.length >= lo || !c._e(v, "minLength", lenMin(lo, "character"), m))
-	if (unb) f._u = [code, desc, bDesc]
+	if (!run && basisDesc === undefined) {
+		f._k = 4
+		f._hi = hi
+		f._lo = lo
+	} else if (unb) f._u = [code, desc, bDesc]
 	return dPure(f, strDesc(missDesc))
 }) satisfies Fn
 
@@ -1026,6 +1043,11 @@ export const dNR = ((
 		:	(!(int && v % 1) || !c._e(v, "divisor", "an integer", m)) &&
 			(v <= hi || !c._e(v, "max", hi ? `at most ${hi}` : "non-positive", m)) &&
 			(v >= lo || !c._e(v, "min", lo ? `at least ${lo}` : "non-negative", m))
+	if (!int) {
+		f._k = 5
+		f._hi = hi
+		f._lo = lo
+	}
 	return dPure(f, missDesc)
 }) satisfies Fn
 
@@ -1055,17 +1077,12 @@ export const dNRX = ((
 	const exMax = flags & 4
 	const lo = least ?? (exMin ? -Infinity : -Number.MAX_VALUE)
 	const hi = most ?? (exMax ? Infinity : Number.MAX_VALUE)
-	const f: DirectCheck = (v, m) => {
-		if (typeof v === "number") {
-			return !(
-				(flags & 1 && v % 1) ||
-				(exMax ? v >= hi : v > hi) ||
-				(exMin ? v <= lo : v < lo)
-			)
-		}
-		if (!pr) return false
-		return coldF[0](v, f, m)
-	}
+	const f: DirectCheck = (v, m) =>
+		typeof v === "number" ?
+			(exMax ? v < hi : v <= hi) &&
+			(exMin ? v > lo : v >= lo) &&
+			(!(flags & 1) || !(v % 1))
+		:	!!pr && coldF[0](v, f, m)
 	const maxD = most !== undefined ? numBound(most, exMax, 0) : ""
 	const minD = least !== undefined ? numBound(least, exMin, 1) : ""
 	f.e = (v, c, m) => {
@@ -1210,7 +1227,7 @@ const arrCheck = (
 	const ktag = !c.t ? (raw._k ?? 0) : 0
 	for (let i = pure && start >= 0 ? start : 0; i < len; i++) {
 		const v = d[i]
-		if (ktag ? isK(ktag, v) : pure && i !== start && c(v)) continue
+		if (ktag ? isK(ktag, v, raw) : pure && i !== start && c(v)) continue
 		path.push(i)
 		const ok = engine.f(c, v, ktag, pure, ctx)
 		path.pop()

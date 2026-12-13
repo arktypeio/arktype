@@ -12,6 +12,7 @@ import {
 	applyAtKey,
 	applyRejected,
 	ArkErrors,
+	bracketsKeys,
 	codedIssue,
 	defineProperty,
 	describeActual,
@@ -31,6 +32,7 @@ import {
 	mergeIssues,
 	messageOf,
 	readsContext,
+	reportsIndices,
 	runtimeConfig,
 	setPrototypeOf,
 	sharedMessageOf,
@@ -1331,62 +1333,37 @@ const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
 const emptyList = <t>(): t[] => new Array<t>()
 
 const summaryPath: PropertyKey[] = /* @__PURE__ */ emptyList<PropertyKey>()
-const unreadDotCache: Record<string, string> = {}
-let unreadDotCount = 0
+const unreadSegCache = /* @__PURE__ */ new Map<PropertyKey, string>()
 const unreadIdx = /* @__PURE__ */ Array.from({ length: 16 }, (_, i) => `[${i}]`)
-const unreadPreKeys: PropertyKey[] = /* @__PURE__ */ emptyList<PropertyKey>()
-let unreadPreLen = 0
-let unreadPreStr = ""
 
 const unreadSegOf = (k: PropertyKey, dot: boolean): string => {
-	if (typeof k === "number")
+	if (reportsIndices && typeof k === "number")
 		return k >= 0 && k < 16 && (k | 0) === k ? unreadIdx[k] : "[" + k + "]"
-	const isStr = typeof k === "string"
-	let s: unknown = isStr ? unreadDotCache[k] : undefined
-	if (typeof s !== "string") {
-		const ks = isStr ? k : String(k)
+	let s = unreadSegCache.get(k)
+	if (s === undefined) {
+		const ks = String(k)
 		s = /^[$_a-z][\w$]*$/i.test(ks) ? "." + ks : `[${JSON.stringify(k) ?? ks}]`
-		if (
-			isStr &&
-			unreadDotCount < 256 &&
-			k !== "__proto__" &&
-			!(k in Object.prototype)
-		) {
-			unreadDotCache[k] = s as string
-			unreadDotCount++
-		}
+		if (unreadSegCache.size < 256) unreadSegCache.set(k, s)
 	}
-	return dot || (s as string).charCodeAt(0) === 91 ?
-			(s as string)
-		:	(k as string)
+	return dot || s.charCodeAt(0) === 91 ? s : (k as string)
 }
 
 const unreadPathOf = (p: readonly PropertyKey[]): string => {
 	const n = p.length
-	if (n === 0) return ""
-	if (n === 1) return unreadSegOf(p[0], false)
-	const preN = n - 1
-	let same = preN === unreadPreLen
-	if (same) {
-		for (let i = 0; i < preN; i++) {
-			if (p[i] !== unreadPreKeys[i]) {
-				same = false
-				break
-			}
-		}
+	if (!n) return ""
+	if (bracketsKeys) {
+		let out = unreadSegOf(p[0], false)
+		for (let i = 1; i < n; i++) out += unreadSegOf(p[i], true)
+		return out
 	}
-	if (!same) {
-		let pre = unreadSegOf(p[0], false)
-		unreadPreKeys[0] = p[0]
-		for (let i = 1; i < preN; i++) {
-			const k = p[i]
-			unreadPreKeys[i] = k
-			pre += unreadSegOf(k, true)
-		}
-		unreadPreLen = preN
-		unreadPreStr = pre
+	let out =
+		reportsIndices && typeof p[0] === "number" ? `[${p[0]}]` : (p[0] as string)
+	for (let i = 1; i < n; i++) {
+		const k = p[i]
+		out +=
+			reportsIndices && typeof k === "number" ? `[${k}]` : "." + (k as string)
 	}
-	return unreadPreStr + unreadSegOf(p[preN], true)
+	return out
 }
 
 const addUnreadSummary = (
