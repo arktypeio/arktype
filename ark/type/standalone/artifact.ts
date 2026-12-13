@@ -3471,10 +3471,9 @@ return namespace`
 						:	[]),
 						...(applyFailed ? [`applyFailed = ${applyFailed}`] : []),
 						"_ip = runtime.inProgress",
-						"_av = runtime.aliasVisits",
 						`fastTree = ${selfTree}`
 					].join(", "),
-					apply: `((fallback => (data, onFail) => (!_ip.definitions && !_ip.resolutions && !_av.count && fastTree(data)) ? data : fallback(data, onFail))(${apply}))`,
+					apply: `((fallback => (data, onFail) => (!_ip.cyclic && fastTree(data)) ? data : fallback(data, onFail))(${apply}))`,
 					args: shape,
 					local: !refOf("Traversal").startsWith("runtime."),
 					ownsCalls: true

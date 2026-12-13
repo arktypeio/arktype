@@ -497,11 +497,6 @@ export const createValidatorWith = ((
 	return holdHoles(freeze(validator), id, holes)
 }) satisfies Fn
 
-type ValidatorArgs = [
-	pipedFromCtx?: Traversal | undefined,
-	onFail?: FailHandler | null | undefined
-]
-
 // a validator called with a traversal adds its errors there
 export const pipedInto =
 	(ctx: Traversal): FailHandler =>
@@ -527,13 +522,14 @@ export const callingRootApply = ((
 	[, rootApply]: readonly Fn[],
 	configuredOnFail: FailHandler | null
 ): Fn =>
-	((data: unknown, ...args: ValidatorArgs) =>
-		!args.length ? rootApply(data, configuredOnFail)
-		: args[0] ? rootApply(data, pipedInto(args[0]))
-		: rootApply(
-				data,
-				args[1] === undefined ? configuredOnFail : args[1]
-			)) satisfies Fn) satisfies Fn
+	((
+		data: unknown,
+		pipedFromCtx: Traversal | undefined = undefined,
+		onFail: FailHandler | null = configuredOnFail
+	) =>
+		pipedFromCtx ?
+			rootApply(data, pipedInto(pipedFromCtx))
+		:	rootApply(data, onFail)) satisfies Fn) satisfies Fn
 
 // a validator's Allows and root apply as load returns them, created at their
 // first call, for one no creator reads as variables
@@ -566,13 +562,14 @@ export const callingDeferredRootApply = ((
 		rootApply(data, onFail)
 	)
 	parts[0] = (data: unknown) => allows(data)
-	return ((data: unknown, ...args: ValidatorArgs) =>
-		!args.length ? rootApply(data, configuredOnFail)
-		: args[0] ? rootApply(data, pipedInto(args[0]))
-		: rootApply(
-				data,
-				args[1] === undefined ? configuredOnFail : args[1]
-			)) satisfies Fn
+	return ((
+		data: unknown,
+		pipedFromCtx: Traversal | undefined = undefined,
+		onFail: FailHandler | null = configuredOnFail
+	) =>
+		pipedFromCtx ?
+			rootApply(data, pipedInto(pipedFromCtx))
+		:	rootApply(data, onFail)) satisfies Fn
 }) satisfies Fn
 
 type ValidatorParts = [

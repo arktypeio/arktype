@@ -1350,20 +1350,16 @@ export const allowsUntracked = (
 	aliasVisits.count = 0
 	continuation = undefined
 	continuationConfig = node.$.cfg
-	let allowed: boolean
+	inProgress.cyclic++
 	try {
-		allowed = node.tAllows(data as never, 0)
-	} catch (e) {
+		const allowed = node.tAllows(data as never, 0)
+		return aliasVisits.count > maxAliasVisits ? undefined : allowed
+	} finally {
+		inProgress.cyclic--
 		aliasVisits.count = outerVisits
 		continuation = outerContinuation
 		continuationConfig = outerConfig
-		throw e
 	}
-	const exceeded = aliasVisits.count > maxAliasVisits
-	aliasVisits.count = outerVisits
-	continuation = outerContinuation
-	continuationConfig = outerConfig
-	return exceeded ? undefined : allowed
 }
 
 // a transform relies on data being acyclic, which past the depth bound it isn't
@@ -1382,12 +1378,14 @@ export const allowsAcyclic = (
 	aliasVisits.count = 0
 	continuation = undefined
 	continuationConfig = node.$.cfg
+	inProgress.cyclic++
 	try {
 		const allowed = node.tAllows(data as never, 0)
 		return aliasVisits.count > maxAliasVisits || aliasVisits.tracked ?
 				undefined
 			:	allowed
 	} finally {
+		inProgress.cyclic--
 		aliasVisits.tracked ||= outerTracked
 		aliasVisits.count = outerVisits
 		continuation = outerContinuation
