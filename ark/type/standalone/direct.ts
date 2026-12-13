@@ -850,6 +850,39 @@ const writeFusedCheck = (
 	)
 }
 
+const isDirectChildStripArr = (node: BaseRoot): boolean =>
+	node.is("intersection") &&
+	isArrayShape(node) &&
+	node.structure!.handlesUndeclared === "delete" &&
+	!node.structure!.props.length &&
+	!node.structure!.index &&
+	!node.structure!.sequence!.prefix &&
+	!node.structure!.sequence!.optionals &&
+	!node.structure!.sequence!.defaultables &&
+	!node.structure!.sequence!.variadic!.tfs &&
+	failsUndefined(node.structure!.sequence!.variadic!)
+
+const writeFusedPropRead = (
+	js: DirectCompiler,
+	val: BaseRoot,
+	read: string,
+	target: string,
+	declareConst: boolean
+): string => {
+	const prefix = declareConst ? "const " : ""
+	if (isNumericParseMorph(val))
+		return `${prefix}${target} = runtime.tryParseNumeric(${read}); if (${target} !== ${target}) return runtime.dDis;`
+	if (val.tfs) {
+		const ref = readDirectHot(js, val)
+		if (isDirectChildStripArr(val)) {
+			const tmp = `_${target.replace(/\W/g, "")}`
+			return `const ${tmp} = ${read}; if (!Array.isArray(${tmp}) || Object.getPrototypeOf(${tmp}) !== Array.prototype || !${ref}(${tmp})) return runtime.dDis; ${prefix}${target} = Array.prototype.slice.call(${tmp});`
+		}
+		return `${prefix}${target} = ${ref}.f(${read}); if (${target} === runtime.dDis) return runtime.dDis;`
+	}
+	return `${prefix}${target} = ${read}; if (${writeFusedCheck(js, val, target)}) return runtime.dDis;`
+}
+
 const writeDirectDelFused = (
 	js: DirectCompiler,
 	structure: StructureNode
@@ -901,18 +934,13 @@ const writeDirectDelFused = (
 			}
 			if (i > lastNonOptIdx) {
 				const holds = writeDirectHolds(prop)
-				if (isNumericParseMorph(prop.value)) {
+				if (isDirectChildStripArr(prop.value)) {
 					tailWrites.push(
-						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
-					)
-				} else if (prop.value.tfs) {
-					const ref = readDirectHot(js, prop.value)
-					tailWrites.push(
-						`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
+						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r.${key}`, false)} }`
 					)
 				} else {
 					tailWrites.push(
-						`if (${holds}) { const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; r.${key} = ${v}; }`
+						`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true)} r.${key} = ${v}; }`
 					)
 				}
 				continue
@@ -920,38 +948,14 @@ const writeDirectDelFused = (
 			if (!prop.is("optional")) {
 				if (!failsUndefined(prop.value))
 					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
-				if (isNumericParseMorph(prop.value)) {
-					stmts.push(
-						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
-					)
-				} else if (prop.value.tfs) {
-					const ref = readDirectHot(js, prop.value)
-					stmts.push(
-						`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
-					)
-				} else {
-					stmts.push(
-						`const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis;`
-					)
-				}
+				stmts.push(writeFusedPropRead(js, prop.value, read, v, true))
 			} else {
 				const holds = writeDirectHolds(prop)
 				const defLit = writeLiteral(js, prop.default)
 				stmts.push(`let ${v} = ${defLit};`)
-				if (isNumericParseMorph(prop.value)) {
-					stmts.push(
-						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
-					)
-				} else if (prop.value.tfs) {
-					const ref = readDirectHot(js, prop.value)
-					stmts.push(
-						`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
-					)
-				} else {
-					stmts.push(
-						`if (${holds}) { ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; }`
-					)
-				}
+				stmts.push(
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false)} }`
+				)
 			}
 			if (i < optSplitIdx) preLit.push(`${key}: ${v}`)
 			else postLit.push(`${key}: ${v}`)
@@ -959,13 +963,13 @@ const writeDirectDelFused = (
 		const optKey = optProp.key as string
 		const optHolds = writeDirectHolds(optProp)
 		const optV = `v${optIdx}`
-		const optRead = `d.${optKey}`
-		const optCheck =
-			isNumericParseMorph(optProp.value) ?
-				`const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
-			: optProp.value.tfs ?
-				`const ${optV} = ${readDirectHot(js, optProp.value)}.f(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
-			:	`const ${optV} = ${optRead}; if (${writeFusedCheck(js, optProp.value, optV)}) return runtime.dDis;`
+		const optCheck = writeFusedPropRead(
+			js,
+			optProp.value,
+			`d.${optKey}`,
+			optV,
+			true
+		)
 		const withOpt = [...preLit, `${optKey}: ${optV}`, ...postLit].join(", ")
 		const withoutOpt = [...preLit, ...postLit].join(", ")
 		const finish =
@@ -985,57 +989,28 @@ const writeDirectDelFused = (
 		if (!prop.is("optional")) {
 			if (!failsUndefined(prop.value))
 				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
-			if (isNumericParseMorph(prop.value)) {
-				stmts.push(
-					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
-				)
-			} else if (prop.value.tfs) {
-				const ref = readDirectHot(js, prop.value)
-				stmts.push(
-					`const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
-				)
-			} else {
-				stmts.push(
-					`const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis;`
-				)
-			}
+			stmts.push(writeFusedPropRead(js, prop.value, read, v, true))
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
 		} else if (prop.hasDef()) {
 			const holds = writeDirectHolds(prop)
 			const defLit = writeLiteral(js, prop.default)
 			stmts.push(`let ${v} = ${defLit};`)
-			if (isNumericParseMorph(prop.value)) {
-				stmts.push(
-					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
-				)
-			} else if (prop.value.tfs) {
-				const ref = readDirectHot(js, prop.value)
-				stmts.push(
-					`if (${holds}) { ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
-				)
-			} else {
-				stmts.push(
-					`if (${holds}) { ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; }`
-				)
-			}
+			stmts.push(
+				`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, false)} }`
+			)
 			if (!hasOptNoDef && !writes.length && dot) literal.push(`${key}: ${v}`)
 			else writes.push(`r${access} = ${v};`)
 		} else {
 			hasOptNoDef = true
 			const holds = writeDirectHolds(prop)
-			if (isNumericParseMorph(prop.value)) {
+			if (isDirectChildStripArr(prop.value)) {
 				writes.push(
-					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
-				)
-			} else if (prop.value.tfs) {
-				const ref = readDirectHot(js, prop.value)
-				writes.push(
-					`if (${holds}) { const ${v} = ${ref}.f(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, `r${access}`, false)} }`
 				)
 			} else {
 				writes.push(
-					`if (${holds}) { const ${v} = ${read}; if (${writeFusedCheck(js, prop.value, v)}) return runtime.dDis; r${access} = ${v}; }`
+					`if (${holds}) { ${writeFusedPropRead(js, prop.value, read, v, true)} r${access} = ${v}; }`
 				)
 			}
 		}

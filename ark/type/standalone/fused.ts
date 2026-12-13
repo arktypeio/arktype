@@ -178,6 +178,7 @@ const inlineCondOf = (node: BaseRoot, v: string): string | undefined => {
 type FusedBuilder = {
 	fns: string[]
 	byNode: Map<BaseRoot, string>
+	byCopyNode: Map<BaseRoot, string>
 }
 
 // inline a simple flat fused object (required or defaulted-literal props only,
@@ -280,8 +281,13 @@ const tryInlineFusedFlatObj = (
 	return { stmts: stmts.join(" "), lit: `{ ${fields.join(", ")} }` }
 }
 
-const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
-	const existing = b.byNode.get(node)
+const emitFusedNode = (
+	node: BaseRoot,
+	b: FusedBuilder,
+	inCopy = false
+): string | undefined => {
+	const cache = inCopy ? b.byCopyNode : b.byNode
+	const existing = cache.get(node)
 	if (existing) return existing
 	if (!node.tfs || node.hasAlias) return undefined
 	if (isNumericParseMorph(node)) return "runtime.dNumParse"
@@ -289,6 +295,7 @@ const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 	if (isVariadicArrayNode(node)) {
 		const el = node.structure!.sequence!.variadic!
 		const deletes = node.structure!.handlesUndeclared === "delete"
+		const copyArr = inCopy && deletes && failsUndefined(el)
 		const lenChecks: string[] = []
 		for (const c of node.preStruct) {
 			const { rule, exclusive } = c.inner as { rule: number; exclusive?: true }
@@ -297,11 +304,15 @@ const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 			else if (c.is("maxLength"))
 				lenChecks.push(`d.length ${exclusive ? ">=" : ">"} ${rule}`)
 		}
-		const guard = `!Array.isArray(d)${lenChecks.length ? ` || ${lenChecks.join(" || ")}` : ""}`
+		const protoGuard =
+			copyArr ? " || Object.getPrototypeOf(d) !== Array.prototype" : ""
+		const guard = `!Array.isArray(d)${protoGuard}${lenChecks.length ? ` || ${lenChecks.join(" || ")}` : ""}`
 		let body: string
 		if (el.tfs) {
 			const emptyRet =
-				deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis" : "d"
+				copyArr ? "[]"
+				: deletes ? "runtime.holdsOnlyIndices(d) ? d : runtime.dDis"
+				: "d"
 			const alloc =
 				deletes && failsUndefined(el) ? "new Array(len)" : (
 					"Array.prototype.slice.call(d)"
@@ -310,7 +321,7 @@ const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 			if (inlined)
 				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${inlined.stmts} out[i] = ${inlined.lit}; } return out; }`
 			else {
-				const elFn = emitFusedNode(el, b)
+				const elFn = emitFusedNode(el, b, inCopy || deletes)
 				if (!elFn) return undefined
 				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
 			}
@@ -318,11 +329,14 @@ const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 			if (!deletes) return undefined
 			const elCond = inlineCondOf(el, "e")
 			if (!elCond) return undefined
-			body = `d => { if (${guard} || !runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
+			body =
+				copyArr ?
+					`d => { if (${guard}) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return Array.prototype.slice.call(d); }`
+				:	`d => { if (${guard} || !runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
 		}
 		const name = `f${b.fns.length}`
 		b.fns.push(`const ${name} = ${body}`)
-		b.byNode.set(node, name)
+		cache.set(node, name)
 		return name
 	}
 	if (
@@ -332,13 +346,14 @@ const emitFusedNode = (node: BaseRoot, b: FusedBuilder): string | undefined => {
 		(node.basis && !isObjectCheck(node.basis))
 	)
 		return undefined
-	return emitFusedDelStructure(node, node.structure, b)
+	return emitFusedDelStructure(node, node.structure, b, cache)
 }
 
 const emitFusedDelStructure = (
 	node: BaseRoot,
 	structure: StructureNode,
-	b: FusedBuilder
+	b: FusedBuilder,
+	cache: Map<BaseRoot, string>
 ): string | undefined => {
 	if (
 		structure.handlesUndeclared !== "delete" ||
@@ -407,7 +422,7 @@ const emitFusedDelStructure = (
 						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
 					)
 				} else if (prop.value.tfs) {
-					const childFn = emitFusedNode(prop.value, b)
+					const childFn = emitFusedNode(prop.value, b, true)
 					if (!childFn) return undefined
 					tailWrites.push(
 						`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r.${key} = ${v}; }`
@@ -429,7 +444,7 @@ const emitFusedDelStructure = (
 						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
 					)
 				} else if (prop.value.tfs) {
-					const childFn = emitFusedNode(prop.value, b)
+					const childFn = emitFusedNode(prop.value, b, true)
 					if (!childFn) return undefined
 					stmts.push(
 						`const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
@@ -451,7 +466,7 @@ const emitFusedDelStructure = (
 						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
 					)
 				} else if (prop.value.tfs) {
-					const childFn = emitFusedNode(prop.value, b)
+					const childFn = emitFusedNode(prop.value, b, true)
 					if (!childFn) return undefined
 					stmts.push(
 						`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
@@ -478,7 +493,7 @@ const emitFusedDelStructure = (
 		if (isNumericParseMorph(optProp.value))
 			optCheck = `const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
 		else if (optProp.value.tfs) {
-			const childFn = emitFusedNode(optProp.value, b)
+			const childFn = emitFusedNode(optProp.value, b, true)
 			if (!childFn) return undefined
 			optCheck = `const ${optV} = ${childFn}(${optRead}); if (${optV} === runtime.dDis) return runtime.dDis;`
 		} else {
@@ -495,7 +510,7 @@ const emitFusedDelStructure = (
 		const body = `d => { ${stmts.join(" ")} ${finish} }`
 		const name = `f${b.fns.length}`
 		b.fns.push(`const ${name} = ${body}`)
-		b.byNode.set(node, name)
+		cache.set(node, name)
 		return name
 	}
 	let hasOptNoDef = false
@@ -528,7 +543,7 @@ const emitFusedDelStructure = (
 					:	undefined
 				if (inlined) stmts.push(`${inlined.stmts} const ${v} = ${inlined.lit};`)
 				else {
-					const childFn = emitFusedNode(prop.value, b)
+					const childFn = emitFusedNode(prop.value, b, true)
 					if (!childFn) return undefined
 					stmts.push(
 						`const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis;`
@@ -557,7 +572,7 @@ const emitFusedDelStructure = (
 					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
 				)
 			} else if (prop.value.tfs) {
-				const childFn = emitFusedNode(prop.value, b)
+				const childFn = emitFusedNode(prop.value, b, true)
 				if (!childFn) return undefined
 				stmts.push(
 					`if (${holds}) { ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; }`
@@ -578,7 +593,7 @@ const emitFusedDelStructure = (
 					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
 				)
 			} else if (prop.value.tfs) {
-				const childFn = emitFusedNode(prop.value, b)
+				const childFn = emitFusedNode(prop.value, b, true)
 				if (!childFn) return undefined
 				writes.push(
 					`if (${holds}) { const ${v} = ${childFn}(${read}); if (${v} === runtime.dDis) return runtime.dDis; r${access} = ${v}; }`
@@ -599,7 +614,7 @@ const emitFusedDelStructure = (
 	const body = `d => { ${stmts.join(" ")} ${build} }`
 	const name = `f${b.fns.length}`
 	b.fns.push(`const ${name} = ${body}`)
-	b.byNode.set(node, name)
+	cache.set(node, name)
 	return name
 }
 
@@ -670,7 +685,7 @@ export const selfTreeFastPathOf = (root: BaseRoot): string | undefined => {
 
 /** single-pass validate + transform function expression for pure transforming roots in speed builds */
 export const writeDefaultFused = (root: BaseRoot): string | undefined => {
-	const b: FusedBuilder = { fns: [], byNode: new Map() }
+	const b: FusedBuilder = { fns: [], byNode: new Map(), byCopyNode: new Map() }
 	const entry = emitFusedNode(root, b)
 	if (!entry) return undefined
 	if (!b.fns.length) return entry

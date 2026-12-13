@@ -717,6 +717,37 @@ custom must be more than 5 seconds`)
 		attest(validators.deleted(named)).equals(["a"])
 	})
 
+	it("strips extra keys from child arrays inside copying objects across speed and size builds", async () => {
+		class Tags extends Array {}
+		const T = type({
+			tags: "string[]",
+			nested: type({ x: "number" }).array()
+		}).onDeepUndeclaredKey("delete")
+		for (const optimize of ["speed", "size"] as const) {
+			const { T: v } = await load({ T }, { optimize, mutatesInput: false })
+			const tags = Object.assign(["a", "b"], {
+				extra: 1,
+				slice: "bad",
+				[Symbol("s")]: 2
+			})
+			const sub = Object.assign(Tags.from(["c", "d"]), { extra: 1 })
+			const empty = Object.assign([], { extra: 1 })
+			const out = v({
+				tags,
+				nested: [{ x: 1, drop: true }],
+				dropRoot: true
+			})
+			attest(Reflect.ownKeys(out.tags)).equals(["0", "1", "length"])
+			attest(out.nested).equals([{ x: 1 }])
+			const outSub = v({ tags: sub, nested: [] })
+			attest(outSub.tags instanceof Tags).equals(true)
+			attest(Reflect.ownKeys(outSub.tags)).equals(["0", "1", "length"])
+			attest(Reflect.ownKeys(v({ tags: empty, nested: [] }).tags)).equals([
+				"length"
+			])
+		}
+	})
+
 	it("issues", async () => {
 		const { T, U, runtime } = await load(
 			{ T: type({ a: "string", b: { c: "number > 0" } }), U: type("string") },
