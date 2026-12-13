@@ -430,7 +430,7 @@ const engine = /* @__PURE__ */ (() => {
 		// data[k] below deopts on every plain object after it, ~300 times: a
 		// call passing an array where an object belongs cost every later error
 		// walk ~5x. Its keys are read by the loop after, as a reordered object's
-		if (!Array.isArray(data))
+		if (!Array.isArray(data)) {
 			for (const k in data) {
 				if (i >= len) {
 					if (!removed) break
@@ -456,6 +456,7 @@ const engine = /* @__PURE__ */ (() => {
 					continue
 				if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
 			}
+		}
 		if (i === len) return true
 		for (; i < len; i++) {
 			const op = ops[i]
