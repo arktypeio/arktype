@@ -426,31 +426,36 @@ const engine = /* @__PURE__ */ (() => {
 		const path = pathOf(ctx)
 		const len = ops.length
 		let i = 0
-		for (const k in data) {
-			if (i >= len) {
-				if (!removed) break
-				if (!hasOwn(data, k)) continue
-				path.push(k)
-				const stop = ctx._e(data[k], "undeclared", removed)
-				path.pop()
-				if (stop) return false
-				continue
+		// an array's for..in has no enum cache, and once one is walked here
+		// data[k] below deopts on every plain object after it, ~300 times: a
+		// call passing an array where an object belongs cost every later error
+		// walk ~5x. Its keys are read by the loop after, as a reordered object's
+		if (!Array.isArray(data))
+			for (const k in data) {
+				if (i >= len) {
+					if (!removed) break
+					if (!hasOwn(data, k)) continue
+					path.push(k)
+					const stop = ctx._e(data[k], "undeclared", removed)
+					path.pop()
+					if (stop) return false
+					continue
+				}
+				const op = ops[i]
+				if (k !== op[0]) break
+				i++
+				const t: any = op[1]
+				const f = op[2]
+				const ktag = f >> 9
+				const v = data[k]
+				if (
+					ktag ? isK(ktag, v, t)
+					: f & 128 ? t(v)
+					: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
+				)
+					continue
+				if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
 			}
-			const op = ops[i]
-			if (k !== op[0]) break
-			i++
-			const t: any = op[1]
-			const f = op[2]
-			const ktag = f >> 9
-			const v = data[k]
-			if (
-				ktag ? isK(ktag, v, t)
-				: f & 128 ? t(v)
-				: !(f & 64) && isPure(t) && !(appliesValues && t.t?.a) && t(v)
-			)
-				continue
-			if (!failOp(op, k, data, v, false, ktag, ctx, path)) return false
-		}
 		if (i === len) return true
 		for (; i < len; i++) {
 			const op = ops[i]
