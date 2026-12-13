@@ -119,7 +119,7 @@
 		"magic-string": "0.30.19",
 		"oxc-parser": "0.153.0",
 		"oxc-resolver": "11.24.2",
-		"unplugin": "3.4.0"
+		"unplugin": "3.7.0"
 	},
 	"peerDependencies": {
 		"arktype": "workspace:*",
