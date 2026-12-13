@@ -487,8 +487,8 @@ const engine = /* @__PURE__ */ (() => {
 
 // sub-object wrapper for object validators whose top-level creator hoists !dNO(data)
 export const dSub = ((fn: DirectCheck): DirectCheck => {
-	const s: DirectCheck = (d, c, m) =>
-		dNO(d) ? dFail(d, s, c, "domain", m) : fn(d)
+	const s: DirectCheck = (d, m) =>
+		dNO(d) ? pr.length > 0 && coldF[0](d, s, m) : fn(d)
 	s.m = "an object"
 	s.t = fn.t
 	s.e = (d, c, m) => {
@@ -1181,9 +1181,10 @@ const arrCheck = (
 	let i = hit ? failIdx : 0
 	failArr = failKey = undefined
 	const path = pathOf(ctx)
-	const ktag = !c.t ? c._k : 0
-	const ce = !c.t ? c.e : undefined
-	const co = !c.t ? c._o : undefined
+	const nt = !c.t
+	const ktag = nt ? c._k : 0
+	const ce = nt && c.e
+	const co = nt && c._o
 	if (pure && !hit && !ktag) {
 		for (; i < len; i++) if (!c(d[i])) break
 		if (i === len) return true
@@ -2081,9 +2082,6 @@ export const dDom = ((
 	return f
 }) satisfies Fn
 
-const runCase = (b: DirectCheck | 1 | undefined, d: unknown): boolean =>
-	!!b && (b === 1 || b(d))
-
 const dTrue = (): true => true
 
 export const dObjK = ((
@@ -2110,14 +2108,9 @@ export const dObjK = ((
 	// 53 -> 28ns per four). An absent case's key is {}, which no value equals
 	const none = {}
 	const [k0 = none, k1 = none, k2 = none, k3 = none]: unknown[] = keys
-	const fnAt = (i: number): DirectCheck => {
-		const b = i < keys.length && cases[keys[i]]
-		return b === 1 ? dTrue : (b as DirectCheck)
-	}
-	const b0 = fnAt(0),
-		b1 = fnAt(1),
-		b2 = fnAt(2),
-		b3 = fnAt(3)
+	const [b0, b1, b2, b3]: any[] = keys.map(k =>
+		cases[k] === 1 ? dTrue : cases[k]
+	)
 	const hasMore = keys.length > 4
 	const f: DirectCheck =
 		discriminatesBooleans && areBooleans ?
@@ -2125,7 +2118,7 @@ export const dObjK = ((
 				let v
 				return d != null &&
 					((v = d[key]), d instanceof Object || Object(d) === d) ?
-					runCase(pick(v), d)
+					!!(v = pick(v)) && (v === 1 || v(d))
 				:	pr.length > 0 && coldF[0](d, f, m)
 			}
 		:	(d, m) => {
@@ -2136,7 +2129,7 @@ export const dObjK = ((
 					: v === k1 ? b1(d)
 					: v === k2 ? b2(d)
 					: v === k3 ? b3(d)
-					: hasMore && runCase(caseOf(v), d)
+					: hasMore && !!(v = caseOf(v)) && (v === 1 || v(d))
 				:	pr.length > 0 && coldF[0](d, f, m)
 			}
 	f.e = (d, c, msg) => {
