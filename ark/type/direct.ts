@@ -2025,8 +2025,7 @@ export const dNu = ((
 		}
 	}
 	f.d =
-		desc ??
-		`${ch !== 1 && ch.d ? ch.d : `${isObj ? "an" : "a"} ${d}`} or null`
+		desc ?? `${ch !== 1 && ch.d ? ch.d : `${isObj ? "an" : "a"} ${d}`} or null`
 	if (ch === 1 || ch.p) f.p = 1
 	return f
 }) satisfies Fn
@@ -2120,21 +2119,29 @@ export const dObjK = ((
 		discriminatesBooleans && areBooleans ?
 			(d, m) => {
 				let v
-				return d != null &&
-					((v = d[key]), d instanceof Object || Object(d) === d) ?
-					!!(v = pick(v)) && (v === 1 || v(d))
-				:	pr.length > 0 && coldF[0](d, f, m)
+				return (
+						d !== null &&
+							d !== undefined &&
+							((v = d[key]), d instanceof Object || Object(d) === d)
+					) ?
+						!!(v = pick(v)) && (v === 1 || v(d))
+					:	pr.length > 0 && coldF[0](d, f, m)
 			}
 		:	(d, m) => {
 				let v
-				return d != null &&
-					((v = d[key]), d instanceof Object || Object(d) === d) ?
-					v === k0 ? b0(d)
-					: v === k1 ? b1(d)
-					: v === k2 ? b2(d)
-					: v === k3 ? b3(d)
-					: hasMore && !!(v = caseOf(v)) && (v === 1 || v(d))
-				:	pr.length > 0 && coldF[0](d, f, m)
+				return (
+					(
+						d !== null &&
+							d !== undefined &&
+							((v = d[key]), d instanceof Object || Object(d) === d)
+					) ?
+						v === k0 ? b0(d)
+						: v === k1 ? b1(d)
+						: v === k2 ? b2(d)
+						: v === k3 ? b3(d)
+						: hasMore && !!(v = caseOf(v)) && (v === 1 || v(d))
+					:	pr.length > 0 && coldF[0](d, f, m)
+				)
 			}
 	f.e = (d, c, msg) => {
 		if (dNO(d)) return !c._e(d, "union", missedDesc, msg)

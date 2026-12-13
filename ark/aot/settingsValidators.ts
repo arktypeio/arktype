@@ -19,18 +19,6 @@ var domainOf = data => {
 var hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k)
 var defineProperty = /* @__PURE__ */ (() => Object.defineProperty)()
 
-// ark/util/objectKinds.ts
-var dateGetTime = /* @__PURE__ */ (() => Date.prototype.getTime)()
-var isValidDate = date => {
-	try {
-		return !Number.isNaN(
-			date.getTime === dateGetTime ? date.getTime() : dateGetTime.call(date)
-		)
-	} catch {
-		return false
-	}
-}
-
 // ark/schema/shared/issueFeatures.ts
 var reportsIndices = true
 var bracketsKeys = true
@@ -42,6 +30,7 @@ var appliesValues = true
 var transformsBranches = true
 var failsInBranches = true
 var labelsValues = true
+var rejectsKeys = true
 var readsContext = true
 var readsIssues = true
 var readsSummary = true
@@ -533,15 +522,14 @@ var probe = (v, target, flags = 0, ...extra) => {
 var probeK = (d, k, target, flags, ...extra) =>
 	d === pr[0][0] && !!pr[0][1].push([k, target, flags, ...extra])
 var dF = (v, fn, msg) => pr.length > 0 && pr[0][3](v, fn, 0, msg)
-var dFail = (v, fn, c, code, msg, desc = fn.m ?? fn.d) =>
-	isCtx(c) ? !c._e(v, code, desc, msg) : pr.length > 0 && probe(v, fn, 0, c)
 var coldF = [dF]
 var dPure = (f, m, d) => ((f.m = m), (f.p = 1), d && (f.d = d), f)
+var checkDate
 var isK = (k, v, t) =>
 	k === 1 ? typeof v === "string"
 	: k === 2 ? Number.isFinite(v)
 	: k === 3 ? v === true || v === false
-	: k === 4 ? v instanceof Date && isValidDate(v)
+	: k === 4 ? v instanceof Date && checkDate(v)
 	: k === 5 ? typeof v === "string" && v.length <= t._hi && v.length >= t._lo
 	: typeof v === "number" && v <= t._hi && v >= t._lo
 var dLeaf = (f, code, desc, k, m = desc) => {
@@ -605,27 +593,24 @@ var engine = /* @__PURE__ */ (() => {
 		let out = fn._o ?? plans.get(fn)
 		if (out) return out
 		out = r(fn)
-		if (Object.isExtensible(fn)) fn._o = out
+		const ext = Object.isExtensible(fn)
+		if (ext) fn._o = out
 		else plans.set(fn, out)
 		let pure = 1
 		for (const op of out) {
-			const t = op[1]
-			if (op[2] & 8) pure = 0
-			if (op[2] & 64) {
-				const ch = op[3]
-				if (op[2] & 48) {
-					if (!isPure(ch) && isObj(ch) && !ch._o && !plans.has(ch)) o(ch)
-					if (!isPure(ch)) pure = 0
-				} else pure = 0
-			} else {
+			const f = op[2]
+			if (f & 8) pure = 0
+			const t = f & 64 ? f & 48 && op[3] : op[1]
+			if (!t) pure = 0
+			else {
 				if (!isPure(t) && isObj(t) && !t._o && !plans.has(t)) o(t)
 				if (!isPure(t)) pure = 0
-				else if (!(appliesValues && t.t?.a) && !t._el)
+				else if (!(f & 64) && !(appliesValues && t.t?.a) && !t._el)
 					op[2] |= 128 | ((t._k ?? 0) << 9)
 			}
 		}
 		if (pure) {
-			if (Object.isExtensible(fn)) fn.p = 1
+			if (ext) fn.p = 1
 			else out.p = 1
 		}
 		return out
@@ -675,7 +660,7 @@ var engine = /* @__PURE__ */ (() => {
 		if (!Array.isArray(data)) {
 			for (const k in data) {
 				if (i >= len) {
-					if (!removed) break
+					if (!rejectsKeys || !removed) break
 					if (!hasOwn(data, k)) continue
 					path.push(k)
 					const stop = ctx._e(data[k], "undeclared", removed)
@@ -718,7 +703,7 @@ var engine = /* @__PURE__ */ (() => {
 				continue
 			if (!failOp(op, k, data, v, miss, ktag, ctx, path)) return false
 		}
-		return removed ? 2 : true
+		return rejectsKeys && removed ? 2 : true
 	}
 	const a = (fn, data, ctx, msg) => !!ao(o(fn), data, ctx, msg)
 	return { o, a, ao, d, p: isPure, r }
@@ -783,14 +768,12 @@ var dDiv = (r, d = r === 2 ? "even" : `a multiple of ${r}`) =>
 	dCheck("divisor", d, v => v % r === 0)
 var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 	const desc = description ?? (test && `matched by ${test.source}`)
-	const bDesc = basisDesc === 1 ? desc : (basisDesc ?? "a string")
 	const hi = max ?? Infinity
 	const lo = min ?? 0
 	const isFn = typeof test === "function"
-	const noLen = max === void 0 && min === void 0
 	const t = isFn ? test : test && (s => test.test(s))
 	const f =
-		noLen && test && !isFn ?
+		hi === Infinity && !lo && test && !isFn ?
 			(v, m) =>
 				typeof v === "string" ?
 					test.test(v)
@@ -804,14 +787,21 @@ var dStr = (max, min, test, description, basisDesc, missDesc, isPred) => {
 				typeof v === "string" ?
 					v.length <= hi && v.length >= lo
 				:	pr.length > 0 && coldF[0](v, f, m)
-	const maxD = max !== void 0 ? lenMax(max, "character") : ""
-	const minD = min !== void 0 ? lenMin(min, "character") : ""
 	f.e = (v, c, m) => {
-		if (typeof v !== "string") return !c._e(v, "domain", bDesc, m)
+		if (typeof v !== "string") {
+			return !c._e(
+				v,
+				"domain",
+				basisDesc === 1 ? desc : (basisDesc ?? "a string"),
+				m
+			)
+		}
 		let ok = true
 		if (t && !t(v)) ok = !c._e(v, isPred ? "predicate" : "pattern", desc, m)
-		if (ok && v.length > hi) ok = !c._e(v, "maxLength", maxD, m)
-		if (ok && v.length < lo) ok = !c._e(v, "minLength", minD, m)
+		if (ok && v.length > hi)
+			ok = !c._e(v, "maxLength", lenMax(hi, "character"), m)
+		if (ok && v.length < lo)
+			ok = !c._e(v, "minLength", lenMin(lo, "character"), m)
 		return ok
 	}
 	if (!t) {
@@ -878,9 +868,10 @@ var arrCheck = (d, c, ctx, max, min, msg, key = c) => {
 	let i = hit ? failIdx : 0
 	failArr = failKey = void 0
 	const path = pathOf2(ctx)
-	const ktag = !c.t ? c._k : 0
-	const ce = !c.t ? c.e : void 0
-	const co = !c.t ? c._o : void 0
+	const nt = !c.t
+	const ktag = nt ? c._k : 0
+	const ce = nt && c.e
+	const co = nt && c._o
 	if (pure && !hit && !ktag) {
 		for (; i < len; i++) if (!c(d[i])) break
 		if (i === len) return true
@@ -912,8 +903,12 @@ var dOptA = (d, k, el, max, min) =>
 var dRec = val => {
 	const c = un(val)
 	const f = (d, ctx, msg) => {
-		if (dNO(d)) return dFail(d, f, ctx, "domain", msg)
 		const err = isCtx(ctx)
+		if (dNO(d)) {
+			return err ?
+					!ctx._e(d, "domain", "an object", msg)
+				:	pr.length > 0 && coldF[0](d, f, ctx)
+		}
 		const isArr = err && Array.isArray(d)
 		for (const k of Object.keys(d)) {
 			if (
