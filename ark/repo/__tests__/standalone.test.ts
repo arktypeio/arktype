@@ -957,7 +957,7 @@ custom must be more than 5 seconds`)
 				readsOf(() => items.summary)
 			],
 			firstItem: runtime.firstIssue(items).message
-		}).snap({ reads: [0, 2], itemReads: [0, 6], firstItem: "must be a string" })
+		}).snap({ reads: [0, 1], itemReads: [0, 4], firstItem: "must be a string" })
 		const first = runtime.firstIssue(errors)
 		attest(first).snap({
 			code: "domain",

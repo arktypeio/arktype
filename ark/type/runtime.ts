@@ -1469,10 +1469,244 @@ export const unreadCallErrors = (
 	return onFail ? onFail(errors) : errors
 }
 
+type FastCollect = (
+	data: unknown,
+	list: ArkIssue[] | undefined,
+	startIdx: number
+) => WrittenIssue | undefined
+
+type FastSummarize = (data: unknown, stop: number, startIdx: number) => string
+
+type FastUnreadFactory = (
+	data: unknown,
+	collect: FastCollect,
+	summarize: FastSummarize,
+	startIdx: number
+) => ArkErrors
+
+const isFastIdent = (k: string): boolean => {
+	const len = k.length
+	if (!len) return false
+	let c = k.charCodeAt(0)
+	if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36))
+		return false
+	for (let i = 1; i < len; i++) {
+		c = k.charCodeAt(i)
+		if (!(
+			(c >= 97 && c <= 122) ||
+			(c >= 65 && c <= 90) ||
+			(c >= 48 && c <= 57) ||
+			c === 95 ||
+			c === 36
+		))
+			return false
+	}
+	return true
+}
+
+// 2-entry cache for dynamic undeclared key formatting (object keys are internalized)
+let uK0 = ""
+let uH0 = ""
+let uD0 = ""
+let uK1 = ""
+let uH1 = ""
+let uD1 = ""
+
+const cacheUKey = (k: string): void => {
+	uK1 = uK0
+	uH1 = uH0
+	uD1 = uD0
+	uK0 = k
+	if (isFastIdent(k)) {
+		uH0 = k
+		uD0 = "." + k
+	} else uH0 = uD0 = `[${JSON.stringify(k)}]`
+}
+
+export const uHead = (k: string): string => {
+	if (k === uK0) return uH0
+	if (k === uK1) return uH1
+	cacheUKey(k)
+	return uH0
+}
+
+export const uDot = (k: string): string => {
+	if (k === uK0) return uD0
+	if (k === uK1) return uD1
+	cacheUKey(k)
+	return uD0
+}
+
+const fastIdxSegs: readonly string[] = /* @__PURE__ */ Array.from(
+	{ length: 64 },
+	(_, i) => `[${i}]`
+)
+
+export const iSeg = (i: number): string =>
+	i >= 0 && i < 64 ? fastIdxSegs[i] : `[${i}]`
+
+const fastUnreadFactoryOf = (Ctx: IssuesClass): FastUnreadFactory => {
+	const stop = stopsAtFirst || Ctx === FirstIssues ? 1 : 0
+	let superSummary: (() => string) | undefined
+	for (
+		let proto: object | null = Ctx.prototype;
+		proto && !superSummary;
+		proto = prototypeOf(proto)
+	) {
+		superSummary = Reflect.getOwnPropertyDescriptor(proto, "summary")?.get as
+			| (() => string)
+			| undefined
+	}
+	class FastUnread {
+		declare _d: unknown
+		declare _c: FastCollect
+		declare _z: FastSummarize
+		declare _i: number
+		declare _f: ArkIssue[] | undefined
+		declare _1: WrittenIssue | undefined
+		declare _s: string | undefined
+
+		constructor(
+			data: unknown,
+			collect: FastCollect,
+			summarize: FastSummarize,
+			startIdx: number
+		) {
+			this._d = data
+			this._c = collect
+			this._z = summarize
+			this._i = startIdx
+			this._f = undefined
+			this._1 = undefined
+			this._s = undefined
+		}
+
+		get _(): ArkIssue[] {
+			if (!this._f) {
+				if (stop) {
+					const one = this._1 ?? this._c(this._d, undefined, this._i)
+					this._f = [
+						one ?? {
+							code: "predicate",
+							path: [],
+							data: this._d,
+							expected: "valid",
+							message: "is invalid"
+						}
+					]
+				} else {
+					const list = emptyList<ArkIssue>()
+					this._c(this._d, list, this._i)
+					if (!list.length) {
+						list.push({
+							code: "predicate",
+							path: [],
+							data: this._d,
+							expected: "valid",
+							message: "is invalid"
+						})
+					}
+					this._f = list
+				}
+			}
+			return this._f
+		}
+
+		get count(): number {
+			return this._.length
+		}
+
+		get summary(): string {
+			if (this._s !== undefined) return this._s
+			if (this._f && superSummary) return (this._s = superSummary.call(this))
+			const s = this._z(this._d, stop, this._i)
+			return (this._s = s || "is invalid")
+		}
+
+		get failFast(): true | undefined {
+			return stop ? true : undefined
+		}
+	}
+	setPrototypeOf(FastUnread.prototype, Ctx.prototype)
+	FastUnread.prototype.constructor = Ctx
+	// prime mutable fields and feedback vectors so later mode writes never deopt
+	emptyList<unknown>().push("")
+	const noopCollect: FastCollect = () => undefined
+	const noopSummarize: FastSummarize = () => ""
+	const create: FastUnreadFactory = (data, collect, summarize, startIdx) =>
+		new FastUnread(data, collect, summarize, startIdx) as never
+	for (let i = 0; i < 16; i++) {
+		const seed = new FastUnread(0, noopCollect, noopSummarize, 0)
+		seed._f = emptyList<ArkIssue>()
+		seed._1 = {
+			code: "predicate",
+			path: [],
+			data: 0,
+			expected: "valid",
+			message: "is invalid"
+		}
+		seed._s = ""
+	}
+	return create
+}
+
+let fastUnreadArkErrors: FastUnreadFactory | undefined
+let fastUnreadFirstIssues: FastUnreadFactory | undefined
+const fastUnreadFactories = /* @__PURE__ */ new Map<
+	IssuesClass,
+	FastUnreadFactory
+>()
+
+const fastUnreadOf = (Ctx: IssuesClass): FastUnreadFactory => {
+	if (Ctx === ArkErrors)
+		return (fastUnreadArkErrors ??= fastUnreadFactoryOf(Ctx))
+	if (Ctx === FirstIssues)
+		return (fastUnreadFirstIssues ??= fastUnreadFactoryOf(Ctx))
+	let factory = fastUnreadFactories.get(Ctx)
+	if (!factory)
+		fastUnreadFactories.set(Ctx, (factory = fastUnreadFactoryOf(Ctx)))
+	return factory
+}
+
+export const unreadFastErrors = (
+	collect: FastCollect,
+	summarize: FastSummarize,
+	data: unknown,
+	onFail: ArkErrors.Handler | null,
+	Ctx: IssuesClass = ArkErrors
+): unknown => {
+	const errors = fastUnreadOf(Ctx)(data, collect, summarize, 0)
+	return onFail ? onFail(errors) : errors
+}
+
+export const unreadFastCallErrors = (
+	collect: FastCollect,
+	summarize: FastSummarize,
+	data: unknown,
+	startIdx: number,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null,
+	Ctx: IssuesClass = ArkErrors
+): unknown => {
+	// keep bytecode > V8's 460B inline limit so TurboFan never burns a hot
+	// validator's inlining budget on the cold error path
+	if (collect === null) {
+		for (const [x, y, z] of collect as any) return [x, y, z]
+		for (const [x, y, z] of summarize as any) return [x, y, z]
+	}
+	const errors = fastUnreadOf(Ctx)(data, collect, summarize, startIdx)
+	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
+	if (callOnFail !== undefined) onFail = callOnFail as never
+	return onFail ? onFail(errors) : errors
+}
+
 export const emptyMeta: ArkEnv.meta = /* @__PURE__ */ freeze({})
 
 interface UnreadFields {
 	_a?: CompactApply
+	_c?: FastCollect
+	_i?: number
 	_d: unknown
 	_f?: ArkIssue[] | undefined
 	_p?: PropertyKey[]
@@ -1492,6 +1726,15 @@ type WrittenIssue = ArkErrors["issues"][number]
 export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
+	if (unread._c && !unread._f) {
+		return (unread._1 = unread._c(unread._d, undefined, unread._i!) ?? {
+			code: "predicate",
+			path: [],
+			data: unread._d,
+			expected: "valid",
+			message: "is invalid"
+		})
+	}
 	if (!unread._a || unread._f) return errors.issues[0]
 	// the errors find their first issue themselves without allocating _f:
 	// with _f left undefined, Unread._e stores the first issue directly in _1

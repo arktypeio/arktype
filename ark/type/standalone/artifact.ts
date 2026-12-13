@@ -118,6 +118,7 @@ import {
 	selfTreeFastPathOf,
 	writeDefaultFused
 } from "./fused.ts"
+import { writeFastApply } from "./fastApply.ts"
 import {
 	bindingsOf,
 	contentKeyOf,
@@ -3189,6 +3190,31 @@ return namespace`
 			if (elements) {
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
 				if (unreads && !this.baking.shortest) {
+					const fast = writeFastApply(
+						root,
+						this.baking.firstIssue,
+						"allowsElement"
+					)
+					if (fast?.startIdx) {
+						return [
+							this.emitApplier({
+								readsAllows,
+								// monomorphic per-validator element loop + compiled static-path error walkers
+								params: `{ 2: allowsElement }, onFail, rejectedIn = data => {
+	for (let i = 0; i < data.length; i++) if (!allowsElement(data[i])) return i
+}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
+								apply: `(data, ...args) => {
+	if (!Array.isArray(data)) return runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1], onFail${passedCtx})
+	const i = rejectedIn(data)
+	return i === undefined ? data : runtime.unreadFastCallErrors(_fc, _fz, data, i, args[0], args[1], onFail${passedCtx})
+}`,
+								args,
+								local
+							}),
+							args,
+							true
+						]
+					}
 					return [
 						this.emitApplier({
 							readsAllows,
@@ -3347,6 +3373,25 @@ return namespace`
 							true
 						]
 					}
+				}
+				const fast =
+					unreads && !this.baking.shortest && !tfs ?
+						writeFastApply(root, this.baking.firstIssue)
+					:	undefined
+				if (fast) {
+					return [
+						this.emitApplier({
+							readsAllows,
+							params: `${pattern}${unconfigured ? "" : ", onFail"}, _fc = ${fast.collect}, _fz = ${fast.summarize}`,
+							apply: `(data, ...args) => allows(data) ? ${valid} : runtime.unreadFastCallErrors(_fc, _fz, data, 0, args[0], args[1]${
+								unconfigured ? passedCtx && ", null" : ", onFail"
+							}${passedCtx})`,
+							args: parts,
+							local
+						}),
+						parts,
+						true
+					]
 				}
 				return [
 					this.emitApplier({
