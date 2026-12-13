@@ -33,6 +33,8 @@ const featureNames = Object.keys({
 	discriminatesBooleans: 1,
 	labelsValues: 1,
 	joinsKept: 1,
+	deletesKeys: 1,
+	rejectsKeys: 1,
 	readsContext: 1,
 	readsIssues: 1,
 	readsSummary: 1,

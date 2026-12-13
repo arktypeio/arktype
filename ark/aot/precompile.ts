@@ -9333,6 +9333,8 @@ const anyIssues: IssueFeatures = {
 	discriminatesBooleans: true,
 	labelsValues: true,
 	joinsKept: true,
+	deletesKeys: true,
+	rejectsKeys: true,
 	readsContext: true,
 	readsIssues: true,
 	readsSummary: true,

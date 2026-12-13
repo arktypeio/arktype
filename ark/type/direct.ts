@@ -24,6 +24,7 @@ import {
 	pipeTransformed,
 	rejected,
 	rejects,
+	rejectsKeys,
 	rewritesUnions,
 	runtimeConfig,
 	setOwnValue,
@@ -435,7 +436,7 @@ const engine = /* @__PURE__ */ (() => {
 		if (!Array.isArray(data)) {
 			for (const k in data) {
 				if (i >= len) {
-					if (!removed) break
+					if (!rejectsKeys || !removed) break
 					if (!hasOwn(data, k)) continue
 					path.push(k)
 					const stop = ctx._e(data[k], "undeclared", removed)
@@ -478,7 +479,7 @@ const engine = /* @__PURE__ */ (() => {
 				continue
 			if (!failOp(op, k, data, v, miss, ktag, ctx, path)) return false
 		}
-		return removed ? 2 : true
+		return rejectsKeys && removed ? 2 : true
 	}
 
 	const a = (fn: DirectCheck, data: any, ctx: any, msg?: string): boolean =>

@@ -40,6 +40,12 @@ export const labelsValues: boolean = true
 /** a union whose branches delete different undeclared keys and join what they keep */
 export const joinsKept: boolean = true
 
+/** a structure that deletes undeclared keys */
+export const deletesKeys: boolean = true
+
+/** a structure that rejects undeclared keys */
+export const rejectsKeys: boolean = true
+
 /** a validator with a callback that may read traversal context */
 export const readsContext: boolean = true
 

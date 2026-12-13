@@ -370,6 +370,8 @@ export interface IssueFeatures {
 	discriminatesBooleans: boolean
 	labelsValues: boolean
 	joinsKept: boolean
+	deletesKeys: boolean
+	rejectsKeys: boolean
 	readsContext: boolean
 	readsIssues: boolean
 	readsSummary: boolean
@@ -395,6 +397,8 @@ export const noIssueFeatures: IssueFeatures = {
 	discriminatesBooleans: false,
 	labelsValues: false,
 	joinsKept: false,
+	deletesKeys: false,
+	rejectsKeys: false,
 	readsContext: false,
 	readsIssues: false,
 	readsSummary: false,

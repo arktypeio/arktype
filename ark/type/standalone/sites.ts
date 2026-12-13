@@ -167,6 +167,8 @@ export const addIssueFeatures = (
 	for (const node of written) {
 		if (node.is("sequence")) features.reportsIndices = true
 		else if (node.is("structure")) {
+			if (node.undeclared === "delete") features.deletesKeys = true
+			if (node.undeclared === "reject") features.rejectsKeys = true
 			// an index signature's keys come from data, as do the undeclared
 			// keys a structure rejects
 			if (node.index) features.reportsIndices = true
