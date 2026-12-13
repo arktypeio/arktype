@@ -134,6 +134,8 @@ const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
 	: p.length === 1 ? [p[0]]
 	: p.length === 2 ? [p[0], p[1]]
 	: p.length === 3 ? [p[0], p[1], p[2]]
+	: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+	: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
 	: p.slice()
 
 const copyPathWith = (
@@ -147,21 +149,31 @@ const copyPathWith = (
 	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
 	: [...p, k]
 
-const addIssue = (
-	list: ArkIssue[],
-	path: PropertyKey[],
-	data: unknown,
-	code: ArkErrorCode,
-	expected?: string,
-	message?: string,
-	text?: SiteContext["text"],
-	stop?: number
-): true | undefined => {
-	const issue: ArkIssue = { code, path, data, expected, message }
-	list.push(issue)
-	if (callsSiteText) text?.(issue)
-	return stopsAtFirst || (stop ? true : undefined)
-}
+const addIssue = /* @__PURE__ */ (() => {
+	const fn = (
+		list: ArkIssue[],
+		path: PropertyKey[],
+		data: unknown,
+		code: ArkErrorCode,
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"],
+		stop?: number
+	): true | undefined => {
+		const issue: ArkIssue = { code, path, data, expected, message }
+		list.push(issue)
+		if (callsSiteText) text?.(issue)
+		return stopsAtFirst || (stop ? true : undefined)
+	}
+	// Prime the single ArkIssue map's mutable fields (data, expected, message)
+	// once so firstIssue / serializableIssues writes never invalidate TurboFan
+	// code via dependent field-constness or representation transitions.
+	const seed: ArkIssue[] = []
+	fn(seed, [], 0, "domain", "", undefined)
+	fn(seed, [], "", "domain", undefined, "")
+	seed[0].message = ""
+	return fn
+})()
 
 /**
  * where arktype's own compiled code reports failures: _at fails a site, whose
@@ -182,73 +194,173 @@ export interface SiteFailureContext {
 }
 
 const dotCache = /* @__PURE__ */ new Map<string, string>()
+const headCache = /* @__PURE__ */ new Map<string, string>()
+const nlHeadCache = /* @__PURE__ */ new Map<string, string>()
 
 // an index's segment, written once: writing a number is most of what a
 // segment costs, and most indices are small
 const indexSegs: string[] = []
 
-const segOf = (k: PropertyKey, dot: boolean): string => {
-	if (reportsIndices && typeof k === "number")
-		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
-	if (typeof k === "string") {
-		if (bracketsKeys) {
-			let s = dotCache.get(k)
-			if (s === undefined) {
-				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-				if (dotCache.size < 256) dotCache.set(k, s)
-			}
-			return (
-				dot ? s
-				: s.charCodeAt(0) === 46 ? k
-				: s
-			)
-		}
-		return dot ? "." + k : k
+const cacheKeySegs = (k: string): void => {
+	const ok = identifierMatcher.test(k)
+	const head = ok ? k : `[${JSON.stringify(k)}]`
+	const dotted = ok ? "." + k : head
+	if (dotCache.size < 256) {
+		dotCache.set(k, dotted)
+		headCache.set(k, head)
+		nlHeadCache.set(k, "\n" + head)
 	}
-	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
 }
 
-// what a line writes after its path where nothing configured its message,
-// by what's expected: one of few for each, so written once
-const tails = /* @__PURE__ */ new Map<string, string>()
+const headSegOf = (k: PropertyKey): string => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return k
+		let s = headCache.get(k)
+		if (s === undefined) {
+			cacheKeySegs(k)
+			s =
+				headCache.get(k) ??
+				(identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
+	return bracketsKeys ? `[${String(k)}]` : String(k)
+}
+
+const nlHeadSegOf = (k: PropertyKey): string => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return "\n" + k
+		let s = nlHeadCache.get(k)
+		if (s === undefined) {
+			cacheKeySegs(k)
+			s =
+				nlHeadCache.get(k) ??
+				"\n" + (identifierMatcher.test(k) ? k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return "\n" + (k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`)
+	return bracketsKeys ? `\n[${String(k)}]` : "\n" + String(k)
+}
+
+const dotSegOf = (k: PropertyKey): string => {
+	if (typeof k === "string") {
+		if (!bracketsKeys) return "." + k
+		let s = dotCache.get(k)
+		if (s === undefined) {
+			cacheKeySegs(k)
+			s =
+				dotCache.get(k) ??
+				(identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`)
+		}
+		return s
+	}
+	if (reportsIndices && typeof k === "number")
+		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
+	return bracketsKeys ? `[${String(k)}]` : "." + String(k)
+}
+
+const segOf = (k: PropertyKey, dot: boolean): string =>
+	dot ? dotSegOf(k) : headSegOf(k)
+
+// missing-key tails need two concatenations so caching them beats rebuilding;
+// non-required tails are a single ConsString (" must be " + expected, ~1.9ns),
+// which beats a Map.get (~4.9ns) in V8
 const missingTails = /* @__PURE__ */ new Map<string, string>()
 
 const tailOf = (issue: ArkIssue): string => {
 	const expected = issue.expected
-	if (expected === undefined) return " " + messageOf(issue)
-	const cache = issue.code === "required" ? missingTails : tails
-	let tail = cache.get(expected)
+	if (expected === undefined)
+		return issue.code === "required" ? " is missing" : " is invalid"
+	if (issue.code !== "required") return " must be " + expected
+	let tail = missingTails.get(expected)
 	if (tail === undefined) {
-		tail = " " + messageOf(issue)
-		if (cache.size < 256) cache.set(expected, tail)
+		tail = ` must be ${expected} (was missing)`
+		if (missingTails.size < 256) missingTails.set(expected, tail)
 	}
 	return tail
 }
 
-const summaryOf = (issues: readonly ArkIssue[]): string => {
+const multiSummaryOf = (issues: readonly ArkIssue[]): string => {
 	let out = ""
+	let prevPath: readonly PropertyKey[] | undefined
+	let prevParentLen = 0
+	let prevPrefixNl = ""
 	for (let idx = 0; idx < issues.length; idx++) {
-		if (idx) out += "\n"
 		const issue = issues[idx]
 		if (
 			(listsUnions && issue._l !== undefined) ||
 			issue.message !== undefined
 		) {
-			out += issueLineOf(issue)
+			out += (idx ? "\n" : "") + issueLineOf(issue)
 			continue
 		}
 		const p = issue.path
-		if (p.length) {
-			out += segOf(p[0], false)
-			for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
-			out += tailOf(issue)
-		} else out += messageOf(issue)
+		const len = p.length
+		if (len === 0) out += idx ? "\n" + messageOf(issue) : messageOf(issue)
+		else if (len === 1)
+			out += (idx ? nlHeadSegOf(p[0]) : headSegOf(p[0])) + tailOf(issue)
+		else {
+			const parentLen = len - 1
+			let same = parentLen === prevParentLen
+			if (same) {
+				for (let i = parentLen - 1; i >= 0; i--) {
+					if (prevPath![i] !== p[i]) {
+						same = false
+						break
+					}
+				}
+			}
+			if (!same) {
+				let pre = idx ? nlHeadSegOf(p[0]) : headSegOf(p[0])
+				for (let i = 1; i < parentLen; i++) pre += dotSegOf(p[i])
+				prevPath = p
+				prevParentLen = parentLen
+				if (idx) {
+					prevPrefixNl = pre
+					out += pre + dotSegOf(p[parentLen]) + tailOf(issue)
+				} else {
+					out = pre + dotSegOf(p[parentLen]) + tailOf(issue)
+					prevPrefixNl = "\n" + pre
+				}
+			} else out += prevPrefixNl + dotSegOf(p[parentLen]) + tailOf(issue)
+		}
 	}
 	return out
 }
 
+const summaryOf = (issues: readonly ArkIssue[]): string => {
+	if (issues.length === 1) {
+		const issue = issues[0]
+		if ((listsUnions && issue._l !== undefined) || issue.message !== undefined)
+			return issueLineOf(issue)
+		const p = issue.path
+		const len = p.length
+		if (len === 0) return messageOf(issue)
+		if (len === 1) return headSegOf(p[0]) + tailOf(issue)
+		if (len === 2) return headSegOf(p[0]) + dotSegOf(p[1]) + tailOf(issue)
+		let out = headSegOf(p[0])
+		for (let i = 1; i < len; i++) out += dotSegOf(p[i])
+		return out + tailOf(issue)
+	}
+	return multiSummaryOf(issues)
+}
+
 /** @internal symbol key for first-only stop flag, kept off own string keys */
 const stopKey: unique symbol = Symbol.for("ark.s") as never
+
+// An empty list for issues or a path. The Array constructor builds one with
+// room for a few elements, where a first push onto [] grows its backing
+// store, and its site, primed once to hold objects, avoids an elements-kind
+// transition on the first push.
+const emptyList = /* @__PURE__ */ (() => {
+	const fn = <t>(): t[] => new Array<t>()
+	fn<unknown>().push("")
+	return fn
+})()
 
 // what a program's code reads of its errors, as no bundler drops a class's members
 class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
@@ -261,8 +373,8 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
-		this._ = []
-		this._p = []
+		this._ = emptyList<ArkIssue>()
+		this._p = emptyList<PropertyKey>()
 		this[stopKey] = 0
 	}
 
@@ -435,6 +547,8 @@ type ContextPath = {
 	path?: PropertyKey[]
 }
 
+type IssuesWithF = Issues & { _f?: ArkIssue[]; _a?: CompactApply }
+
 /**
  * @internal fails a key of data: where it's missing, as required with what
  * a missing key expects, which is what its value does unless passed, or its
@@ -453,16 +567,23 @@ export const failsKey = (
 	const isMissing = value === undefined && !(key in (data as object))
 	const p = (ctx as Issues)._p
 	if (p) {
-		;(ctx as Issues)._.push({
-			code: isMissing ? "required" : code,
-			path: copyPathWith(p, key),
-			data: isMissing ? data : value,
-			expected: isMissing ? missing : expected,
-			message: undefined
-		})
-		return stopsAtFirst || ((ctx as Issues)[stopKey] ? true : undefined)
+		const list =
+			(ctx as IssuesWithF)._f ??
+			((ctx as IssuesWithF)._a ? undefined : (ctx as Issues)._)
+		if (list) {
+			return addIssue(
+				list,
+				copyPathWith(p, key),
+				isMissing ? data : value,
+				isMissing ? "required" : code,
+				isMissing ? missing : expected,
+				undefined,
+				undefined,
+				(ctx as Issues)[stopKey]
+			)
+		}
 	}
-	const path = (ctx as ContextPath).path!
+	const path = p ?? (ctx as ContextPath).path!
 	path.push(key)
 	const stops =
 		isMissing ?
@@ -487,19 +608,25 @@ export const failsVal = (
 	text?: SiteContext["text"]
 ): boolean | undefined => {
 	const value = (data as Keyed)[key]
-	if ((ctx as Issues)._p) {
-		return addIssue(
-			(ctx as Issues)._,
-			copyPathWith((ctx as Issues)._p, key),
-			value,
-			code,
-			expected,
-			message,
-			text,
-			(ctx as Issues)[stopKey]
-		)
+	const p = (ctx as Issues)._p
+	if (p) {
+		const list =
+			(ctx as IssuesWithF)._f ??
+			((ctx as IssuesWithF)._a ? undefined : (ctx as Issues)._)
+		if (list) {
+			return addIssue(
+				list,
+				copyPathWith(p, key),
+				value,
+				code,
+				expected,
+				message,
+				text,
+				(ctx as Issues)[stopKey]
+			)
+		}
 	}
-	const path = (ctx as ContextPath).path!
+	const path = p ?? (ctx as ContextPath).path!
 	path.push(key)
 	const stops = ctx._e(value, code, expected, message, text)
 	path.pop()
@@ -676,8 +803,8 @@ const Issues: IssuesClass = (
 				declare [stopKey]: number
 
 				constructor() {
-					this._ = []
-					this._p = []
+					this._ = emptyList<ArkIssue>()
+					this._p = emptyList<PropertyKey>()
 					this[stopKey] = 0
 				}
 
@@ -1136,6 +1263,23 @@ export const messageOf = (issue: {
 		:	`must be ${issue.expected}`
 	: issue.code === "required" ? "is missing"
 	: "is invalid"
+
+// Prime stopKey mutability on Issues and feedback vectors on summaryOf/segOf/tailOf
+// once so later calls with mixed path segment types or codes never deopt mid-run.
+const primedIssues: Issues | undefined = /* @__PURE__ */ (() => {
+	const seed = new Issues()
+	seed[stopKey] = 1
+	addIssue(seed._, ["a", 0, "b"], 0, "domain", "a", undefined)
+	addIssue(seed._, ["a", 1], "", "required", "b", undefined)
+	summaryOf([seed._[0]])
+	summaryOf(seed._)
+	dotCache.clear()
+	headCache.clear()
+	nlHeadCache.clear()
+	missingTails.clear()
+	return seed
+})()
+void primedIssues
 
 interface ThrownIssues extends Error {
 	readonly name: "TraversalError"

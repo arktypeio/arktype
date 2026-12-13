@@ -1148,6 +1148,8 @@ export const failsListed = ((
 	]
 	const issue = issueOf(path, data, errors)
 	if (traversesUnions && !ctx._p) ctx.addError(issue)
+	else if (ctx._f) ctx._f.push(issue)
+	else if (ctx._a) ctx._1 = issue
 	else ctx._.push(issue)
 	return stopsAtFirst || ctx.failFast
 }) satisfies Fn
@@ -1305,8 +1307,6 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		declare _p: PropertyKey[] | undefined
 		declare _1: WrittenIssue | undefined
 		declare [stopKey]: number
-		// its prototype's, the errors'
-		declare _e: FailureContext["_e"]
 
 		constructor(data: unknown, config: unknown, apply: CompactApply) {
 			this._a = apply
@@ -1333,6 +1333,59 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		get failFast(): true | undefined {
 			return this[stopKey] ? true : undefined
 		}
+
+		// own _e and _k writing directly to this._f so Apply never triggers the
+		// lazy get _() getter or makes Ctx.prototype._e polymorphic
+		_e(
+			data: unknown,
+			code: ArkErrorCode,
+			expected?: string,
+			message?: string,
+			text?: SiteContext["text"]
+		): true | undefined {
+			const p = this._p!
+			const path =
+				p.length === 0 ? []
+				: p.length === 1 ? [p[0]]
+				: p.length === 2 ? [p[0], p[1]]
+				: p.length === 3 ? [p[0], p[1], p[2]]
+				: p.length === 4 ? [p[0], p[1], p[2], p[3]]
+				: p.length === 5 ? [p[0], p[1], p[2], p[3], p[4]]
+				: p.slice()
+			const issue: ArkIssue = { code, path, data, expected, message }
+			const list = this._f
+			if (list) {
+				list.push(issue)
+				text?.(issue)
+				return stopsAtFirst || (this[stopKey] ? true : undefined)
+			}
+			text?.(issue)
+			this._1 = issue as WrittenIssue
+			return true
+		}
+
+		_k(
+			apply: CompactApply,
+			data: unknown,
+			key: PropertyKey,
+			expected?: string,
+			message?: string,
+			text?: SiteContext["text"]
+		): boolean | undefined {
+			const p = this._p!
+			p.push(key)
+			const value = (data as Record<PropertyKey, unknown>)[key]
+			const stops =
+				(
+					value === undefined &&
+					arguments.length > 3 &&
+					!(key in (data as object))
+				) ?
+					this._e(data, "required", expected, message, text)
+				:	!apply(value, this as never)
+			p.pop()
+			return stops
+		}
 	}
 	// a Ctx, built without the fields its constructor sets
 	setPrototypeOf(Unread.prototype, Ctx.prototype)
@@ -1342,15 +1395,13 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	// writes never invalidate dependent TurboFan code mid-run
 	emptyList<unknown>().push("")
 	const seed = new Unread(0, 0, () => true)
-	seed._f = []
-	seed._p = []
-	seed._1 = {
-		code: "domain",
-		path: [],
-		data: 0,
-		expected: "",
-		message: ""
-	} as never
+	seed._f = emptyList<ArkIssue>()
+	seed._p = emptyList<PropertyKey>()
+	seed[stopKey] = 1
+	seed._e(0, "domain", "", undefined)
+	seed._e("", "domain", undefined, "")
+	seed._f[0].message = ""
+	seed._1 = seed._f[0] as WrittenIssue
 	return Unread as never
 }
 
@@ -1426,11 +1477,25 @@ export const firstIssue = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
 	if (unread._1) return unread._1
 	if (!unread._a || unread._f) return errors.issues[0]
-	// the errors find their first issue themselves, then forget it, so their
-	// issues are found whole if read, and what finds them sees one class
+	// the errors find their first issue themselves without allocating _f:
+	// with _f left undefined, Unread._e stores the first issue directly in _1
 	const prevStop = unread[stopKey] ?? 0
-	unread._f = emptyList<ArkIssue>()
 	unread._p = emptyList<PropertyKey>()
+	if (!findsOnRead) {
+		unread[stopKey] = 1
+		unread._a(unread._d, unread as never)
+		unread[stopKey] = prevStop
+		const issue: ArkIssue = unread._1 ?? {
+			code: "predicate",
+			path: [],
+			data: unread._d,
+			expected: "valid",
+			message: "is invalid"
+		}
+		issue.message ??= messageOf(issue)
+		return (unread._1 = issue as WrittenIssue)
+	}
+	unread._f = emptyList<ArkIssue>()
 	unread[stopKey] = 1
 	unread._a(unread._d, unread as never)
 	const issue: ArkIssue = unread._f[0] ?? {

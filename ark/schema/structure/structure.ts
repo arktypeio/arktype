@@ -1058,6 +1058,15 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		type DirectPropPlan =
 			| { kind: "expr"; expr: string }
 			| {
+					kind: "primFail"
+					prop: Prop.Node
+					cond: string
+					key: string
+					code: string
+					expected: string
+					missing: string
+			  }
+			| {
 					kind: "reqDirect"
 					prop: Prop.Node
 					key: string
@@ -1087,6 +1096,23 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			const expr = prop.jsExpression(js)
 			if (expr === undefined) {
 				plans.push({ kind: "fallback", prop })
+				continue
+			}
+			const primFail =
+				/^(.+) \|\| !runtime\.failsKey\(ctx, data, ("(?:[^"\\]|\\.)*"|[\w$]+), ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*")(?:, ("(?:[^"\\]|\\.)*"))?\)$/.exec(
+					expr
+				)
+			if (primFail) {
+				needsDirect = true
+				plans.push({
+					kind: "primFail",
+					prop,
+					cond: primFail[1],
+					key: primFail[2],
+					code: primFail[3],
+					expected: primFail[4],
+					missing: primFail[5] ?? primFail[4]
+				})
 				continue
 			}
 			const reqDirect =
@@ -1152,6 +1178,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 			plans.push({ kind: "expr", expr })
 		}
 
+		const directUndeclared =
+			!this.index &&
+			!this.sequence &&
+			this.undeclared === "reject" &&
+			js.undeclaredFails?.(this) ===
+				'runtime.failsVal(ctx, data, k, "undeclared", "removed")'
+		if (directUndeclared) needsDirect = true
+
 		if (
 			!needsDirect &&
 			!this.sequence &&
@@ -1168,49 +1202,96 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		}
 
 		if (needsDirect) js.const("_p", "ctx._p ?? ctx.path").line("let _v")
+		const emitMissing = (key: string, expected: string) =>
+			js
+				.line(`_p.push(${key})`)
+				.if(`ctx._e(data, "required", ${expected})`, () =>
+					js.line("_p.pop()").return(false)
+				)
+				.line("_p.pop()")
 		for (const plan of plans) {
 			if (plan.kind === "expr") js.if(`!(${plan.expr})`, () => js.return(false))
-			else if (plan.kind === "reqDirect") {
+			else if (plan.kind === "primFail") {
+				const access = `data${js.prop(plan.prop.key)}`
+				js.if(`!(${plan.cond})`, () =>
+					js
+						.line(`_v = ${access}`)
+						.line(`_p.push(${plan.key})`)
+						.if(
+							`_v === undefined && !(${plan.key} in data) ? ctx._e(data, "required", ${plan.missing}) : ctx._e(_v, ${plan.code}, ${plan.expected})`,
+							() => js.line("_p.pop()").return(false)
+						)
+						.line("_p.pop()")
+				)
+			} else if (plan.kind === "reqDirect") {
 				const access = `data${js.prop(plan.prop.key)}`
 				js.line(`_v = ${access}`)
-				js.if(`_v === undefined && !(${plan.key} in data)`, () =>
-					js.if(
-						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
-						() => js.return(false)
-					)
-				).else(() => {
-					const run = () =>
+				const run = () =>
+					js
+						.line(`_p.push(${plan.key})`)
+						.if(`!${plan.apply}(_v, ctx)`, () =>
+							js.line("_p.pop()").return(false)
+						)
+						.line("_p.pop()")
+				// a non-structure value its Allows decides enters its Apply only
+				// where it fails; nested structures are entered directly so failing
+				// nested objects (especially strict ones) don't run twice
+				const isObjectProp =
+					plan.prop.value.is("intersection") &&
+					!!plan.prop.value.structure &&
+					!plan.prop.value.structure.sequence
+				const checksAllows =
+					js.checksKeysAllowsFirst &&
+					!isObjectProp &&
+					isDecidedByAllows(plan.prop.value)
+				if (
+					checksAllows &&
+					!plan.prop.value.allowsCtx &&
+					rejectsUndefined(plan.prop.value)
+				) {
+					js.if(`!${js.traversal(plan.prop.value, "Allows")}(_v, ctx)`, () =>
 						js
 							.line(`_p.push(${plan.key})`)
-							.if(`!${plan.apply}(_v, ctx)`, () =>
-								js.line("_p.pop()").return(false)
+							.if(
+								`_v === undefined && !(${plan.key} in data) ? ctx._e(data, "required", ${plan.expected}) : !${plan.apply}(_v, ctx)`,
+								() => js.line("_p.pop()").return(false)
 							)
 							.line("_p.pop()")
-					// a value its Allows decides enters its Apply only where it fails
-					return (
-							js.checksKeysAllowsFirst && isDecidedByAllows(plan.prop.value)
-						) ?
+					)
+				} else {
+					js.if(`_v === undefined && !(${plan.key} in data)`, () =>
+						emitMissing(plan.key, plan.expected)
+					).else(() =>
+						checksAllows ?
 							js.if(`!${js.traversal(plan.prop.value, "Allows")}(_v, ctx)`, run)
 						:	run()
-				})
+					)
+				}
 			} else if (plan.kind === "reqBy") {
 				const access = `data${js.prop(plan.prop.key)}`
 				js.line(`_v = ${access}`)
-				js.if(`_v === undefined && !(${plan.key} in data)`, () =>
-					js.if(
-						`runtime.failsKey(ctx, data, ${plan.key}, "required", ${plan.expected})`,
-						() => js.return(false)
-					)
-				).else(() =>
+				const run = () =>
+					js
+						.line(`_p.push(${plan.key})`)
+						.if(`!${plan.apply}(_v, ctx)`, () =>
+							js.line("_p.pop()").return(false)
+						)
+						.line("_p.pop()")
+				if (!plan.prop.value.allowsCtx && rejectsUndefined(plan.prop.value)) {
 					js.if(`!${plan.allows}(_v, ctx)`, () =>
 						js
 							.line(`_p.push(${plan.key})`)
-							.if(`!${plan.apply}(_v, ctx)`, () =>
-								js.line("_p.pop()").return(false)
+							.if(
+								`_v === undefined && !(${plan.key} in data) ? ctx._e(data, "required", ${plan.expected}) : !${plan.apply}(_v, ctx)`,
+								() => js.line("_p.pop()").return(false)
 							)
 							.line("_p.pop()")
 					)
-				)
+				} else {
+					js.if(`_v === undefined && !(${plan.key} in data)`, () =>
+						emitMissing(plan.key, plan.expected)
+					).else(() => js.if(`!${plan.allows}(_v, ctx)`, run))
+				}
 			} else if (plan.kind === "opt") {
 				const access = `data${js.prop(plan.prop.key)}`
 				js.line(`_v = ${access}`)
@@ -1240,6 +1321,20 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					this.jsEntry(js, "symbol")
 				)
 			}
+		} else if (directUndeclared) {
+			const stringProps = this.props.filter(
+				prop => typeof prop.key === "string"
+			)
+			js.forIn("data", () => {
+				js.line("if (!Object.prototype.hasOwnProperty.call(data, k)) continue")
+				if (stringProps.length) compileDeclaredKeySwitch(js, stringProps)
+				return js
+					.line("_p.push(k)")
+					.if('ctx._e(data[k], "undeclared", "removed")', () =>
+						js.line("_p.pop()").return(false)
+					)
+					.line("_p.pop()")
+			})
 		} else if (this.undeclared === "reject")
 			js.forIn("data", () => this.jsEntry(js, "string"))
 
@@ -2061,6 +2156,12 @@ const compileDefaultMorph = (
 			.const("defaulted", call)
 			.if(`defaulted !== ${out}`, () => js.addMorphErrs("defaulted"))
 	:	js.line(call)
+
+// whether a node's basis structurally rejects undefined without running allows()
+const rejectsUndefined = (node: BaseRoot): boolean =>
+	node.is("intersection") ? node.basis !== null
+	: node.is("union") ? node.branches.every(rejectsUndefined)
+	: node.isBasis() && !(node.is("unit") && node.unit === undefined)
 
 const compileDeclaredKeySwitch = (
 	js: NodeCompiler,
