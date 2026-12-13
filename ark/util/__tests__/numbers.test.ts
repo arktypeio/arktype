@@ -4,7 +4,8 @@ import {
 	isWellFormedNumber,
 	nearestFloat,
 	numericStringMatcher,
-	tryParseNumeric
+	tryParseNumeric,
+	tryParseNumericOrUndef
 } from "@ark/util"
 
 contextualize(() => {
@@ -178,8 +179,10 @@ contextualize(() => {
 				"9007199254740993",
 				"5.7e-10"
 			]
-			for (const s of valid)
+			for (const s of valid) {
 				attest(Object.is(tryParseNumeric(s), Number(s))).equals(true)
+				attest(Object.is(tryParseNumericOrUndef(s), Number(s))).equals(true)
+			}
 
 			const invalid: unknown[] = [
 				"",
@@ -206,8 +209,10 @@ contextualize(() => {
 				null,
 				undefined
 			]
-			for (const s of invalid)
+			for (const s of invalid) {
 				attest(Number.isNaN(tryParseNumeric(s))).equals(true)
+				attest(tryParseNumericOrUndef(s)).equals(undefined)
+			}
 		})
 	})
 })

@@ -202,7 +202,8 @@ export {
 	printable,
 	throwParseError,
 	timeOf,
-	tryParseNumeric
+	tryParseNumeric,
+	tryParseNumericOrUndef
 } from "@ark/util"
 const createRegex = (src: string, flags?: string) => new RegExp(src, flags)
 

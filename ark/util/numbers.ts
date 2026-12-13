@@ -179,6 +179,34 @@ const parseNumericSlow = (v: string): number => {
 	return parseNumericFallback(v)
 }
 
+const parseNumericSlowOrUndef = (v: string): number | undefined => {
+	const r = parseNumericSlow(v)
+	return r === r ? r : undefined
+}
+
+// Smi-preserving variant of tryParseNumeric: returns undefined instead of NaN on
+// failure so V8 keeps small integer results as tagged Smis without Float64 boxing
+export const tryParseNumericOrUndef = (v: unknown): number | undefined => {
+	if (typeof v !== "string") return undefined
+	const len = v.length
+	if (len === 0) return undefined
+	const c0 = v.charCodeAt(0) - 48
+	if (len === 1) return c0 >>> 0 < 10 ? c0 : undefined
+	if ((c0 - 1) >>> 0 < 9 && len <= 15) {
+		const d1 = v.charCodeAt(1) - 48
+		if (d1 >>> 0 > 9) return parseNumericSlowOrUndef(v)
+		let n = c0 * 10 + d1
+		if (len === 2) return n
+		for (let i = 2; i < len; i++) {
+			const d = v.charCodeAt(i) - 48
+			if (d >>> 0 > 9) return parseNumericSlowOrUndef(v)
+			n = n * 10 + d
+		}
+		return n
+	}
+	return parseNumericSlowOrUndef(v)
+}
+
 // single-pass validate + parse for string.numeric.parse; returns finite number or NaN
 export const tryParseNumeric = (v: unknown): number => {
 	if (typeof v !== "string") return NaN

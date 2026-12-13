@@ -3361,8 +3361,8 @@ return namespace`
 						return [
 							this.emitApplier({
 								readsAllows,
-								params: `{ 1: ${apply} }${unconfigured ? "" : ", onFail"}, _tryNum = runtime.tryParseNumeric`,
-								apply: `(data, ...args) => { const out = _tryNum(data); return out === out ? out : ${failCall} }`,
+								params: `{ 1: ${apply} }${unconfigured ? "" : ", onFail"}, _tryNum = runtime.tryParseNumericOrUndef`,
+								apply: `(data, ...args) => { const out = _tryNum(data); return out !== void 0 ? out : ${failCall} }`,
 								args: parts,
 								local
 							}),
@@ -3480,8 +3480,8 @@ return namespace`
 				}
 				if (isNumericParseMorph(root)) {
 					return finish(
-						`${head}, _tryNum = runtime.tryParseNumeric`,
-						`${sig} => { const out = _tryNum(data); return out === out ? out : ${failCall} }`
+						`${head}, _tryNum = runtime.tryParseNumericOrUndef`,
+						`${sig} => { const out = _tryNum(data); return out !== void 0 ? out : ${failCall} }`
 					)
 				}
 				const fused = writeDefaultFused(root)

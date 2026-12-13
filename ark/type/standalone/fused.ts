@@ -238,7 +238,7 @@ const tryInlineFusedFlatObj = (
 			if (isNumericParseMorph(prop.value)) {
 				const mv = `${prefix}${i}`
 				stmts.push(
-					`const ${mv} = runtime.tryParseNumeric(${read}); if (${mv} !== ${mv}) return runtime.dDis;`
+					`const ${mv} = runtime.tryParseNumericOrUndef(${read}); if (${mv} === void 0) return runtime.dDis;`
 				)
 				fields.push(`${key}: ${mv}`)
 			} else if (prop.value.tfs) return undefined
@@ -265,7 +265,7 @@ const tryInlineFusedFlatObj = (
 			stmts.push(`let ${v} = ${defLit};`)
 			if (isNumericParseMorph(prop.value)) {
 				stmts.push(
-					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+					`if (${holds}) { ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis; }`
 				)
 			} else if (prop.value.tfs) return undefined
 			else {
@@ -419,7 +419,7 @@ const emitFusedDelStructure = (
 			if (i > lastNonOptIdx) {
 				if (isNumericParseMorph(prop.value)) {
 					tailWrites.push(
-						`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r.${key} = ${v}; }`
+						`if (${holds}) { const ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis; r.${key} = ${v}; }`
 					)
 				} else if (prop.value.tfs) {
 					const childFn = emitFusedNode(prop.value, b, true)
@@ -441,7 +441,7 @@ const emitFusedDelStructure = (
 					stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
 				if (isNumericParseMorph(prop.value)) {
 					stmts.push(
-						`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+						`const ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis;`
 					)
 				} else if (prop.value.tfs) {
 					const childFn = emitFusedNode(prop.value, b, true)
@@ -463,7 +463,7 @@ const emitFusedDelStructure = (
 				stmts.push(`let ${v} = ${defLit};`)
 				if (isNumericParseMorph(prop.value)) {
 					stmts.push(
-						`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+						`if (${holds}) { ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis; }`
 					)
 				} else if (prop.value.tfs) {
 					const childFn = emitFusedNode(prop.value, b, true)
@@ -491,7 +491,7 @@ const emitFusedDelStructure = (
 		const optV = `v${optSplitIdx}`
 		let optCheck: string
 		if (isNumericParseMorph(optProp.value))
-			optCheck = `const ${optV} = runtime.tryParseNumeric(${optRead}); if (${optV} !== ${optV}) return runtime.dDis;`
+			optCheck = `const ${optV} = runtime.tryParseNumericOrUndef(${optRead}); if (${optV} === void 0) return runtime.dDis;`
 		else if (optProp.value.tfs) {
 			const childFn = emitFusedNode(optProp.value, b, true)
 			if (!childFn) return undefined
@@ -534,7 +534,7 @@ const emitFusedDelStructure = (
 				stmts.push(`if (!(${JSON.stringify(key)} in d)) return runtime.dDis;`)
 			if (isNumericParseMorph(prop.value)) {
 				stmts.push(
-					`const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis;`
+					`const ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis;`
 				)
 			} else if (prop.value.tfs) {
 				const inlined =
@@ -569,7 +569,7 @@ const emitFusedDelStructure = (
 			stmts.push(`let ${v} = ${defLit};`)
 			if (isNumericParseMorph(prop.value)) {
 				stmts.push(
-					`if (${holds}) { ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; }`
+					`if (${holds}) { ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis; }`
 				)
 			} else if (prop.value.tfs) {
 				const childFn = emitFusedNode(prop.value, b, true)
@@ -590,7 +590,7 @@ const emitFusedDelStructure = (
 			hasOptNoDef = true
 			if (isNumericParseMorph(prop.value)) {
 				writes.push(
-					`if (${holds}) { const ${v} = runtime.tryParseNumeric(${read}); if (${v} !== ${v}) return runtime.dDis; r${access} = ${v}; }`
+					`if (${holds}) { const ${v} = runtime.tryParseNumericOrUndef(${read}); if (${v} === void 0) return runtime.dDis; r${access} = ${v}; }`
 				)
 			} else if (prop.value.tfs) {
 				const childFn = emitFusedNode(prop.value, b, true)
