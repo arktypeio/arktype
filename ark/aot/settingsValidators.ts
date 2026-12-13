@@ -649,14 +649,34 @@ var isK = (k, v, t) =>
 	: k === 4 ? v instanceof Date && checkDate(v)
 	: k === 5 ? typeof v === "string" && v.length <= t._hi && v.length >= t._lo
 	: typeof v === "number" && v <= t._hi && v >= t._lo
-var dLeaf = (f, code, desc, k, m = desc) => {
+var primById = {}
+var dLeaf = (f, code, desc, k, idFn, m = desc) => {
 	f.e = (v, c, msg) => (k ? isK(k, v) : f(v)) || !c._e(v, code, desc, msg)
-	if (k) f._k = k
+	if (k) {
+		f._k = k
+		const id = idFn && /[\w$]+$/.exec("" + idFn)?.[0]
+		if (id) primById[id] = f
+	}
 	return dPure(f, m)
 }
 var lenMax = (n, u) => `at most ${n} ${u}${n === 1 ? "" : "s"}`
 var lenMin = (n, u) => (n === 1 ? "non-empty" : `at least ${n} ${u}s`)
+var primJson = ["null", '""', "0", "true"]
 var primDesc = ["", "a string", "a number", "boolean"]
+var srcParam = /^(?:function[^(]*\(|[\s(]*)([\w$]+)/
+var srcFor = /(?<!\.)\bfor\s*\(/
+var srcScan =
+	/"((?:\\.|[^"\\])*)"(?:\s*in\s+([\w$]+))?|'((?:\\.|[^'\\])*)'(?:\s*in\s+([\w$]+))?|(?:([\w$.]+)\(\s*)?([\w$]+)(?:\.([\w$]+)(\s*\))?|\[\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\d+))\s*\]|\s*,\s*(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'))?/g
+var unquoteSingle = s =>
+	JSON.parse(`"${s.replace(/\\'|"/g, c => (c === '"' ? '\\"' : "'"))}"`)
+var primOf = callee => {
+	const dot = callee.lastIndexOf(".")
+	const name = dot >= 0 ? callee.slice(dot + 1) : callee
+	return (
+		primById[name] ??
+		(name.charCodeAt(0) === 95 ? primById[name.slice(1)] : void 0)
+	)
+}
 var engine = /* @__PURE__ */ (() => {
 	const plans = /* @__PURE__ */ new WeakMap()
 	const isPure = fn => !!(fn.p || plans.get(fn)?.p)
@@ -665,43 +685,112 @@ var engine = /* @__PURE__ */ (() => {
 	const r = fn => {
 		let out = probed.get(fn)
 		if (out) return out
-		const map = /* @__PURE__ */ new Map()
-		const reads = []
-		const found = []
-		const held = /* @__PURE__ */ new Set()
-		let syms = 0
-		const box = new Proxy(
-			{},
-			{
-				get: (_, k) => {
-					if (typeof k !== "string") return
-					if (!syms) return void reads.push(k)
-					const sym = Symbol()
-					map.set(sym, k)
-					return sym
-				},
-				has: (_, k) => !!held.add(k)
-			}
-		)
-		const st = [box, found, map, probe, reads, 0]
-		pr.unshift(st)
-		try {
-			fn(box)
-			if (st[5] !== reads.length) {
-				found.length = 0
-				st[4] = []
-				syms = 1
-				fn(box)
-			}
-		} finally {
-			pr.shift()
-		}
+		const src = "" + fn
+		const p = srcParam.exec(src)?.[1]
 		const slots = {}
+		const held = /* @__PURE__ */ new Set()
+		const pairs = []
+		const unk = []
+		const unkSet = /* @__PURE__ */ new Set()
+		let needsProbe = !p
 		out = []
-		for (const op of found) {
-			if (held.has(op[0]) && !(op[2] & 65)) op[2] |= 1
-			if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
-			else slots[op[0]] = out.push(op) - 1
+		if (p) {
+			const ai = src.indexOf("=>")
+			const bi = src.indexOf("{")
+			const start =
+				ai >= 0 && (bi < 0 || ai < bi) ? ai + 2
+				: bi >= 0 ? bi + 1
+				: 0
+			const head = src.slice(start).split(srcFor)[0]
+			srcScan.lastIndex = 0
+			let m
+			while ((m = srcScan.exec(head))) {
+				if (m[1] !== void 0) {
+					if (m[2] === p) held.add(JSON.parse(`"${m[1]}"`))
+					continue
+				}
+				if (m[3] !== void 0) {
+					if (m[4] === p) held.add(unquoteSingle(m[3]))
+					continue
+				}
+				if (m[6] !== p) continue
+				if (!m[5] && m.index > 0 && head.charCodeAt(m.index - 1) === 46)
+					continue
+				const keyArg =
+					m[12] !== void 0 ? JSON.parse(`"${m[12]}"`)
+					: m[13] !== void 0 ? unquoteSingle(m[13])
+					: void 0
+				if (keyArg !== void 0) {
+					needsProbe = true
+					if (!hasOwn(slots, keyArg)) {
+						slots[keyArg] = out.length
+						out.push(0)
+					}
+					continue
+				}
+				const k =
+					m[7] ??
+					(m[9] !== void 0 ? JSON.parse(`"${m[9]}"`)
+					: m[10] !== void 0 ? unquoteSingle(m[10])
+					: m[11])
+				if (k === void 0) {
+					needsProbe = true
+					continue
+				}
+				const prim = m[5] && m[7] && m[8] ? primOf(m[5]) : void 0
+				if (hasOwn(slots, k)) {
+					if (!unkSet.has(k)) {
+						needsProbe = true
+						unkSet.add(k)
+						unk.push(k)
+						pairs[slots[k]] = `${JSON.stringify(k)}:null`
+					}
+					continue
+				}
+				const idx = out.length
+				slots[k] = idx
+				if (prim) {
+					pairs.push(`${JSON.stringify(k)}:${primJson[prim._k]}`)
+					out.push([k, prim, 128 | (prim._k << 9)])
+				} else {
+					needsProbe = true
+					out.push(0)
+					pairs.push(`${JSON.stringify(k)}:null`)
+					unkSet.add(k)
+					unk.push(k)
+				}
+			}
+		}
+		if (needsProbe || !out.length) {
+			const box = pairs.length ? JSON.parse(`{${pairs}}`) : {}
+			for (const k of unk) box[k] = void 0
+			const map = /* @__PURE__ */ new Map()
+			const found = []
+			const st = [box, found, map, probe, unk, 0]
+			pr.unshift(st)
+			try {
+				fn(box)
+				if (st[5] !== unk.length) {
+					found.length = 0
+					st[4] = []
+					for (const k of unk) {
+						const sym = Symbol()
+						map.set(sym, k)
+						box[k] = sym
+					}
+					fn(box)
+				}
+			} finally {
+				pr.shift()
+			}
+			for (const op of found) {
+				if (hasOwn(slots, op[0])) out[slots[op[0]]] = op
+				else slots[op[0]] = out.push(op) - 1
+			}
+			out = out.filter(Boolean)
+		}
+		if (held.size) {
+			for (const op of out) if (held.has(op[0]) && !(op[2] & 65)) op[2] |= 1
 		}
 		probed.set(fn, out)
 		return out
@@ -860,7 +949,8 @@ var dS = /* @__PURE__ */ dLeaf(
 	},
 	"domain",
 	"a string",
-	1
+	1,
+	() => dS
 )
 var dB = /* @__PURE__ */ dLeaf(
 	(v, m) => {
@@ -871,11 +961,12 @@ var dB = /* @__PURE__ */ dLeaf(
 	},
 	"discriminant",
 	"boolean",
-	3
+	3,
+	() => dB
 )
 var dCheck = (code, description, test, missDesc) => {
 	const f = (v, m) => (isTok(v) ? probe(v, f, 0, m) : !!test(v))
-	return dLeaf(f, code, description, void 0, missDesc)
+	return dLeaf(f, code, description, void 0, void 0, missDesc)
 }
 var dGt = (r, d = r === 0 ? "positive" : `more than ${r}`) =>
 	dCheck("min", d, v => v > r)
