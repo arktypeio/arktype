@@ -34,6 +34,7 @@ export interface FastApply {
 	startIdx: boolean
 	stepCheck?: string | undefined
 	undeclaredPrefixes?: string | undefined
+	usesUndeclared?: boolean | undefined
 	locals: string
 }
 
@@ -1936,6 +1937,7 @@ const writeStepObjectFastApply = (
 		collect: lift(rawCollect),
 		summarize: lift(rawSummarize),
 		undeclaredPrefixes,
+		usesUndeclared: undeclaredSteps.length > 0,
 		startIdx: false,
 		locals
 	}

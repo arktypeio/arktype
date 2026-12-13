@@ -1853,6 +1853,20 @@ export const unreadFastCall = (
 	callOnFail?: FailHandler | null | undefined,
 	onFail?: ArkErrors.Handler | null
 ): unknown => {
+	const errors = new FastArkErrors(data, walkers, startIdx, undefined, undefined)
+	return pipedFromCtx || callOnFail !== undefined || onFail ?
+			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
+		:	errors
+}
+
+export const unreadFastUndeclared = (
+	walkers: FastWalkers,
+	data: unknown,
+	startIdx: number,
+	pipedFromCtx?: Traversal | undefined,
+	callOnFail?: FailHandler | null | undefined,
+	onFail?: ArkErrors.Handler | null
+): unknown => {
 	const key = fastKey
 	let owner: Record<string, unknown> | undefined
 	if (key !== undefined) {

@@ -3406,7 +3406,9 @@ return namespace`
 					:	undefined
 				if (fast) {
 					const fastFn =
-						passedCtx ? "runtime.unreadFastCallErrors" : "runtime.unreadFastCall"
+						passedCtx ? "runtime.unreadFastCallErrors"
+						: fast.usesUndeclared ? "runtime.unreadFastUndeclared"
+						: "runtime.unreadFastCall"
 					const failTail =
 						unconfigured ?
 							passedCtx && `, null${passedCtx}`
