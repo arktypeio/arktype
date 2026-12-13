@@ -3309,7 +3309,7 @@ return namespace`
 						return [
 							this.emitApplier({
 								readsAllows,
-								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsChecker(el), rejectedIn = data => { for (let i = 0, len = data.length; i < len; i++) if (!el(data[i])) return i }`,
+								params: `${pattern}${unconfigured ? "" : ", onFail"}, el = allows._el, elApply = runtime.dAsEl(el), rejectedIn = data => { for (let i = 0, len = data.length; i < len; i++) if (!el(data[i])) return i }`,
 								apply: `(data, ...args) => { if (!Array.isArray(data)) return ${failExpr}; const i = rejectedIn(data); return i === undefined ? data : runtime.unreadElements(el, elApply, i, data, args[0], args[1]${
 									unconfigured ?
 										directCtx && `, null${directCtx}`
