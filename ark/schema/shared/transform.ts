@@ -85,40 +85,57 @@ export const isDeletableKeyOf = (data: object, k: string | symbol): boolean =>
 	:	Object.prototype.propertyIsEnumerable.call(data, k)
 
 export const copyOf = (data: object): object => {
-	const O = Object
 	if (isArray(data)) {
-		const copy: unknown[] = [].slice.call(data)
-		const keys = O.keys(data)
-		const n = copy.length
-		if (
-			keys.length !== n ||
-			keys[n - 1] !== `${n - 1}` ||
-			O.getOwnPropertySymbols(data).length
-		) {
-			const extra: any = { ...data }
-			for (const k of Reflect.ownKeys(extra)) defineValue(copy, k, extra[k])
-		}
-		return copy
+		const copy: unknown[] = Array.prototype.slice.call(data)
+		const keys = Object.keys(data)
+		// an array's own keys list its indices first, which slice copies, and
+		// are all the usual array holds. Each key one holds besides is defined
+		// from its spread, which reads the enumerable own keys in their order,
+		// as a value of its own. An empty array's is spread too, to no keys
+		return (
+				keys.length !== copy.length ||
+					keys[copy.length - 1] !== `${copy.length - 1}` ||
+					Object.getOwnPropertySymbols(data).length
+			) ?
+				Object.defineProperties(
+					copy,
+					Object.getOwnPropertyDescriptors({ ...data })
+				)
+			:	copy
 	}
-	const prototype = O.getPrototypeOf(data)
-	if (prototype === O.prototype) return { ...data }
+	const prototype = Object.getPrototypeOf(data)
+	if (prototype === Object.prototype) return { ...data }
 	// a copy standing in for an object written in place is written as it is
 	if (joinsKept && copiedInPlace?.has(data)) return data
 	// a builtin keeps state in internal slots, so it's written in place. Each
 	// has its own toString tag, as does a host object, where a class instance
 	// is tagged Object
-	if ({}.toString.call(data) === "[object Object]")
+	if (Object.prototype.toString.call(data) === "[object Object]")
 		return setPrototypeOf({ ...data }, prototype)
 	if (joinsKept && copiedInPlace) {
 		// each branch of a union joining what they keep writes a copy of the keys
 		// it could delete, which the union writes from once it has joined them.
 		// Without a prototype, the copy is passed here again rather than spread
-		const copy = O.create(null)
+		const copy = Object.create(null)
 		for (const k of deletableKeysOf(data)) copy[k] = data[k as never]
 		copiedInPlace.set(copy, data)
 		return copy
 	}
 	return data
+}
+
+// declared beside copyOf, which a build writing data keeps with it, so esbuild
+// merges their declarations into one var
+export const setOwnValue = (
+	out: object,
+	k: PropertyKey,
+	value: unknown
+): void => {
+	"use strict"
+	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
+	// or a non-writable data property on a frozen prototype, so define an own value
+	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
+	else out[k as never] = value as never
 }
 
 /**
@@ -226,18 +243,6 @@ const joinKept = (data: any, l: any, r: any): unknown => {
 			if (!hasOwn(r, k) && !isDeletableKeyOf(inPlace, k)) delete l[k]
 	}
 	return l
-}
-
-export const setOwnValue = (
-	out: object,
-	k: PropertyKey,
-	value: unknown
-): void => {
-	"use strict"
-	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
-	// or a non-writable data property on a frozen prototype, so define an own value
-	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
-	else out[k as never] = value as never
 }
 
 // keeps data's own key on its copy where the spread skipped it, as a

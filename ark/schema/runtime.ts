@@ -1,5 +1,5 @@
 import { throwParseError, type Fn } from "@ark/util"
-export { defineProperty, hasOwn, setPrototypeOf } from "@ark/util"
+export { defineProperty, defineValue, hasOwn, setPrototypeOf } from "@ark/util"
 import type { ArkSchemaConfig, ResolvedConfig } from "./config.ts"
 import { copyConfig, isSameConfig } from "./shared/configured.ts"
 
@@ -14,19 +14,18 @@ export * from "./shared/enWriters.ts"
 export * from "./shared/errorReaders.ts"
 export {
 	appliesValues,
-	bracketsKeys,
-	deletesKeys,
 	discriminatesBooleans,
 	failsInBranches,
 	findsOnRead,
 	holdsExpression,
 	labelsValues,
 	listsUnions,
+	marksFailedItems,
 	readsContext,
-	rejectsKeys,
-	reportsIndices,
+	reportsUndeclared,
 	rewritesUnions,
 	stopsAtFirst,
+	testsKeysIn,
 	transformsBranches,
 	traversesUnions
 } from "./shared/issueFeatures.ts"

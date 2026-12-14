@@ -53,7 +53,11 @@ import {
 	type Fn
 } from "@ark/util"
 import type { InternalTypedFn } from "../fn.ts"
-import type { HoleKind, IntrospectionMember } from "../runtime.ts"
+import {
+	pathFree,
+	type HoleKind,
+	type IntrospectionMember
+} from "../runtime.ts"
 import * as runtime from "../runtimeExports.ts"
 import {
 	defaultMembers,
@@ -84,6 +88,7 @@ import {
 import {
 	canPipe,
 	creatorSourceOf,
+	emptyMetaOf,
 	frozen,
 	boundApplierOf,
 	fusedApplierOf,
@@ -97,7 +102,9 @@ import {
 } from "./creators.ts"
 import {
 	assertReportsIssues,
+	arraysForSize,
 	compiledForSize,
+	shapedArraysForSize,
 	shapedForSize,
 	throwingOnly,
 	isChecker,
@@ -105,6 +112,7 @@ import {
 	isDirectChecker,
 	isDirectIn,
 	jsonVariantOf,
+	pushesNoPath,
 	refNameOf,
 	rootUnitsOf,
 	unitOf
@@ -112,6 +120,7 @@ import {
 import {
 	directTransformFlags,
 	hasDirectFused,
+	hasPolymorphicUnboundedArrays,
 	isNumericParseMorph
 } from "./direct.ts"
 import {
@@ -148,7 +157,7 @@ import {
 import {
 	noInlineOf,
 	writeDependencies,
-	writeScope,
+	writeScopeCall,
 	type SharedModule,
 	type UnitScope
 } from "./modules.ts"
@@ -473,6 +482,7 @@ export class StandaloneArtifact {
 	holesByName = new Map<string, readonly unknown[]>()
 	baking: Baking
 	introspected: BaseRoot | undefined
+	private cachesUnboundedArrays: boolean | undefined
 
 	constructor(
 		exports: Record<string, ExportedValue>,
@@ -975,6 +985,14 @@ export class StandaloneArtifact {
 		)
 	}
 
+	// a flat unit is a module every artifact reading it shares, so one
+	// artifact writing its units with dArrU writes again each another one
+	// reads without it
+	private get cachesArrays(): boolean {
+		return (this.cachesUnboundedArrays ??=
+			!this.baking.flattens && hasPolymorphicUnboundedArrays(this.roots))
+	}
+
 	variantOf(root: BaseRoot): number {
 		const variant =
 			(writesInPlace(root, this.baking.mutatesInput) ? 1
@@ -990,6 +1008,10 @@ export class StandaloneArtifact {
 				this.readsOnlyAllows ?
 					0
 				:	compiledForSize
+			: this.cachesArrays ?
+				this.baking.shapes ?
+					shapedArraysForSize
+				:	arraysForSize
 			: this.baking.shapes ? shapedForSize
 			: variant
 		return this.baking.jsonInput ? jsonVariantOf(compiled) : compiled
@@ -1665,7 +1687,10 @@ return namespace`
 		if (
 			this.baking.shortest &&
 			statements.some(
-				line => line.includes("function _$d(") || line.includes("runtime.dNO(")
+				line =>
+					line.includes("function _$d(") ||
+					line.includes("runtime.dNO(") ||
+					line.includes("runtime.dObjK(")
 			)
 		) {
 			const lifted = new Set<string>()
@@ -1702,12 +1727,13 @@ return namespace`
 		const built =
 			array ??
 			(template ||
-				`(${writeScope(
-					// a minifier dissolves a call with no parameters into its caller
-					params.length || this.baking.shortest ? params : ["...$"],
+				writeScopeCall(
+					params,
+					[...dependencyArgs, ...writing.args],
 					statements,
-					returned
-				)})(${[...dependencyArgs, ...writing.args].join(", ")})`)
+					returned,
+					this.baking.shortest
+				))
 		const scope: UnitScope | undefined =
 			this.baking.hoisted || links.length || template ?
 				undefined
@@ -1842,7 +1868,7 @@ return namespace`
 		// last failsKey is
 		const descriptions: string[] = []
 		const shared = body.replace(
-			/(ctx\._e\(\w+, "(?:[^"\\]|\\.)*", |ctx\._k\((?:\w+, ){2}"(?:[^"\\]|\\.)*", |runtime\.failsKey\(ctx, \w+(?:, "(?:[^"\\]|\\.)*"){2}, )("(?:[^"\\]|\\.)*")\)/g,
+			/(ctx\._e\(\w+, "(?:[^"\\]|\\.)*", |ctx\._k\((?:\w+, ){2}"(?:[^"\\]|\\.)*", |runtime\.failsKey\(ctx, \w+(?:, "(?:[^"\\]|\\.)*"){2}, |runtime\.failsKeyRead\(ctx, \w+, "(?:[^"\\]|\\.)*", [\w$]+(?:\.[\w$]+|\["(?:[^"\\]|\\.)*"\])?, "(?:[^"\\]|\\.)*", )("(?:[^"\\]|\\.)*")\)/g,
 			(_, call: string, description: string) => {
 				if (!descriptions.includes(description)) descriptions.push(description)
 				return `${call}d${descriptions.indexOf(description)})`
@@ -1906,8 +1932,9 @@ return namespace`
 							params.replace(/, ctx$/, "")
 						:	params
 					return `${this.baking.shortest ? `(${read}) => {` : `function (${read}) {`}${
-						// a writing traversal is strict even where a bundle's format isn't
-						isWriting(name) ? `\n"use strict"\n` : ""
+						// a writing traversal is strict even where a bundle's format
+						// isn't; an ES module's code is strict as written
+						isWriting(name) && !this.baking.esm ? `\n"use strict"\n` : ""
 					}`
 				}
 			)
@@ -2005,6 +2032,13 @@ return namespace`
 		return unit.traversals[
 			unit.roots.findIndex(head => unit.names[head.id] === name)
 		]
+	}
+
+	pushesNoPath(root: BaseRoot): boolean {
+		const unit = this.headUnitOf(root)
+		const apply = this.traversalsOf(root, unit)?.[1]
+		const source = unit.members.find(([name]) => name === apply)?.[1]
+		return source !== undefined && pushesNoPath(source)
 	}
 
 	read(specifier: string, name: string, param = name, arg = param): string {
@@ -2242,6 +2276,7 @@ return namespace`
 		const writesId =
 			this.baking.holdsIds && (isTemplate || !!held || this.isComparedId(id))
 		const written = writtenAttributesOf(
+			this.baking,
 			writesId,
 			form,
 			attributes,
@@ -2312,7 +2347,7 @@ return namespace`
 				[
 					writesId ? writeId(id) : "undefined",
 					...(held ? [...written, held]
-					: written[0] === "{ meta: runtime.emptyMeta }" ? []
+					: written[0] === `{ meta: ${emptyMetaOf(this.baking)} }` ? []
 					: written)
 				]
 			:	[
@@ -2424,7 +2459,7 @@ return namespace`
 		// emit meta before keying so an unemittable value is named
 		const meta =
 			!keepsMeta ? undefined
-			: keywordMetas().has(root.meta) ? "runtime.emptyMeta"
+			: keywordMetas().has(root.meta) ? emptyMetaOf(this.baking)
 			: this.emit(root.meta)
 		const [id, allHoles] = (
 			this.checkedRoots.has(root) ?
@@ -3232,13 +3267,17 @@ return namespace`
 						]
 					}
 					if (!refinedPatEl) {
+						const failsInLine = !passedCtx && !this.baking.defers
 						return [
 							this.emitApplier({
 								readsAllows,
-								// monomorphic per-validator element loop so TurboFan inlines allowsElement/applyElement
+								// monomorphic per-validator element loop so TurboFan inlines
+								// allowsElement/applyElement. The element its errors start at
+								// is theirs (_j), so a failing call builds no closure over it
 								params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
 	for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i
-}, applyFrom = (i, data, ctx) => {
+}, applyFrom = (data, ctx) => {
+	const i = ctx._j
 	const p = ctx._p ?? ctx.path
 	p.push(i)
 	const ok0 = applyElement(data[i], ctx)
@@ -3253,11 +3292,22 @@ return namespace`
 		}
 	}
 	return true
-}`,
-								apply: `(data, ...args) => {
+}${
+									failsInLine ?
+										", fail = runtime.unreadFailOf(apply, onFail), failFrom = runtime.unreadFailOf(applyFrom, onFail)"
+									:	""
+								}`,
+								apply:
+									!failsInLine ?
+										`(data, ...args) => {
 	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
-	return i === undefined ? data : ${callErrors}((_, ctx) => applyFrom(i, data, ctx), data, args[0], args[1], onFail${passedCtx})
+	return i === undefined ? data : ${callErrors}(applyFrom, data, args[0], args[1], onFail, ${passedCtx ? passedCtx.slice(2) : "undefined"}, i)
+}`
+									:	`(data, ...args) => {
+	if (!Array.isArray(data)) return fail(undefined, data, ...args)
+	const i = rejectedIn(data)
+	return i === undefined ? data : failFrom(i, data, ...args)
 }`,
 								args,
 								local
@@ -3461,13 +3511,42 @@ return namespace`
 						true
 					]
 				}
+				if (
+					unreads &&
+					!this.baking.shortest &&
+					!passedCtx &&
+					!this.baking.defers
+				) {
+					const at =
+						apply === "apply" && this.pushesNoPath(root) ?
+							pathFree
+						:	"undefined"
+					return [
+						this.emitApplier({
+							readsAllows,
+							params: `${pattern}${unconfigured ? "" : ", onFail"}, fail = runtime.unreadFailOf(${apply}, ${unconfigured ? "null" : "onFail"})`,
+							apply: `(data, ...args) => allows(data) ? ${valid} : fail(${at}, data, ...args)`,
+							args: parts,
+							local
+						}),
+						parts,
+						true
+					]
+				}
 				return [
 					this.emitApplier({
 						readsAllows,
 						params: `${pattern}${unconfigured ? "" : ", onFail"}`,
 						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args[0], args[1]${
-							unconfigured ? passedCtx && ", null" : ", onFail"
-						}${passedCtx})`,
+							(
+								unreads &&
+								apply === "apply" &&
+								!this.baking.shortest &&
+								this.pushesNoPath(root)
+							) ?
+								`, ${unconfigured ? "null" : "onFail"}, ${passedCtx ? passedCtx.slice(2) : "undefined"}, ${pathFree}`
+							:	`${unconfigured ? passedCtx && ", null" : ", onFail"}${passedCtx}`
+						})`,
 						args: parts,
 						local
 					}),

@@ -242,6 +242,7 @@ import {
 import {
 	linkBundle,
 	prefixOf,
+	unwrapSingleValidatorPrototype,
 	virtualSource,
 	type LinkedBundle,
 	type LinkedSite,
@@ -363,7 +364,7 @@ import {
 	writeUnitTable,
 	writeValidators
 } from "./output.ts"
-import { programSizeOf } from "./runtimeSize.ts"
+import { programSizesOf } from "./runtimeSize.ts"
 import {
 	combinesChecks,
 	shapesPayIn,
@@ -451,6 +452,12 @@ export interface PrecompileOptions extends InterpreterOptions {
 	 * test, whatever it writes and in place of one function
 	 */
 	defers?: boolean | "large" | undefined
+	/**
+	 * @internal true where the bundle is an ES module, strict throughout, as
+	 * esbuild's sets from its format: a writing traversal then needs no
+	 * "use strict" of its own
+	 */
+	esm?: boolean | undefined
 }
 
 type ProgramReads = Pick<
@@ -904,11 +911,10 @@ export class Precompiler {
 			checks,
 			mutatesInput: this.mutatesInput,
 			optimize,
-			// errors written for size find their issues as a call returns: the
-			// classes that wait to are the ones written for speed
-			defersIssues: (opts.optimizeErrors ?? opts.optimize) !== "size",
+			defersIssues: true,
 			jsonInput: opts.jsonInput,
-			bakedLimit: opts.bakedLimit
+			bakedLimit: opts.bakedLimit,
+			esm: opts.esm
 		}
 		this.strategies = new SchemaStrategies(opts, optimize, opts.cwd)
 		this.lackedMembers = new Set(
@@ -1275,32 +1281,42 @@ export class Precompiler {
 			:	this.linkProgram(program, plan, usage, wrote)
 		const { written, runtimes } = wrote
 		// when no callback in the bundle reads context, fold withContext directly to
-		// `() => validator` so bundlers drop runtime.withContextOf during tree-shaking
+		// `() => validator` before unwrapping single-validator prototypes so
+		// unwrapped validators use `validatorMethods` and single-arg standardValidated
 		if (
 			canPrune &&
 			Object.values(written).every(m => !m.issues?.readsContext)
 		) {
 			const withContextCall =
 				"context => runtime.withContextOf(validator, context)"
+			const contextualProto = "runtime.contextualValidatorPrototype"
+			const foldWithContext = (code: string) =>
+				code
+					.split(withContextCall)
+					.join("() => validator")
+					.split(contextualProto)
+					.join("runtime.validatorPrototype")
 			for (const id in written) {
-				if (written[id].code.includes(withContextCall)) {
+				if (
+					written[id].code.includes(withContextCall) ||
+					written[id].code.includes(contextualProto)
+				) {
 					written[id] = {
 						...written[id],
-						code: written[id].code
-							.split(withContextCall)
-							.join("() => validator")
+						code: foldWithContext(written[id].code)
 					}
 				}
 				const { modules } = written[id]
 				for (const specifier in modules) {
-					if (modules[specifier].includes(withContextCall)) {
-						modules[specifier] = modules[specifier]
-							.split(withContextCall)
-							.join("() => validator")
-					}
+					if (
+						modules[specifier].includes(withContextCall) ||
+						modules[specifier].includes(contextualProto)
+					)
+						modules[specifier] = foldWithContext(modules[specifier])
 				}
 			}
 		}
+		if (canPrune) unwrapSingleValidatorPrototype(written)
 		usage.flat =
 			flattens ?
 				this.flattenWritten(written, plan.sources, program, runtimes)
@@ -1856,7 +1872,15 @@ export class Precompiler {
 			if (precompiled.includes(id)) this.runtimesById[id] = runtime
 	}
 
-	// checkers or compiled nodes, whichever the program is smaller written as
+	// checkers or compiled nodes, whichever the program is smaller written
+	// as. Compiled where it's shorter minified, as for a few Types, or where
+	// it's smaller gzipped by more than gzipEstimateMargin, as for a few
+	// dozen: compiled code repeats itself, so it compresses to about a
+	// quarter of its length, where checkers' runtime compresses to about half.
+	// Where its sites load apart, as chunks, each is gzipped alone, as
+	// compiled code repeats itself only within one. Compiled, shop's 23 validators were 5,583 B gzipped to the checkers'
+	// 6,785 (14,589 B minified to 20,311) and started in 1.9ms to 2.7ms,
+	// with no runtime to compile and no transforms to probe at a first parse
 	private writeSmaller(
 		program: ScannedProgram,
 		plan: ProgramPlan,
@@ -1871,11 +1895,17 @@ export class Precompiler {
 		if (!wrote || !decides || !mayCompiledBeSmaller(wrote.written)) return wrote
 		usage.combines = false
 		const compiled = this.writeProgram(program, plan)
-		if (
-			compiled &&
-			programSizeOf(compiled.written) < programSizeOf(wrote.written)
-		)
-			return compiled
+		if (compiled) {
+			const loadsApart =
+				!program.isOneChunk && !sitesChunkTogether(program, plan.precompiled)
+			const compiledSizes = programSizesOf(compiled.written, loadsApart)
+			const checkersSizes = programSizesOf(wrote.written, loadsApart)
+			if (
+				compiledSizes.min < checkersSizes.min ||
+				compiledSizes.gzip < checkersSizes.gzip * (1 - gzipEstimateMargin)
+			)
+				return compiled
+		}
 		usage.combines = true
 		this.restoreRuntimes(wrote, plan)
 		return wrote
@@ -1892,7 +1922,7 @@ export class Precompiler {
 		const { sources } = plan
 		// units written for size, where the bundle is one chunk, are one module
 		const isOneChunk = !!program.isOneChunk && usage.sizes
-		const sharesCreators = !!usage.combines
+		const sharesCreators = !!usage.sizes
 		// each module as written, before a link writes the units a site reads
 		// once into it
 		let unlinked = { ...wrote.written }
@@ -9169,8 +9199,19 @@ const readsNoIdentity: UsedMember[] = [
 	"external"
 ]
 
-// compiled nodes can only beat checkers when the bundle is too small to
-// amortize the checker runtime; skip the redundant compiled pass past that
+// what the gzip estimate leans toward compiled code by, as it counts every
+// branch of the checkers' runtime, where a bundle drops those its issue
+// features rule out: at saas it put compiled 2.7% under checkers, which
+// built 1.4% over them
+const gzipEstimateMargin = 0.05
+
+// compiled nodes can only beat checkers gzipped when the bundle is too small
+// to amortize the checker runtime; skip the redundant compiled pass past that.
+// Checkers are smaller gzipped from about 50 schemas in each corpus of size
+// at scale (by the estimates, 12,042 B compiled to their 12,588 at 50 models,
+// 19,111 to 16,045 at 100), but at saas (121 modules, 92 kB), compiled now
+// builds to 7,877 B to their 9,328, so the pass runs to about twice its size,
+// where writing it again costs well under a second
 const mayCompiledBeSmaller = (
 	written: Record<string, PrecompiledModule>
 ): boolean => {
@@ -9181,7 +9222,7 @@ const mayCompiledBeSmaller = (
 			if (seen.has(specifier)) continue
 			seen.add(specifier)
 			bytes += written[id].modules[specifier].length
-			if (seen.size >= 64 || bytes >= 32_000) return false
+			if (seen.size >= 256 || bytes >= 256_000) return false
 		}
 	}
 	return true
@@ -9287,8 +9328,9 @@ const anyIssues: IssueFeatures = {
 	discriminatesBooleans: true,
 	labelsValues: true,
 	joinsKept: true,
-	deletesKeys: true,
-	rejectsKeys: true,
+	reportsUndeclared: true,
+	marksFailedItems: true,
+	testsKeysIn: true,
 	readsContext: true,
 	readsIssues: true,
 	readsSummary: true,

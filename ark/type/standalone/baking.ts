@@ -201,6 +201,8 @@ export interface StandaloneOptions {
 	interned?: ReadonlyMap<unknown, string> | undefined
 	// what names a Scope in every module reading it, if anything does
 	scopeNameOf?: ((scope: BaseScope) => string | undefined) | undefined
+	// true where the bundle is an ES module, which is strict throughout
+	esm?: boolean | undefined
 }
 
 export interface BakedMembers {
@@ -246,6 +248,8 @@ export interface Baking extends ValidatorReads {
 	jsonInput: boolean
 	hoisted: boolean
 	shortest: boolean
+	// whether the bundle is an ES module, so code it writes is strict as written
+	esm: boolean
 	// "" unless the build writes other validators otherwise
 	strategy: string
 	// whether a validator's traversals are created at its first call
@@ -375,8 +379,9 @@ export interface IssueFeatures {
 	discriminatesBooleans: boolean
 	labelsValues: boolean
 	joinsKept: boolean
-	deletesKeys: boolean
-	rejectsKeys: boolean
+	reportsUndeclared: boolean
+	marksFailedItems: boolean
+	testsKeysIn: boolean
 	readsContext: boolean
 	readsIssues: boolean
 	readsSummary: boolean
@@ -403,8 +408,9 @@ export const noIssueFeatures: IssueFeatures = {
 	discriminatesBooleans: false,
 	labelsValues: false,
 	joinsKept: false,
-	deletesKeys: false,
-	rejectsKeys: false,
+	reportsUndeclared: false,
+	marksFailedItems: false,
+	testsKeysIn: false,
 	readsContext: false,
 	readsIssues: false,
 	readsSummary: false,
@@ -514,6 +520,7 @@ export const bakingOf = (
 		jsonInput: opts.jsonInput === true,
 		hoisted: opts.hoisted === true,
 		shortest: opts.optimize === "size",
+		esm: opts.esm === true,
 		strategy: opts.strategy ?? "",
 		defers:
 			opts.defers === true && opts.lazy !== false && opts.optimize !== "size",
@@ -522,10 +529,7 @@ export const bakingOf = (
 		shapes: opts.shapes === true,
 		compiledInputs:
 			opts.optimize === "size" ? compiledInputsOf(exports) : new Set(),
-		defersIssues:
-			opts.defersIssues !== false &&
-			opts.optimize !== "size" &&
-			opts.called !== false,
+		defersIssues: opts.defersIssues !== false && opts.called !== false,
 		stopsAtFirst: opts.stopsAtFirst === true && opts.errors === "first",
 		bakedLimit: opts.bakedLimit ?? defaultBakedLimit,
 		called: opts.called !== false,

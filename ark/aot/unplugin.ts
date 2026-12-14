@@ -211,7 +211,15 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		restart()
 	}
 	const setEnvironment = (bundlerEnvironment: Environment) => {
-		environment = bundlerEnvironment
+		// compilers sharing the plugin, as Rsbuild's environments do, may not
+		// agree on whether every bundle is an ES module
+		environment =
+			environment ?
+				{
+					...bundlerEnvironment,
+					...(environment.esm !== bundlerEnvironment.esm && { esm: undefined })
+				}
+			:	bundlerEnvironment
 		updateWorker()
 	}
 	// a changed file or configuration may need a new worker
@@ -1856,7 +1864,15 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				// esbuild has no mode, but a build may resolve for production
 				const production =
 					!!build.initialOptions.conditions?.includes("production")
-				setEnvironment({ production, testing: false })
+				const { format, platform = "browser" } = build.initialOptions
+				setEnvironment({
+					production,
+					testing: false,
+					// a bundle is an ES module where its format says, or by default
+					// for a neutral platform, the format esbuild's splitting requires
+					esm:
+						(format ?? (platform === "neutral" ? "esm" : undefined)) === "esm"
+				})
 				build.onDispose(restart)
 				const esbuildResolve = esbuildResolverOf(build)
 				const plugins = build.initialOptions.plugins ?? []

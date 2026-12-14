@@ -1,5 +1,4 @@
 import {
-	applyAtKey,
 	hasOwn,
 	listedIssue,
 	type ArkErrorCode,
@@ -711,7 +710,7 @@ const failsValue = (
 					// one only checks, as Allows does
 					!(ctx as any).chkOnly && checker.a(value, ctx, k)
 				:	checker(value))) &&
-			applyAtKey(ctx as FailureContext, checker as CompactApply, data, k)
+			(ctx as FailureContext)._k(checker as CompactApply, data, k)
 	:	!checker(value)
 
 // keys checked in declared order; a missing key expects its checker's
@@ -732,8 +731,7 @@ export const props = ((declared: Props): Checker => {
 					// what notes one that's its code's
 					!prop.o &&
 					(!(ctx as FailureContext | undefined)?._e ||
-						applyAtKey(
-							ctx as FailureContext,
+						(ctx as FailureContext)._k(
 							prop as never,
 							data,
 							k,

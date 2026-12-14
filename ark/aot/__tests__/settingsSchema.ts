@@ -60,6 +60,8 @@ export const PrecompileOptions = type({
 	"declare?": flag,
 	// what a host sets, or a test past the size deciding it
 	"defers?": "boolean | 'large'",
+	// what a host sets where it bundles to an ES module
+	"esm?": flag,
 	"+": "reject"
 })
 

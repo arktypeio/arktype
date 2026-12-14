@@ -114,6 +114,21 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 			:	`${js.ref(this.predicate)}(${data})`
 	}
 
+	/**
+	 * its Apply as an expression, where it's a keyword's check that says
+	 * nothing: it reads nothing past data, so it's passed nothing else, and an
+	 * Apply calling it reads no ctx but to fail. Such an Apply is written
+	 * inside its parent's, where one passing ctx is called with its key pushed
+	 * and popped around it (each image's url in an invalid product, issues
+	 * product -7%). Not a callback a build proved reads only its argument:
+	 * one reading no ctx lets its errors wait until they're read, and a
+	 * callback reading state it doesn't own must run when it's called
+	 */
+	jsApplyExpression(js: NodeCompiler): string | undefined {
+		if (this.says !== undefined || !js.keywordChecks?.(this.predicate)) return
+		return `!!${js.ref(this.predicate)}(data) || !${js.error(this)}`
+	}
+
 	compile(js: NodeCompiler): void {
 		const condition = `${js.ref(this.predicate)}(data, ctx${this.says ? `, ${JSON.stringify(this.says)}` : ""})`
 		if (js.trav === "Allows") {
@@ -126,7 +141,9 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 		}
 		if (js.addsNoIssues?.(this.predicate)) {
 			// a build may answer `allows` with this, and a narrow returns anything
-			js.return(`!!${condition} || !${js.error(this)}`)
+			js.return(
+				this.jsApplyExpression(js) ?? `!!${condition} || !${js.error(this)}`
+			)
 			return
 		}
 		const label = this.meta.label

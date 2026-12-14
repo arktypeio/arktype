@@ -181,9 +181,18 @@ export abstract class BaseProp<
 					isDecidedByAllows(this.value) && this.value.jsCond?.(js, value)
 				const site = condition && js.failingSiteOf?.(this)
 				const fails =
-					this.value.isBasis() ? `!${js.error(this, key)}`
-					: site ? `!${js.failsSite(site, "data", key)}`
-					: `!${js.failsIn(`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`)}`
+					this.value.isBasis() ? `!${js.error(this, key, "data", value)}`
+					: site ? `!${js.failsSite(site, "data", key, value)}`
+					: js.passesIn(
+							`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`,
+							{
+								checked: !!condition,
+								allows:
+									condition || this.value.allowsCtx ?
+										undefined
+									:	js.allows(this.value, value)
+							}
+						)
 				if (condition) return `${condition} || ${fails}`
 				return fails
 			}

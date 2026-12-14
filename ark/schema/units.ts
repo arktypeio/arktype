@@ -7,12 +7,15 @@ import {
 	isArray,
 	isEmail,
 	isIpv4,
+	isIpv4Compact,
 	isIpv6,
+	isIpv6Compact,
 	isIso8601,
 	isIso8601Compact,
 	isIso8601Date,
 	isNumericString,
 	isUuid,
+	isUuidCompact,
 	isValidDate,
 	isWellFormedInteger,
 	jsTypeOfDescriptions,
@@ -340,12 +343,15 @@ const unitConstants = {
 	holdsOnlyIndices,
 	isEmail,
 	isIpv4,
+	isIpv4Compact,
 	isIpv6,
+	isIpv6Compact,
 	isIso8601,
 	isIso8601Compact,
 	isIso8601Date,
 	isNumericString,
 	isUuid,
+	isUuidCompact,
 	isValidDate,
 	isWellFormedInteger,
 	jsTypeOfDescriptions,
@@ -739,6 +745,7 @@ const declareTraversal = (
 		link,
 		kind !== "Transform" || node.tfCtx
 	).indent()
+	js.root = node
 	node.compile(js)
 	const name = js.refToId(node.id, { kind })
 	link.members.push([name, js.write("function")])

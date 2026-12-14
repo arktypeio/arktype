@@ -32,6 +32,9 @@ export interface Environment {
 	testing: boolean
 	// a dev server, which loads each module a page imports on its own
 	serving?: boolean
+	// whether the bundle is an ES module, known only where the bundler is told
+	// its format before it loads a module, as esbuild is
+	esm?: boolean | undefined
 }
 
 // a production build leaves out runtime checks, a test checks helpers too, and
@@ -39,7 +42,7 @@ export interface Environment {
 // its own per unit would be a request of its own
 export const withEnvironment = <opts extends PrecompileOptions>(
 	opts: opts,
-	{ production, testing, serving }: Environment
+	{ production, testing, serving, esm }: Environment
 ): opts =>
 	opts.runtime === "arktype" ?
 		opts
@@ -47,6 +50,7 @@ export const withEnvironment = <opts extends PrecompileOptions>(
 			...(production && productionDefaults),
 			...(testing && { creationChecks: "helpers" }),
 			...(serving && { inline: true }),
+			...(esm && { esm }),
 			...opts
 		}
 

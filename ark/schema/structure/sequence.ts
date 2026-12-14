@@ -456,10 +456,12 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		// basis has already failed - see
 		// https://github.com/arktypeio/arktype/issues/1458
 		if (js.trav === "Apply" && js.directKeyApply) {
+			const declaresPath = js.mark
 			js.const("_p", "ctx._p ?? ctx.path")
 			this.jsElements(js, (keyExpr, node) =>
 				this.jsDirectApplyElement(js, keyExpr, node)
 			)
+			js.dropUnreadPath(declaresPath)
 		} else {
 			let elVarIdx = 0
 			this.jsElements(js, (keyExpr, node) => {
@@ -500,7 +502,7 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		const checksAllowsFirst =
 			node.tfs ||
 			((js.loopDepth > 0 ||
-				js.checksKeysAllowsFirst ||
+				(js.checksKeysAllowsFirst && !node.is("union")) ||
 				(node.is("union") && !node.discriminant)) &&
 				isDecidedByAllows(node))
 		const cond =
@@ -514,11 +516,16 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		const apply = js.traversal(node, "Apply")
 		const runApply = (arg: string) =>
 			js
-				.line(`_p.push(${keyExpr})`)
-				.if(`!${apply}(${arg}, ctx)`, () => js.line("_p.pop()").return(false))
-				.line("_p.pop()")
-		if (!checksAllowsFirst) return runApply(valExpr)
+				.line(js.pushPath(keyExpr))
+				.if(`!${apply}(${arg}, ctx)`, () => js.line(js.popPath()).return(false))
+				.line(js.popPath())
 		const elem = `_e${js.loopDepth}`
+		// an element whose Apply a speed build writes inside this one is
+		// applied there, where its failures write their paths as literals
+		const mark = js.mark
+		if (js.const(elem, valExpr).inlineApply(node, elem, keyExpr)) return js
+		js.cut(mark)
+		if (!checksAllowsFirst) return runApply(valExpr)
 		js.const(elem, valExpr)
 		const guard =
 			isRefinedPattern(node) ?

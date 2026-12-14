@@ -371,19 +371,18 @@ const emitFusedNode = (
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		const copyArr = inCopy && deletes && failsUndefined(el)
 		const ctorGuard = copyArr && el.tfs && alwaysCopiesEl(el)
-		const lenChecks: string[] = []
+		const rejects: string[] =
+			ctorGuard ? ["d.constructor !== Array"]
+			: copyArr ? ["Object.getPrototypeOf(d) !== Array.prototype"]
+			: []
 		for (const c of node.preStruct) {
 			const { rule, exclusive } = c.inner as { rule: number; exclusive?: true }
 			if (c.is("minLength"))
-				lenChecks.push(`d.length ${exclusive ? "<=" : "<"} ${rule}`)
+				rejects.push(`len ${exclusive ? "<=" : "<"} ${rule}`)
 			else if (c.is("maxLength"))
-				lenChecks.push(`d.length ${exclusive ? ">=" : ">"} ${rule}`)
+				rejects.push(`len ${exclusive ? ">=" : ">"} ${rule}`)
 		}
-		const protoGuard =
-			ctorGuard ? " || d.constructor !== Array"
-			: copyArr ? " || Object.getPrototypeOf(d) !== Array.prototype"
-			: ""
-		const guard = `!Array.isArray(d)${protoGuard}${lenChecks.length ? ` || ${lenChecks.join(" || ")}` : ""}`
+		const guard = `if (!Array.isArray(d)) return runtime.dDis; const len = d.length;${rejects.length ? ` if (${rejects.join(" || ")}) return runtime.dDis;` : ""}`
 		let body: string
 		if (el.tfs) {
 			const emptyRet =
@@ -402,11 +401,11 @@ const emitFusedNode = (
 					inlined.lit ?
 						`${inlined.stmts} out[i] = ${inlined.lit};`
 					:	inlined.stmts
-				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${loopBody} } return out; }`
+				body = `d => { ${guard} if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { ${loopBody} } return out; }`
 			} else {
 				const elFn = emitFusedNode(el, b, inCopy || deletes)
 				if (!elFn) return undefined
-				body = `d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
+				body = `d => { ${guard} if (!len) return ${emptyRet}; const out = ${alloc}; for (let i = 0; i < len; i++) { const v = ${elFn}(d[i]); if (v === runtime.dDis) return runtime.dDis; out[i] = v; } return out; }`
 			}
 		} else {
 			if (!deletes) return undefined
@@ -414,8 +413,8 @@ const emitFusedNode = (
 			if (!elCond) return undefined
 			body =
 				copyArr ?
-					`d => { if (${guard}) return runtime.dDis; const len = d.length; if (!len) return []; const out = new Array(len); for (let i = 0; i < len; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; out[i] = e; } return out; }`
-				:	`d => { if (${guard} || !runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < d.length; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
+					`d => { ${guard} if (!len) return []; const out = new Array(len); for (let i = 0; i < len; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; out[i] = e; } return out; }`
+				:	`d => { ${guard} if (!runtime.holdsOnlyIndices(d)) return runtime.dDis; for (let i = 0; i < len; i++) { const e = d[i]; if (!(${elCond})) return runtime.dDis; } return d; }`
 		}
 		const name = `f${b.fns.length}`
 		b.fns.push(`const ${name} = ${body}`)

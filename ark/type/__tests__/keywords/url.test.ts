@@ -25,6 +25,10 @@ contextualize(() => {
 
 	it("accepts other URLs the parser accepts", () => {
 		const Url = type("string.url")
+		attest(Url.allows("http://localhost")).equals(true)
+		attest(Url.allows("https://a.b")).equals(true)
+		attest(Url.allows("https://www.example.com/images/248")).equals(true)
+		attest(Url.allows("https://a.b.c.d/x?y=1#z")).equals(true)
 		attest(Url.allows("mailto:ada@example.com")).equals(true)
 		attest(Url.allows(" https://127.0.0.1:8080")).equals(true)
 	})

@@ -36,9 +36,11 @@ const behaviorOf = (js: string) => {
 
 const smallest = { preset: "smallest" } as const
 
-// a build chooses compiled code for a program too small to repay checkers
+// a build chooses compiled code for a program too small to repay checkers.
+// Thirty of these were 122 modules, which compiled now gzips smaller than (as
+// saas, of 121), so seventy pass the 256 a build weighs compiled code below
 const repaying = Array.from(
-	{ length: 30 },
+	{ length: 70 },
 	(_, i) =>
 		`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}", c${i}: "string < ${i + 9}" })`
 ).join("\n")
@@ -378,7 +380,7 @@ from: Enter an email.
 			// the RegExp of what's checked without the message is arktype's own,
 			// so both Types read one checker, neither a function passed it
 			attest(checkers.match(/"Enter an email\."/g)?.length).equals(1)
-			attest(checkers.match(/@\(\?:/g)?.length).equals(1)
+			attest(checkers.match(/@\[\\dA-Za-z\]/g)?.length).equals(1)
 		})
 
 		it("is said over the one checker of a keyword, whatever each Type says of it", async () => {
@@ -414,7 +416,7 @@ customerId: Choose a customer.
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
 			// each message is passed inline to the shared checker, whose RegExp is written once
-			attest(checkers.match(/\[89ab]/gi)?.length).equals(1)
+			attest(checkers.match(/\[89ab]/g)?.length).equals(1)
 			attest(checkers.includes("dSay(")).equals(false)
 		})
 	})
@@ -589,10 +591,10 @@ ${repaying}
 			"interned0 = {};",
 			"interned1 = {};",
 			"interned2 = {};",
-			"internIn(interned0",
 			"internIn(interned1",
 			"internIn(interned1",
-			"internIn(interned2"
+			"internIn(interned2",
+			"internIn(interned0"
 		])
 	})
 
@@ -2134,6 +2136,29 @@ run(() => Deep.allows({ a: { b: { c: { d: { e: "x" } } } } }))
 			smallest
 		)
 		attest(behaviorOf(js)).equals("false 1\n")
+	})
+
+	it("reads each key of an object once where it asks for its first", async () => {
+		const js = await bundle(
+			fixture(
+				"readsKeysOnce",
+				`import { type } from "arktype"
+
+const User = type({ id: "string.uuid", email: "string.email", joined: "string.date.iso", tags: "string[]" })
+const reads: string[] = []
+const user = {}
+for (const [key, value] of Object.entries({ id: "1f0c3a52-7b1e-4c5d-9a8b-2e3f4a5b6c7d", email: "ada@example.com", joined: "2026-10-09", tags: [] }))
+	Object.defineProperty(user, key, { enumerable: true, get: () => (reads.push(key), value) })
+console.log(User.allows(user), User(user) === user, reads.join())
+`
+			),
+			smallest
+		)
+		// a size build asks for its first key, reading none
+		attest(js.includes('"id" in data')).equals(true)
+		attest(behaviorOf(js)).equals(
+			"true true id,email,joined,tags,id,email,joined,tags\n"
+		)
 	})
 
 	describe("a shape of many keys that may be absent", () => {

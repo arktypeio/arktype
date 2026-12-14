@@ -100,6 +100,14 @@ const warningsIn = (stderr: string) => stderr.match(/^Error: .*$/gm) ?? []
 // Node 22 reports a test run that isn't to a terminal as TAP
 const spec = "--test-reporter=spec"
 
+type BunRunOptions = {
+	runtime?: string
+	cwd?: string
+	config?: string
+	errors?: string
+	preset?: string
+}
+
 // options reach the plugin in app/preload.ts through the environment
 const bun = (
 	args: string[],
@@ -107,8 +115,9 @@ const bun = (
 		runtime = "",
 		cwd = app,
 		config = "",
-		errors = ""
-	}: { runtime?: string; cwd?: string; config?: string; errors?: string } = {}
+		errors = "",
+		preset = ""
+	}: BunRunOptions = {}
 ) => {
 	// `bun test` sets NODE_ENV only if unset, as a bundler run here may have
 	const { NODE_ENV, ...env } = process.env
@@ -120,7 +129,8 @@ const bun = (
 			...env,
 			ARKTYPE_RUNTIME: runtime,
 			ARKTYPE_CONFIG: config,
-			ARKTYPE_ERRORS: errors
+			ARKTYPE_ERRORS: errors,
+			ARKTYPE_PRESET: preset
 		}
 	})
 }
@@ -1700,7 +1710,12 @@ console.log(Value, note, load, await import("#shared/lazy"))
 		it("bun test", () => {
 			for (const runtime of ["", "arktype"]) {
 				attest(
-					passed(bun(["test", ...preload, "./app.spec.ts"], { runtime }))
+					passed(
+						bun(["test", ...preload, "./app.spec.ts"], {
+							runtime,
+							preset: "fastest"
+						})
+					)
 				).equals([0, "2 pass"])
 			}
 		})
@@ -1711,7 +1726,8 @@ console.log(Value, note, load, await import("#shared/lazy"))
 					passed(
 						bun(["test", ...preload, "./tagged.spec.ts"], {
 							runtime,
-							cwd: library
+							cwd: library,
+							preset: "fastest"
 						})
 					)
 				).equals([0, "1 pass"])

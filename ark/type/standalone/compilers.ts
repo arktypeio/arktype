@@ -8,6 +8,7 @@ import {
 	type BaseNode,
 	type BaseRoot,
 	type DiscriminantCases,
+	type FailsInOptions,
 	type InvokeOptions,
 	type NodeId,
 	type nodeOfKind,
@@ -57,6 +58,67 @@ const domainChecks = new Map<string, string>([
 	]
 ])
 
+// what an Apply written inside its parent's may read of ctx: a failure at
+// relPath, the path a call it makes is at, and a call into an Allows or an
+// Apply passed a value read below data, which follows what pushes its key
+const inlinedCtxReads =
+	/runtime\.fails(?:KeyIn|AtIn)\(ctx, |ctx\._p \?\? ctx\.path|\((?!data, )[\w$.[\]]+, ctx\)/g
+
+// what an Apply reads of its ctx that pushes no key onto the path it's at:
+// its failures, each copying the path with the keys below it
+const pathlessCtxReads =
+	/ctx\._e\(|runtime\.fails(?:Key|KeyRead|Val|KeyIn|AtIn)\(ctx, /g
+
+// whether an Apply pushes no key onto the path it's at, so it's the same
+// at each of its failures: one reading its ctx only as those do, calling no
+// other Apply nor anything else passed its ctx (see pathFree)
+export const pushesNoPath = (source: string): boolean =>
+	!/\b_p\.|\bctx\b/.test(
+		withoutStrings(source.slice(source.indexOf("{"))).replace(
+			pathlessCtxReads,
+			""
+		)
+	)
+
+// a nested object, an array of them, or a constrained leaf, whose Apply a
+// speed build writes inside its parent's: one checking its basis and what
+// follows it, then its props or its elements, as compileDirectApply and a
+// sequence write them
+const inlinable = (node: BaseNode): boolean => {
+	if (
+		!node.is("intersection") ||
+		node.hasMorph ||
+		node.hasAlias ||
+		node.tfs ||
+		node.allowsCtx
+	)
+		return false
+	const { basis, structure } = node
+	if (!basis) return false
+	// a leaf's one predicate, where it's a keyword's check that says nothing,
+	// is passed only data (jsApplyExpression), so it's written inline too
+	if (node.inner.predicate) {
+		const predicates = node.inner.predicate
+		return (
+			!structure &&
+			predicates.length === 1 &&
+			predicates[0].says === undefined &&
+			isKeyword(predicates[0].predicate) &&
+			!node.preStruct.some(child => child.is("pattern"))
+		)
+	}
+	// a constrained leaf, unless a pattern's, whose Allows remembers what it
+	// rejected so its Apply needn't test it again
+	if (!structure) return !node.preStruct.some(child => child.is("pattern"))
+	if (structure.sharesTfs || structure.index) return false
+	return basis.is("domain") ?
+			basis.domain === "object" && !structure.sequence
+		:	basis.is("proto") &&
+				basis.proto === Array &&
+				!!structure.sequence &&
+				Object.keys(structure.inner).join() === "sequence"
+}
+
 // each site written from literals, by the call written for it: what builds
 // it and the literals it's passed, which a failure passes its ctx in place
 // of the site
@@ -71,6 +133,25 @@ const inlined = (written: string): string => {
 		])
 	}
 	return written
+}
+
+// a key failure's code as failsKeyIn is passed it: "required" where the key's
+// missing, found at the site, where `in` sees one key and the few shapes that
+// reach it. In failsKeyIn, which every site passes its own key, the same `in`
+// is megamorphic: a stub cache lookup that walks the prototype for a missing
+// key, ~5-10ns each (the invalid product's three missing image keys: resolved
+// here, issues and errors product ran 5-6% faster). Only a value read as
+// undefined is tested, so a present key costs one comparison
+const presenceResolved = (
+	keyed: string,
+	read: string,
+	data: string,
+	key: string
+): string => {
+	const code = /^"(?:[^"\\]|\\.)*"/.exec(keyed)?.[0]
+	return code === undefined || code === `"required"` ?
+			keyed
+		:	`${read} === undefined && !(${key} in ${data}) ? "required" : ${keyed}`
 }
 
 class StandaloneCompiler extends TraversalCompiler {
@@ -95,14 +176,29 @@ class StandaloneCompiler extends TraversalCompiler {
 	// from a program failing at none, where every bundle holds its errors' _e.
 	// A site held as an object, as one whose text a function writes is, fails
 	// through the runtime
-	override failsSite(site: string, data: string, key?: string): string {
+	override failsSite(
+		site: string,
+		data: string,
+		key?: string,
+		value?: string
+	): string {
+		if (this.relPath.length) {
+			const inlined = this.failsInlined(site, data, key, value)
+			if (inlined !== undefined) return inlined
+			this.inlineFails = true
+		}
 		if (key !== undefined) {
 			const keyedMsg = this.keyMsgFailureOf(site)
 			if (keyedMsg !== undefined)
 				return `runtime.failsKeyMsg(ctx, ${data}, ${key}, ${keyedMsg})`
 			const keyed = this.keyFailureOf(site)
-			if (keyed !== undefined)
-				return `runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
+			if (keyed !== undefined) {
+				// a speed build passes the value its condition read, which
+				// failsKey reads again by a key every site passes another of
+				return value !== undefined && this.directKeyApply ?
+						`runtime.failsKeyRead(ctx, ${data}, ${key}, ${value}, ${keyed})`
+					:	`runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
+			}
 		}
 		const failure = this.failureOf(site)
 		if (failure === undefined) {
@@ -114,6 +210,68 @@ class StandaloneCompiler extends TraversalCompiler {
 		return key === undefined ?
 				`ctx._e(${data}, ${failure})`
 			:	`runtime.failsVal(ctx, ${data}, ${key}, ${failure})`
+	}
+
+	// A failure inside an Apply written in its parent's, at relPath below the
+	// parent's data, its path written as a literal: building one costs what
+	// copying the path a pushed key is at does, where pushing and popping each
+	// key, as a call into the Apply would, and reading the path to copy it are
+	// what an invalid moltar's issues costs most besides (~6ns of ~27). A site
+	// held as an object, or a key's message, is written by the runtime from
+	// the path its ctx is at, which the parent's call would have pushed: so its
+	// Apply is called
+	private failsInlined(
+		site: string,
+		data: string,
+		key: string | undefined,
+		value: string | undefined
+	): string | undefined {
+		const path = `[${[...this.relPath, ...(key === undefined ? [] : [key])].join(", ")}]`
+		if (key !== undefined) {
+			const keyed = this.keyFailureOf(site)
+			if (keyed !== undefined) {
+				const read = value ?? `${data}[${key}]`
+				return `runtime.failsKeyIn(ctx, ${data}, ${key}, ${read}, ${path}, ${presenceResolved(keyed, read, data, key)})`
+			}
+		}
+		const failure = this.failureOf(site)
+		if (failure === undefined) return
+		return `runtime.failsAtIn(ctx, ${key === undefined ? data : `${data}[${key}]`}, ${path}, ${failure})`
+	}
+
+	override failsMissing(key: string, value: string, expected: string): string {
+		return this.relPath.length ?
+				`runtime.failsKeyIn(ctx, data, ${key}, ${value}, [${[...this.relPath, key].join(", ")}], "required", ${expected})`
+			:	super.failsMissing(key, value, expected)
+	}
+
+	// a nested object, or an array of them, as a speed build's Apply checks
+	// one: its basis, then its props or its elements, with nothing calling
+	// back into ctx. Its Apply's failures report at the key its parent reads
+	// it at, so it's written there, a few deep: five keys, as an array of
+	// objects in an array of objects is (product's ratings[i].images[j],
+	// whose leaves were otherwise each called with five keys pushed and
+	// popped around them: issues and errors product -9%)
+	override inlinesApply(node: BaseNode): boolean {
+		return (
+			!this.forSize &&
+			this.trav === "Apply" &&
+			this.directKeyApply &&
+			this.relPath.length < 5 &&
+			inlinable(node)
+		)
+	}
+
+	// each failure is one writing relPath, each call into another Apply one
+	// passed what its parent pushed, and every return stops: else its Apply is
+	// called, as it reads ctx's path or returns from where it's written
+	override holdsInlined(source: string): boolean {
+		const code = withoutStrings(source)
+		return (
+			!/\bctx\b/.test(code.replace(inlinedCtxReads, "")) &&
+			!/\breturn (?!false\b)/.test(code) &&
+			!/=>|\bfunction\b/.test(code)
+		)
 	}
 
 	// what a ctx is passed after data for a site written from literals that's
@@ -154,7 +312,7 @@ class StandaloneCompiler extends TraversalCompiler {
 
 	// a validator's ctx enters a key by a name of its own
 	override failsIn(args: string): string {
-		return this.forSize ? `runtime.applyAtKey(ctx, ${args})` : `ctx._k(${args})`
+		return `ctx._k(${args})`
 	}
 
 	override failsEither(
@@ -180,7 +338,7 @@ class StandaloneCompiler extends TraversalCompiler {
 	}
 
 	unifies(node: BaseNode): boolean {
-		return unifies(node)
+		return unifies(node) || (this.forSize && unifiesForSize(node))
 	}
 
 	// A speed build's object Apply applies a key's value by a runtime function
@@ -352,6 +510,10 @@ class StandaloneCompiler extends TraversalCompiler {
 	// a keyword check adds no issues itself, so its Apply needn't count them
 	override addsNoIssues(predicate: Predicate): boolean {
 		return raisesNothing(predicate)
+	}
+
+	override keywordChecks(predicate: Predicate): boolean {
+		return isKeyword(predicate)
 	}
 
 	override applyPredicate(
@@ -791,6 +953,23 @@ export const unifies = (node: BaseNode): boolean => {
 	return unified
 }
 
+const unifiedForSizeByNode = new WeakMap<BaseNode, boolean>()
+
+// a node altering data only by its defaults, whose Transform a size build
+// writes apart from its Apply: called without a ctx, the Apply is its Allows
+export const unifiesForSize = (node: BaseNode): boolean => {
+	let unified = unifiedForSizeByNode.get(node)
+	if (unified === undefined) {
+		unified =
+			!node.hasMorph &&
+			!node.hasAlias &&
+			!node.allowsCtx &&
+			!node.selectReferences(reportsApart).length
+		unifiedForSizeByNode.set(node, unified)
+	}
+	return unified
+}
+
 // a reference whose Apply reports other than its Allows decides
 const reportsApart = (reference: BaseNode): boolean =>
 	reference.is("predicate") ? !raisesNothing(reference.predicate)
@@ -824,8 +1003,16 @@ class UnifiedCompiler extends StandaloneCompiler {
 		)
 	}
 
-	// a key's union value is applied by its own traversal, which allows unpassed
-	override failingSiteOf(): undefined {}
+	// reports where it fails by functions of its own
+	override inlinesApply(): boolean {
+		return false
+	}
+
+	// a key's union value whose site isn't inline is applied by its own traversal
+	override failingSiteOf(prop: BaseNode): string | undefined {
+		const site = super.failingSiteOf(prop)
+		return site && this.keyFailureOf(site) !== undefined ? site : undefined
+	}
 	override failingApplyOf(): undefined {}
 	override applyPredicate(): undefined {}
 	override requiredEnumHolds(): undefined {}
@@ -841,21 +1028,92 @@ class UnifiedCompiler extends StandaloneCompiler {
 				:	`runtime.failsWith(ctx, ${data}, ${failure})`
 		}
 		const keyed = this.keyFailureOf(site)
-		return keyed === undefined ?
+		if (keyed !== undefined)
+			return `runtime.failsKeyWith(ctx, ${data}, ${key}, ${keyed})`
+		// a site of literals no missing key fails is entered at its key by
+		// failsVal, passed what it's written from, where failsAtKey would
+		// read the site an object siteOf builds
+		const failure = this.fewestBytes ? this.failureOf(site) : undefined
+		return failure === undefined ?
 				`runtime.failsAtKey(ctx, ${site}, ${data}, ${key})`
-			:	`runtime.failsKeyWith(ctx, ${data}, ${key}, ${keyed})`
+			:	`(!ctx?._e || runtime.failsVal(ctx, ${data}, ${key}, ${failure}))`
 	}
 
-	override failsIn(args: string): string {
+	override failsIn(args: string, opts?: FailsInOptions): string {
+		if (opts?.checked) return `(!ctx?._e || ctx._k(${args}))`
+		if (opts?.allows !== undefined && !this.readsByFailsIn(args, opts.allows))
+			return `(ctx?._e ? ctx._k(${args}) : !${opts.allows})`
 		return `runtime.failsIn(ctx, ${args})`
 	}
+
+	override passesIn(args: string, opts?: FailsInOptions): string {
+		if (opts?.checked) return `(!!ctx?._e && !ctx._k(${args}))`
+		if (opts?.allows !== undefined && !this.readsByFailsIn(args, opts.allows))
+			return `(ctx?._e ? !ctx._k(${args}) : ${opts.allows})`
+		return super.passesIn(args, opts)
+	}
+
+	// A size build checks a key's value its Allows decides first, then, where
+	// that fails, applies the same function by _k: what failsIn does, as a
+	// unified value's Allows is its Apply
+	override keyFails(
+		key: string,
+		value: string,
+		node: BaseNode
+	): string | undefined {
+		const fails = super.keyFails(key, value, node)
+		if (!this.forSize || fails === undefined) return fails
+		const checked = new RegExp(
+			String.raw`^!([\w$.]+)\(${escapedForRegex(value)}\) && \(!ctx\?\._e \|\| ctx\._k\(\1, data, ${escapedForRegex(key)}\)\)$`
+		).exec(fails)
+		return checked ? `runtime.failsIn(ctx, ${checked[1]}, data, ${key})` : fails
+	}
+
+	// as failsIn, passed what a missing key expects, fails it as required
+	override requiredKeyHolds(
+		key: string,
+		fails: string,
+		missing: string
+	): string {
+		if (this.forSize) {
+			const applied = new RegExp(
+				String.raw`^runtime\.failsIn\(ctx, [\w$.]+, data, ${escapedForRegex(key)}\)$`
+			).test(fails)
+			const expected = new RegExp(
+				String.raw`^runtime\.failsKeyWith\(ctx, data, ${escapedForRegex(key)}, "required", ("(?:[^"\\]|\\.)*")\)$`
+			).exec(missing)?.[1]
+			if (applied && expected !== undefined)
+				return `!${fails.slice(0, -1)}, ${expected})`
+		}
+		return super.requiredKeyHolds(key, fails, missing)
+	}
+
+	// A size build applies a key's value by the runtime's failsIn where its
+	// Allows is the function _k is passed, called on the value at that key:
+	// the check names the function and the key once, where the condition
+	// names each twice, ~25B minified a key. A speed build keeps the
+	// condition, which calls the Allows with no call between
+	private readsByFailsIn(args: string, allows: string): boolean {
+		if (!this.forSize) return false
+		const [, applied, key] = /^([\w$.]+), data, ([^,]+)/.exec(args) ?? []
+		if (applied === undefined) return false
+		const read = allows.slice(applied.length + 1, -1)
+		return (
+			allows.startsWith(`${applied}(`) &&
+			(read === `data[${key}]` ||
+				(read.startsWith("data.") && JSON.stringify(read.slice(5)) === key))
+		)
+	}
 }
+
+const guardedCtxK =
+	/!!?ctx\?\._e && !ctx\._k\(|!ctx\?\._e \|\| ctx\._k\(|ctx\?\._e \? !?ctx\._k\(/g
 
 // by the members a unit was written with, which passes reaching it share
 const unifiedMembers = new WeakMap<RootUnit["members"], RootUnit["members"]>()
 
 // a unified node's Apply, declared after its Allows, replaces it
-const unifyMembers = (unit: RootUnit): void => {
+const unifyMembers = (unit: RootUnit, forSize: boolean): void => {
 	const written = unit.members
 	let members = unifiedMembers.get(written)
 	if (!members) {
@@ -863,7 +1121,10 @@ const unifyMembers = (unit: RootUnit): void => {
 		members = [...sourcesByName]
 		for (const [i, node] of unit.declared.entries()) {
 			const source = sourcesByName.get(unit.declaredTraversals[i][0])!
-			if (unifies(node) && /(?<![\w$.])ctx\./.test(withoutStrings(source)))
+			if (
+				(unifies(node) || (forSize && unifiesForSize(node))) &&
+				/(?<![\w$.])ctx\./.test(withoutStrings(source).replace(guardedCtxK, ""))
+			)
 				throwInternalError(`Unified traversal reads ctx: ${source}`)
 		}
 		unifiedMembers.set(written, members)
@@ -915,18 +1176,27 @@ class UnifiedFirstIssueCompiler extends UnifiedCompiler {
 	override readonly reportsFirst = true
 }
 
+const sizeCompilers = new WeakSet<typeof StandaloneCompiler>()
+
 // writes Allows' checks as the returns they stand for
-const forSize = (compiler: typeof StandaloneCompiler) =>
-	class extends compiler {
+const forSize = (compiler: typeof StandaloneCompiler) => {
+	const sized = class extends compiler {
 		override readonly forSize = true
 		override readonly shortest: boolean = !this.naming
 		// a literal of the values a copy holds is shorter than one of nulls
 		override readonly copiesValues: boolean = this.shortest
+		override readonly fewestBytes: boolean = this.shortest
 	}
+	sizeCompilers.add(sized)
+	return sized
+}
 
 // a detailed size build writes each node it can as a checker, whose Apply is its Allows
 class CombinatorCompiler extends forSize(UnifiedCompiler) {
 	readonly shapes: boolean = false
+	// a checker finds the runtime's object check by the condition a speed
+	// build writes, and its compiled nodes keep their forms for V8
+	override readonly fewestBytes = false
 
 	override unifies(node: BaseNode): boolean {
 		return (combines(node) && !node.allowsCtx) || unifies(node)
@@ -1008,19 +1278,20 @@ class CombinatorCompiler extends forSize(UnifiedCompiler) {
 }
 
 // by variant: standalone, in place or unified, +3 for errors "first", +6 for size
-const compilers = [false, true].flatMap(shortest =>
-	[
-		StandaloneCompiler,
-		InPlaceCompiler,
-		UnifiedCompiler,
-		FirstIssueCompiler,
-		InPlaceFirstIssueCompiler,
-		UnifiedFirstIssueCompiler
-	].map(compiler =>
-		shortest && compiler === UnifiedCompiler ? CombinatorCompiler
-		: shortest ? forSize(compiler)
-		: compiler
-	)
+const compilers: (typeof StandaloneCompiler)[] = [false, true].flatMap(
+	shortest =>
+		[
+			StandaloneCompiler,
+			InPlaceCompiler,
+			UnifiedCompiler,
+			FirstIssueCompiler,
+			InPlaceFirstIssueCompiler,
+			UnifiedFirstIssueCompiler
+		].map(compiler =>
+			shortest && compiler === UnifiedCompiler ? CombinatorCompiler
+			: shortest ? forSize(compiler)
+			: compiler
+		)
 )
 
 // a detailed size build compiling each node, as one too small to amortize checkers is
@@ -1032,6 +1303,25 @@ export const shapedForSize: number =
 	compilers.push(
 		class extends CombinatorCompiler {
 			override readonly shapes: boolean = true
+		}
+	) - 1
+
+// when a size build has >= 3 distinct unbounded array element checks, give
+// each its own unit via dArrU so dAr doesn't turn polymorphic
+export const arraysForSize: number =
+	compilers.push(
+		class extends CombinatorCompiler {
+			readonly cachesUnboundedArrays = true
+		}
+	) - 1
+
+// when a shapes build has >= 3 distinct unbounded array element checks, give
+// each its own unit via dArrU so dAr doesn't turn polymorphic
+export const shapedArraysForSize: number =
+	compilers.push(
+		class extends CombinatorCompiler {
+			override readonly shapes: boolean = true
+			readonly cachesUnboundedArrays = true
 		}
 	) - 1
 
@@ -1109,9 +1399,12 @@ export const rootUnitsOf = (
 			if (
 				base < compiledForSize ?
 					base % 3 === 2
-				:	base === compiledForSize || base === shapedForSize
+				:	base === compiledForSize ||
+					base === shapedForSize ||
+					base === arraysForSize ||
+					base === shapedArraysForSize
 			)
-				unifyMembers(unit)
+				unifyMembers(unit, sizeCompilers.has(compilers[base]))
 		}
 	}
 	return units
@@ -1119,7 +1412,9 @@ export const rootUnitsOf = (
 
 export const isChecker = (root: BaseRoot, variant: number): boolean =>
 	(compilers[baseVariantOf(variant)] === CombinatorCompiler ||
-		baseVariantOf(variant) === shapedForSize) &&
+		baseVariantOf(variant) === shapedForSize ||
+		baseVariantOf(variant) === arraysForSize ||
+		baseVariantOf(variant) === shapedArraysForSize) &&
 	combines(root)
 
 export const isDirectChecker = (root: BaseRoot, variant: number): boolean =>

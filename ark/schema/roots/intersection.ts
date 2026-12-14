@@ -8,6 +8,7 @@ import type { NodeCompiler } from "../shared/compile.ts"
 import {
 	isRefinedPattern,
 	isSingleReadCond,
+	notJsCond,
 	objectCondition
 } from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
@@ -517,7 +518,10 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 					sequence.compile(js)
 					return js
 				}
-				if (child !== this.basis || !read)
+				// one checking objects in the fewest bytes reads no key first: its
+				// basis rejects null and undefined, and reading a key first only
+				// keeps V8's checks of data alike
+				if (child !== this.basis || !read || js.fewestBytes)
 					js.check(child, { breaks: !js.shortest && rejection !== "false" })
 				else {
 					js.rejectNullish(this)
@@ -566,19 +570,26 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 			js.if(`!(${condition})`, () => js.return(`!${js.error(basis)}`))
 		}
 		if (!structure && !predicates) {
+			if (preStruct.length === 1) {
+				const cond = preStruct[0].jsCond?.(js, "data")
+				if (cond !== undefined) {
+					js.return(`${cond} || !${js.error(preStruct[0])}`)
+					return
+				}
+			}
 			for (const node of preStruct) js.check(node)
 			js.return(true)
 			return
 		}
 		const conditions = preStruct.map(node => node.jsCond(js, "data"))
 		if (conditions.length === 1) {
-			js.if(`!(${conditions[0]})`, () =>
+			js.if(notJsCond(preStruct[0], "data", conditions[0]), () =>
 				js.return(`!${js.error(preStruct[0])}`)
 			)
 		} else if (conditions.length) {
 			js.if(`!(${conditions.map(c => `(${c})`).join(" && ")})`, () =>
 				js.return(
-					`!(${conditions.map((c, i) => `(!(${c}) && ${js.error(preStruct[i])})`).join(" || ")})`
+					`!(${conditions.map((c, i) => `(${notJsCond(preStruct[i], "data", c)} && ${js.error(preStruct[i])})`).join(" || ")})`
 				)
 			)
 		}
@@ -614,7 +625,8 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				() => js.return(true)
 			)
 		}
-		js.return(js.inv(predicates[predicates.length - 1]))
+		const last = predicates[predicates.length - 1]
+		js.return(last.jsApplyExpression(js) ?? js.inv(last))
 	}
 }
 

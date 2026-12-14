@@ -308,17 +308,19 @@ export const defineProperty: typeof Object.defineProperty =
 export const setPrototypeOf: typeof Object.setPrototypeOf =
 	/* @__PURE__ */ (() => Object.setPrototypeOf)()
 
-export const defineValue = (
+export const defineValue = <value>(
 	o: object,
 	k: PropertyKey,
-	value: unknown
-): object =>
+	value: value
+): value => (
 	defineProperty(o, k, {
 		value,
 		writable: true,
 		enumerable: true,
 		configurable: true
-	})
+	}),
+	value
+)
 
 /** Copies enumerable keys of o to a new object in alphabetical order */
 export const withAlphabetizedKeys: <o extends object>(o: o) => o = (o: any) => {

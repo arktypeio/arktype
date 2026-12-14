@@ -1,7 +1,15 @@
 import { cellPrefix } from "arktype/internal/standalone.ts"
 import { hashOf } from "arktype/util"
 import MagicString, { type SourceMap } from "magic-string"
-import type { CallExpression, MemberExpression, Node, Span } from "oxc-parser"
+import type {
+	ArrowFunctionExpression,
+	CallExpression,
+	Function,
+	MemberExpression,
+	Node,
+	Span
+} from "oxc-parser"
+import { mapToSource } from "./host.ts"
 import { SourceModule } from "./module.ts"
 import { writeImportsAhead } from "./output.ts"
 import {
@@ -141,6 +149,7 @@ export const linkBundle = (
 		)
 	}
 	for (const [id, site] of linker.sites(renamed)) linked.sites[id] = site
+	if (one) optimizeOneFailsIn(one.specifier, linked)
 	return linked
 }
 
@@ -285,6 +294,561 @@ const directPredicateArg: Record<string, number> = {
 
 // deduplicates repeated pure runtime calls, stateless RegExp literals, and
 // closed anonymous narrow predicates across RootUnits inside oneModuleOf
+const maxInlineFailsInCalls = 3
+
+interface FailsInCall {
+	call: CallExpression
+	ctxName: string
+	fnCode: string
+	fnCallTarget: string
+	dataCode: string
+	keyNode: Node
+	argsFromData: string
+	argsFromFn: string
+	inLoop: boolean
+	parentNegated: boolean
+	replaceStart: number
+	replaceEnd: number
+	resolvedOneFn: string | undefined
+}
+
+const isValidIdentifierKey = (name: string): boolean =>
+	/^[$_A-Za-z][\w$]*$/.test(name)
+
+const isCalleeAtom = (node: Node): boolean =>
+	node.type === "Identifier" ||
+	node.type === "MemberExpression" ||
+	node.type === "CallExpression" ||
+	node.type === "ThisExpression"
+
+const propReadCodeOf = (
+	source: string,
+	dataCode: string,
+	keyNode: Node
+): string =>
+	(
+		keyNode.type === "Literal" &&
+		typeof keyNode.value === "string" &&
+		isValidIdentifierKey(keyNode.value)
+	) ?
+		`${dataCode}.${keyNode.value}`
+	:	`${dataCode}[${source.slice(keyNode.start, keyNode.end)}]`
+
+const isInsideLoop = (node: Node): boolean => {
+	for (let p = node.parent; p; p = p.parent) {
+		if (
+			p.type === "FunctionDeclaration" ||
+			p.type === "FunctionExpression" ||
+			p.type === "ArrowFunctionExpression" ||
+			p.type === "Program"
+		)
+			return false
+		if (
+			p.type === "ForStatement" ||
+			p.type === "WhileStatement" ||
+			p.type === "DoWhileStatement" ||
+			p.type === "ForInStatement" ||
+			p.type === "ForOfStatement"
+		)
+			return true
+	}
+	return false
+}
+
+const isStaticOneBinding = (
+	binding: Binding | undefined,
+	oneMod: SourceModule
+): boolean => {
+	if (
+		!binding ||
+		binding.scope !== oneMod.scopes.root ||
+		binding.writes.length ||
+		(binding.kind !== "const" && binding.kind !== "function")
+	)
+		return false
+	if (
+		binding.declaration.type === "VariableDeclarator" &&
+		binding.declaration.init?.type === "Identifier"
+	) {
+		const target = oneMod.scopes.byId.get(binding.declaration.init)?.binding
+		if (
+			target?.kind === "import" &&
+			importSourceOf(target) !== "arktype/runtime"
+		)
+			return false
+	}
+	return true
+}
+
+const resolveFnInOne = (
+	fnNode: Node,
+	mod: SourceModule,
+	oneMod: SourceModule,
+	oneSpec: string | undefined
+): string | undefined => {
+	const isMember =
+		fnNode.type === "MemberExpression" &&
+		!fnNode.computed &&
+		fnNode.property.type === "Identifier"
+	const id =
+		fnNode.type === "Identifier" ? fnNode
+		: isMember && fnNode.object.type === "Identifier" ? fnNode.object
+		: undefined
+	if (!id) return
+	const binding = mod.scopes.byId.get(id)?.binding
+	if (!binding) return
+	if (oneSpec === undefined) {
+		return isStaticOneBinding(binding, oneMod) ?
+				mod.source.slice(fnNode.start, fnNode.end)
+			:	undefined
+	}
+	if (importSourceOf(binding) !== oneSpec || isNamespaceImport(binding)) return
+	const exported = oneMod.scopes.exportsByName[importedNameOf(binding)]
+	if (
+		exported?.kind !== "binding" ||
+		!isStaticOneBinding(exported.binding, oneMod)
+	)
+		return
+	return isMember ?
+			`${exported.binding.name}.${(fnNode as MemberExpression & { property: { name: string } }).property.name}`
+		:	exported.binding.name
+}
+
+const collectFailsInCalls = (
+	mod: SourceModule,
+	oneMod: SourceModule,
+	oneSpec: string | undefined
+): FailsInCall[] => {
+	const { scopes, source } = mod
+	const runtimeNs = new Set<string>()
+	const failsInLocals = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (importSourceOf(binding) !== "arktype/runtime") continue
+		if (isNamespaceImport(binding)) runtimeNs.add(binding.name)
+		else if (importedNameOf(binding) === "failsIn")
+			failsInLocals.add(binding.name)
+	}
+	if (!runtimeNs.size && !failsInLocals.size) return []
+	const calls: FailsInCall[] = []
+	walk(mod.program, node => {
+		if (node.type !== "CallExpression" || node.arguments.length < 4) return true
+		const { callee } = node
+		const isNsCall =
+			callee.type === "MemberExpression" &&
+			!callee.computed &&
+			callee.object.type === "Identifier" &&
+			runtimeNs.has(callee.object.name) &&
+			callee.property.type === "Identifier" &&
+			callee.property.name === "failsIn" &&
+			scopes.byId.get(callee.object)?.binding?.scope === scopes.root
+		const isDirectCall =
+			callee.type === "Identifier" &&
+			failsInLocals.has(callee.name) &&
+			scopes.byId.get(callee)?.binding?.scope === scopes.root
+		if (!isNsCall && !isDirectCall) return true
+		const [ctxNode, fnNode, dataNode, keyNode] = node.arguments
+		if (ctxNode.type !== "Identifier") return true
+		const parent = node.parent
+		const parentNegated =
+			parent?.type === "UnaryExpression" &&
+			parent.operator === "!" &&
+			parent.argument === node
+		const lastArg = node.arguments[node.arguments.length - 1]
+		const fnCode = source.slice(fnNode.start, fnNode.end)
+		const rawDataCode = source.slice(dataNode.start, dataNode.end)
+		calls.push({
+			call: node,
+			ctxName: ctxNode.name,
+			fnCode,
+			fnCallTarget: isCalleeAtom(fnNode) ? fnCode : `(${fnCode})`,
+			dataCode: isCalleeAtom(dataNode) ? rawDataCode : `(${rawDataCode})`,
+			keyNode,
+			argsFromData: source.slice(dataNode.start, lastArg.end),
+			argsFromFn: source.slice(fnNode.start, lastArg.end),
+			inLoop: isInsideLoop(node),
+			parentNegated,
+			replaceStart: parentNegated ? parent!.start : node.start,
+			replaceEnd: parentNegated ? parent!.end : node.end,
+			resolvedOneFn: resolveFnInOne(fnNode, mod, oneMod, oneSpec)
+		})
+		return false
+	})
+	return calls
+}
+
+const inlineFailsInCall = (
+	edits: MagicString,
+	source: string,
+	call: FailsInCall
+): void => {
+	const propRead = propReadCodeOf(source, call.dataCode, call.keyNode)
+	edits.overwrite(
+		call.replaceStart,
+		call.replaceEnd,
+		call.parentNegated ?
+			`(${call.ctxName}?._e ? !${call.ctxName}._k(${call.argsFromFn}) : ${call.fnCallTarget}(${propRead}))`
+		:	`(${call.ctxName}?._e ? ${call.ctxName}._k(${call.argsFromFn}) : !${call.fnCallTarget}(${propRead}))`
+	)
+}
+
+type FunctionNode = ArrowFunctionExpression | Function
+
+const isFunctionNode = (node: Node): node is FunctionNode =>
+	node.type === "ArrowFunctionExpression" ||
+	node.type === "FunctionExpression" ||
+	node.type === "FunctionDeclaration"
+
+const enclosingFunctionOf = (node: Node): FunctionNode | undefined => {
+	for (let p = node.parent; p; p = p.parent) if (isFunctionNode(p)) return p
+}
+
+const readsKeyBefore = (fn: Node, data: string, end: number): boolean => {
+	let reads = false
+	walk(fn, node => {
+		if (reads || node.start >= end || (node !== fn && isFunctionNode(node)))
+			return false
+		reads =
+			(node.type === "MemberExpression" &&
+				node.object.type === "Identifier" &&
+				node.object.name === data) ||
+			(node.type === "BinaryExpression" &&
+				node.operator === "in" &&
+				node.right.type === "Identifier" &&
+				node.right.name === data)
+		return !reads
+	})
+	return reads
+}
+
+const isObjectCheck = (node: Node, data: string): boolean =>
+	node.type === "BinaryExpression" &&
+	node.operator === "===" &&
+	node.left.type === "CallExpression" &&
+	node.left.callee.type === "Identifier" &&
+	node.left.callee.name === "Object" &&
+	node.left.arguments.length === 1 &&
+	node.left.arguments[0].type === "Identifier" &&
+	node.left.arguments[0].name === data &&
+	node.right.type === "Identifier" &&
+	node.right.name === data
+
+const returnsUnlessObjectBefore = (
+	fn: FunctionNode,
+	data: string,
+	end: number
+): boolean =>
+	fn.body?.type === "BlockStatement" &&
+	fn.body.body.some(
+		statement =>
+			statement.end <= end &&
+			statement.type === "IfStatement" &&
+			!statement.alternate &&
+			statement.test.type === "UnaryExpression" &&
+			statement.test.operator === "!" &&
+			isObjectCheck(statement.test.argument, data) &&
+			(statement.consequent.type === "ReturnStatement" ||
+				(statement.consequent.type === "BlockStatement" &&
+					statement.consequent.body[statement.consequent.body.length - 1]
+						?.type === "ReturnStatement"))
+	)
+
+const minPrimedCalls = 2
+
+const primedCallsOf = (dispatched: FailsInCall[]): Set<FailsInCall> => {
+	const callsByData = new Map<FunctionNode, Map<string, FailsInCall[]>>()
+	for (const call of dispatched) {
+		const data = call.call.arguments[2]
+		const fn = enclosingFunctionOf(call.call)
+		if (data.type !== "Identifier" || !fn) continue
+		const byData = callsByData.get(fn) ?? new Map<string, FailsInCall[]>()
+		callsByData.set(fn, byData)
+		byData.set(data.name, [...(byData.get(data.name) ?? []), call])
+	}
+	const primed = new Set<FailsInCall>()
+	for (const [fn, byData] of callsByData) {
+		for (const [data, calls] of byData) {
+			const [first] = calls
+			if (
+				calls.length >= minPrimedCalls &&
+				first.keyNode.type === "Literal" &&
+				returnsUnlessObjectBefore(fn, data, first.replaceStart) &&
+				!readsKeyBefore(fn, data, first.replaceStart)
+			)
+				primed.add(first)
+		}
+	}
+	return primed
+}
+
+const optimizeOneFailsIn = (oneSpec: string, linked: LinkedBundle): void => {
+	const oneCode = linked.modules[oneSpec]
+	if (!oneCode) return
+	const oneMod = new SourceModule("one.js", oneCode, "one.js")
+	if (oneMod.parseErrors.length) return
+	const oneCalls = collectFailsInCalls(oneMod, oneMod, undefined)
+	const siteMods = new Map<
+		string,
+		{ mod: SourceModule; calls: FailsInCall[] }
+	>()
+	let totalCalls = oneCalls.length
+	for (const [id, site] of Object.entries(linked.sites)) {
+		if (!site.code.includes("failsIn")) continue
+		const mod = new SourceModule(id, site.code, id)
+		if (mod.parseErrors.length) continue
+		const calls = collectFailsInCalls(mod, oneMod, oneSpec)
+		if (calls.length) {
+			siteMods.set(id, { mod, calls })
+			totalCalls += calls.length
+		}
+	}
+	if (!totalCalls) return
+
+	const inlineOnly = totalCalls <= maxInlineFailsInCalls
+	const callGroups = [
+		oneCalls,
+		...[...siteMods.values()].map(entry => entry.calls)
+	]
+	const dispatches = (
+		call: FailsInCall
+	): call is FailsInCall & {
+		resolvedOneFn: string
+	} => !inlineOnly && !call.inLoop && call.resolvedOneFn !== undefined
+	const primed = primedCallsOf(callGroups.flat().filter(dispatches))
+
+	const fnCounts = new Map<string, number>()
+	if (!inlineOnly) {
+		for (const calls of callGroups) {
+			for (const call of calls) {
+				if (dispatches(call)) {
+					fnCounts.set(
+						call.resolvedOneFn,
+						(fnCounts.get(call.resolvedOneFn) ?? 0) + 1
+					)
+				}
+			}
+		}
+	}
+	const uniqueFns = [...fnCounts.keys()].sort(
+		(a, b) => fnCounts.get(b)! - fnCounts.get(a)!
+	)
+	const fnIndex = new Map(uniqueFns.map((fn, idx) => [fn, idx]))
+
+	const freeIdent = (base: string, text: string): string => {
+		let candidate = base
+		for (
+			let i = 0;
+			new RegExp(
+				`(?<![\\w$])${candidate.replace(/\$/g, "\\$")}(?![\\w$])`
+			).test(text);
+			i++
+		)
+			candidate = `${base}${i}`
+		return candidate
+	}
+	const fkName = freeIdent("_$fk", oneCode)
+
+	const rewriteCalls = (
+		calls: FailsInCall[],
+		edits: MagicString,
+		source: string,
+		calleeName: string
+	): void => {
+		for (const call of calls) {
+			if (!dispatches(call)) {
+				inlineFailsInCall(edits, source, call)
+				continue
+			}
+			const idx = fnIndex.get(call.resolvedOneFn)!
+			const dispatched = `${call.parentNegated ? "" : "!"}${calleeName}[${idx}](${call.ctxName}, ${call.argsFromData})`
+			edits.overwrite(
+				call.replaceStart,
+				call.replaceEnd,
+				primed.has(call) ?
+					`(${source.slice(call.keyNode.start, call.keyNode.end)} in ${call.dataCode}, ${dispatched})`
+				:	dispatched
+			)
+		}
+	}
+
+	const oneEdits = new MagicString(oneCode)
+	rewriteCalls(oneCalls, oneEdits, oneCode, fkName)
+
+	const siteUpdates = new Map<
+		string,
+		{
+			mod: SourceModule
+			edits: MagicString
+			localFk: string | undefined
+		}
+	>()
+	let usedInSites = false
+	for (const [id, { mod, calls }] of siteMods) {
+		const edits = new MagicString(mod.source)
+		const localFk =
+			calls.some(dispatches) ? freeIdent(fkName, mod.source) : undefined
+		if (localFk) usedInSites = true
+		rewriteCalls(calls, edits, mod.source, localFk ?? fkName)
+		siteUpdates.set(id, { mod, edits, localFk })
+	}
+
+	if (uniqueFns.length) {
+		const helperDecl = `const ${fkName} = [${uniqueFns.join(", ")}].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))\n`
+		const lastStmt = oneMod.program.body[oneMod.program.body.length - 1]
+		if (lastStmt?.type === "ExportNamedDeclaration" && !lastStmt.source) {
+			oneEdits.prependLeft(lastStmt.start, helperDecl)
+			if (usedInSites) {
+				const lastSpec = lastStmt.specifiers[lastStmt.specifiers.length - 1]
+				if (lastSpec) oneEdits.appendRight(lastSpec.end, `, ${fkName}`)
+				else {
+					oneEdits.overwrite(
+						lastStmt.start,
+						lastStmt.end,
+						`export { ${fkName} }`
+					)
+				}
+			}
+		} else {
+			oneEdits.append(
+				`\n${helperDecl}${usedInSites ? `export { ${fkName} }\n` : ""}`
+			)
+		}
+	}
+
+	if (!oneEdits.hasChanged() && !siteUpdates.size) return
+	const nextOneCode = oneEdits.hasChanged() ? oneEdits.toString() : oneCode
+	const nextSpec =
+		nextOneCode === oneCode ? oneSpec : `~arktype/${hashOf(nextOneCode)}`
+	if (nextSpec !== oneSpec) {
+		delete linked.modules[oneSpec]
+		linked.modules[nextSpec] = nextOneCode
+	} else if (nextOneCode !== oneCode) linked.modules[oneSpec] = nextOneCode
+
+	for (const [id, site] of Object.entries(linked.sites)) {
+		const update = siteUpdates.get(id)
+		const needsSpecRename = nextSpec !== oneSpec && site.code.includes(oneSpec)
+		if (!update && !needsSpecRename) continue
+		const mod = update?.mod ?? new SourceModule(id, site.code, id)
+		const edits = update?.edits ?? new MagicString(site.code)
+		if (needsSpecRename) {
+			for (const stmt of mod.program.body) {
+				if (
+					stmt.type === "ImportDeclaration" &&
+					stmt.source.value === oneSpec
+				) {
+					edits.overwrite(
+						stmt.source.start,
+						stmt.source.end,
+						JSON.stringify(nextSpec)
+					)
+				}
+			}
+		}
+		if (update?.localFk) {
+			const hasImports = mod.program.body.some(
+				stmt => stmt.type === "ImportDeclaration"
+			)
+			const importText =
+				update.localFk === fkName ?
+					`import { ${fkName} } from ${JSON.stringify(nextSpec)}`
+				:	`import { ${fkName} as ${update.localFk} } from ${JSON.stringify(nextSpec)}`
+			writeImportsAhead(
+				edits,
+				mod.program,
+				hasImports ? `\n${importText}` : importText
+			)
+		}
+		if (!edits.hasChanged()) continue
+		const nextMap = edits.generateMap({ hires: "boundary" })
+		linked.sites[id] = {
+			code: edits.toString(),
+			map:
+				site.map ?
+					({
+						...nextMap,
+						mappings: mapToSource(nextMap, site.map, "").mappings
+					} as SourceMap)
+				:	nextMap
+		}
+	}
+}
+
+const withoutAliases = (module: SourceModule, edits: MagicString): boolean => {
+	const { root } = module.scopes
+	const targets = new Map<string, string>()
+	const statements = new Map<string, Node>()
+	for (const statement of module.program.body) {
+		if (
+			statement.type !== "VariableDeclaration" ||
+			statement.kind !== "const" ||
+			statement.declarations.length !== 1
+		)
+			continue
+		const [{ id, init }] = statement.declarations
+		if (id.type !== "Identifier" || init?.type !== "Identifier") continue
+		const alias = root.bindings[id.name]
+		if (
+			!alias ||
+			alias.writes.length ||
+			root.bindings[init.name] === undefined ||
+			module.scopes.bindingIn(init, init.name) !== root.bindings[init.name]
+		)
+			continue
+		targets.set(id.name, init.name)
+		statements.set(id.name, statement)
+	}
+	const targetOf = (name: string): string => {
+		const seen = new Set<string>()
+		while (targets.has(name) && !seen.has(name)) {
+			seen.add(name)
+			name = targets.get(name)!
+		}
+		return name
+	}
+	const removed: string[] = []
+	for (const name of targets.keys()) {
+		const target = targetOf(name)
+		if (target === name || targets.has(target)) continue
+		const references = root.bindings[name].references
+		if (
+			references.some(
+				({ id, isWrite }) =>
+					isWrite ||
+					module.scopes.bindingIn(id, target) !== root.bindings[target]
+			)
+		)
+			continue
+		removed.push(name)
+	}
+	if (!removed.length) return false
+	const removedStatements = removed.map(name => statements.get(name)!)
+	for (const name of removed) {
+		const target = targetOf(name)
+		for (const { id } of root.bindings[name].references) {
+			if (removedStatements.some(s => s.start <= id.start && id.end <= s.end))
+				continue
+			const parent = id.parent
+			if (parent?.type === "ExportSpecifier") {
+				edits.overwrite(
+					parent.start,
+					parent.end,
+					`${target} as ${exportNameOf(parent.exported)}`
+				)
+			} else {
+				edits.overwrite(
+					id.start,
+					id.end,
+					parent?.type === "Property" && parent.shorthand ?
+						`${name}: ${target}`
+					:	target
+				)
+			}
+		}
+	}
+	for (const statement of removedStatements)
+		edits.remove(statement.start, statement.end)
+	return true
+}
+
 const dedupOneModule = (code: string): string => {
 	code = withCallsOnce(code, minOneModuleCall)
 	const module = new SourceModule("dedup.js", code, "dedup.js")
@@ -457,6 +1021,7 @@ const dedupOneModule = (code: string): string => {
 			changed = true
 		}
 	}
+	if (withoutAliases(module, edits)) changed = true
 	if (changed) {
 		if (hoisted.length) {
 			hoisted.sort((l, r) =>
@@ -944,6 +1509,7 @@ const minOneModuleCall = 32
 
 const containerRuntimeCallees = new Set([
 	"dArr",
+	"dArrU",
 	"dArrT",
 	"dArrF",
 	"dArrL",
@@ -1032,8 +1598,10 @@ const clusterKeyOf = (
 	const rtCall = /^runtime\.([\w$]+)\(/.exec(rhs)
 	if (rtCall) {
 		const callee = rtCall[1]
-		const group = containerRuntimeCallees.has(callee) ? 3 : 2
-		return [group, `${callee}\0${normalizeDeclText(rhs, declared)}`]
+		const normalized = normalizeDeclText(rhs, declared)
+		if (containerRuntimeCallees.has(callee))
+			return [3, `${callee}\0${normalized}`]
+		return [2, `${callee}\0${[...normalized].reverse().join("")}`]
 	}
 	if (
 		rhs.startsWith("function ") ||
@@ -1257,6 +1825,7 @@ const directUnwrapArg: Record<string, number> = {
 	dDef: 2,
 	dDefF: 2,
 	dArr: 0,
+	dArrU: 0,
 	dArrT: 0,
 	dArrF: 0,
 	dArrL: 1,
@@ -2887,11 +3456,16 @@ const declarationsOf = (
 			) {
 				if (statement.source) return
 				for (const specifier of statement.specifiers) {
-					if (
-						exportNameOf(specifier.exported) !== exportNameOf(specifier.local)
-					)
-						return
-					exported.add(exportNameOf(specifier.local))
+					const local = exportNameOf(specifier.local)
+					const name = exportNameOf(specifier.exported)
+					if (name !== local) {
+						if (declared.has(name)) return
+						declared.set(name, {
+							text: `const ${name} = ${local}`,
+							reads: [[local, true]]
+						})
+					}
+					exported.add(name)
 				}
 			} else if (
 				statement.type === "VariableDeclaration" ||
@@ -3054,7 +3628,7 @@ const failArgument = String.raw`(\((?:[^()]|\([^()]*\))*\)|[\w.]+)`
 
 // each way a creator's validator finds the issues of data its Allows rejected
 const foundCall = new RegExp(
-	String.raw`\bruntime\.(foundErrors|applyIssues|dErrors|dApply)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\((runtime\.dAsChecker\()?allows\)?, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
+	String.raw`\bruntime\.(foundErrors|unreadErrors|applyIssues|dErrors|dApply)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\((runtime\.dAsChecker\()?allows\)?, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
 	"g"
 )
 
@@ -3066,32 +3640,23 @@ const applyingDirectErrors =
 
 // the module of a creator taking its root's Allows, itself or in an array
 const creatorModule =
-	/^import \* as runtime from "arktype\/runtime"\n\nconst (create\w+) = \((\[allows]|allows)((?:, \w+(?: = [\w.]+)?)*)\) => {\n([\S\s]*)\n}\n\nexport { \1 }\n$/
+	/^import \* as runtime from "arktype\/runtime"\n\nconst (create\w+) = \((\[allows(?:, , transform)?]|allows(?:, transform)?)((?:, \w+(?: = (?:\[\]|[\w.]+))?)*)\) => {\n([\S\s]*)\n}\n\nexport { \1 }\n$/
 
 interface Creator {
 	specifier: string
 	name: string
-	// how it takes its root's Allows: `allows` or `[allows]`
 	takes: string
-	// its other params, as written after that one
 	rest: string
-	// its body, calling `found` where it finds a root's issues
 	body: string
-	// what it found them with
 	finder: string
-	// whether a Direct creator's valid branch transforms (`allows.t(data)` vs `data`)
-	directValid?: "data" | "t" | undefined
+	directValid?: "data" | "t" | "transform" | undefined
 }
 
-const directValidPattern =
-	/\ballows\(data\) \? (allows\.t\(data\)|data) : (found\(allows, data, [^)]+\))/g
+const directValidPattern = new RegExp(
+	String.raw`\ballows\(data\) \? (allows\.t\(data\)|transform\(data\)|data) : (found\(allows, data, (?:${failArgument.slice(1, -1)})\))`,
+	"g"
+)
 
-// A program's validators are created by a few functions alike but for what
-// finds a root's issues, which depends on whether it runs a narrow and whether
-// one reads its ctx, and for taking its Allows in an array. Each is a dozen
-// lines no minifier shares, so those of one body are written once: the first
-// takes what finds the issues, by default its own, and each other passes it
-// its own. A program with one of them is written as it was
 const withOneCreator = (
 	modules: Record<string, string>
 ): Record<string, string> => {
@@ -3126,7 +3691,10 @@ const withOneCreator = (
 				validMatches.length &&
 				validMatches.every(m => m[1] === validMatches[0][1])
 			) {
-				directValid = validMatches[0][1] === "data" ? "data" : "t"
+				directValid =
+					validMatches[0][1] === "data" ? "data"
+					: validMatches[0][1] === "transform(data)" ? "transform"
+					: "t"
 				body = body.replace(directValidPattern, "allows(data) ? __VALID__ : $2")
 			}
 		}
@@ -3148,28 +3716,36 @@ const withOneCreator = (
 	const runtime = `import * as runtime from "arktype/runtime"\n\n`
 	for (const creators of alike.values()) {
 		if (creators.length < 2) continue
-		// one taking the Allows itself is passed no array made for the call
+		const validModes = new Set(creators.map(c => c.directValid))
+		if (validModes.has("t") && validModes.has("transform")) continue
 		const first =
 			creators.find(creator => creator.takes === "allows") ?? creators[0]
+		const needsTransform =
+			validModes.has("transform") &&
+			validModes.size > 1 &&
+			first.takes === "allows"
 		const others = creators.filter(creator => creator !== first)
-		const validModes = new Set(creators.map(c => c.directValid))
 		const mergedBody =
 			first.directValid === undefined ? first.body
+			: needsTransform ?
+				first.body.replace(/__VALID__/g, "(transform ? transform(data) : data)")
 			: validModes.size > 1 ?
 				`\tconst t = allows.t\n${first.body.replace(/__VALID__/g, "t ? t(data) : data")}`
 			:	first.body.replace(
 					/__VALID__/g,
-					first.directValid === "data" ? "data" : "allows.t(data)"
+					first.directValid === "data" ? "data"
+					: first.directValid === "transform" ? "transform(data)"
+					: "allows.t(data)"
 				)
 		const needsFinder = others.some(other => other.finder !== first.finder)
 		codes[first.specifier] =
-			`${runtime}const ${first.name} = (${first.takes}${first.rest}${needsFinder ? `, found = ${first.finder}` : ""}) => {\n${needsFinder ? mergedBody : mergedBody.replace(/\bfound\(/g, `${first.finder}(`)}\n}\n\nexport { ${first.name} }\n`
-		const passed = `${first.takes}${first.rest.replace(/ = [\w.]+/g, "")}`
+			`${runtime}const ${first.name} = (${first.takes}${first.rest}${needsFinder ? `, found = ${first.finder}` : ""}${needsTransform ? ", transform" : ""}) => {\n${needsFinder ? mergedBody : mergedBody.replace(/\bfound\(/g, `${first.finder}(`)}\n}\n\nexport { ${first.name} }\n`
+		const passed = `${first.takes}${first.rest.replace(/ = (?:\[\]|[\w.]+)/g, "")}`
 		const byVariant = new Map<string, Creator>([
 			[`${first.takes}\n${first.finder}`, first]
 		])
 		for (const other of others) {
-			const { specifier, name, takes, rest, finder } = other
+			const { specifier, name, takes, rest, finder, directValid } = other
 			const variantKey = `${takes}\n${finder}`
 			const prior = byVariant.get(variantKey)
 			if (prior) {
@@ -3177,8 +3753,12 @@ const withOneCreator = (
 					`import { ${prior.name} } from ${JSON.stringify(prior.specifier)}\nconst ${name} = ${prior.name}\n\nexport { ${name} }\n`
 			} else {
 				byVariant.set(variantKey, other)
+				const forwardingRest =
+					needsTransform ? rest.replace(/ = (?:\[\]|[\w.]+)/g, "") : rest
+				const transformArg =
+					needsTransform && directValid === "transform" ? ", transform" : ""
 				codes[specifier] =
-					`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${rest}) => ${first.name}(${passed}${needsFinder ? `, ${finder}` : ""})\n\nexport { ${name} }\n`
+					`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${forwardingRest}) => ${first.name}(${passed}${needsFinder ? `, ${finder}` : ""}${transformArg})\n\nexport { ${name} }\n`
 			}
 		}
 	}
@@ -4156,6 +4736,7 @@ const directMsgFactories = new Set([
 	"dAlike",
 	"dInt",
 	"dArr",
+	"dArrU",
 	"dArrT",
 	"dArrF",
 	"dEls",
@@ -4503,4 +5084,201 @@ export const prefixOf = (source: string, id: string): string => {
 	let prefix = /\.svelte\.\w+$/.test(id) ? "ark$" : "$ark"
 	while (source.includes(prefix)) prefix += "$"
 	return prefix
+}
+
+type WrittenPrototypeTarget = {
+	code: string
+	modules: Record<string, string>
+}
+
+export const unwrapSingleValidatorPrototype = (
+	written: Record<string, WrittenPrototypeTarget>
+): void => {
+	let targetSpec: string | undefined
+	let targetCode: string | undefined
+	const seenModules = new Map<string, string>()
+	const hasProto = (s: string) =>
+		s.includes("runtime.contextualValidatorPrototype") ||
+		s.includes("runtime.validatorPrototype")
+	for (const { code, modules } of Object.values(written)) {
+		if (hasProto(code)) return
+		for (const [specifier, modCode] of Object.entries(modules)) {
+			seenModules.set(specifier, modCode)
+			if (!hasProto(modCode)) continue
+			if (targetSpec && targetSpec !== specifier) return
+			targetSpec = specifier
+			targetCode = modCode
+		}
+	}
+	if (!targetSpec || !targetCode) return
+	const protoRef =
+		targetCode.includes("runtime.contextualValidatorPrototype") ?
+			"runtime.contextualValidatorPrototype"
+		:	"runtime.validatorPrototype"
+	const protoPropName = protoRef.slice("runtime.".length)
+	const parts = targetCode.split(protoRef)
+	if (parts.length !== 2) return
+
+	const mod = new SourceModule(targetSpec, targetCode, targetSpec)
+	if (mod.parseErrors.length) return
+
+	let protoNode: MemberExpression | undefined
+	walk(mod.program, node => {
+		if (
+			node.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			node.object.name === "runtime" &&
+			node.property.type === "Identifier" &&
+			node.property.name === protoPropName
+		) {
+			protoNode = node
+			return false
+		}
+		return true
+	})
+	if (!protoNode) return
+
+	let creatorId: Node | undefined
+	let creatorFn: ArrowFunctionExpression | undefined
+	for (
+		let cur: Node | null | undefined = protoNode.parent;
+		cur;
+		cur = cur.parent
+	) {
+		if (
+			cur.type === "VariableDeclarator" &&
+			cur.parent?.type === "VariableDeclaration" &&
+			cur.parent.parent?.type === "Program" &&
+			cur.id.type === "Identifier" &&
+			cur.init?.type === "ArrowFunctionExpression" &&
+			cur.init.body.type === "BlockStatement"
+		) {
+			creatorId = cur.id
+			creatorFn = cur.init
+			break
+		}
+	}
+	if (!creatorId || !creatorFn || creatorId.type !== "Identifier") return
+	const creatorBinding = mod.scopes.bindingsById.get(creatorId)
+	if (!creatorBinding || creatorBinding.writes.length) return
+
+	const setProtoCall = protoNode.parent
+	if (
+		setProtoCall?.type !== "CallExpression" ||
+		setProtoCall.arguments.length !== 2 ||
+		setProtoCall.arguments[1] !== protoNode
+	)
+		return
+	const valDeclarator = setProtoCall.parent
+	if (
+		valDeclarator?.type !== "VariableDeclarator" ||
+		valDeclarator.id.type !== "Identifier" ||
+		valDeclarator.id.name !== "validator"
+	)
+		return
+	const body = creatorFn.body as { body: Node[] }
+	const lastStmt = body.body[body.body.length - 1]
+	if (lastStmt?.type !== "ReturnStatement") return
+
+	let callCount = 0
+	const exportedNames: string[] = []
+	const countTopLevelCall = (refId: Node): boolean => {
+		const call = refId.parent
+		if (
+			call?.type !== "CallExpression" ||
+			call.callee !== refId ||
+			!isAtTopLevel(call) ||
+			isInsideLoop(call)
+		)
+			return false
+		callCount++
+		return callCount <= 1
+	}
+
+	for (const { id } of creatorBinding.references) {
+		if (id.parent?.type === "ExportSpecifier") {
+			exportedNames.push(exportNameOf(id.parent.exported))
+			continue
+		}
+		if (!countTopLevelCall(id)) return
+	}
+
+	if (exportedNames.length) {
+		const exportedSet = new Set(exportedNames)
+		const inspectConsumers = (
+			sourceName: string,
+			sourceCode: string
+		): boolean => {
+			if (!sourceCode.includes(targetSpec!)) return true
+			const consumer = new SourceModule(sourceName, sourceCode, sourceName)
+			if (consumer.parseErrors.length) return false
+			for (const stmt of consumer.program.body) {
+				if (
+					(stmt.type === "ExportNamedDeclaration" ||
+						stmt.type === "ExportAllDeclaration") &&
+					stmt.source?.value === targetSpec
+				)
+					return false
+				if (
+					stmt.type !== "ImportDeclaration" ||
+					stmt.source.value !== targetSpec
+				)
+					continue
+				for (const spec of stmt.specifiers) {
+					if (spec.type !== "ImportSpecifier") return false
+					if (!exportedSet.has(exportNameOf(spec.imported))) continue
+					const binding = consumer.scopes.bindingsById.get(spec.local)
+					if (!binding || binding.writes.length) return false
+					for (const { id } of binding.references)
+						if (!countTopLevelCall(id)) return false
+				}
+			}
+			return true
+		}
+		for (const [specifier, modCode] of seenModules) {
+			if (specifier !== targetSpec && !inspectConsumers(specifier, modCode))
+				return
+		}
+		for (const [id, site] of Object.entries(written))
+			if (!inspectConsumers(id, site.code)) return
+	}
+
+	if (callCount !== 1) return
+
+	const firstArg = setProtoCall.arguments[0]
+	const isPiped =
+		firstArg.type !== "ArrowFunctionExpression" ||
+		(firstArg.params[1]?.type === "Identifier" &&
+			firstArg.params[1].name === "pipedFromCtx")
+	const assertion =
+		isPiped ?
+			"(data, pipedFromCtx) => validator(data, pipedFromCtx, errors => errors.throw())"
+		:	"data => validator(data, undefined, errors => errors.throw())"
+	const lineStart = targetCode.lastIndexOf("\n", lastStmt.start - 1) + 1
+	const indent = targetCode.slice(lineStart, lastStmt.start)
+	const edits = new MagicString(targetCode)
+	const validateCall =
+		protoRef === "runtime.contextualValidatorPrototype" ?
+			"(input, options) => runtime.standardValidated(validator, input, options)"
+		:	"input => runtime.standardResultOf(validator(input, undefined, null))"
+	const withContextCall =
+		protoRef === "runtime.contextualValidatorPrototype" ?
+			"context => runtime.withContextOf(validator, context)"
+		:	"() => validator"
+	edits.overwrite(protoNode.start, protoNode.end, "runtime.validatorMethods")
+	edits.appendLeft(
+		lastStmt.start,
+		`validator.assert = ${assertion}\n` +
+			`${indent}validator["~standard"] = {\n` +
+			`${indent}\tvendor: "arktype",\n` +
+			`${indent}\tversion: 1,\n` +
+			`${indent}\tvalidate: ${validateCall}\n` +
+			`${indent}}\n` +
+			`${indent}validator.withContext = ${withContextCall}\n` +
+			indent
+	)
+	const updated = edits.toString()
+	for (const { modules } of Object.values(written))
+		if (targetSpec in modules) modules[targetSpec] = updated
 }

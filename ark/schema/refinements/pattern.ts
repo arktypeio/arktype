@@ -4,7 +4,9 @@ import {
 	ipv6Matcher,
 	isEmail,
 	isIpv4,
+	isIpv4Compact,
 	isIpv6,
+	isIpv6Compact,
 	isIso8601,
 	isIso8601Compact,
 	isIso8601Date,
@@ -12,6 +14,7 @@ import {
 	iso8601DateMatcher,
 	iso8601Matcher,
 	isUuid,
+	isUuidCompact,
 	isWellFormedInteger,
 	numericStringMatcher,
 	throwParseError,
@@ -89,15 +92,16 @@ const testsByExpression: { [expression: string]: (s: string) => boolean } = {
 }
 
 // patterns a size build tests by a function: smaller than their RE2-safe
-// RegExp, or, as isUuid, a little larger (~25B gzipped) and much faster (a
-// length rejecting most strings, 10 -> 3ns, and its classes written out, 34 ->
-// 15ns). isIpv4 and isIpv6 aren't: ~1kB minified more than their RegExps,
-// past the size bench's saas app's budget, which reads string.ip
+// RegExp or faster within budget (isIpv4Compact ~270 B beats ipv4Matcher on both
+// valid and invalid; isUuidCompact saves ~100 B via /i; isIpv6Compact saves ~15 B
+// over ipv6Matcher while cutting invalid cost ~7x)
 const shortestTestsByExpression: {
 	[expression: string]: (s: string) => boolean
 } = {
 	[`${iso8601Matcher}`]: isIso8601Compact,
-	[`${uuidMatcher}`]: isUuid
+	[`${uuidMatcher}`]: isUuidCompact,
+	[`${ipv4Matcher}`]: isIpv4Compact,
+	[`${ipv6Matcher}`]: isIpv6Compact
 }
 
 export const hasFastPatternTest = (
@@ -266,7 +270,8 @@ export class PatternNode extends InternalPrimitiveConstraint<Pattern.Declaration
 		...args: ConstructorParameters<typeof InternalPrimitiveConstraint>
 	) {
 		super(...args)
-		this.costly = true
+		if (fixedAsciiCond(this.rule, this.flags, "_") === undefined)
+			this.costly = true
 	}
 
 	readonly instance: RegExp = regexOf(this.rule, this.flags)

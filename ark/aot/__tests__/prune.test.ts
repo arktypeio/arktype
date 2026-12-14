@@ -1506,8 +1506,9 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
-				deletesKeys: false,
-				rejectsKeys: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
@@ -1516,7 +1517,7 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 			attest(
@@ -1537,8 +1538,9 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
-				deletesKeys: false,
-				rejectsKeys: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
@@ -1547,7 +1549,7 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 		})
@@ -1571,8 +1573,9 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
-				deletesKeys: false,
-				rejectsKeys: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: true,
 				readsIssues: true,
 				readsSummary: true,
@@ -1587,9 +1590,10 @@ o.run()`
 		})
 
 		describe("of what checkers hold", () => {
-			// enough that checkers repay the runtime they read
+			// enough that checkers repay the runtime they read: past the 256 modules a
+			// build weighs compiled code below
 			const repaying = Array.from(
-				{ length: 30 },
+				{ length: 90 },
 				(_, i) =>
 					`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}" })`
 			).join("\n")
@@ -1666,8 +1670,9 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
-				deletesKeys: false,
-				rejectsKeys: true,
+				reportsUndeclared: true,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
@@ -1676,7 +1681,7 @@ o.run()`
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 		})
@@ -4331,11 +4336,12 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 		})
 
 		it("shares what a program of many chunks writes often before writing a unit into the site reading it once", async () => {
-			// twenty-four pages, each loaded by import() as a chunk of its own, of a
-			// Type of eight non-empty strings and one optional: enough to be
-			// written as Direct checkers
+			// forty-eight pages, each loaded by import() as a chunk of its own, of a
+			// Type of eight non-empty strings and one optional: too many modules
+			// to weigh writing compiled, so written as Direct checkers. At
+			// twenty-four, compiled gzipped 21% smaller, chunk by chunk
 			const files: Record<string, string> = { "/main.ts": "" }
-			for (let i = 0; i < 24; i++) {
+			for (let i = 0; i < 48; i++) {
 				const keys = Array.from(
 					{ length: 8 },
 					(_, k) => `k${i}_${k}: "string > 0"`
@@ -4366,6 +4372,247 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 				'// ~arktype/#1-#2\nimport { precompiledForArktype_$version as precompiledForArktype_$version } from "arktype/runtime"\nimport { #0 as #0 } from "~arktype/#4-#5"\n() => precompiledForArktype_$version;\nexport { #0 }',
 				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.emptyMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
 			])
+		})
+
+		it("specializes failsIn in one-chunk size builds (inlines <= 3 or loops, dispatches hotter targets via _$fk[0..])", () => {
+			const makeOne = (
+				calls: string
+			) => `import * as runtime from "arktype/runtime"
+
+const isStr = data => typeof data === "string"
+const isNum = data => typeof data === "number"
+
+const check = (data, ctx) => ${calls}
+
+export { isStr, isNum, check }
+`
+			const inlined = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { check, isStr } from "~arktype/a"
+import * as runtime from "arktype/runtime"
+
+export const top = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "kebab-key", "a string") && check(data, ctx)
+`
+					}
+				},
+				{
+					"~arktype/a": makeOne(
+						`!runtime.failsIn(ctx, isStr, data, "name", "a string") && runtime.failsIn(ctx, isNum, data, "bad", "a number")`
+					)
+				},
+				{ isOneChunk: true }
+			)!
+			const inlinedOne = Object.values(inlined.modules)[0]
+			attest(inlinedOne.includes("_$fk")).equals(false)
+			attest(inlinedOne.includes("failsIn")).equals(false)
+			attest(
+				inlinedOne.includes(
+					'ctx?._e ? !ctx._k(isStr, data, "name", "a string") : isStr(data.name)'
+				)
+			).equals(true)
+			attest(
+				inlinedOne.includes(
+					'ctx?._e ? ctx._k(isNum, data, "bad", "a number") : !isNum(data.bad)'
+				)
+			).equals(true)
+			attest(
+				inlined.sites["/main.ts"].code.includes('data["kebab-key"]')
+			).equals(true)
+
+			const dispatched = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { check, isStr } from "~arktype/a"
+import * as runtime from "arktype/runtime"
+
+export const top = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "d", "a string") && check(data, ctx)
+`
+					}
+				},
+				{
+					"~arktype/a": makeOne(
+						`!runtime.failsIn(ctx, isNum, data, "a", "a number") && !runtime.failsIn(ctx, isStr, data, "b", "a string") && !runtime.failsIn(ctx, isStr, data, "c", "a string") && (() => { for (let i = 0; i < 1; i++) if (runtime.failsIn(ctx, isNum, data, i)) return false; return true })()`
+					)
+				},
+				{ isOneChunk: true }
+			)!
+			const dispatchedOne = Object.values(dispatched.modules)[0]
+			attest(
+				dispatchedOne.includes(
+					"const _$fk = [isStr, isNum].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))"
+				)
+			).equals(true)
+			attest(
+				dispatchedOne.includes('_$fk[0](ctx, data, "b", "a string")')
+			).equals(true)
+			attest(
+				dispatchedOne.includes('_$fk[1](ctx, data, "a", "a number")')
+			).equals(true)
+			attest(
+				dispatchedOne.includes(
+					"ctx?._e ? ctx._k(isNum, data, i) : !isNum(data[i])"
+				)
+			).equals(true)
+			attest(
+				dispatched.sites["/main.ts"].code.includes("_$fk[0](ctx, data,")
+			).equals(true)
+		})
+
+		it("asks an object for its first dispatched key ahead of its dispatched calls", () => {
+			const linked = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { object, branch, discriminated } from "~arktype/a"\n\nexport const all = [object, branch, discriminated]\n`
+					}
+				},
+				{
+					"~arktype/a": `import * as runtime from "arktype/runtime"
+
+const isStr = data => typeof data === "string"
+const isNum = data => typeof data === "number"
+
+// returns unless data is an object, then reads its keys only by dispatched calls
+const object = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return !runtime.failsIn(ctx, isStr, data, "a", "a string") && !runtime.failsIn(ctx, isNum, data, "b", "a number")
+}
+
+// a union's branch, whose caller checked data is an object
+const branch = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "c", "a string") && !runtime.failsIn(ctx, isNum, data, "d", "a number")
+
+// reads data.kind itself before its first dispatched call
+const discriminated = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return data.kind === "x" && !runtime.failsIn(ctx, isStr, data, "e", "a string") && !runtime.failsIn(ctx, isNum, data, "f", "a number")
+}
+
+export { object, branch, discriminated }
+`
+				},
+				{ isOneChunk: true }
+			)!
+			attest(Object.values(linked.modules)[0])
+				.snap(`import * as runtime from "arktype/runtime"
+const branch = (data, ctx) => _$fk[0](ctx, data, "c", "a string") && _$fk[1](ctx, data, "d", "a number")
+const object = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return ("a" in data, _$fk[0](ctx, data, "a", "a string")) && _$fk[1](ctx, data, "b", "a number")
+}
+const discriminated = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return data.kind === "x" && _$fk[0](ctx, data, "e", "a string") && _$fk[1](ctx, data, "f", "a number")
+}
+const isNum = data => typeof data === "number"
+const isStr = data => typeof data === "string"
+const _$fk = [isStr, isNum].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))
+export { object, branch, discriminated }`)
+		})
+
+		it("shares unreadErrors plain and transform creators alike", () => {
+			const creatorSrc = (name: string, takes: string, valid: string) =>
+				`import * as runtime from "arktype/runtime"
+
+const ${name} = (${takes}, meta = runtime.unfrozenMeta) => {
+	const validator = (data, pipedFromCtx, onFail) => allows(data) ? ${valid} : runtime.unreadErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))
+	validator.meta = meta
+	return validator
+}
+
+export { ${name} }
+`
+			const linked = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { aAllows } from "~arktype/a"
+import { createPlain } from "~arktype/createPlain"
+import { createTransform } from "~arktype/createTransform"
+export const A = /* @__PURE__ */ createPlain(aAllows)
+export const B = /* @__PURE__ */ createTransform(aAllows, d => d)
+`
+					}
+				},
+				{
+					...units,
+					"~arktype/createPlain": creatorSrc("createPlain", "allows", "data"),
+					"~arktype/createTransform": creatorSrc(
+						"createTransform",
+						"allows, transform",
+						"transform(data)"
+					)
+				},
+				{ sharesCreators: true }
+			)!
+			const joined = Object.values(linked.modules).join("\n")
+			attest(joined.includes("(transform ? transform(data) : data)")).equals(
+				true
+			)
+			attest(
+				joined.includes(
+					"const createTransform = (allows, transform, meta) => createPlain(allows, meta, transform)"
+				)
+			).equals(true)
+		})
+
+		it("shares Direct creators failing with a name, one returning data and one its transform", () => {
+			const creatorSrc = (name: string, valid: string) =>
+				`import * as runtime from "arktype/runtime"
+
+const ${name} = (allows) => {
+	const validator = (data, _, onFail) => allows(data) ? ${valid} : runtime.dErrors(allows, data, onFail)
+	validator._ = allows
+	return validator
+}
+
+export { ${name} }
+`
+			const sites = {
+				"/main.ts": {
+					source: "export {}",
+					code: `import { aAllows } from "~arktype/a"
+import { createPlain } from "~arktype/createPlain"
+import { createMorphed } from "~arktype/createMorphed"
+export const A = /* @__PURE__ */ createPlain(aAllows)
+export const B = /* @__PURE__ */ createMorphed(aAllows)
+`
+				}
+			}
+			const creators = {
+				...units,
+				"~arktype/createPlain": creatorSrc("createPlain", "data"),
+				"~arktype/createMorphed": creatorSrc("createMorphed", "allows.t(data)")
+			}
+			const linked = linkBundle(sites, creators, { sharesCreators: true })!
+			const joined = Object.values(linked.modules).join("\n")
+			attest(joined.match(/^const create\w+ = .*$/gm)?.sort()).snap([
+				"const createMorphed = (allows) => {",
+				"const createPlain = createMorphed"
+			])
+			attest(
+				joined.includes(
+					"allows(data) ? t ? t(data) : data : runtime.dErrors(allows, data, onFail)"
+				)
+			).equals(true)
+			const one = Object.values(
+				linkBundle(sites, creators, { sharesCreators: true, isOneChunk: true })!
+					.modules
+			).join("\n")
+			attest(one.match(/^const create\w+ = .*$/gm)).snap([
+				"const createMorphed = (allows) => {"
+			])
+			attest(one.includes("createMorphed as createPlain")).equals(true)
 		})
 	})
 

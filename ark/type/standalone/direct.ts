@@ -56,6 +56,7 @@ import { isKeyword, raisesNothing } from "./sites.ts"
 
 export interface DirectCompiler extends CombinatorCompiler {
 	bridgeRefToId(id: string, missDesc?: string): string
+	readonly cachesUnboundedArrays?: boolean
 }
 
 const constantDirectChecks: Record<string, keyof typeof runtime> = {
@@ -774,6 +775,25 @@ const inlineArrayOf = (
 	return { element, rules: writeRules(rules) }
 }
 
+// whether direct roots use >= 3 distinct unbounded non-transform element checks,
+// where sharing one dAr call turns polymorphic across array fields
+export const hasPolymorphicUnboundedArrays = (
+	roots: readonly BaseRoot[]
+): boolean => {
+	const elementIds = new Set<string>()
+	for (const root of roots) {
+		if (!isDirect(root)) continue
+		for (const node of root.selectReferences(ref => ref.is("required"))) {
+			const prop = node as Prop.Node
+			const arr = inlineArrayOf(prop.value, false)
+			if (!arr || arr.rules.some(r => r !== undefined)) continue
+			elementIds.add(arr.element.id)
+			if (elementIds.size >= 3) return true
+		}
+	}
+	return false
+}
+
 const formatInlineArgs = (...args: (string | undefined)[]): string => {
 	while (args.length && args[args.length - 1] === undefined) args.pop()
 	return args.map(arg => arg ?? "void 0").join(", ")
@@ -850,7 +870,12 @@ const writeDirectProp = (
 		if (narrow) return writeInlineNarrowCall(js, read, narrow)
 		if (!said && !deletes) {
 			const arr = inlineArrayOf(prop.value, recordable)
-			if (arr) {
+			if (
+				arr &&
+				(!js.cachesUnboundedArrays ||
+					arr.rules.some(r => r !== undefined) ||
+					arr.element.tfs)
+			) {
 				reachRootsOf(js, arr.element)
 				const elRef = readDirectHot(js, arr.element)
 				return arr.rules.some(r => r !== undefined) ?
@@ -925,7 +950,7 @@ const writeFusedPropRead = (
 		if (isDirectChildStripArr(val)) {
 			const ref = readDirectHot(js, val)
 			const tmp = `_${target.replace(/\W/g, "")}`
-			return `const ${tmp} = ${read}; if (!Array.isArray(${tmp}) || Object.getPrototypeOf(${tmp}) !== Array.prototype || !${ref}(${tmp})) return runtime.dDis; ${prefix}${target} = Array.prototype.slice.call(${tmp});`
+			return `const ${tmp} = ${read}; if (!Array.isArray(${tmp}) || (${tmp}.length, Object.getPrototypeOf(${tmp}) !== Array.prototype) || !${ref}(${tmp})) return runtime.dDis; ${prefix}${target} = Array.prototype.slice.call(${tmp});`
 		}
 		return `${prefix}${target} = ${fusedChildOf(val)}(${read}); if (${target} === runtime.dDis) return runtime.dDis;`
 	}
@@ -1559,6 +1584,8 @@ const writeDirectShape = (
 		const elRef = readDirectHot(js, element)
 		const deletes = node.structure!.handlesUndeclared === "delete"
 		if (rules[0] === undefined && rules[1] === undefined) {
+			if (js.cachesUnboundedArrays && !element.tfs && !deletes)
+				return writeCall("dArrU", elRef)
 			const loop = `function _$d(d) { if (!Array.isArray(d)) return runtime.dF(d, _$d); for (let i = 0, len = d.length; i < len; i++) if (!${elRef}(d[i])) return runtime.dAt(d, i, ${elRef}); return true }`
 			if (!element.tfs && !deletes) return writeCall("dArrL", loop, elRef)
 			const fusedArr =
