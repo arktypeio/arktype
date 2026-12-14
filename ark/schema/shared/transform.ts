@@ -124,6 +124,20 @@ export const copyOf = (data: object): object => {
 	return data
 }
 
+// declared beside copyOf, which a build writing data keeps with it, so esbuild
+// merges their declarations into one var
+export const setOwnValue = (
+	out: object,
+	k: PropertyKey,
+	value: unknown
+): void => {
+	"use strict"
+	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
+	// or a non-writable data property on a frozen prototype, so define an own value
+	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
+	else out[k as never] = value as never
+}
+
 /**
  * what a union whose branches delete different undeclared keys makes of data
  * more than one of them allows: each transforms it, and a key is kept where
@@ -229,18 +243,6 @@ const joinKept = (data: any, l: any, r: any): unknown => {
 			if (!hasOwn(r, k) && !isDeletableKeyOf(inPlace, k)) delete l[k]
 	}
 	return l
-}
-
-export const setOwnValue = (
-	out: object,
-	k: PropertyKey,
-	value: unknown
-): void => {
-	"use strict"
-	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
-	// or a non-writable data property on a frozen prototype, so define an own value
-	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
-	else out[k as never] = value as never
 }
 
 // keeps data's own key on its copy where the spread skipped it, as a

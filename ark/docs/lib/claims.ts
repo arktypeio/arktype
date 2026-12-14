@@ -108,6 +108,11 @@ export interface BenchmarkChart {
  * with ArkType as its default production build throughout, its instruction
  * counts and size rows measured at 591cc38d7 (each suite's `measured` in
  * leaderboard.json says which).
+ *
+ * "The default build" in the comments below is the build measured then:
+ * optimize: "speed" with lazy: true, which the "fastest" preset sets now that
+ * a build with nothing set writes for size. The benches pass it explicitly,
+ * so the stored numbers stay its, and the copy names it "fastest".
  */
 
 // moltar's typescript-runtime-type-benchmarks, perf instruction counts in
@@ -123,7 +128,7 @@ export interface BenchmarkChart {
 export const speedChart: BenchmarkChart = {
 	title: "Runtime",
 	detail:
-		"moltar's parseSafe benchmark (validate, removing undeclared keys), run by us on Node 24, ArkType precompiled with the default options. Precompiled ArkType isn't in moltar's published results yet.",
+		"moltar's parseSafe benchmark (validate, removing undeclared keys), run by us on Node 24, ArkType precompiled with the \"fastest\" preset. Precompiled ArkType isn't in moltar's published results yet.",
 	unit: "instructions per call",
 	source: {
 		label: "moltar/typescript-runtime-type-benchmarks",
@@ -165,7 +170,7 @@ const loginBytes = (library: string) => {
 export const sizeChart: BenchmarkChart = {
 	title: "Bundle size",
 	detail:
-		"the login form as valibot.dev writes it, with its messages, bundled by us with bundlejs's esbuild settings; each reports an error for every invalid field. ArkType is precompiled with its default options in a production build. Zod Mini's form is written so it runs: as valibot.dev writes it, it throws at its first parse",
+		"the login form as valibot.dev writes it, with its messages, bundled by us with bundlejs's esbuild settings; each reports an error for every invalid field. ArkType is precompiled with the \"fastest\" preset in a production build. Zod Mini's form is written so it runs: as valibot.dev writes it, it throws at its first parse",
 	unit: "bytes gzipped",
 	source: {
 		label: "the form from valibot.dev's comparison",
@@ -216,7 +221,7 @@ const loginKb = (library: string) => unitText.kilobytes(loginBytes(library))
 const startupChart: BenchmarkChart = {
 	title: "Cold start",
 	detail:
-		"the homepage's login app, each library bundled with esbuild as a production build: instructions from importing the bundle to its first validation, beyond what loading an empty module costs, on Node 24. ArkType is precompiled with the default options",
+		'the homepage\'s login app, each library bundled with esbuild as a production build: instructions from importing the bundle to its first validation, beyond what loading an empty module costs, on Node 24. ArkType is precompiled with the "fastest" preset',
 	unit: "million instructions",
 	source: {
 		label: "the homepage's login app",
@@ -443,7 +448,7 @@ const ruleNote =
 	"Each category averages the largest set of results that ArkType, Zod and three more named libraries all ran, in the unit they measure, and ranks every library that ran all of them, in plain order."
 
 /** which ArkType every row measures, the same in every category (oneBuild, below, holds it) */
-const buildNote = "ArkType is its default precompiled build in all three."
+const buildNote = 'ArkType is its "fastest" precompiled build in all three.'
 
 /** the startup suites that time creating a schema, which a precompiled build does when it builds */
 const creationOnly = [
@@ -611,10 +616,10 @@ const startupThinnest = Math.min(
 
 const startupAppsText =
 	startsFirst ?
-		`On each of the ${startupApps.length} apps in our startup benchmark, precompiled ArkType's default build ran fewer instructions from import through its first validation than every other library measured on it (${list(startupLibraries)}), by ${percentText(startupThinnest)} or more, in ${fewestRounds === startupRounds ? `all ${startupRounds}` : `at least ${fewestRounds} of ${startupRounds}`} paired runs on Node 24.`
+		`On each of the ${startupApps.length} apps in our startup benchmark, precompiled ArkType's "fastest" build ran fewer instructions from import through its first validation than every other library measured on it (${list(startupLibraries)}), by ${percentText(startupThinnest)} or more, in ${fewestRounds === startupRounds ? `all ${startupRounds}` : `at least ${fewestRounds} of ${startupRounds}`} paired runs on Node 24.`
 	:	{
 			pending:
-				"On each app in our startup benchmark, precompiled ArkType's default build ran fewer instructions from import through its first validation than every other library measured on it."
+				'On each app in our startup benchmark, precompiled ArkType\'s "fastest" build ran fewer instructions from import through its first validation than every other library measured on it.'
 		}
 
 /**
@@ -637,7 +642,7 @@ const appLibraryNames: Record<string, string> = {
 }
 
 const buildNames: Record<Build, string> = {
-	precompiled: "the default build",
+	precompiled: 'the "fastest" build',
 	smallest: 'the "smallest" preset'
 }
 
@@ -699,7 +704,7 @@ const appSpeedSweep = sweepOf(generatedRows, "precompiled", "hot")
 // nanoseconds per call on a shared machine, so read as ratios: at 19a959e8a
 // the closest was z.compile at 92 Types with narrows, 1.68x
 const appSpeedText = () =>
-	`${appScope}, the default build validated faster on ${appSpeedSweep.lost.length ? `${appSpeedSweep.won.length} of ${generatedRows.length}` : "every one"} than every other library measured on it (${appRivalsText})${appSpeedSweep.lost.length ? `, though not on ${appsText(appSpeedSweep.lost)}` : ""}, by ${timesText(1 / (1 - appSpeedSweep.thinnest))} or more: nanoseconds per call over ${scoreboard.rounds} paired runs on a shared machine, p ≤ ${appSpeedSweep.p.toFixed(3)}.`
+	`${appScope}, the "fastest" build validated faster on ${appSpeedSweep.lost.length ? `${appSpeedSweep.won.length} of ${generatedRows.length}` : "every one"} than every other library measured on it (${appRivalsText})${appSpeedSweep.lost.length ? `, though not on ${appsText(appSpeedSweep.lost)}` : ""}, by ${timesText(1 / (1 - appSpeedSweep.thinnest))} or more: nanoseconds per call over ${scoreboard.rounds} paired runs on a shared machine, p ≤ ${appSpeedSweep.p.toFixed(3)}.`
 
 const appStartupSweep = bestSweepOf(generatedRows, "first")
 
@@ -712,7 +717,7 @@ const nextRows = generatedRows.filter(row => row.host === "turbopack")
 const appStartupText = () => {
 	const { build, lost } = appStartupSweep
 	const fastest = sweepOf(generatedRows, "precompiled", "first")
-	return `From import through its first validation, ${buildNames[build]} ran fewer instructions than every other library on ${coverageText(appStartupSweep)}${lost.length ? `, not on ${appsText(lost)}` : ""}, by ${percentText(thinnestAmong(appStartupSweep, "first", bundledRows))} or more through ${list([...new Set(bundledRows.map(row => hostNames[row.host]))])}${nextRows.some(row => !lost.includes(row)) ? ` and by ${percentText(thinnestAmong(appStartupSweep, "first", nextRows))} or more on Turbopack, where Next's own startup is in every count` : ""}, p ≤ ${appStartupSweep.p.toFixed(3)}${build === "smallest" ? `; the default build did on ${fastest.won.length} of them` : ""}.`
+	return `From import through its first validation, ${buildNames[build]} ran fewer instructions than every other library on ${coverageText(appStartupSweep)}${lost.length ? `, not on ${appsText(lost)}` : ""}, by ${percentText(thinnestAmong(appStartupSweep, "first", bundledRows))} or more through ${list([...new Set(bundledRows.map(row => hostNames[row.host]))])}${nextRows.some(row => !lost.includes(row)) ? ` and by ${percentText(thinnestAmong(appStartupSweep, "first", nextRows))} or more on Turbopack, where Next's own startup is in every count` : ""}, p ≤ ${appStartupSweep.p.toFixed(3)}${build === "smallest" ? `; the "fastest" build did on ${fastest.won.length} of them` : ""}.`
 }
 
 const appSizeSweep = bestSweepOf(generatedRows, "gz")
@@ -737,7 +742,7 @@ const appSizeText = () => {
 		zodRatios.every(ratio => ratio > 1) ?
 			`It shipped less than Zod 4 on every one, by ${timesText(Math.min(...zodRatios))} to ${timesText(Math.max(...zodRatios))}.`
 		:	`It shipped less than Zod 4 on ${zodRatios.filter(ratio => ratio > 1).length} of ${zodRatios.length}.`
-	}${build === "smallest" ? ` The default build, the fastest, shipped ${timesText(Math.min(...defaultRatios))} to ${timesText(Math.max(...defaultRatios))} what "smallest" did.` : ""}`
+	}${build === "smallest" ? ` The "fastest" build shipped ${timesText(Math.min(...defaultRatios))} to ${timesText(Math.max(...defaultRatios))} what "smallest" did.` : ""}`
 }
 
 /** the generated apps' claims, pending with their draft unless the board has every arm of each */
@@ -830,16 +835,16 @@ export const claims = {
 	// z.compile (25/32; 1.6x on valid), while the default build is 2.1x faster
 	// than "smallest" (1.9x on valid)
 	smallestSpeed:
-		'Across our 32-scenario benchmark, "smallest" is 7.8x faster than Zod 4 (8.8x on valid data), 7.6x faster than Valibot (15.8x on valid), 17.4x faster than Zod Mini and 3.4x faster than Zod 4\'s z.compile, while the default build is 2.1x faster than "smallest" (1.9x on valid).',
+		'Across our 32-scenario benchmark, "smallest" is 7.8x faster than Zod 4 (8.8x on valid data), 7.6x faster than Valibot (15.8x on valid), 17.4x faster than Zod Mini and 3.4x faster than Zod 4\'s z.compile, while the "fastest" preset is 2.1x faster than "smallest" (1.9x on valid).',
 	// the homepage's spec rows, each a fragment of a claim below
 	dynamicSpec:
 		"as fast as precompiled on valid data in our runs of schemabenchmarks.dev's benchmark",
 	sizeSpec: whileSmallerThanValibot(
-		"precompiled with its defaults, smaller than Valibot on its own login form, with the form's messages"
+		'precompiled "fastest", smaller than Valibot on its own login form, with the form\'s messages'
 	),
 	// the sentence under the docs' charts
 	chartsSummary: whileSmallerThanValibot(
-		"In our runs of moltar's benchmark, precompiled ArkType is the fastest on parseSafe and assertLoose. Precompiled with its defaults, it reports an error for every invalid field of Valibot's own login form, with the form's messages, in a smaller bundle than Valibot."
+		"In our runs of moltar's benchmark, precompiled ArkType is the fastest on parseSafe and assertLoose. Precompiled \"fastest\", it reports an error for every invalid field of Valibot's own login form, with the form's messages, in a smaller bundle than Valibot."
 	),
 	// the product schema, valid data: 5951.05 instructions each at 20710020e,
 	// 10 reps (6005 vs 6003 at a306152ce); by wall clock at f29b8d153
@@ -850,7 +855,7 @@ export const claims = {
 	// the default build in production against Valibot on leaderboard.json's
 	// login form row, the size chart's two bars: 917 vs 1564 B gz at ba691ac56
 	loginSize: whileSmallerThanValibot(
-		`On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: ${loginKb("ArkType")} kB gzipped against ${loginKb("Valibot")} kB.`
+		`On Valibot's own login form, ArkType's "fastest" build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: ${loginKb("ArkType")} kB gzipped against ${loginKb("Valibot")} kB.`
 	),
 	// moltar strict, dynamic, 2.2.9 to now at 20710020e: assertStrict 3857-4013
 	// -> 348, parseStrict 3835-4199 -> 367 instructions over two runs of 3 reps
@@ -910,7 +915,7 @@ export const claims = {
 	// the wording with the data
 	appSpeed: appClaim(
 		appSpeedText,
-		"On apps we generated of 11 to 1,012 Types, the default build validated faster than every other library measured on them."
+		'On apps we generated of 11 to 1,012 Types, the "fastest" build validated faster than every other library measured on them.'
 	),
 	appStartup: appClaim(
 		appStartupText,
@@ -1145,7 +1150,7 @@ export const categories: Category[] = [
 	{
 		id: "speed",
 		label: "validation",
-		build: "default build",
+		build: '"fastest" build',
 		...standingOf("speed"),
 		versus: [
 			{ name: "Zod", versus: zod },
@@ -1158,7 +1163,7 @@ export const categories: Category[] = [
 	{
 		id: "startup",
 		label: "cold start",
-		build: "default build",
+		build: '"fastest" build',
 		...standingOf("startup"),
 		bars: onBoard(startupChart, averageOf("startup").named.library),
 		unit: "million instructions",
@@ -1169,7 +1174,7 @@ export const categories: Category[] = [
 	{
 		id: "size",
 		label: "bundle size",
-		build: "default build",
+		build: '"fastest" build',
 		...standingOf("size"),
 		standings: shownSize,
 		omits:

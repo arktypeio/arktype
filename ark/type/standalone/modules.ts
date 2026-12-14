@@ -177,11 +177,13 @@ const writeMerged = (
 		}
 	}
 	return {
-		declaration: `const ${rootScope.name} = ${noInlineOf(shortest)}/* @__PURE__ */ (${writeScope(
-			params.length || shortest ? params : ["...$"],
+		declaration: `const ${rootScope.name} = ${noInlineOf(shortest)}/* @__PURE__ */ ${writeScopeCall(
+			params,
+			[...dependencyArgs, ...args.values()],
 			statements,
-			rootScope.returned
-		)})(${[...dependencyArgs, ...args.values()].join(", ")})`,
+			rootScope.returned,
+			shortest
+		)}`,
 		imports
 	}
 }
@@ -219,6 +221,35 @@ export const writeScope = (
 ${statements.join("\n")}
 return [${returned.join(", ")}]
 }`
+
+// a scope's call, passed what it reads. A shortest scope binds them as consts
+// instead: a const, unlike a parameter, is immutable, so V8 folds what it holds
+// into a traversal it inlines and can inline the calls it makes in turn, like
+// dAr's to an element's check
+export const writeScopeCall = (
+	params: string[],
+	args: string[],
+	statements: string[],
+	returned: string[],
+	shortest: boolean
+): string =>
+	shortest ?
+		`(${writeScope(
+			[],
+			params.length ?
+				[
+					`const ${params.map((param, i) => `${param} = ${args[i]}`).join(", ")}`,
+					...statements
+				]
+			:	statements,
+			returned
+		)})()`
+	:	`(${writeScope(
+			// a minifier dissolves a call with no parameters into its caller
+			params.length ? params : ["...$"],
+			statements,
+			returned
+		)})(${args.join(", ")})`
 
 export const writeSections = (sections: string[]): string =>
 	`${sections.filter(section => section).join("\n\n")}\n`

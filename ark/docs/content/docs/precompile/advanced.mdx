@@ -47,6 +47,8 @@ export const Shaped = type(await loadShape())
 
 The marker applies to the statement or expression after it, and what follows it on its line is a reason the build ignores, as in `// @ark-runtime its shape is loaded`. arktype then ships beside `arktype/runtime` for the modules with islands alone. The build fails if an island reads a precompiled validator other than to validate with it, or reaches arktype outside an island, e.g. through a helper in another module. So an island suits a definition that stands alone. For one that composes other Types or calls a helper, like `type({ user: User, role: process.env.ROLE })`, the island would need each of them marked too, and the report of a definition the build can't precompile says so in place of suggesting the marker: `A // @ark-runtime island can't define this one alone, as what it composes is precompiled.` There, move what varies into a narrow or morph, which runs as data is validated, or build with `runtime: "arktype"`. It fails too for a marker that leaves nothing to arktype: one nothing follows, one on code that doesn't use arktype, or one inside a definition the build precompiles. `ark check` leaves islands out of its rate.
 
+An island's errors are arktype's, which errors written for size, by default unless `optimize` is `"speed"`, can't be, so a build with one sets [`optimizeErrors: "speed"`](/docs/precompile/options#optimize-and-optimizeerrors) or builds [`"fastest"`](/docs/precompile/options#presets).
+
 `@ark/fast-check` reads arktype's nodes, so the build requires an island to call it, and resolves its own `arktype` imports to arktype rather than its runtime. Bun and Turbopack replace `arktype` for every importer, so with them, build a program calling it with `runtime: "arktype"`.
 
 [`fromJsonSchema`](/docs/json-schema/from-json-schema) is precompiled like `type` where the build can read its argument, including JSON Schema `"object"` schemas. Keywords that rely on runtime predicates — such as `uniqueItems`, `contains`, `not`, `if`/`then`/`else`, non-disjoint `oneOf`, fractional `multipleOf`, `propertyNames`, `minProperties`/`maxProperties` and `dependentRequired`/`dependentSchemas` — can't be precompiled to a standalone validator yet, so they need a `// @ark-runtime` island or `runtime: "arktype"`.
@@ -205,16 +207,16 @@ What a build writes, and the [options](/docs/precompile/options) that change it.
 
 ### Valid and invalid data
 
-The default build writes two functions for each Type: a check returning whether data is valid, and a pass finding its issues, which a validator runs only for data the check rejects. Valid data costs only the check. For most Types without a narrow or morph, the pass runs once the errors' `issues` or `summary` is [first read](/docs/errors#arkerrors), so invalid data costs little more than its check until then. A build that writes its errors for size finds them as it validates.
+A build with errors written for speed, as `ark emit` and [`"fastest"`](/docs/precompile/options#presets) write them, writes two functions for each Type: a check returning whether data is valid, and a pass finding its issues, which a validator runs only for data the check rejects. Valid data costs only the check. For most Types without a narrow or morph, the pass runs once the errors' `issues` or `summary` is [first read](/docs/errors#arkerrors), so invalid data costs little more than its check until then. A build that writes its errors for size, as by default, finds them as it validates.
 
-| Option                                                                           | Saves                                                                   | Costs                                                   |
-| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------- |
-| [`preset: "smallest"`](/docs/precompile/options#choosing-smallest)               | bytes, more the more Types a bundle holds                               | validation speed, and startup, creating every validator |
-| [`optimizeErrors: "size"`](/docs/precompile/options#optimize-and-optimizeerrors) | bytes of the issue-finding pass                                         | time reading issues                                     |
-| [`errors: "first"`](/docs/precompile/options#errors)                             | time on invalid data, stopping at its first issue                       | the other issues                                        |
-| [`errors: "none"`](/docs/precompile/options#errors)                              | the issue-finding pass and every message                                | every issue but one root issue, `is invalid`            |
-| [`members`](/docs/precompile/options#members)                                    | each member set false                                                   | reading it                                              |
-| [`jsonInput: true`](/docs/precompile/options#jsoninput)                          | time checking objects that reject undeclared keys, by counting the keys | an undeclared key can pass on data that isn't plain     |
+| Option                                                                            | Saves                                                                   | Costs                                               |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | --------------------------------------------------- |
+| [`preset: "fastest"`](/docs/precompile/options#choosing-fastest)                  | validation time, and startup, creating each validator at its first call | bytes, more the more Types a bundle holds           |
+| [`optimizeErrors: "speed"`](/docs/precompile/options#optimize-and-optimizeerrors) | time reading issues                                                     | bytes of the issue-finding pass                     |
+| [`errors: "first"`](/docs/precompile/options#errors)                              | time on invalid data, stopping at its first issue                       | the other issues                                    |
+| [`errors: "none"`](/docs/precompile/options#errors)                               | the issue-finding pass and every message                                | every issue but one root issue, `is invalid`        |
+| [`members`](/docs/precompile/options#members)                                     | each member set false                                                   | reading it                                          |
+| [`jsonInput: true`](/docs/precompile/options#jsoninput)                           | time checking objects that reject undeclared keys, by counting the keys | an undeclared key can pass on data that isn't plain |
 
 ### What nothing reads
 
@@ -242,7 +244,7 @@ const Event = type.or(
 
 ### Minifiers
 
-A default build writes each Type's checks as small functions calling each other, which V8 inlines as it runs them. terser, webpack's default minifier, and swc, Next.js's, write a function called once into its caller, as a closure created at each call or a module variable, either of which runs slower. So the build annotates each such call `/* @__NOINLINE__ */`, which both honor and every minifier drops from its output. Minified by either, validators run as fast as unminified, and the functions they keep cost some bytes, most in a large app minified by swc. esbuild and oxc don't inline them. A build for size calls the runtime's checkers instead, and writes no annotation.
+A build for speed, as `"fastest"` sets, writes each Type's checks as small functions calling each other, which V8 inlines as it runs them. terser, webpack's default minifier, and swc, Next.js's, write a function called once into its caller, as a closure created at each call or a module variable, either of which runs slower. So the build annotates each such call `/* @__NOINLINE__ */`, which both honor and every minifier drops from its output. Minified by either, validators run as fast as unminified, and the functions they keep cost some bytes, most in a large app minified by swc. esbuild and oxc don't inline them. A build for size calls the runtime's checkers instead, and writes no annotation.
 
 Rolldown, which Vite 8 bundles with, keeps only `@__PURE__`, `@__NO_SIDE_EFFECTS__` and `@vite-ignore` comments, so a terser pass after it never sees the annotations. A Vite build with `build.minify: "terser"` inlines the functions, so its validators run slower. Keep Vite's default minifier, oxc, or use esbuild:
 

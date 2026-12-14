@@ -194,17 +194,17 @@ contextualize(() => {
 		})
 		attest(
 			code.includes(
-				`data.flag === false || data.flag === true || !runtime.failsKey(ctx, data, "flag", "discriminant", "boolean")`
+				`typeof data.flag === "boolean" || !runtime.failsKeyRead(ctx, data, "flag", data.flag, "discriminant", "boolean")`
 			)
 		).equals(true)
 		attest(
 			code.includes(
-				`!runtime.failsKey(ctx, data, "kind", "discriminant", "\\"a\\" or \\"b\\"")`
+				`!runtime.failsKeyRead(ctx, data, "kind", data.kind, "discriminant", "\\"a\\" or \\"b\\"")`
 			)
 		).equals(true)
-		// an optional key's is still applied, by a function naming its key once
+		// an optional key's is applied directly without megamorphic ctx._k
 		attest(code.match(/ctx\._k\(/g)).equals(null)
-		attest(code.match(/runtime\.optKey\(ctx, /g)?.length).equals(1)
+		attest(code.includes(`_p.push("maybe")`)).equals(true)
 	})
 
 	it("transforms an array whose items alone transform as its items", () => {

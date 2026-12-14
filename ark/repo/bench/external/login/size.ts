@@ -20,10 +20,14 @@ const { build }: typeof import("esbuild") = await import(
 const here = import.meta.dirname
 
 const builds: [string, PrecompileUnpluginOptions | undefined, boolean][] = [
-	["arktype b1", {}, true],
+	["arktype b1", { preset: "fastest" }, true],
 	["arktype b2", { preset: "smallest" }, true],
 	["arktype b2 (development)", { preset: "smallest" }, false],
-	["arktype b1 (optimizeErrors size)", { optimizeErrors: "size" }, true],
+	[
+		"arktype b1 (optimizeErrors size)",
+		{ preset: "fastest", optimizeErrors: "size" },
+		true
+	],
 	["arktype dynamic", undefined, true]
 ]
 

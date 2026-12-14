@@ -24,6 +24,56 @@ export const failsKey = (
 ): boolean | undefined =>
 	ctx._k((value, ctx) => !ctx._e(value, code, expected), data, key, missing)
 
+// as issues.ts's, which a speed build's Apply calls: _k reads the value again
+export const failsKeyRead = (
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey,
+	value: unknown,
+	code: ArkErrorCode,
+	expected?: string,
+	missing = expected
+): boolean | undefined => failsKey(ctx, data, key, code, expected, missing)
+
+// as issues.ts's, which a speed build's Apply calls where it's written in its
+// parent's: the keys above the last are pushed, as a call into it would
+export const failsKeyIn = (
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey,
+	value: unknown,
+	rel: PropertyKey[],
+	code: ArkErrorCode,
+	expected?: string,
+	missing = expected
+): boolean | undefined => {
+	const path = pathOfCtx(ctx)
+	const above = rel.length - 1
+	for (let i = 0; i < above; i++) path.push(rel[i])
+	const stops = failsKey(ctx, data, key, code, expected, missing)
+	for (let i = 0; i < above; i++) path.pop()
+	return stops
+}
+
+export const failsAtIn = (
+	ctx: FailureContext,
+	data: unknown,
+	rel: PropertyKey[],
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): boolean | undefined => {
+	const path = pathOfCtx(ctx)
+	for (let i = 0; i < rel.length; i++) path.push(rel[i])
+	const stops = ctx._e(data, code, expected, message, text)
+	for (let i = 0; i < rel.length; i++) path.pop()
+	return stops
+}
+
+const pathOfCtx = (ctx: FailureContext): PropertyKey[] =>
+	(ctx as { _p?: PropertyKey[] })._p ?? (ctx as { path?: PropertyKey[] }).path!
+
 export const failsVal = (
 	ctx: FailureContext,
 	data: unknown,

@@ -5,6 +5,7 @@ import type { StandardSchemaV1 } from "@ark/schema"
 import {
 	ArkErrors,
 	Validator,
+	validatorPrototype,
 	type IntrospectionMember,
 	type UnavailableMember
 } from "./runtime.ts"
@@ -117,6 +118,16 @@ const warnOnce = (member: string, message: string) => {
 	warned.add(member)
 }
 
+const wrapStandard = (standard: StandardSchemaV1.Props) =>
+	new Proxy(standard, {
+		get: (target, k, receiver) => {
+			// a module importing the validator may bake it later
+			if (k === "jsonSchema" && !(k in target))
+				warnOnce("~standard.jsonSchema", lacks("~standard.jsonSchema"))
+			return Reflect.get(target, k, receiver)
+		}
+	})
+
 // A read of a member a validator lacks warns rather than throws, and reads
 // undefined as in production, so code testing whether a validator has a
 // member, like JSON.stringify reading toJSON or a Standard Schema library
@@ -154,18 +165,7 @@ Object.setPrototypeOf(
 					!("jsonSchema" in value)
 				) ?
 					Reflect.defineProperty(receiver, k, {
-						value: new Proxy(value as StandardSchemaV1.Props, {
-							get: (standard, k, receiver) => {
-								// a module importing the validator may bake it later
-								if (k === "jsonSchema" && !(k in standard)) {
-									warnOnce(
-										"~standard.jsonSchema",
-										lacks("~standard.jsonSchema")
-									)
-								}
-								return Reflect.get(standard, k, receiver)
-							}
-						}),
+						value: wrapStandard(value as StandardSchemaV1.Props),
 						writable: true,
 						enumerable: true,
 						configurable: true
@@ -175,17 +175,43 @@ Object.setPrototypeOf(
 	)
 )
 
+Object.setPrototypeOf(
+	validatorPrototype,
+	Object.getPrototypeOf(Validator.prototype)
+)
+
+const standardDescriptor = Object.getOwnPropertyDescriptor(
+	validatorPrototype,
+	"~standard"
+)!
+const getStandard = standardDescriptor.get!
+Object.defineProperty(validatorPrototype, "~standard", {
+	...standardDescriptor,
+	get() {
+		const value = getStandard.call(this) as StandardSchemaV1.Props
+		const wrapped = "jsonSchema" in value ? value : wrapStandard(value)
+		Object.defineProperty(this, "~standard", {
+			value: wrapped,
+			writable: true,
+			enumerable: true,
+			configurable: true
+		})
+		return wrapped
+	}
+})
+
 // what prints a validator reads its expression, and one without prints as it
 // does in production, without warning
 const { toString } = Validator.prototype
 
-Validator.prototype.toString = function (this: Validator): string {
-	printing = true
-	try {
-		return toString.call(this)
-	} finally {
-		printing = false
+Validator.prototype.toString = (validatorPrototype as Validator).toString =
+	function (this: Validator): string {
+		printing = true
+		try {
+			return toString.call(this)
+		} finally {
+			printing = false
+		}
 	}
-}
 
 export * from "./runtime.ts"

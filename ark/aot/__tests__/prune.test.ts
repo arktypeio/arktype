@@ -77,19 +77,6 @@ const types = `import { type } from "arktype"
 export const User = type({ name: "string" })
 `
 
-// 48 Types of 48 keys, each a range no other is, so no two share a unit:
-// compiled, they outweigh arktype
-const ranges = `import { type } from "arktype"
-
-${Array.from(
-	{ length: 48 },
-	(_, i) =>
-		`const T${i} = type({ ${Array.from({ length: 48 }, (_, j) => `k${j}: "number < ${i * 48 + j + 1}"`).join(", ")} })`
-).join("\n")}
-
-console.log(${Array.from({ length: 48 }, (_, i) => `T${i}({})`).join(", ")})
-`
-
 // a barrel re-exporting what arktype/runtime lacks, which only sites read, or,
 // renamed, nothing
 const arkBarrel = (extension: string) => ({
@@ -1519,14 +1506,18 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 			attest(
@@ -1547,14 +1538,18 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 		})
@@ -1578,10 +1573,14 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
+				reportsUndeclared: false,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: true,
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1591,9 +1590,10 @@ o.run()`
 		})
 
 		describe("of what checkers hold", () => {
-			// enough that checkers repay the runtime they read
+			// enough that checkers repay the runtime they read: past the 256 modules a
+			// build weighs compiled code below
 			const repaying = Array.from(
-				{ length: 30 },
+				{ length: 90 },
 				(_, i) =>
 					`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}" })`
 			).join("\n")
@@ -1670,14 +1670,18 @@ o.run()`
 				discriminatesBooleans: false,
 				labelsValues: false,
 				joinsKept: false,
+				reportsUndeclared: true,
+				marksFailedItems: false,
+				testsKeysIn: false,
 				readsContext: false,
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
+				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
-				findsOnRead: false,
+				findsOnRead: true,
 				stopsAtFirst: false
 			})
 		})
@@ -1742,6 +1746,30 @@ o.run()`
 			// written where it's read, so the validator holds none
 			attest(await holdsExpression("User.expression")).equals(false)
 			attest(await holdsExpression("User({})")).equals(false)
+		})
+
+		it("errors written for reading often only where a call returns them, as an assert throws its own once", async () => {
+			const readsCallErrors = async (read: string) => {
+				const issues = await issuesOf(
+					`import { type } from "arktype"\n\nconst User = type({ name: "string" })\n\n${read}\n`
+				)
+				return (
+					typeof issues === "object" &&
+					!Array.isArray(issues) &&
+					issues.readsCallErrors
+				)
+			}
+			attest(
+				await readsCallErrors(
+					`try {\n\tUser.assert({})\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
+				)
+			).equals(false)
+			attest(await readsCallErrors(`console.log(String(User({})))`)).equals(
+				true
+			)
+			attest(
+				await readsCallErrors(`console.log(User["~standard"].validate({}))`)
+			).equals(true)
 		})
 
 		it("TraversalError's class only where a program may name it, to test what an assert threw", async () => {
@@ -2388,79 +2416,6 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		})
 	})
 
-	describe("validators larger than arktype", () => {
-		// about how many times arktype's size a scan says they are, if more than once
-		const timesFrom = async (opts: PrecompileOptions) => {
-			const usage = await usageFrom(
-				{ "/main.ts": ranges },
-				{ preset: undefined, ...opts }
-			)
-			return typeof usage === "string" || Array.isArray(usage) ?
-					usage
-				:	usage.timesArktype?.toFixed(1)
-		}
-
-		it("sizes them where they're compiled for speed with optimize unset", async () => {
-			attest(await timesFrom({})).snap("1.1")
-		})
-
-		it("doesn't under the smallest preset, which writes them as checkers", async () => {
-			attest(await timesFrom({ preset: "smallest" })).equals(undefined)
-		})
-
-		it("doesn't where optimize is set to speed", async () => {
-			attest(await timesFrom({ optimize: "speed" })).equals(undefined)
-		})
-
-		const conditions = ["ark-ts", "production"]
-		const root = writeFixture({ "main.ts": ranges }, tempPath("larger"))
-		// a production bundle's warnings and code
-		const built = async (
-			opts: PrecompileUnpluginOptions,
-			options: BuildOptions = {}
-		) => {
-			const { outputFiles, warnings } = await build({
-				entryPoints: [join(root, "main.ts")],
-				absWorkingDir: root,
-				bundle: true,
-				write: false,
-				format: "esm",
-				minify: true,
-				conditions,
-				logLevel: "silent",
-				plugins: [precompile.esbuild({ conditions, ...opts })],
-				...options
-			})
-			return [warnings.map(({ text }) => text), outputFiles![0].text] as const
-		}
-
-		it("writes them for size where a browser loads the bundle, as optimize: size would", async () => {
-			const [warnings, js] = await built({})
-			attest(warnings).snap([
-				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
-			])
-			const [setWarnings, setJs] = await built({
-				optimize: "size",
-				optimizeErrors: "speed"
-			})
-			attest(setWarnings).equals([])
-			attest(js === setJs).equals(true)
-		})
-
-		it("leaves a server's compiled, saying nothing", async () => {
-			const node = { platform: "node" } as const
-			const [warnings, js] = await built({}, node)
-			attest(warnings).equals([])
-			// each key compiled code fails by name, which a checker is declared at
-			const failed = (code: string) => code.split('"k47"').length - 1
-			// as optimize: "speed" compiles them, whose errors also wait to be read
-			const [, compiled] = await built({ optimize: "speed" }, node)
-			attest(failed(js)).equals(failed(compiled))
-			const [, sized] = await built({ optimize: "size" }, node)
-			attest(failed(sized)).equals(0)
-		})
-	})
-
 	describe("ids", () => {
 		it("names each module as the precompiler does", async () => {
 			const files: Record<string, string> = {
@@ -2782,8 +2737,9 @@ console.log(User({ name: 5 }).toString())
 				},
 				tempPath("prunedIssues")
 			)
+			// compiled with errors written for speed, which an island's may be
 			const bundleOf = (entry: string) =>
-				bundle({ preset: undefined }, { entryPoints: [join(files, entry)] })
+				bundle({ preset: "fastest" }, { entryPoints: [join(files, entry)] })
 			const user = await bundleOf("user.ts")
 			attest(run(user)).snap("name must be a string\n")
 			attest(user.includes("`[${")).equals(false)
@@ -2820,7 +2776,7 @@ age must be a number
 			attest(island.includes("._t")).equals(true)
 			// an entry's export is read whole, in a bundle flattening nothing
 			const exported = await bundle(
-				{ preset: undefined },
+				{ preset: "fastest" },
 				{
 					entryPoints: [join(files, "exported.ts")],
 					splitting: true,
@@ -2852,7 +2808,7 @@ console.log(Named.allows("Ada"), Named.allows(""))
 
 		it("finds issues as a call returns where no read calls a validator", async () => {
 			const asserting = await bundle(
-				{ preset: undefined },
+				{ preset: "fastest" },
 				{
 					stdin: {
 						contents: `import { User } from "./types.ts"
@@ -2889,16 +2845,16 @@ for (const data of [{ name: 5 }, flipping]) {
 			// errors finding their issues once read hold the data until then,
 			// which only a called validator's do
 			attest(asserting.includes("._d=")).equals(false)
-			const calling = await bundle({ preset: undefined })
+			const calling = await bundle({ preset: "fastest" })
 			attest(calling.includes("._d=")).equals(true)
 			// as the class its build wrote to, with no class beside it that waits
 			attest(calling.includes("setPrototypeOf")).equals(false)
-			// errors written for size find theirs as the call returns
+			// errors written for size also wait to find theirs until read
 			attest(
 				(await bundle({ preset: undefined, optimizeErrors: "size" })).includes(
 					"._d="
 				)
-			).equals(false)
+			).equals(true)
 		})
 
 		it("finds a failing call's issues once they're read, as a build that leaves the runtime as written does", async () => {
@@ -2934,7 +2890,8 @@ console.log(User({}) instanceof type.errors, JSON.stringify(User({ name: "Ada", 
 				tempPath("prunedUnread")
 			)
 			const entry = { entryPoints: [join(files, "main.ts")] }
-			const written = await bundle({ preset: undefined }, entry)
+			// errors written for speed, which find their issues once read
+			const written = await bundle({ preset: "fastest" }, entry)
 			attest(run(written)).snap(`age must be a number
 age must be a number 1
 must be a string
@@ -2946,7 +2903,7 @@ true {"name":"Ada","age":1}
 `)
 			// errors of a runtime no build wrote wait as a class beside theirs
 			attest(
-				run(await bundle({ preset: undefined, prune: false }, entry))
+				run(await bundle({ preset: "fastest", prune: false }, entry))
 			).equals(run(written))
 		})
 
@@ -3210,6 +3167,42 @@ console.log(out instanceof type.errors ? out.summary : out)
 			attest(run(bracketed)).snap(`a["b-c"][0] must be a string
 `)
 			attest(bracketed.includes('.join(".")')).equals(false)
+		})
+
+		it("writes errors only an assert throws as arktype does, without what a call's reads repay", async () => {
+			const program = (read: string) => `import { type } from "arktype"
+
+const T = type({ a: { b: "string" }, c: "string > 1" })
+${read}
+`
+			const files = writeFixture(
+				{
+					"asserts.ts": program(
+						`try {\n\tT.assert({ a: { b: 1 }, c: "" })\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
+					),
+					"reads.ts": program(
+						`const out = T({ a: { b: 1 }, c: "" })\nconsole.log(out instanceof type.errors ? out.summary : out)`
+					)
+				},
+				tempPath("throwsOnly")
+			)
+			const built = (entry: string) =>
+				bundle({ preset: "fastest" }, { entryPoints: [join(files, entry)] })
+			const asserts = await built("asserts.ts")
+			const reads = await built("reads.ts")
+			attest(run(asserts)).equals(run(reads))
+			// a call's errors are applied key by key past what Allows checks
+			// first (a's Apply written inside T's, failing b at its path's
+			// literal, or called with a pushed) and summarized from cached tails;
+			// an assert's enter each key by _k and join their lines
+			const appliesA = (js: string) =>
+				js.includes('.push("a")') || /\["a", ?"b"\]/.test(js)
+			attest([
+				appliesA(asserts),
+				appliesA(reads),
+				asserts.includes("new Map"),
+				reads.includes("new Map")
+			]).equals([false, true, false, true])
 		})
 
 		it("throws an Error only where no module, a dependency included, imports TraversalError", async () => {
@@ -3761,9 +3754,10 @@ export { aAllows }
 				attest(normalized(linked.sites["/main.ts"].code))
 					.snap(`import { aAllows as $ark_aAllows } from "~arktype/a-#0"
 import { create as $ark_create } from "~arktype/create"
+import { aAllows as A } from "~arktype/a-#0"
 import * as $ark_runtime from "arktype/runtime"
 
-export { $ark_aAllows as A }
+export { A }
 
 
 export const B = /* @__PURE__ */ $ark_create(/* @__PURE__ */ $ark_runtime.props({ a: /* @__PURE__ */ $ark_runtime.allowsOf($ark_aAllows) }))
@@ -3806,7 +3800,7 @@ export const B = /* @__PURE__ */ $ark_create(/* @__PURE__ */ $ark_runtime.props(
 					linked.modules,
 					{ exposesAllows: true }
 				)
-				// the site's `export { $ark_aAllows as A }` reads it too, so no copy
+				// the site's `export { A }` reads it too, so no copy
 				// of what creates it is written into b
 				const modules = again?.modules ?? linked.modules
 				const [, b] = Object.entries(modules).find(([specifier]) =>
@@ -3937,8 +3931,9 @@ export const A = /* @__PURE__ */ $ark_create($ark_aAllows)
 			attest(normalized(linked.sites["/main.ts"].code))
 				.snap(`import { aAllows as $ark_aAllows } from "~arktype/#0"
 import { create as $ark_create } from "~arktype/#0"
+import { aAllows as A } from "~arktype/#0"
 
-export { $ark_aAllows as A }
+export { A }
 `)
 		})
 
@@ -4344,11 +4339,12 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 		})
 
 		it("shares what a program of many chunks writes often before writing a unit into the site reading it once", async () => {
-			// twelve pages, each loaded by import() as a chunk of its own, of a
-			// Type of eight non-empty strings and one optional: enough to be
-			// written as Direct checkers
+			// one hundred thirty pages, each loaded by import() as a chunk of its own,
+			// of a Type of eight non-empty strings and one optional: past the 256
+			// modules a build weighs compiled code below, so written as Direct checkers.
+			// At twenty-four and forty-eight, compiled gzipped smaller, chunk by chunk
 			const files: Record<string, string> = { "/main.ts": "" }
-			for (let i = 0; i < 12; i++) {
+			for (let i = 0; i < 130; i++) {
 				const keys = Array.from(
 					{ length: 8 },
 					(_, k) => `k${i}_${k}: "string > 0"`
@@ -4375,10 +4371,251 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 					}
 				})
 			).snap([
-				'import "arktype"\nimport { #0 as $ark_#0 } from "~arktype/#1-#2"\n\nimport * as $ark_runtime from "arktype/runtime"\nimport { #3Allows as $ark_#3Allows } from "~arktype/#4-#5"\nimport { #6Allows as $ark_#6Allows } from "~arktype/#4-#5"\n\nexport const P0 = /* @__PURE__ */ $ark_#0(function _$d(d) { return $ark_runtime.dNO(d) ? $ark_runtime.dF(d, _$d) : $ark_#3Allows(d.k0_0) && $ark_#3Allows(d.k0_1) && $ark_#3Allows(d.k0_2) && $ark_#3Allows(d.k0_3) && $ark_#3Allows(d.k0_4) && $ark_#3Allows(d.k0_5) && $ark_#3Allows(d.k0_6) && $ark_#3Allows(d.k0_7) && $ark_runtime.dHas(d, "note", $ark_#6Allows, $ark_#6Allows) })\n',
+				'import "arktype"\nimport { #0 as $ark_#0 } from "~arktype/#1-#2"\n\nimport { #3Allows as $ark_#3Allows } from "~arktype/#4-#5"\nimport * as $ark_runtime from "arktype/runtime"\nimport { #6Allows as $ark_#6Allows } from "~arktype/#4-#5"\n\nexport const P0 = /* @__PURE__ */ $ark_#0(function _$d(d) { let _$r; return d != null && (_$r = d.k0_0, d instanceof Object || Object(d) === d) ? $ark_#3Allows(_$r) && $ark_#3Allows(d.k0_1) && $ark_#3Allows(d.k0_2) && $ark_#3Allows(d.k0_3) && $ark_#3Allows(d.k0_4) && $ark_#3Allows(d.k0_5) && $ark_#3Allows(d.k0_6) && $ark_#3Allows(d.k0_7) && $ark_runtime.dHas(d, "note", $ark_#6Allows, $ark_#6Allows) : $ark_runtime.dF(d, _$d) })\n',
 				'// ~arktype/#1-#2\nimport { precompiledForArktype_$version as precompiledForArktype_$version } from "arktype/runtime"\nimport { #0 as #0 } from "~arktype/#4-#5"\n() => precompiledForArktype_$version;\nexport { #0 }',
-				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.emptyMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
+				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.unfrozenMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
 			])
+		})
+
+		it("specializes failsIn in one-chunk size builds (inlines <= 3 or loops, dispatches hotter targets via _$fk[0..])", () => {
+			const makeOne = (
+				calls: string
+			) => `import * as runtime from "arktype/runtime"
+
+const isStr = data => typeof data === "string"
+const isNum = data => typeof data === "number"
+
+const check = (data, ctx) => ${calls}
+
+export { isStr, isNum, check }
+`
+			const inlined = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { check, isStr } from "~arktype/a"
+import * as runtime from "arktype/runtime"
+
+export const top = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "kebab-key", "a string") && check(data, ctx)
+`
+					}
+				},
+				{
+					"~arktype/a": makeOne(
+						`!runtime.failsIn(ctx, isStr, data, "name", "a string") && runtime.failsIn(ctx, isNum, data, "bad", "a number")`
+					)
+				},
+				{ isOneChunk: true }
+			)!
+			const inlinedOne = Object.values(inlined.modules)[0]
+			attest(inlinedOne.includes("_$fk")).equals(false)
+			attest(inlinedOne.includes("failsIn")).equals(false)
+			attest(
+				inlinedOne.includes(
+					'ctx?._e ? !ctx._k(isStr, data, "name", "a string") : isStr(data.name)'
+				)
+			).equals(true)
+			attest(
+				inlinedOne.includes(
+					'ctx?._e ? ctx._k(isNum, data, "bad", "a number") : !isNum(data.bad)'
+				)
+			).equals(true)
+			attest(
+				inlined.sites["/main.ts"].code.includes('data["kebab-key"]')
+			).equals(true)
+
+			const dispatched = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { check, isStr } from "~arktype/a"
+import * as runtime from "arktype/runtime"
+
+export const top = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "d", "a string") && check(data, ctx)
+`
+					}
+				},
+				{
+					"~arktype/a": makeOne(
+						`!runtime.failsIn(ctx, isNum, data, "a", "a number") && !runtime.failsIn(ctx, isStr, data, "b", "a string") && !runtime.failsIn(ctx, isStr, data, "c", "a string") && (() => { for (let i = 0; i < 1; i++) if (runtime.failsIn(ctx, isNum, data, i)) return false; return true })()`
+					)
+				},
+				{ isOneChunk: true }
+			)!
+			const dispatchedOne = Object.values(dispatched.modules)[0]
+			attest(
+				dispatchedOne.includes(
+					"const _$fk = [isStr, isNum].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))"
+				)
+			).equals(true)
+			attest(
+				dispatchedOne.includes('_$fk[0](ctx, data, "b", "a string")')
+			).equals(true)
+			attest(
+				dispatchedOne.includes('_$fk[1](ctx, data, "a", "a number")')
+			).equals(true)
+			attest(
+				dispatchedOne.includes(
+					"ctx?._e ? ctx._k(isNum, data, i) : !isNum(data[i])"
+				)
+			).equals(true)
+			attest(
+				dispatched.sites["/main.ts"].code.includes("_$fk[0](ctx, data,")
+			).equals(true)
+		})
+
+		it("asks an object for its first dispatched key ahead of its dispatched calls", () => {
+			const linked = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { object, branch, discriminated } from "~arktype/a"\n\nexport const all = [object, branch, discriminated]\n`
+					}
+				},
+				{
+					"~arktype/a": `import * as runtime from "arktype/runtime"
+
+const isStr = data => typeof data === "string"
+const isNum = data => typeof data === "number"
+
+// returns unless data is an object, then reads its keys only by dispatched calls
+const object = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return !runtime.failsIn(ctx, isStr, data, "a", "a string") && !runtime.failsIn(ctx, isNum, data, "b", "a number")
+}
+
+// a union's branch, whose caller checked data is an object
+const branch = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "c", "a string") && !runtime.failsIn(ctx, isNum, data, "d", "a number")
+
+// reads data.kind itself before its first dispatched call
+const discriminated = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return data.kind === "x" && !runtime.failsIn(ctx, isStr, data, "e", "a string") && !runtime.failsIn(ctx, isNum, data, "f", "a number")
+}
+
+export { object, branch, discriminated }
+`
+				},
+				{ isOneChunk: true }
+			)!
+			attest(Object.values(linked.modules)[0])
+				.snap(`import * as runtime from "arktype/runtime"
+const branch = (data, ctx) => _$fk[0](ctx, data, "c", "a string") && _$fk[1](ctx, data, "d", "a number")
+const object = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return ("a" in data, _$fk[0](ctx, data, "a", "a string")) && _$fk[1](ctx, data, "b", "a number")
+}
+const discriminated = (data, ctx) => {
+	if (!(Object(data) === data)) {
+		return false
+	}
+	return data.kind === "x" && _$fk[0](ctx, data, "e", "a string") && _$fk[1](ctx, data, "f", "a number")
+}
+const isNum = data => typeof data === "number"
+const isStr = data => typeof data === "string"
+const _$fk = [isStr, isNum].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))
+export { object, branch, discriminated }`)
+		})
+
+		it("shares unreadErrors plain and transform creators alike", () => {
+			const creatorSrc = (name: string, takes: string, valid: string) =>
+				`import * as runtime from "arktype/runtime"
+
+const ${name} = (${takes}, meta = runtime.unfrozenMeta) => {
+	const validator = (data, pipedFromCtx, onFail) => allows(data) ? ${valid} : runtime.unreadErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))
+	validator.meta = meta
+	return validator
+}
+
+export { ${name} }
+`
+			const linked = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { aAllows } from "~arktype/a"
+import { createPlain } from "~arktype/createPlain"
+import { createTransform } from "~arktype/createTransform"
+export const A = /* @__PURE__ */ createPlain(aAllows)
+export const B = /* @__PURE__ */ createTransform(aAllows, d => d)
+`
+					}
+				},
+				{
+					...units,
+					"~arktype/createPlain": creatorSrc("createPlain", "allows", "data"),
+					"~arktype/createTransform": creatorSrc(
+						"createTransform",
+						"allows, transform",
+						"transform(data)"
+					)
+				},
+				{ sharesCreators: true }
+			)!
+			const joined = Object.values(linked.modules).join("\n")
+			attest(joined.includes("(transform ? transform(data) : data)")).equals(
+				true
+			)
+			attest(
+				joined.includes(
+					"const createTransform = (allows, transform, meta) => createPlain(allows, meta, transform)"
+				)
+			).equals(true)
+		})
+
+		it("shares Direct creators failing with a name, one returning data and one its transform", () => {
+			const creatorSrc = (name: string, valid: string) =>
+				`import * as runtime from "arktype/runtime"
+
+const ${name} = (allows) => {
+	const validator = (data, _, onFail) => allows(data) ? ${valid} : runtime.dErrors(allows, data, onFail)
+	validator._ = allows
+	return validator
+}
+
+export { ${name} }
+`
+			const sites = {
+				"/main.ts": {
+					source: "export {}",
+					code: `import { aAllows } from "~arktype/a"
+import { createPlain } from "~arktype/createPlain"
+import { createMorphed } from "~arktype/createMorphed"
+export const A = /* @__PURE__ */ createPlain(aAllows)
+export const B = /* @__PURE__ */ createMorphed(aAllows)
+`
+				}
+			}
+			const creators = {
+				...units,
+				"~arktype/createPlain": creatorSrc("createPlain", "data"),
+				"~arktype/createMorphed": creatorSrc("createMorphed", "allows.t(data)")
+			}
+			const linked = linkBundle(sites, creators, { sharesCreators: true })!
+			const joined = Object.values(linked.modules).join("\n")
+			attest(joined.match(/^const create\w+ = .*$/gm)?.sort()).snap([
+				"const createMorphed = (allows) => {",
+				"const createPlain = createMorphed"
+			])
+			attest(
+				joined.includes(
+					"allows(data) ? t ? t(data) : data : runtime.dErrors(allows, data, onFail)"
+				)
+			).equals(true)
+			const one = Object.values(
+				linkBundle(sites, creators, { sharesCreators: true, isOneChunk: true })!
+					.modules
+			).join("\n")
+			attest(one.match(/^const create\w+ = .*$/gm)).snap([
+				"const createMorphed = (allows) => {"
+			])
+			attest(one.includes("createMorphed as createPlain")).equals(true)
 		})
 	})
 
@@ -6604,37 +6841,6 @@ export const shown = type({ shown: "string" })
 						keepsStandard: true,
 						stdout: " function\n"
 					})
-				})
-
-				it("writes validators that would outweigh arktype for size where its target is a browser", async () => {
-					const root = fixture("larger", { "main.js": ranges })
-					const warningsOf = async (config: object) => {
-						const warnings: string[] = []
-						const stats = await built(
-							(compilers[name][0] as typeof webpack)(
-								configOf(
-									name,
-									root,
-									{},
-									{
-										...config,
-										plugins: [
-											compilers[name][1]({ cwd: root }) as never,
-											collecting(warnings)
-										]
-									}
-								)
-							)
-						)
-						if (stats?.hasErrors())
-							throw new Error(stats.toString("errors-only"))
-						return warnings
-					}
-					attest(await warningsOf({ target: "web" })).equals([
-						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
-					])
-					// a server's are left compiled
-					attest(await warningsOf({ target: "node" })).equals([])
 				})
 
 				it("answers a build its cache kept as one with no cache, whichever file a read moved to", async () => {

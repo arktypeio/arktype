@@ -133,7 +133,7 @@ export const BoardGraphs = () => (
 				cut, the number is exact
 			</span>
 			<span>
-				<code>@ark/aot</code> default build, in all three
+				<code>@ark/aot</code>'s <code>"fastest"</code> build, in all three
 			</span>
 			<span className="graphs-method">
 				<time dateTime={standingsAsOf.date}>{asOf}</time>

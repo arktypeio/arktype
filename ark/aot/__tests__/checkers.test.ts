@@ -36,9 +36,11 @@ const behaviorOf = (js: string) => {
 
 const smallest = { preset: "smallest" } as const
 
-// a build chooses compiled code for a program too small to repay checkers
+// a build chooses compiled code for a program too small to repay checkers.
+// Thirty of these were 122 modules, which compiled now gzips smaller than (as
+// saas, of 121), so seventy pass the 256 a build weighs compiled code below
 const repaying = Array.from(
-	{ length: 30 },
+	{ length: 70 },
 	(_, i) =>
 		`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}", c${i}: "string < ${i + 9}" })`
 ).join("\n")
@@ -137,6 +139,45 @@ list must be an array (was missing)
 id must be a UUID
 ip must be an IP address
 list[0] must be a string
+`)
+		})
+
+		it("rejects NaN and Infinity on exclusive numeric ranges", async () => {
+			const root = fixture(
+				"exclusiveNonFinite",
+				`import { type } from "arktype"
+
+const T = type({
+	pos: "number > 0",
+	neg: "number < 0",
+	intPos: "number.integer > 0",
+	between: "0 < number < 10"
+})
+for (const n of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+	console.log(T.allows({ pos: n, neg: -1, intPos: 1, between: 5 }), T.allows({ pos: 1, neg: n, intPos: 1, between: 5 }), T.allows({ pos: 1, neg: -1, intPos: n, between: 5 }), T.allows({ pos: 1, neg: -1, intPos: 1, between: n }))
+	console.log(String(T({ pos: n, neg: n, intPos: n, between: n })))
+}
+console.log(T.allows({ pos: 1, neg: -1, intPos: 1, between: 5 }))
+${repaying}
+`
+			)
+			attest(behaviorOf(await bundle(root, smallest)))
+				.snap(`false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+false false false false
+pos must be a number
+neg must be a number
+intPos must be a number
+between must be a number
+true
 `)
 		})
 	})
@@ -339,7 +380,7 @@ from: Enter an email.
 			// the RegExp of what's checked without the message is arktype's own,
 			// so both Types read one checker, neither a function passed it
 			attest(checkers.match(/"Enter an email\."/g)?.length).equals(1)
-			attest(checkers.match(/@\(\?:/g)?.length).equals(1)
+			attest(checkers.match(/@\[\\dA-Za-z\]/g)?.length).equals(1)
 		})
 
 		it("is said over the one checker of a keyword, whatever each Type says of it", async () => {
@@ -375,7 +416,7 @@ customerId: Choose a customer.
 			const checkers = await bundle(root, smallest)
 			attest(behaviorOf(checkers)).equals(expected)
 			// each message is passed inline to the shared checker, whose RegExp is written once
-			attest(checkers.match(/\[89ABab]/g)?.length).equals(1)
+			attest(checkers.match(/\[89ab]/g)?.length).equals(1)
 			attest(checkers.includes("dSay(")).equals(false)
 		})
 	})
@@ -550,10 +591,10 @@ ${repaying}
 			"interned0 = {};",
 			"interned1 = {};",
 			"interned2 = {};",
-			"internIn(interned0",
 			"internIn(interned1",
 			"internIn(interned1",
-			"internIn(interned2"
+			"internIn(interned2",
+			"internIn(interned0"
 		])
 	})
 
@@ -1879,6 +1920,27 @@ const tagged = new Tagged()
 console.log(Env(tagged) === tagged, Object.keys(tagged))
 `
 		)
+
+		// the case above compares builds with each other, which agree where each
+		// runs a narrow twice, so this counts against arktype's once per check
+		it("runs a narrow once where it deletes", async () => {
+			const root = fixture(
+				"deletes-once",
+				appOf(
+					unproved,
+					`const Del = type({ "+": "delete", a: N, c: "string = 'x'", d: { "+": "delete", e: N } })
+run(() => Del({ a: "abc", d: { e: "abc", x: 1 }, x: 1 }))
+const Listed = type({ "+": "delete", l: N.array() })
+run(() => Listed({ l: ["abc", "abcd"], x: 1 }))
+run(() => Listed.array()([{ l: ["abc"] }, { l: ["abcd"], x: 1 }]))`
+				)
+			)
+			attest(behaviorOf(await bundle(root)))
+				.snap(`{"a":"abc","c":"x","d":{"e":"abc"}} 2
+{"l":["abc","abcd"]} 2
+[{"l":["abc"]},{"l":["abcd"]}] 2
+`)
+		})
 	})
 
 	it("leaves a key a Type ignores, whatever the program's config does", async () => {
@@ -2074,6 +2136,29 @@ run(() => Deep.allows({ a: { b: { c: { d: { e: "x" } } } } }))
 			smallest
 		)
 		attest(behaviorOf(js)).equals("false 1\n")
+	})
+
+	it("reads each key of an object once where it asks for its first", async () => {
+		const js = await bundle(
+			fixture(
+				"readsKeysOnce",
+				`import { type } from "arktype"
+
+const User = type({ id: "string.uuid", email: "string.email", joined: "string.date.iso", tags: "string[]" })
+const reads: string[] = []
+const user = {}
+for (const [key, value] of Object.entries({ id: "1f0c3a52-7b1e-4c5d-9a8b-2e3f4a5b6c7d", email: "ada@example.com", joined: "2026-10-09", tags: [] }))
+	Object.defineProperty(user, key, { enumerable: true, get: () => (reads.push(key), value) })
+console.log(User.allows(user), User(user) === user, reads.join())
+`
+			),
+			smallest
+		)
+		// a size build asks for its first key, reading none
+		attest(js.includes('"id" in data')).equals(true)
+		attest(behaviorOf(js)).equals(
+			"true true id,email,joined,tags,id,email,joined,tags\n"
+		)
 	})
 
 	describe("a shape of many keys that may be absent", () => {
@@ -2485,6 +2570,30 @@ ${repaying}
 				expected
 			)
 			attest(behaviorOf(await bundle(root, smallest))).equals(expected)
+		})
+
+		it("rejects undeclared keys on both nested and parent closed shapes in size mode", async () => {
+			const root = fixture(
+				"deep-reject-closed",
+				`import { type } from "arktype"
+
+const Deep = type({
+	name: "string",
+	nested: { foo: "string", num: "number" }
+}).onDeepUndeclaredKey("reject")
+
+const show = (out: unknown) =>
+	console.log(out instanceof type.errors ? out.summary : JSON.stringify(out))
+
+show(Deep({ name: "ok", nested: { foo: "bar", num: 1 } }))
+show(Deep({ name: "ok", extra: "x", nested: { foo: "bar", num: 1, innerExtra: "y" } }))
+show(Deep({ name: "ok", nested: { foo: "bar", num: "bad", innerExtra: "y" } }))
+${repaying}
+`
+			)
+			const plain = runPlain(root)
+			attest(behaviorOf(await bundle(root, { optimize: "size" }))).equals(plain)
+			attest(behaviorOf(await bundle(root, smallest))).equals(plain)
 		})
 	})
 })

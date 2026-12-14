@@ -563,16 +563,20 @@ console.log(describe(User))
 
 export const User = type({ name: "string" })
 `
-		const { precompiler } = await scannedFrom({
-			"/node_modules/describe/index.js": `export const describe = schema => schema.expression
+		// compiled for speed, as the validator below is written
+		const { precompiler } = await scannedFrom(
+			{
+				"/node_modules/describe/index.js": `export const describe = schema => schema.expression
 `,
-			"/user.ts": user,
-			"/main.ts": `import { describe } from "describe"
+				"/user.ts": user,
+				"/main.ts": `import { describe } from "describe"
 import { User } from "./user.ts"
 
 console.log(describe(User))
 `
-		})
+			},
+			{ preset: "fastest" }
+		)
 		const written = precompiler.precompile(user, "/user.ts", undefined, "test")
 		// as a plugin ahead of arktype's moves its sites
 		const rewritten = precompiler.precompile(
@@ -587,9 +591,9 @@ console.log(describe(User))
 				.join("\n")
 				.match(/const validator0 = [^]*?\n\)/)?.[0]
 		attest(createdIn(written)).snap(`const validator0 = createq9mqok0g6fsz1(
-	intersection1auzwrh0yxpmuw,
+	intersectionlgrrjk0ub26dt,
 	{ expression: expression1dlmq9v0vwoz4a() },
-	"1of1gez0"
+	"1avr7j51"
 )`)
 		attest(createdIn(rewritten)).equals(createdIn(written))
 	})

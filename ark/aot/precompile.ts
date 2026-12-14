@@ -242,6 +242,7 @@ import {
 import {
 	linkBundle,
 	prefixOf,
+	unwrapSingleValidatorPrototype,
 	virtualSource,
 	type LinkedBundle,
 	type LinkedSite,
@@ -363,7 +364,7 @@ import {
 	writeUnitTable,
 	writeValidators
 } from "./output.ts"
-import { programSizeOf, validatorsToArktypeOf } from "./runtimeSize.ts"
+import { programSizesOf } from "./runtimeSize.ts"
 import {
 	combinesChecks,
 	shapesPayIn,
@@ -451,6 +452,12 @@ export interface PrecompileOptions extends InterpreterOptions {
 	 * test, whatever it writes and in place of one function
 	 */
 	defers?: boolean | "large" | undefined
+	/**
+	 * @internal true where the bundle is an ES module, strict throughout, as
+	 * esbuild's sets from its format: a writing traversal then needs no
+	 * "use strict" of its own
+	 */
+	esm?: boolean | undefined
 }
 
 type ProgramReads = Pick<
@@ -460,6 +467,7 @@ type ProgramReads = Pick<
 	| "readsAllows"
 	| "exposesCheck"
 	| "piped"
+	| "readsCallErrors"
 	| "combines"
 	| "shapes"
 	| "stopsAtFirst"
@@ -495,6 +503,9 @@ interface ProgramUsage {
 	exposesCheck?: boolean
 	// false where no call passes a second argument, a traversal to pipe into
 	piped: boolean
+	// false where no read hands code the errors a call returns, as an assert
+	// only throws its own
+	readsCallErrors: boolean
 	sources: Record<string, string>
 	// each module as the bundle is written, linked across it
 	written: Record<string, PrecompiledModule>
@@ -571,9 +582,6 @@ export interface PrecompiledModule extends ModuleAnalysis {
 	modules: Record<string, string>
 	// what its validators' issues may hold, where it writes any
 	issues?: IssueFeatures | undefined
-	// each local it reads a validator by whose strategy a key or marker chose,
-	// which a build weighing what its own options write leaves out
-	chosen?: string[] | undefined
 	// the helpers it exports whose calls the build folds, which only a precompiled module can call
 	foldedHelpers: string[]
 }
@@ -799,7 +807,6 @@ export class Precompiler {
 	private standalone: StandaloneOptions
 	// whether nothing chose what its validators are compiled for, so a program
 	// they leave larger than arktype would is one to say so of
-	private optimizeUnset: boolean
 	// what its options choose for each definition, beside what a marker does
 	private strategies: SchemaStrategies
 	private declarationsByModule = new WeakMap<SourceModule, NamedDeclaration[]>()
@@ -895,26 +902,21 @@ export class Precompiler {
 		this.errors = opts.errors
 		this.variant = runtimeVariantOf(opts)
 		this.mutatesInput = opts.mutatesInput
+		const optimize = opts.optimize ?? "size"
 		this.standalone = {
 			members: this.members,
 			errors: this.errors,
 			freeze: opts.freeze !== false,
-			lazy: opts.lazy !== false,
+			lazy: opts.lazy ?? optimize === "speed",
 			checks,
 			mutatesInput: this.mutatesInput,
-			optimize: opts.optimize ?? "speed",
-			// errors written for size find their issues as a call returns: the
-			// classes that wait to are the ones written for speed
-			defersIssues: (opts.optimizeErrors ?? opts.optimize) !== "size",
+			optimize,
+			defersIssues: true,
 			jsonInput: opts.jsonInput,
-			bakedLimit: opts.bakedLimit
+			bakedLimit: opts.bakedLimit,
+			esm: opts.esm
 		}
-		this.optimizeUnset = opts.optimize === undefined
-		this.strategies = new SchemaStrategies(
-			opts,
-			this.standalone.optimize!,
-			opts.cwd
-		)
+		this.strategies = new SchemaStrategies(opts, optimize, opts.cwd)
 		this.lackedMembers = new Set(
 			defaultMembers.flatMap(member =>
 				this.members[member] !== false ? []
@@ -1233,6 +1235,7 @@ export class Precompiler {
 			readsAllows,
 			exposesCheck: false,
 			piped,
+			readsCallErrors: readsCallErrorsWhole.some(isRead),
 			sources: plan.sources,
 			written: {},
 			unscanned: new Map(),
@@ -1278,43 +1281,42 @@ export class Precompiler {
 			:	this.linkProgram(program, plan, usage, wrote)
 		const { written, runtimes } = wrote
 		// when no callback in the bundle reads context, fold withContext directly to
-		// `() => validator` so bundlers drop runtime.withContextOf during tree-shaking
+		// `() => validator` before unwrapping single-validator prototypes so
+		// unwrapped validators use `validatorMethods` and single-arg standardValidated
 		if (
 			canPrune &&
 			Object.values(written).every(m => !m.issues?.readsContext)
 		) {
 			const withContextCall =
 				"context => runtime.withContextOf(validator, context)"
+			const contextualProto = "runtime.contextualValidatorPrototype"
+			const foldWithContext = (code: string) =>
+				code
+					.split(withContextCall)
+					.join("() => validator")
+					.split(contextualProto)
+					.join("runtime.validatorPrototype")
 			for (const id in written) {
-				if (written[id].code.includes(withContextCall)) {
+				if (
+					written[id].code.includes(withContextCall) ||
+					written[id].code.includes(contextualProto)
+				) {
 					written[id] = {
 						...written[id],
-						code: written[id].code
-							.split(withContextCall)
-							.join("() => validator")
+						code: foldWithContext(written[id].code)
 					}
 				}
 				const { modules } = written[id]
 				for (const specifier in modules) {
-					if (modules[specifier].includes(withContextCall)) {
-						modules[specifier] = modules[specifier]
-							.split(withContextCall)
-							.join("() => validator")
-					}
+					if (
+						modules[specifier].includes(withContextCall) ||
+						modules[specifier].includes(contextualProto)
+					)
+						modules[specifier] = foldWithContext(modules[specifier])
 				}
 			}
 		}
-		// one function declares the units of each validator it flattens, those a
-		// key or marker chose with the rest, which are told apart only as written
-		// before it: the rest weigh no more than either, so the lesser is theirs
-		const unflattened =
-			(
-				flattens &&
-				this.optimizeUnset &&
-				Object.values(written).some(module => module.chosen)
-			) ?
-				{ ...written }
-			:	undefined
+		if (canPrune) unwrapSingleValidatorPrototype(written)
 		usage.flat =
 			flattens ?
 				this.flattenWritten(written, plan.sources, program, runtimes)
@@ -1322,15 +1324,6 @@ export class Precompiler {
 		usage.written = written
 		const issues = this.issuesOf(program, written, used, !!usage.stopsAtFirst)
 		usage.issues = issues
-		const timesArktype =
-			this.optimizeUnset ?
-				Math.min(
-					validatorsToArktypeOf(written, new Set(usage.flat?.replaced)),
-					unflattened && usage.flat ?
-						validatorsToArktypeOf(unflattened, new Set())
-					:	Infinity
-				)
-			:	0
 		return {
 			dropped,
 			linked,
@@ -1351,7 +1344,6 @@ export class Precompiler {
 				narrowsIssues(issues),
 			unpruned,
 			lost: readings.lost.length ? writeLostMessage(readings.lost) : undefined,
-			timesArktype: timesArktype > 1 ? timesArktype : undefined,
 			baked: readings.decisions,
 			issues
 		}
@@ -1880,7 +1872,15 @@ export class Precompiler {
 			if (precompiled.includes(id)) this.runtimesById[id] = runtime
 	}
 
-	// checkers or compiled nodes, whichever the program is smaller written as
+	// checkers or compiled nodes, whichever the program is smaller written
+	// as. Compiled where it's shorter minified, as for a few Types, or where
+	// it's smaller gzipped by more than gzipEstimateMargin, as for a few
+	// dozen: compiled code repeats itself, so it compresses to about a
+	// quarter of its length, where checkers' runtime compresses to about half.
+	// Where its sites load apart, as chunks, each is gzipped alone, as
+	// compiled code repeats itself only within one. Compiled, shop's 23 validators were 5,583 B gzipped to the checkers'
+	// 6,785 (14,589 B minified to 20,311) and started in 1.9ms to 2.7ms,
+	// with no runtime to compile and no transforms to probe at a first parse
 	private writeSmaller(
 		program: ScannedProgram,
 		plan: ProgramPlan,
@@ -1895,11 +1895,17 @@ export class Precompiler {
 		if (!wrote || !decides || !mayCompiledBeSmaller(wrote.written)) return wrote
 		usage.combines = false
 		const compiled = this.writeProgram(program, plan)
-		if (
-			compiled &&
-			programSizeOf(compiled.written) < programSizeOf(wrote.written)
-		)
-			return compiled
+		if (compiled) {
+			const loadsApart =
+				!program.isOneChunk && !sitesChunkTogether(program, plan.precompiled)
+			const compiledSizes = programSizesOf(compiled.written, loadsApart)
+			const checkersSizes = programSizesOf(wrote.written, loadsApart)
+			if (
+				compiledSizes.min < checkersSizes.min ||
+				compiledSizes.gzip < checkersSizes.gzip * (1 - gzipEstimateMargin)
+			)
+				return compiled
+		}
 		usage.combines = true
 		this.restoreRuntimes(wrote, plan)
 		return wrote
@@ -1916,7 +1922,7 @@ export class Precompiler {
 		const { sources } = plan
 		// units written for size, where the bundle is one chunk, are one module
 		const isOneChunk = !!program.isOneChunk && usage.sizes
-		const sharesCreators = !!usage.combines
+		const sharesCreators = !!usage.sizes
 		// each module as written, before a link writes the units a site reads
 		// once into it
 		let unlinked = { ...wrote.written }
@@ -2871,6 +2877,7 @@ export class Precompiler {
 				called: true,
 				readsAllows: true,
 				piped: true,
+				readsCallErrors: true,
 				cells: usage?.cells
 			}
 		}
@@ -3456,9 +3463,8 @@ export class Precompiler {
 		const imports: Record<string, Record<string, string>> = {}
 		let issues: IssueFeatures | undefined
 		let inputImports = ""
-		let chosen: string[] = []
 		if (this.mode === "standalone") {
-			;[issues, inputImports, chosen] = this.writeStandalone(
+			;[issues, inputImports] = this.writeStandalone(
 				module,
 				sites,
 				s,
@@ -3488,7 +3494,6 @@ export class Precompiler {
 			diagnostics,
 			modules: this.inline ? {} : modules,
 			issues,
-			...(chosen.length && { chosen }),
 			foldedHelpers:
 				this.mode === "standalone" ?
 					this.foldedHelpersOf(module).map(([name]) => name)
@@ -3573,8 +3578,8 @@ export class Precompiler {
 		imports: Record<string, Record<string, string>>,
 		diagnostics: Diagnostic[],
 		reads: ProgramReads
-	): [issues: IssueFeatures, inputImports: string, chosen: string[]] {
-		const [inputImports, written, chosen, folded, kept] = this.foldSites(
+	): [issues: IssueFeatures, inputImports: string] {
+		const [inputImports, written, folded, kept] = this.foldSites(
 			module,
 			sites,
 			s,
@@ -3602,8 +3607,7 @@ export class Precompiler {
 							.map(name => `${formatImportName(name)} as ${locals[name]}`)
 							.join(", ")} } from ${JSON.stringify(specifier)}`
 				)
-				.join(""),
-			chosen
+				.join("")
 		]
 	}
 
@@ -4260,9 +4264,6 @@ export class Precompiler {
 	): [
 		inputImports: Record<string, Record<string, string>>,
 		issues: IssueFeatures,
-		// each local a site reads a validator by that a key or marker chose
-		// the strategy of
-		chosen: string[],
 		folded: Span[],
 		kept: Span[]
 	] {
@@ -4318,22 +4319,9 @@ export class Precompiler {
 		const unwritten = foldingOf({ validators: noValidators, strategy: "" })
 		const foldingNamed = (name: string) =>
 			foldings[written.findIndex(({ names }) => names.has(name))] ?? unwritten
-		const choosesHere = this.choosesIn(module)
-		// each local a site whose strategy was chosen reads, and each another does
-		const chosen = new Set<string>()
-		const unchosen = new Set<string>()
 		for (const [site, name] of namesBySite) {
-			const folding = foldingNamed(name)
-			this.foldSite(site, name, factoriesBySite.get(site), folding)
+			this.foldSite(site, name, factoriesBySite.get(site), foldingNamed(name))
 			folded.push(site)
-			if (!choosesHere) continue
-			const strategy = this.strategyOf(module, site)
-			const read =
-				!isKeyConflict(strategy) && strategy.name !== undefined ?
-					chosen
-				:	unchosen
-			for (const local of foldedLocalsOf(folding.validators, name, prefix))
-				read.add(local)
 		}
 		for (const { name, reads, sites } of bakes) {
 			importFolded(
@@ -4385,14 +4373,7 @@ export class Precompiler {
 				issues[feature] ||= validators.issues[feature]
 			}
 		}
-		return [
-			inputImports,
-			issues,
-			// what both read is weighed, as the rest is
-			[...chosen].filter(local => !unchosen.has(local)),
-			folded,
-			kept
-		]
+		return [inputImports, issues, folded, kept]
 	}
 
 	// the config a module's validators are stamped with, where the build configures one
@@ -4421,6 +4402,7 @@ export class Precompiler {
 			readsAllows,
 			exposesCheck,
 			piped,
+			readsCallErrors,
 			combines,
 			shapes,
 			stopsAtFirst,
@@ -4518,6 +4500,7 @@ export class Precompiler {
 								readsAllows,
 								exposesCheck,
 								piped,
+								readsCallErrors,
 								combines,
 								shapes,
 								stopsAtFirst,
@@ -8991,19 +8974,6 @@ interface Configuration {
 
 let threadConfiguration: Configuration | undefined
 
-// each local a site reads its validator by: the validator's, or where it's
-// created in place, what creates it and each unit it's passed
-const foldedLocalsOf = (
-	validators: Pick<StandaloneModules, "folds" | "calls">,
-	name: string,
-	prefix: string
-): string[] => {
-	const created = validators.calls[name]
-	return created ?
-			created.flatMap(read => (read[0] === '"' ? [] : `${prefix}_${read}`))
-		:	[prefix + (validators.folds[name]?.[0] ?? name)]
-}
-
 // what a link declares anew it names for its content alone, so a strategy's
 // are named under it again, apart from the build's own
 const nameUnder = (strategy: string, linked: LinkedBundle): void => {
@@ -9229,8 +9199,19 @@ const readsNoIdentity: UsedMember[] = [
 	"external"
 ]
 
-// compiled nodes can only beat checkers when the bundle is too small to
-// amortize the checker runtime; skip the redundant compiled pass past that
+// what the gzip estimate leans toward compiled code by, as it counts every
+// branch of the checkers' runtime, where a bundle drops those its issue
+// features rule out: at saas it put compiled 2.7% under checkers, which
+// built 1.4% over them
+const gzipEstimateMargin = 0.05
+
+// compiled nodes can only beat checkers gzipped when the bundle is too small
+// to amortize the checker runtime; skip the redundant compiled pass past that.
+// Checkers are smaller gzipped from about 50 schemas in each corpus of size
+// at scale (by the estimates, 12,042 B compiled to their 12,588 at 50 models,
+// 19,111 to 16,045 at 100), but at saas (121 modules, 92 kB), compiled now
+// builds to 7,877 B to their 9,328, so the pass runs to about twice its size,
+// where writing it again costs well under a second
 const mayCompiledBeSmaller = (
 	written: Record<string, PrecompiledModule>
 ): boolean => {
@@ -9241,7 +9222,7 @@ const mayCompiledBeSmaller = (
 			if (seen.has(specifier)) continue
 			seen.add(specifier)
 			bytes += written[id].modules[specifier].length
-			if (seen.size >= 64 || bytes >= 32_000) return false
+			if (seen.size >= 256 || bytes >= 256_000) return false
 		}
 	}
 	return true
@@ -9265,6 +9246,18 @@ const hasNonDirectCombinators = (
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]
 
+// each hands a program's code the errors a call returns, which it may read
+// as often as it validates, where an assert only throws its own
+const readsCallErrorsWhole: UsedMember[] = [
+	"call",
+	"errors",
+	"issues",
+	"summary",
+	"~standard",
+	"methods",
+	"piped"
+]
+
 // a bundle's issues, holding what each read of a validator needs of its errors
 const issuesReading = (
 	issues: IssueFeatures,
@@ -9274,6 +9267,8 @@ const issuesReading = (
 	return {
 		...issues,
 		readsErrors,
+		readsCallErrors:
+			issues.readsCallErrors || readsCallErrorsWhole.some(isRead),
 		readsIssues:
 			issues.readsIssues ||
 			readsErrors ||
@@ -9333,10 +9328,14 @@ const anyIssues: IssueFeatures = {
 	discriminatesBooleans: true,
 	labelsValues: true,
 	joinsKept: true,
+	reportsUndeclared: true,
+	marksFailedItems: true,
+	testsKeysIn: true,
 	readsContext: true,
 	readsIssues: true,
 	readsSummary: true,
 	readsErrors: true,
+	readsCallErrors: true,
 	holdsExpression: true,
 	namesTraversalError: true,
 	mayDefineTraversalError: true,

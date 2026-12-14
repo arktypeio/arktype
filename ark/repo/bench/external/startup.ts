@@ -8,7 +8,8 @@
 // module with one handler per validator, which returns the data or the issues.
 // The bundle is bench/bundle.ts's (esbuild, esm, minify, neutral), as a
 // production build for every library, ArkType precompiled with each of
-// STARTUP_BUILDS' options. "form" is valibot.dev's login form (startup/form),
+// STARTUP_BUILDS' options over the "fastest" preset, which "default" is: the
+// default build when these were first counted. "form" is valibot.dev's login form (startup/form),
 // the others are the homepage's apps. "baseline" is a handler that validates
 // nothing, so a count less baseline's is what the library adds.
 //
@@ -255,7 +256,10 @@ const bundle = async (
 		write: false,
 		logLevel: "error",
 		conditions: ["production"],
-		plugins: options ? [precompile.esbuild({ cwd: apps, ...options })] : []
+		plugins:
+			options ?
+				[precompile.esbuild({ cwd: apps, preset: "fastest", ...options })]
+			:	[]
 	})
 	return outputFiles[0].text
 }

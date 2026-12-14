@@ -324,7 +324,9 @@ export const D = type("string[]").narrow((ids, ctx) => ids.every(id => [id].some
 					dropping.replace(
 						"export const Ids",
 						"// @ark-runtime\nexport const Ids"
-					)
+					),
+					// an island's errors are type.errors only where they're written for speed
+					{ optimizeErrors: "speed" }
 				)
 			).equals([])
 			attest(emittedDiagnosticsOf(dropping, { runtime: "arktype" })).equals([])

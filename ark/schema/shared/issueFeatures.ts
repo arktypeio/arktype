@@ -40,6 +40,15 @@ export const labelsValues: boolean = true
 /** a union whose branches delete different undeclared keys and join what they keep */
 export const joinsKept: boolean = true
 
+/** a structure rejecting undeclared keys, each an issue of its own */
+export const reportsUndeclared: boolean = true
+
+/** an array's loop marking the item it failed at, where its error walk starts (runtime.dAt) */
+export const marksFailedItems: boolean = true
+
+/** a check testing whether data has a key with `in`, which its error walk reads as optional */
+export const testsKeysIn: boolean = true
+
 /** a validator with a callback that may read traversal context */
 export const readsContext: boolean = true
 
@@ -51,6 +60,13 @@ export const readsSummary: boolean = true
 
 /** an errors object read other than by its issues or summary: thrown, printed or passed on */
 export const readsErrors: boolean = true
+
+/**
+ * errors a validator's call returns, which a program may read as often as it
+ * validates: not only those an assert throws, whose Error costs more to
+ * construct than any way of writing their paths and summary
+ */
+export const readsCallErrors: boolean = true
 
 /** a validator holding its expression, which printing one reads: no issue's, but found by a build and written as they are */
 export const holdsExpression: boolean = true

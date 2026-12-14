@@ -141,8 +141,12 @@ const indexRuntime = (value: unknown, path: string): void => {
 	else if (hasDomain(value, "object")) {
 		runtimePathsByValue.set(value, path)
 		if (Object.getPrototypeOf(value) === Object.prototype) {
-			for (const [k, v] of Object.entries(value))
-				indexRuntime(v, appendStringifiedKey(path, k))
+			for (const [k, desc] of Object.entries(
+				Object.getOwnPropertyDescriptors(value)
+			)) {
+				if (desc.enumerable && "value" in desc)
+					indexRuntime(desc.value, appendStringifiedKey(path, k))
+			}
 		}
 	}
 }

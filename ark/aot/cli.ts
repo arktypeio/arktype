@@ -71,7 +71,11 @@ const { checkers, emitDeclarations, sharedDeclarationFile } =
 
 // a host's options and a test's aside, and the CLI's own --declare
 const options = Object.entries(cliOptions).filter(
-	([name]) => name !== "inline" && name !== "declare" && name !== "defers"
+	([name]) =>
+		name !== "inline" &&
+		name !== "declare" &&
+		name !== "defers" &&
+		name !== "esm"
 )
 
 const flagOf = (name: string) =>

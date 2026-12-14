@@ -7,7 +7,7 @@ import {
 	runtimeCyclesOf,
 	runtimeReachesOf
 } from "@ark/aot/internal/runtimeSize.ts"
-import { minifiedLengthOf } from "@ark/aot/internal/smaller.ts"
+import { compactedOf, minifiedLengthOf } from "@ark/aot/internal/smaller.ts"
 import * as runtime from "arktype/runtime"
 
 const entry = fromHere("runtimeSize", "entry.ts")
@@ -53,6 +53,14 @@ contextualize(() => {
 		attest(
 			[...counted].reduce((sum, i) => sum + lengths[i], minifiedLengthOf(code))
 		).equals(minifiedSizeOf({ code, modules: {} } as never))
+	})
+
+	it("compacts code as a minifier names it, keeping properties, keywords and strings", () => {
+		attest(
+			compactedOf(
+				`const checked = (value) => /* a name */ runtime.isName(value) && value.length > 0 ? "named value" : checked(value)`
+			)
+		).snap('const a=(b)=>c(b)&&b.length>0?"named value":a(b)')
 	})
 
 	it("names the declarations reading each other, not one reading itself", () => {

@@ -2,9 +2,11 @@ import { attest, contextualize } from "@ark/attest"
 import { fromHere } from "@ark/fs"
 import {
 	createNodeHost,
-	precompileModule,
-	Precompiler,
-	renderDiagnostic
+	precompileModule as precompileModuleWith,
+	Precompiler as PrecompilerWith,
+	renderDiagnostic,
+	type PrecompileHost,
+	type PrecompileOptions
 } from "@ark/aot"
 import { scope, type } from "arktype"
 import { checkArity } from "arktype/internal/runtime.ts"
@@ -14,9 +16,41 @@ import {
 	inFreshProcess,
 	memoryHost,
 	normalized,
-	precompile,
-	precompileProgram
+	precompile as precompileWith,
+	precompileProgram as precompileProgramWith
 } from "./utils.ts"
+
+// each case reads what a build for speed writes, each validator created at
+// its first call, as "fastest" builds. Options a case sets override it
+const fastest = (opts?: PrecompileOptions): PrecompileOptions => ({
+	preset: "fastest",
+	...opts
+})
+
+class Precompiler extends PrecompilerWith {
+	constructor(host: PrecompileHost, opts?: PrecompileOptions) {
+		super(host, fastest(opts))
+	}
+}
+
+const precompileModule = (
+	source: string,
+	id: string,
+	host: PrecompileHost,
+	opts?: PrecompileOptions
+) => precompileModuleWith(source, id, host, fastest(opts))
+
+const precompile = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => precompileWith(source, files, fastest(opts))
+
+const precompileProgram = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => precompileProgramWith(source, files, fastest(opts))
 
 // a module building alone bakes each into its exports, which a test of how it
 // creates them doesn't read
@@ -243,14 +277,14 @@ export const nameOf = () => $ark#6()`)
 							config: false
 						}
 					).modules
-				).some(module => module.includes("runtime.dNO("))
+				).some(module => module.includes("runtime.dF("))
 			attest([
 				checks(
 					`export const Login = type({ email: "string.email", password: "8 <= string <= 64" })`
 				),
 				checks(
 					Array.from(
-						{ length: 12 },
+						{ length: 40 },
 						(_, i) =>
 							`export const T${i} = type({ a${i}: "string", b${i}: "number", c${i}: "boolean" })`
 					).join("\n")
@@ -277,15 +311,17 @@ export const Trimmed = type({
 export const User = type({ name: "string", age: "number", tags: "string[]" })
 export const Team = type({ id: "string", lead: User, members: User.array() })
 export const Item = type({ sku: "string", price: { amount: "number", currency: "string" } })
-${Array.from({ length: 16 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
+${Array.from({ length: 64 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
 					{},
 					{ preset: "smallest", creationChecks: "none", config: false }
 				).modules
 			).join("\n")
 			// a morph reading its ctx can't be checkers, so its input Moltar is compiled with it
 			attest([
-				/runtime\.dNO\(/.test(modules),
-				/runtime\.dNO\([^\n]*deeplyNested/.test(modules)
+				/runtime\.dF\(/.test(modules),
+				/runtime\.dF\([^\n]*deeplyNested|deeplyNested[^\n]*runtime\.dF\(/.test(
+					modules
+				)
 			]).equals([true, false])
 		})
 
@@ -1303,7 +1339,7 @@ export const E = type("strng")`,
 				normalized([...lines.slice(0, declared + 1), ...lines.slice(-7)])
 			).snap([
 				'import "arktype"',
-				'import { failsVal as $ark$0$failsVal, freeze as $ark$0$freeze, unreadCallErrors as $ark$0$unreadCallErrors, deepFreeze as $ark$0$deepFreeze, fixConfig as $ark$0$fixConfig, interned as $ark$0$interned, createValidatorWith as $ark$0$createValidatorWith, emptyMeta as $ark$0$emptyMeta, bakedJsonSchema as $ark$0$bakedJsonSchema, bakedStandardJsonSchema as $ark$0$bakedStandardJsonSchema, precompiledForArktype_$version as $ark$0$precompiledForArktype_$version, ParseError as $ark$0$ParseError } from "arktype/runtime"',
+				'import { failsVal as $ark$0$failsVal, freeze as $ark$0$freeze, iSeg as $ark$0$iSeg, unreadFastCall as $ark$0$unreadFastCall, deepFreeze as $ark$0$deepFreeze, fixConfig as $ark$0$fixConfig, interned as $ark$0$interned, createValidatorWith as $ark$0$createValidatorWith, emptyMeta as $ark$0$emptyMeta, bakedJsonSchema as $ark$0$bakedJsonSchema, bakedStandardJsonSchema as $ark$0$bakedStandardJsonSchema, precompiledForArktype_$version as $ark$0$precompiledForArktype_$version, ParseError as $ark$0$ParseError } from "arktype/runtime"',
 				"var $ark$exports0;",
 				"}",
 				"$ark$load2();",

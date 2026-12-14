@@ -400,12 +400,15 @@ export const raisedErrorPhrases = {
 	"string.regex": regexPattern
 } as const satisfies Record<string, Locale.KeywordPhrase>
 
-// lowercase http(s) with alphabetic host labels always parses; digits, hyphens, ports or uppercase fall through to URL.canParse
-const plainUrl = /^https?:\/\/[a-z]+(?:\.[a-z]+)*(?:[#/?]|$)/
+// lowercase http(s) with up to 3 alphabetic host labels always parses; more labels, digits, hyphens, ports or uppercase fall through to URL.canParse
+const plainUrl = /^https?:\/\/[a-z]+(?:\.[a-z]+){0,2}(?:[#/?]|$)/
 
-// a string without a colon has no scheme, so fails
+const isParsableUrlFallback = (s: string): boolean =>
+	s.includes(":") && URL.canParse(s)
+
+// a string without a colon has no scheme, so fails; kept <= 30 B bytecode for V8 small-function inlining
 export const isParsableUrl = ((s: string): boolean =>
-	plainUrl.test(s) || (s.includes(":") && URL.canParse(s))) satisfies Fn
+	plainUrl.test(s) || isParsableUrlFallback(s)) satisfies Fn
 
 const urlParseError = /* @__PURE__ */ keywordError(
 	"string.url.parse",

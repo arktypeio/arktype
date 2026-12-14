@@ -20,6 +20,9 @@ const conditions = ["ark-ts", "production"]
 
 type Files = Record<string, string>
 
+// what a build for speed writes, which some cases read as their subject
+const fastest = { preset: "fastest" } as const
+
 const fixture = (name: string, files: Files) =>
 	writeFixture(files, tempPath("cells", name))
 
@@ -151,8 +154,10 @@ const itBehavesAsWhole = (
 		attest(behaviorOf(js)).equals(behaviorOf(whole))
 	})
 
+// each unit's Allows, declared by name, or as the first function of a node
+// declared alone, as [allows, apply]
 const declaredUnits = (js: string) =>
-	js.match(/\bfunction \w+Allows\(|\w+Allows = /g)?.length
+	js.match(/\bfunction \w+Allows\(|\w+Allows = |\b\w+ = \[function\b/g)?.length
 
 contextualize(function (this: Mocha.Suite) {
 	// each case bundles, which a loaded machine slows past mocha's default
@@ -195,12 +200,17 @@ abc,x,abc,x,abcd,y
 
 		it("declares what's above a narrow once, as what's above a keyword, besides the narrow's own", async () => {
 			const narrowed = await esbuildBundle(
-				fixture("narrowed", app(`type("string").narrow(s => s.length > 2)`))
+				fixture("narrowed", app(`type("string").narrow(s => s.length > 2)`)),
+				fastest
 			)
 			const unheld = await esbuildBundle(
-				fixture("unheld", app(`type("string > 2")`))
+				fixture("unheld", app(`type("string > 2")`)),
+				fastest
 			)
-			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld)! + 1)
+			// the keyword's node is declared alone, where the narrow's Allows is
+			// written in the call creating its validator: A's and B's are each
+			// declared once in both
+			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld)! - 1)
 			attest(behaviorOf(narrowed))
 				.snap(`name must be valid according to an anonymous predicate
 {"name":"abc","a":{"name":"abc","id":"i"}}
@@ -346,7 +356,11 @@ console.log(String(Read({ name: "x" })))
 		}
 
 		it("names what's undefined as a factory's check would", async () => {
-			const js = await esbuildBundle(fixture("cycleMessage", cycle("a")))
+			// a build for speed names what each validator reads
+			const js = await esbuildBundle(
+				fixture("cycleMessage", cycle("a")),
+				fastest
+			)
 			attest(behaviorOf(js)).snap(
 				"Error: `Name` is undefined, but was precompiled as the Type it was at build"
 			)
@@ -1148,6 +1162,7 @@ console.log(String(List({ a: "x", b: "abc" })), (globalThis as any).calls)
 import { Name } from "./name.ts"
 
 const User = type({ name: Name, "alias?": Name })
+export const Extra = [${Array.from({ length: 40 }, (_, i) => `type({ a${i}: "string", b${i}: "number", c${i}: "boolean" })`).join(", ")}]
 const tell = (out: unknown) =>
 	console.log(out instanceof type.errors ? out.issues.map(issue => \`\${issue.code} \${issue.path.join(".")} \${issue.expected}: \${issue.message}\`).join("; ") : JSON.stringify(out))
 
@@ -1178,22 +1193,22 @@ console.log(User.allows({ name: "x" }), User.allows({ name: "abc" }))
 		moves(
 			"holds one that tests its data or rejects with a message as the test and the message",
 			`(s, ctx) => s.length > 2 || ctx.reject({ message: "Too short." })`,
-			/\bdNa\([^,]+, [^,]+, \(?s\)? => \(?s\.length > 2\)?, "Too short\."\)/
+			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => \(?s\.length > 2\)?, "Too short\."\)/
 		)
 		moves(
 			"holds one written as a conditional the same way",
 			`(s: string, ctx) => { return s.length > 2 ? true : ctx.reject({ message: 'Too short.' }) }`,
-			/\bdNa\([^,]+, [^,]+, \(?s\)? => \(?s\.length > 2\)?, ["']Too short\.["']\)/
+			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => \(?s\.length > 2\)?, ["']Too short\.["']\)/
 		)
 		moves(
 			"holds one rejecting what its condition finds as what passes it",
 			`(s, ctx) => s.length < 3 ? ctx.reject({ message: "Too short." }) : true`,
-			/\bdNa\([^,]+, [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
+			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
 		)
 		moves(
 			"holds one returning its rejection from an if the same way",
 			`(s, ctx) => { if (s.length < 3) { return ctx.reject({ message: "Too short." }) } return true }`,
-			/\bdNa\([^,]+, [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
+			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
 		)
 		// what it returns without a report is described by its name, which is none
 		moves(
@@ -1219,9 +1234,11 @@ console.log(User.allows({ name: "x" }), User.allows({ name: "abc" }))
 				const js = await bundle(root, { preset: "smallest" })
 				attest(setsCell(js)).equals(false)
 				// the function it calls, by the name its module declares it under
-				attest(/\bdNa\([^,]+, [^,]+, \w+, "Too short\."\)/.test(js)).equals(
-					true
-				)
+				attest(
+					/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \w+, "Too short\."\)/.test(
+						js
+					)
+				).equals(true)
 				attest(behaviorOf(js)).equals(
 					behaviorOf(
 						await esbuildBundle(root, { preset: "smallest", prune: false })
@@ -1306,13 +1323,13 @@ console.log(T.allows({ x: "a" }), Other.allows(1))
 		})
 
 		it("is nothing where no read compares it", async () => {
-			const js = await esbuildBundle(root)
+			const js = await esbuildBundle(root, fastest)
 			attest(behaviorOf(js)).equals("true true\n")
 			attest(/^var Other = [^"]*$/m.test(js)).equals(true)
 		})
 
 		it("is compared where a read of a holder does", async () => {
-			const js = await esbuildBundle(root)
+			const js = await esbuildBundle(root, fastest)
 			// a write the build couldn't see, as code it doesn't read may make
 			const written = js.replace(/^var T = /m, "H.a = Other\n$&")
 			attest(behaviorOf(written)).equals(

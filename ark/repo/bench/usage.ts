@@ -10,10 +10,11 @@ import { sizedScenarios } from "./bundle.ts"
 // validator on a body and returns the data or the issues. A production build
 // leaves out of each validator what no handler reads, which `prune: false`
 // keeps, so every arktype row carries the usage Valibot's safeParse
-// handlers do.
+// handlers do. "standalone" is the "fastest" preset, the default these were
+// first measured with.
 const libraries = {
-	standalone: {},
-	"standalone, prune: false": { prune: false },
+	standalone: { preset: "fastest" },
+	"standalone, prune: false": { preset: "fastest", prune: false },
 	standaloneSmallest: { preset: "smallest" },
 	"standaloneSmallest, prune: false": { preset: "smallest", prune: false },
 	valibot: undefined

@@ -131,6 +131,14 @@ export const unwrite = ({
 			})
 			continue
 		}
+		// what arktype's wrote, removed but for the semicolon a transform ends
+		// each statement with, as `return ((a || b))` printed `return a || b;`
+		// is its `))` read as `;`: either alone reads nothing
+		if (
+			readAt.subarray(start, end).every(at => at < 0) &&
+			ours.texts.slice(builtStart, builtEnd).every(text => text === ";")
+		)
+			continue
 		// written otherwise, which no token arktype's wrote may be
 		const first = readAt[start]
 		if (first < 0) return

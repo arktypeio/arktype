@@ -1,6 +1,33 @@
 import { attest, contextualize } from "@ark/attest"
-import { renderDiagnostic } from "@ark/aot"
-import { diagnosticsOf, normalized, precompile, statusesOf } from "./utils.ts"
+import { renderDiagnostic, type PrecompileOptions } from "@ark/aot"
+import * as utils from "./utils.ts"
+
+const { normalized } = utils
+
+// islands run on arktype, whose errors are type.errors only where the build
+// writes its errors for speed, so these build as the old default did
+const fastest = (opts?: PrecompileOptions): PrecompileOptions => ({
+	preset: "fastest",
+	...opts
+})
+
+const precompile = (
+	source: string,
+	files: Record<string, string> = {},
+	opts?: PrecompileOptions
+) => utils.precompile(source, files, fastest(opts))
+
+const statusesOf = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => utils.statusesOf(source, files, fastest(opts))
+
+const diagnosticsOf = (
+	source: string,
+	files?: Record<string, string>,
+	opts?: PrecompileOptions
+) => utils.diagnosticsOf(source, files, fastest(opts))
 
 contextualize(() => {
 	it("leaves a marked site to arktype", () => {

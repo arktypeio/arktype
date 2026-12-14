@@ -186,6 +186,9 @@ export interface StandaloneOptions {
 	exposesCheck?: boolean | undefined
 	// false where no call passes a second argument, a traversal to pipe into
 	piped?: boolean | undefined
+	// false where no read hands code the errors a call returns, as an assert
+	// only throws its own: a speed build then applies keys as arktype does
+	readsCallErrors?: boolean | undefined
 	// holes a build reading the whole program found take one value
 	cells?: HoleCells | undefined
 	// what each shared unit was written as, kept across a build's artifacts
@@ -198,6 +201,8 @@ export interface StandaloneOptions {
 	interned?: ReadonlyMap<unknown, string> | undefined
 	// what names a Scope in every module reading it, if anything does
 	scopeNameOf?: ((scope: BaseScope) => string | undefined) | undefined
+	// true where the bundle is an ES module, which is strict throughout
+	esm?: boolean | undefined
 }
 
 export interface BakedMembers {
@@ -243,6 +248,8 @@ export interface Baking extends ValidatorReads {
 	jsonInput: boolean
 	hoisted: boolean
 	shortest: boolean
+	// whether the bundle is an ES module, so code it writes is strict as written
+	esm: boolean
 	// "" unless the build writes other validators otherwise
 	strategy: string
 	// whether a validator's traversals are created at its first call
@@ -254,6 +261,8 @@ export interface Baking extends ValidatorReads {
 	compiledInputs: ReadonlySet<string>
 	// errors find their issues once read, for a call that may never read them
 	defersIssues: boolean
+	// some read hands code the errors a call returns, not only an assert's
+	readsCallErrors: boolean
 	// every validator in the bundle stops at its first issue via issueFeatures.stopsAtFirst
 	stopsAtFirst: boolean
 	bakedLimit: number
@@ -334,12 +343,10 @@ export const failureSources = {
 	return onFail ? onFail(errors) : errors`
 	],
 	invalidCall: [
-		"data, args, onFail",
+		"data, piped, callOnFail, onFail",
 		(created: string) => `\t${created}
-	if (args.length) {
-		if (args[0]) return runtime.pipedIntoUndetailed(args[0], errors)
-		if (args[1] !== undefined) onFail = args[1]
-	}
+	if (piped) return runtime.pipedIntoUndetailed(piped, errors)
+	if (callOnFail !== undefined) onFail = callOnFail
 	return onFail ? onFail(errors) : errors`
 	],
 	applyInvalid: [
@@ -372,10 +379,14 @@ export interface IssueFeatures {
 	discriminatesBooleans: boolean
 	labelsValues: boolean
 	joinsKept: boolean
+	reportsUndeclared: boolean
+	marksFailedItems: boolean
+	testsKeysIn: boolean
 	readsContext: boolean
 	readsIssues: boolean
 	readsSummary: boolean
 	readsErrors: boolean
+	readsCallErrors: boolean
 	holdsExpression: boolean
 	namesTraversalError: boolean
 	mayDefineTraversalError: boolean
@@ -397,10 +408,14 @@ export const noIssueFeatures: IssueFeatures = {
 	discriminatesBooleans: false,
 	labelsValues: false,
 	joinsKept: false,
+	reportsUndeclared: false,
+	marksFailedItems: false,
+	testsKeysIn: false,
 	readsContext: false,
 	readsIssues: false,
 	readsSummary: false,
 	readsErrors: false,
+	readsCallErrors: false,
 	holdsExpression: false,
 	namesTraversalError: false,
 	mayDefineTraversalError: false,
@@ -505,6 +520,7 @@ export const bakingOf = (
 		jsonInput: opts.jsonInput === true,
 		hoisted: opts.hoisted === true,
 		shortest: opts.optimize === "size",
+		esm: opts.esm === true,
 		strategy: opts.strategy ?? "",
 		defers:
 			opts.defers === true && opts.lazy !== false && opts.optimize !== "size",
@@ -513,16 +529,14 @@ export const bakingOf = (
 		shapes: opts.shapes === true,
 		compiledInputs:
 			opts.optimize === "size" ? compiledInputsOf(exports) : new Set(),
-		defersIssues:
-			opts.defersIssues !== false &&
-			opts.optimize !== "size" &&
-			opts.called !== false,
+		defersIssues: opts.defersIssues !== false && opts.called !== false,
 		stopsAtFirst: opts.stopsAtFirst === true && opts.errors === "first",
 		bakedLimit: opts.bakedLimit ?? defaultBakedLimit,
 		called: opts.called !== false,
 		readsAllows: opts.readsAllows !== false,
 		exposesCheck: opts.exposesCheck === true,
 		piped: opts.piped !== false,
+		readsCallErrors: opts.readsCallErrors !== false,
 		issues: { ...noIssueFeatures },
 		sharedWrites: opts.sharedWrites ?? new Map(),
 		cells: opts.cells,

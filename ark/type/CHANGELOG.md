@@ -1,5 +1,16 @@
 # arktype
 
+## 3.0.7
+
+### Standalone & runtime performance
+
+- Optimized standalone validation, error paths, cold start, and bundle size for both default (`optimize: "size"`, `direct.ts`) and `preset: "fastest"` (`optimize: "speed"`, `fastApply.ts`, `fused.ts`) builds: monomorphic flat 4-slot `ao` plans, `""` probe boxes, `dArrU`, fused plain lean summaries, inline `unreadFailOf` construction, closure-free array element error walks, cumulative `summaryLines` caching with 1-issue fast path, 5-deep nested Apply inlining, shared validator prototypes, lazy `issuesClass` parsing, WASM SIMD128 ASCII range scanning (with JS SWAR fallback for `--jitless`/CSP), and faster compact UUID/IPv4/IPv6/ISO-8601/email/URL/date checks (#1843).
+
+### Bug fixes
+
+- Fixed exclusive numeric range checks (`dNRX`) in size-optimized standalone builds accepting `NaN`, nested closed objects (`dClosed`) skipping undeclared-key errors once cached on `_o`, fused `"+": "delete"` structures invoking user narrows twice, `plainUrl` matching consecutive dots, and `indexRuntime` triggering accessor properties on `validatorPrototype`.
+- Fixed a TypeScript `lib: ["dom"]` cast error on `globalThis.WebAssembly` in `ark/schema/shared/traversal.ts`.
+
 ## 3.0.2
 
 ### Bug fixes

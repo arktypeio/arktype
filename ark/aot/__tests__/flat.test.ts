@@ -67,6 +67,8 @@ export const Later = type("number")
 	tempPath("flat")
 )
 
+// every case here was written for the flat function speed and lazy creation
+// write, so each bundle pins them unless its options override them
 const bundle = async (
 	opts: PrecompileUnpluginOptions = {},
 	{ plugins = [], ...options }: BuildOptions = {}
@@ -78,7 +80,10 @@ const bundle = async (
 		format: "esm",
 		conditions,
 		logLevel: "silent",
-		plugins: [precompile.esbuild({ conditions, ...opts }), ...plugins],
+		plugins: [
+			precompile.esbuild({ conditions, preset: "fastest", ...opts }),
+			...plugins
+		],
 		...options
 	})
 	return outputFiles!.map(file => file.text)
@@ -105,7 +110,7 @@ const viteBundle = async (
 			logLevel: "silent",
 			plugins: [
 				...plugins,
-				precompile.vite({ conditions: ["ark-ts"], ...opts })
+				precompile.vite({ conditions: ["ark-ts"], preset: "fastest", ...opts })
 			],
 			resolve: { conditions: ["ark-ts", ...defaultClientConditions] },
 			build: {
@@ -162,7 +167,7 @@ console.log(JSON.stringify(Long({ name: "a".repeat(11) })))
 			platform: "node",
 			conditions,
 			absWorkingDir: root,
-			plugins: [precompile.esbuild({ cwd: root })]
+			plugins: [precompile.esbuild({ cwd: root, preset: "fastest" })]
 		})
 		const js = outputFiles[0].text
 		attest(run(js))
@@ -211,7 +216,8 @@ console.log(${Array.from({ length: types }, (_, i) => `String(T${i}(${i % 2 ? "5
 		it("writes once the literals its failures repeat for bytes enough", async () => {
 			const [js] = await bundle({}, options)
 			attest(js.match(/"domain", "a number"/g)?.length).equals(1)
-			attest(js).satisfies(/\bfails\d+\(\w+, \w+, "b0"\)/)
+			// passed the value its condition read, as failsKeyRead is
+			attest(js).satisfies(/\bfails\d+\(\w+, \w+, "b0", \w+\.b0\)/)
 			attest(run(js)).equals(run((await bundle({ prune: false }, options))[0]))
 		})
 
@@ -229,7 +235,7 @@ members[0].name must be a string (was missing)`)
 	it("writes literals where they fail in a program repeating them for few bytes", async () => {
 		const [js] = await bundle()
 		attest(/\bfails\d+\b/.test(js)).equals(false)
-		attest(js).satisfies(/_e\(data, "minLength", "non-empty"\)/)
+		attest(js).satisfies(/, "minLength", "non-empty"\)/)
 	})
 
 	it("writes a program of less text as arrows, holding its checks in place", async () => {
@@ -550,7 +556,10 @@ console.log(User.allows({ name: "Ada" }), User.assert({ name: "Ada" }))
 			format: "esm",
 			conditions,
 			logLevel: "silent",
-			plugins: [loader, precompile.esbuild({ conditions, cwd: root })]
+			plugins: [
+				loader,
+				precompile.esbuild({ conditions, cwd: root, preset: "fastest" })
+			]
 		}).catch((e: { errors: { text: string }[] }) => e)
 		attest("errors" in result && result.errors.map(error => error.text)).equals(
 			[writeUnscannedFlatMessage("main.ts")]
@@ -578,7 +587,7 @@ console.log(User.allows({ name: "Ada" }), User.assert({ name: "Ada" }))
 			format: "esm",
 			conditions,
 			logLevel: "silent",
-			plugins: [precompile.esbuild({ conditions })]
+			plugins: [precompile.esbuild({ conditions, preset: "fastest" })]
 		})
 		attest(outputFiles.some(file => factoryParam.test(file.text))).equals(false)
 		mkdirSync(outdir, { recursive: true })
@@ -825,9 +834,10 @@ true
 `)
 		attest(run(js)).equals(run(whole))
 		attest(/const \w+Validator\d* =/.test(js)).equals(false)
-		// Team's own traversals are written into its creation; those of Name,
-		// Email, User and User[], which others read too, keep their names
-		attest(declaredUnits(js)).equals(4)
+		// Team's own traversals are written into its creation; those of User
+		// and User[], which others read too, keep their names. User's Apply
+		// holds Name's and Email's, which it alone reads
+		attest(declaredUnits(js)).equals(2)
 		attest(js).satisfies(
 			/return \[\w+\(\[\w+Allows, \w+Apply]\), \w+\(\[\(data, ctx\) =>/
 		)
@@ -904,7 +914,10 @@ export { unit }
 				format: "esm",
 				conditions,
 				logLevel: "silent",
-				plugins: [swapping(to), precompile.esbuild({ conditions, cwd: files })]
+				plugins: [
+					swapping(to),
+					precompile.esbuild({ conditions, cwd: files, preset: "fastest" })
+				]
 			}).catch((e: { errors: { text: string }[] }) => e)
 
 		it("fails where its validators would read a copy of a unit", async () => {

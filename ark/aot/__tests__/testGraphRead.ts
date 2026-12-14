@@ -670,8 +670,8 @@ for (const [name, scenario] of Object.entries(scenarios)) {
 	const dir = writeApp(name, scenario)
 	for (const bundler of bundlers) {
 		if (scenario.only && scenario.only !== bundler) continue
-		for (const preset of [{}, { preset: "smallest" as const }]) {
-			const label = `${name} ${bundler}${preset.preset ? " smallest" : ""}`
+		for (const preset of [{}, { preset: "fastest" as const }]) {
+			const label = `${name} ${bundler}${preset.preset ? " fastest" : ""}`
 			const whole = await build(bundler, dir, scenario, {
 				...preset,
 				prune: false

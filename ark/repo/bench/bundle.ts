@@ -17,10 +17,13 @@ export type SizedScenario = (typeof sizedScenarios)[number]
 
 const apps = join(import.meta.dirname, "apps")
 
-// e.g. BENCH_STANDALONE_OPTIONS='{"errors":"none"}' configures standalone bundles
-const standaloneOptions: PrecompileUnpluginOptions = JSON.parse(
-	process.env.BENCH_STANDALONE_OPTIONS ?? "{}"
-)
+// e.g. BENCH_STANDALONE_OPTIONS='{"errors":"none"}' configures standalone
+// bundles, over the "fastest" preset: the build these were measured with when
+// it was the default, which a build setting nothing no longer writes
+const standaloneOptions: PrecompileUnpluginOptions = {
+	preset: "fastest",
+	...JSON.parse(process.env.BENCH_STANDALONE_OPTIONS ?? "{}")
+}
 
 // ajv's standalone code, which needs no compiler at runtime
 const ajvModule = async (scenario: SizedScenario) => {
@@ -123,7 +126,7 @@ export const bundle = async (
 			library === "standalone" ?
 				[precompile.esbuild({ cwd: apps, ...standaloneOptions })]
 			: library === "standaloneFirst" ?
-				[precompile.esbuild({ cwd: apps, errors: "first" })]
+				[precompile.esbuild({ cwd: apps, preset: "fastest", errors: "first" })]
 			: library === "standaloneSmallest" ?
 				[precompile.esbuild({ cwd: apps, preset: "smallest" })]
 			:	[]

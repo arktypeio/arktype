@@ -148,25 +148,27 @@ contextualize(function (this: Mocha.Suite) {
 		const defersIssues = (opts: PrecompileOptions) => {
 			const { code, modules } = precompile(composed, {}, opts)
 			return [code, ...Object.values(modules)].some(written =>
-				written.includes("unreadCallErrors")
+				/\bunread(?:CallErrors|FailOf|FastCall)\b/.test(written)
 			)
 		}
 
-		it("find their issues once read unless a build writes them for size", () => {
+		it("find their issues once read for called validators at any optimization", () => {
 			attest(defersIssues({})).equals(true)
 			attest(defersIssues({ optimize: "speed" })).equals(true)
-			// written as validators are unless set apart
-			attest(defersIssues({ optimize: "size" })).equals(false)
+			attest(defersIssues({ optimize: "size" })).equals(true)
 			attest(
 				defersIssues({ optimize: "speed", optimizeErrors: "size" })
-			).equals(false)
+			).equals(true)
 		})
 	})
 
 	describe("schemas", () => {
 		it("writes each definition as the strategy its key names does", () => {
 			attest(
-				unitsOf(composed, { schemas: { "/main.ts#Order": "smallest" } })
+				unitsOf(composed, {
+					optimize: "speed",
+					schemas: { "/main.ts#Order": "smallest" }
+				})
 			).snap([
 				"amount for speed, named by own",
 				"amount for size, named by size",
@@ -201,6 +203,7 @@ contextualize(function (this: Mocha.Suite) {
 		it("writes a definition as a strategy the options define", () => {
 			attest(
 				unitsOf(composed, {
+					optimize: "speed",
 					strategies: { cold: { optimize: "size" } },
 					schemas: { "/main.ts": "cold" }
 				})
@@ -217,7 +220,7 @@ contextualize(function (this: Mocha.Suite) {
 			).snap([
 				"amount for size, named by own",
 				"amount for speed, named by speed",
-				"id for speed, named by speed"
+				"id and amount for speed, named by speed"
 			])
 		})
 
@@ -275,7 +278,7 @@ export const held = { inner: type({ d: "string" }) }
 					}
 				}).lines
 			).snap([
-				'src/forms/order.ts:4:22  accepted  optimize: "speed"',
+				'src/forms/order.ts:4:22  accepted  optimize: "size"',
 				'src/server/money.ts:3:22  accepted  smallest by schemas["src/server/money.ts"]',
 				"2 sites in 3 files: 2 accepted (100.0%)"
 			])
@@ -341,7 +344,11 @@ export const held = { inner: type({ d: "string" }) }
 export const Shaped = type({ a: "string" })
 export const Other = type({ b: "string" })
 `,
-					{ schemas: { "/main.ts#Shaped": "fastest", "/main.ts": "smallest" } }
+					{
+						// an island returns arktype's errors, as only a build writing them for speed does
+						optimizeErrors: "speed",
+						schemas: { "/main.ts#Shaped": "fastest", "/main.ts": "smallest" }
+					}
 				)
 			).snap([
 				"/main.ts:4:23  schemas[\"/main.ts#Shaped\"] chooses a strategy for a definition // @ark-runtime leaves to arktype, which the build doesn't write\n  Remove one of them: a strategy is how the build writes a validator, and an island's Type is created by arktype as the program runs."
@@ -413,26 +420,30 @@ export const Other = type({ b: "string" })
 export const Money = type({ amount: "number > 0", currency: "string == 3" })
 export const Order = type({ id: "string", total: Money })
 `
+		// a build for speed, which the marker's strategy writes otherwise
+		const speed = { optimize: "speed" } as const
 
 		it("writes the definition a marker leads as the strategy it names", () => {
-			attest(unitsOf(marked, {})).snap([
+			attest(unitsOf(marked, speed)).snap([
 				"amount for size, named by size",
 				"amount for speed, named by own",
-				"id for speed, named by own"
+				"id and amount for speed, named by own"
 			])
-			attest(chosenIn(marked, {})).snap([
+			attest(chosenIn(marked, speed)).snap([
 				"smallest by // @ark-strategy smallest",
 				'optimize: "speed"'
 			])
 		})
 
 		it("chooses over a key naming its module, and under one naming its declaration", () => {
-			attest(chosenIn(marked, { schemas: { "/main.ts": "fastest" } })).snap([
+			attest(
+				chosenIn(marked, { ...speed, schemas: { "/main.ts": "fastest" } })
+			).snap([
 				"smallest by // @ark-strategy smallest",
 				'fastest by schemas["/main.ts"]'
 			])
 			attest(
-				chosenIn(marked, { schemas: { "/main.ts#Money": "fastest" } })
+				chosenIn(marked, { ...speed, schemas: { "/main.ts#Money": "fastest" } })
 			).snap(['fastest by schemas["/main.ts#Money"]', 'optimize: "speed"'])
 		})
 
@@ -440,7 +451,7 @@ export const Order = type({ id: "string", total: Money })
 			attest(
 				chosenIn(
 					marked.replace("smallest\n", "smallest // a form's, so size wins\n"),
-					{}
+					speed
 				)
 			).snap(["smallest by // @ark-strategy smallest", 'optimize: "speed"'])
 			// a reason without // is part of the name
@@ -480,7 +491,10 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 `
 
 		it("are written once in a module, as the fastest of their strategies", () => {
-			const opts = { schemas: { "/main.ts#Cold": "smallest" } }
+			const opts = {
+				optimize: "speed",
+				schemas: { "/main.ts#Cold": "smallest" }
+			} as const
 			attest(unitsOf(equals, opts)).snap(["amount for speed, named by own"])
 			attest(chosenIn(equals, opts)).snap([
 				'optimize: "speed"',
@@ -498,9 +512,9 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 				tempPath("strategies", "equal")
 			)
 			for (const opts of [
-				{ schemas: { "cold.ts": "smallest" } },
+				{ preset: "fastest", schemas: { "cold.ts": "smallest" } },
 				{ preset: "smallest", schemas: { "hot.ts": "fastest" } },
-				{ schemas: { "cold.ts": "smallest" }, prune: false }
+				{ preset: "fastest", schemas: { "cold.ts": "smallest" }, prune: false }
 			] satisfies PrecompileUnpluginOptions[]) {
 				const [, js] = await bundled(root, opts)
 				attest(run(js)).equals("true { amount: 1 } amount must be positive\n")
@@ -515,8 +529,12 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 			for (const opts of [
 				{},
 				{ preset: "smallest" },
-				{ schemas: { "src/forms/**": "smallest" } },
-				{ lazy: false, schemas: { "src/forms/**": "smallest" } },
+				{ preset: "fastest", schemas: { "src/forms/**": "smallest" } },
+				{
+					optimize: "speed",
+					lazy: false,
+					schemas: { "src/forms/**": "smallest" }
+				},
 				{ preset: "smallest", schemas: { "src/server/**": "fastest" } },
 				{
 					preset: "smallest",
@@ -537,8 +555,6 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 			})
 			attest(writtenIn(js)).snap([
 				"speed: intersection",
-				"speed: intersection",
-				"speed: intersection",
 				"speed: create",
 				"own: validators"
 			])
@@ -546,6 +562,7 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 
 		it("declare in one function the units its own options compile, beside those a key writes for size", async () => {
 			const [, js] = await bundled(root, {
+				preset: "fastest",
 				schemas: { "src/forms/**": "smallest" }
 			})
 			attest(writtenIn(js)).snap([
@@ -560,67 +577,11 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 
 		it("link the units a key writes for size too, where each validator is created as its module loads", async () => {
 			const [, js] = await bundled(root, {
+				optimize: "speed",
 				lazy: false,
 				schemas: { "src/forms/**": "smallest" }
 			})
 			attest(writtenIn(js)).snap(["own: validators", "size: validators"])
-		})
-	})
-
-	describe("validators larger than arktype", () => {
-		// two modules of 48 Types of 48 keys, each a range no other is: compiled,
-		// either outweighs arktype
-		const ranges = (name: string, from: number) =>
-			`import { type } from "arktype"\n\n${Array.from(
-				{ length: 48 },
-				(_, i) =>
-					`const ${name}${i} = type({ ${Array.from({ length: 48 }, (_, j) => `${name}${j}: "number < ${from + i * 48 + j}"`).join(", ")} })`
-			).join(
-				"\n"
-			)}\n\nconsole.log(${Array.from({ length: 48 }, (_, i) => `${name}${i}({})`).join(", ")})\n`
-		const files = {
-			"/hot.ts": ranges("hot", 1),
-			"/cold.ts": ranges("cold", 1 + 48 * 48),
-			"/main.ts": `import "./hot.ts"\nimport "./cold.ts"\n`
-		}
-		const timesOf = async (opts: PrecompileOptions) =>
-			(await scanned(files, opts)).timesArktype?.toFixed(1)
-
-		it("weighs only those no key or marker chose a strategy for", async () => {
-			attest(await timesOf({})).snap("2.2")
-			// those of cold.ts: as each module wrote them where one function
-			// declares hot.ts's too, and as that function does where it doesn't
-			attest(await timesOf({ schemas: { "hot.ts": "fastest" } })).snap("1.4")
-			attest(await timesOf({ schemas: { "hot.ts": "smallest" } })).snap("1.1")
-			attest(
-				await timesOf({
-					schemas: { "hot.ts": "fastest", "cold.ts": "smallest" }
-				})
-			).equals(undefined)
-		})
-
-		it("writes those for size where a browser loads the bundle, and what a key compiles as it says", async () => {
-			const root = writeFixture(
-				Object.fromEntries(
-					Object.entries(files).map(([path, source]) => [path.slice(1), source])
-				),
-				tempPath("strategies", "larger")
-			)
-			const schemas = { "hot.ts": "fastest" }
-			const [warnings, js] = await bundled(root, { schemas })
-			attest(warnings).snap([
-				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.4 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
-			])
-			const [setWarnings, setJs] = await bundled(root, {
-				optimize: "size",
-				optimizeErrors: "speed",
-				schemas
-			})
-			attest(setWarnings).equals([])
-			attest(js === setJs).equals(true)
-			attest([
-				...new Set(writtenIn(js).map(written => written.split(":")[0]))
-			]).snap(["speed", "own"])
 		})
 	})
 

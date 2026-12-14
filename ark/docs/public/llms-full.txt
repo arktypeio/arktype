@@ -792,7 +792,8 @@ Global configuration goes through `configure` from `arktype/config`, in a file i
 ## Precompile
 
 ```ts
-// vite.config.ts: every Type becomes a standalone validator at build time
+// vite.config.ts: every Type becomes a standalone validator at build time,
+// written for size unless preset: "fastest" compiles it for speed
 export default {
 	plugins: [precompile.vite()]
 }
@@ -817,7 +818,7 @@ export default {
 | Mutating the argument in `.pipe` | Return a new value; a morph receives the caller's data, not a copy |
 | `type User = typeof Schema.t` | Use `typeof Schema.infer` for the output type |
 | Precompiled: `User.pick(...keys)` with `keys` known only at runtime | A Type per case, composed from static values: `const Admin = User.and({ role: "'admin'" })` |
-| Precompiled: `type()` from a runtime value | Make it static, or mark it `// @ark-runtime` if it's only known at runtime |
+| Precompiled: `type()` from a runtime value | Make it static, or mark it `// @ark-runtime` with `optimizeErrors: "speed"` |
 
 # Agents
 
@@ -8355,7 +8356,7 @@ Like other [global config](https://arktype.io/docs/configuration#global), a loca
 
 Shipped locales like `arktype/locales/de` work when imported. A locale you write, or a locale function, also needs `import "arktype/i18n"` unless a shipped locale is imported. Without it, creating a Type, `summaryIn` or `messageIn` with that locale throws. This keeps other locales out of bundles that only use `en`.
 
-Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](https://arktype.io/docs/precompile) builds write English errors only; use a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`) or `runtime: "arktype"` for localized errors.
+Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](https://arktype.io/docs/precompile) builds write English errors only; use a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`, built with `optimizeErrors: "speed"`) or `runtime: "arktype"` for localized errors.
 
 ## Labels
 
@@ -10632,7 +10633,7 @@ const User = type({
 })
 ```
 
-[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
+[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's "fastest" build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
 
 Without the plugin, arktype parses definitions at runtime, so it ships its parser. Dynamic ArkType is 98.1 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
 

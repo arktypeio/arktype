@@ -1078,6 +1078,8 @@ export abstract class BaseNode<
 	abstract compile(js: NodeCompiler): void
 	/** writes one expression for whether `data` satisfies it, for a leaf checked inline, if it can */
 	jsCond?(js: NodeCompiler, data: string): string | undefined
+	/** writes an Allows-only condition for `data`, where `jsCond` stays undefined for Apply */
+	jsAllowsCond?(js: NodeCompiler, data: string): string | undefined
 	/** writes one expression computing its traversal's result, if it can */
 	jsExpression?(js: NodeCompiler): string | undefined
 

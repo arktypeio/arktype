@@ -170,6 +170,7 @@ export const addIssueFeatures = (
 			// an index signature's keys come from data, as do the undeclared
 			// keys a structure rejects
 			if (node.index) features.reportsIndices = true
+			if (node.undeclared === "reject") features.reportsUndeclared = true
 			if (
 				node.index ||
 				node.undeclared === "reject" ||
@@ -212,6 +213,8 @@ export const addIssueFeatures = (
 			if (appliesValue.test(source)) features.appliesValues = true
 			if (discriminatesBoolean.test(source))
 				features.discriminatesBooleans = true
+			if (marksFailedItem.test(source)) features.marksFailedItems = true
+			if (testsKeyIn.test(source)) features.testsKeysIn = true
 		}
 		for (const ref of unit.refs) {
 			if (!failureSites.has(ref as object)) continue
@@ -233,6 +236,14 @@ const appliesValue =
 // a string key written alike may match too, where it's only read needlessly
 const discriminatesBoolean =
 	/runtime\.(?:discriminate|dObjK)\("(?:[^"\\]|\\.)*", { (?:true|false): /
+
+// an array's loop marking the item it failed at
+const marksFailedItem = /runtime\.dAt\(/
+
+// a key tested with `in`, as `!("k" in d) || ...`, which the Direct probe
+// reads from a check's source: any string followed by `in`, which a key
+// written with escapes or a message may be too, where it's only read needlessly
+const testsKeyIn = /"\s*in\b/
 
 // what adds a union's issue of its branches'
 const addsUnionIssue =

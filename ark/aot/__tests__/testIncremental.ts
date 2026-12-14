@@ -87,7 +87,11 @@ interface Target {
 	read: keyof typeof reads
 }
 
-const settings = [undefined, { errors: "first" }, { optimize: "size" }] as const
+const settings = [
+	undefined,
+	{ errors: "first" },
+	{ optimize: "speed" }
+] as const
 
 interface App {
 	types: Validator[][]

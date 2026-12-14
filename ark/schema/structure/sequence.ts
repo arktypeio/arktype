@@ -10,13 +10,25 @@ import {
 } from "@ark/util"
 import { BaseConstraint } from "../constraint.ts"
 
-import { flatRefsAt, ioOf, uniqueFlatRefs, type KeyOrKeyNode } from "../node.ts"
+import {
+	flatRefsAt,
+	ioOf,
+	uniqueFlatRefs,
+	type BaseNode,
+	type KeyOrKeyNode
+} from "../node.ts"
 import type { ExactLengthNode } from "../refinements/exactLength.ts"
 import type { MaxLengthNode } from "../refinements/maxLength.ts"
 import type { MinLengthNode } from "../refinements/minLength.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
-import type { NodeCompiler } from "../shared/compile.ts"
+import {
+	isDecidedByAllows,
+	isRefinedBasis,
+	isRefinedPattern,
+	isSingleReadCond,
+	type NodeCompiler
+} from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
 import {
 	defaultValueSerializer,
@@ -30,6 +42,7 @@ import { copyOf } from "../shared/transform.ts"
 import {
 	applyValue,
 	computeDefaultValueMorph,
+	rejects,
 	transform,
 	travKey,
 	type AliasDepth,
@@ -442,11 +455,84 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		// (e.g. inside a union branch) so we don't traverse an element whose
 		// basis has already failed - see
 		// https://github.com/arktypeio/arktype/issues/1458
-		this.jsElements(js, (keyExpr, node) =>
-			js.travKey(keyExpr, `data[${keyExpr}]`, node)
-		)
+		if (js.trav === "Apply" && js.directKeyApply) {
+			const declaresPath = js.mark
+			js.const("_p", "ctx._p ?? ctx.path")
+			this.jsElements(js, (keyExpr, node) =>
+				this.jsDirectApplyElement(js, keyExpr, node)
+			)
+			js.dropUnreadPath(declaresPath)
+		} else {
+			let elVarIdx = 0
+			this.jsElements(js, (keyExpr, node) => {
+				if (
+					js.trav === "Allows" &&
+					!js.shortest &&
+					!isRefinedPattern(node) &&
+					!node.allowsCtx &&
+					!node.hasAlias
+				) {
+					const elVar = `_e${elVarIdx++}`
+					const allowsCond = node.jsAllowsCond?.(js, elVar)
+					if (allowsCond !== undefined) {
+						return js
+							.const(elVar, `data[${keyExpr}]`)
+							.if(`!(${allowsCond})`, () => js.return(false))
+					}
+				}
+				return js.travKey(keyExpr, `data[${keyExpr}]`, node)
+			})
+		}
 
 		js.return(true)
+	}
+
+	private jsDirectApplyElement(
+		js: NodeCompiler,
+		keyExpr: string,
+		node: BaseRoot
+	): NodeCompiler {
+		const valExpr = `data[${keyExpr}]`
+		if (
+			node.hasMorph ||
+			node.hasAlias ||
+			(node.tfs && node.allowsCtx && node.checksCtx)
+		)
+			return js.travKey(keyExpr, valExpr, node)
+		const checksAllowsFirst =
+			node.tfs ||
+			((js.loopDepth > 0 ||
+				(js.checksKeysAllowsFirst && !node.is("union")) ||
+				(node.is("union") && !node.discriminant)) &&
+				isDecidedByAllows(node))
+		const cond =
+			node.is("union") && !checksAllowsFirst ?
+				undefined
+			:	node.jsCond?.(js, valExpr)
+		if (cond !== undefined && !node.is("union"))
+			return js.travKey(keyExpr, valExpr, node)
+		if (checksAllowsFirst && isRefinedBasis(node))
+			return js.travKey(keyExpr, valExpr, node)
+		const apply = js.traversal(node, "Apply")
+		const runApply = (arg: string) =>
+			js
+				.line(js.pushPath(keyExpr))
+				.if(`!${apply}(${arg}, ctx)`, () => js.line(js.popPath()).return(false))
+				.line(js.popPath())
+		const elem = `_e${js.loopDepth}`
+		// an element whose Apply a speed build writes inside this one is
+		// applied there, where its failures write their paths as literals
+		const mark = js.mark
+		if (js.const(elem, valExpr).inlineApply(node, elem, keyExpr)) return js
+		js.cut(mark)
+		if (!checksAllowsFirst) return runApply(valExpr)
+		js.const(elem, valExpr)
+		const guard =
+			isRefinedPattern(node) ?
+				`${js.ref(rejects)}(${js.traversal(node, "Allows")}, ${elem})`
+			: cond === undefined ? `!${js.allows(node, elem)}`
+			: `!(${node.jsCond!(js, elem)})`
+		return js.if(guard, () => runApply(elem))
 	}
 
 	private jsTf(js: NodeCompiler): void {
@@ -508,11 +594,18 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		if (postfix.length)
 			js.const("firstPostfixIndex", `data.length - ${postfix.length}`)
 		if (reaches(variadic)) {
-			js.for(
-				`i < ${postfix.length ? "firstPostfixIndex" : "data.length"}`,
-				() => compileElement("i", variadic),
-				this.leading.length
-			)
+			if (js.trav === "Allows" && !js.shortest && !postfix.length) {
+				js.loop(
+					`for (let i = ${this.leading.length}, len = data.length; i < len; i++)`,
+					() => compileElement("i", variadic)
+				)
+			} else {
+				js.for(
+					`i < ${postfix.length ? "firstPostfixIndex" : "data.length"}`,
+					() => compileElement("i", variadic),
+					this.leading.length
+				)
+			}
 		}
 		for (const [i, node] of postfix.entries())
 			if (reaches(node)) compileElement(`firstPostfixIndex + ${i}`, node)
@@ -540,6 +633,52 @@ const nodeAtIndex = (
 		seq.variadic ??
 		throwInternalError(`Unexpected attempt to access index ${index} on ${seq}`)
 	)
+}
+
+export type VariadicAllowsLoopSpec = {
+	js: NodeCompiler
+	arrExpr: string
+	preConds: readonly BaseNode[]
+	variadic: BaseRoot
+	onArrFail: () => unknown
+	onElemFail: () => unknown
+	skipIsArray?: boolean
+}
+
+export const compileVariadicAllowsLoop = ({
+	js,
+	arrExpr,
+	preConds,
+	variadic,
+	onArrFail,
+	onElemFail,
+	skipIsArray = false
+}: VariadicAllowsLoopSpec): void => {
+	const arrConds = [
+		...(skipIsArray ? [] : [`Array.isArray(${arrExpr})`]),
+		...preConds.map(c => c.jsCond!(js, arrExpr))
+	].join(" && ")
+	if (arrConds) js.if(`!(${arrConds})`, () => (onArrFail(), js))
+	js.loop(`for (let i = 0, len = ${arrExpr}.length; i < len; i++)`, () => {
+		const elExpr = `${arrExpr}[i]`
+		if (
+			isSingleReadCond(variadic) &&
+			variadic.jsAllowsCond?.(js, "_e") === undefined
+		) {
+			return js.if(
+				`!(${variadic.jsCond!(js, elExpr)})`,
+				() => (onElemFail(), js)
+			)
+		}
+		const cond =
+			variadic.jsAllowsCond?.(js, "_e") ?? variadic.jsCond?.(js, "_e")
+		if (cond !== undefined)
+			return js.const("_e", elExpr).if(`!(${cond})`, () => (onElemFail(), js))
+		return js.if(
+			`!${js.inv(variadic, { arg: elExpr, kind: "Allows" })}`,
+			() => (onElemFail(), js)
+		)
+	})
 }
 
 export const Sequence = {

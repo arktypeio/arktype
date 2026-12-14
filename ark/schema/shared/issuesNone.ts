@@ -71,6 +71,12 @@ export class ArkErrors {
 
 export { ArkErrors as FirstIssues }
 
+export const definedIssues: typeof ArkErrors = ArkErrors
+
+export const issuesClass = (): typeof ArkErrors => ArkErrors
+
+export const firstIssuesClass = (): typeof ArkErrors => ArkErrors
+
 type IssuesWithToJson = ArkIssue[] & { toJSON?: () => readonly object[] }
 
 const jsonIssueOf = ({ code, path, expected, message }: ArkIssue): object => ({

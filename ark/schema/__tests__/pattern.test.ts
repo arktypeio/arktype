@@ -626,5 +626,37 @@ contextualize(() => {
 			const T = rootSchema({ domain: "string", pattern: /^a+$/m })
 			attest(T.allows(`b\n${"a".repeat(20)}`)).equals(true)
 		})
+
+		it("long ASCII range runs", () => {
+			const patterns: [RegExp, string, string][] = [
+				[/^[ab]+$/, "ab", "c"],
+				[/^\d+$/, "09", "a"],
+				[/^[a-z]{300,}$/, "az", "A"],
+				[/^a+$/u, "a", "b"],
+				[/^[ -~]+$/, " ~", "\x7f"]
+			]
+			const lengths = [
+				255, 256, 257, 259, 287, 288, 289, 299, 300, 16380, 16381, 16384, 20000
+			]
+			for (const [regex, good, bad] of patterns) {
+				const unit = good[0]
+				const samples: string[] = []
+				for (const len of lengths) {
+					const s = good.repeat(Math.ceil(len / good.length)).slice(0, len)
+					samples.push(
+						s,
+						bad + s.slice(1),
+						s.slice(0, -1) + bad,
+						s.slice(0, len >> 1) + bad + s.slice((len >> 1) + 1),
+						`${s.slice(0, -1)}\u0080`,
+						`${s.slice(0, -1)}\ud800`,
+						`${s.slice(0, -2)}\u{1f600}`
+					)
+				}
+				// fills 16380 bytes with 8190 2-byte UTF-8 chars + 8190 ASCII chars
+				samples.push("\u00e9".repeat(8190) + unit.repeat(8190))
+				attest(mismatches(regex, samples)).equals([])
+			}
+		})
 	})
 })

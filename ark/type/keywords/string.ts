@@ -11,6 +11,7 @@ import {
 } from "@ark/schema"
 import {
 	cached,
+	emailMatcher,
 	flatMorph,
 	ipv4Matcher,
 	ipv6Matcher,
@@ -467,14 +468,7 @@ export declare namespace stringDate {
 }
 
 const email = () =>
-	regexStringNode(
-		// lookahead-free (RE2 & fast-check safe) dot-atom local part and RFC 1123 domain labels:
-		// rejects leading/trailing/consecutive dots and leading/trailing domain hyphens while
-		// allowing apostrophes (RFC 5322 atext) and punycode labels (xn--)
-		/^[\w%'+-]+(?:\.[\w%'+-]+)*@(?:[\dA-Za-z]+(?:-+[\dA-Za-z]+)*\.)+?[A-Za-z]{2,}$/,
-		"string.email",
-		{ format: "email" }
-	)
+	regexStringNode(emailMatcher, "string.email", { format: "email" })
 
 export const ip: ip.module = keywordModule(
 	{

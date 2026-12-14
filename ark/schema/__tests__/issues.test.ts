@@ -16,6 +16,7 @@ import {
 	InternalTraversal,
 	mergeIssues,
 	sharedMessageOf,
+	type ArkIssue,
 	type CompactApply,
 	type FailureContext,
 	type FailureSite
@@ -198,6 +199,109 @@ a[0].b must be a string
 			const errors = new Errors()
 			errors._.push({ code: "domain", path, data: 1, expected: "a string" })
 			attest(errors.summary).equals(`${printed} must be a string`)
+		}
+	})
+
+	it("writes a summary's line again where its issue at that index changes", () => {
+		for (const Errors of [ArkErrors, LeanErrors]) {
+			const summaryOf = (
+				...issues: [path: PropertyKey[], code: ArkErrorCode, message?: string][]
+			) => {
+				const errors = new Errors()
+				for (const [path, code, message] of issues)
+					errors._.push({ code, path, data: 1, expected: "a string", message })
+				return errors.summary
+			}
+			attest(summaryOf([["a"], "domain"], [["b", 0], "domain"]))
+				.equals(`a must be a string
+b[0] must be a string`)
+			// read as the last summary wrote them
+			attest(summaryOf([["a"], "domain"], [["b", 0], "domain"]))
+				.equals(`a must be a string
+b[0] must be a string`)
+			// a key added, a code or a message changed, each before a line that
+			// didn't change
+			attest(summaryOf([["a", "c"], "domain"], [["b", 0], "domain"]))
+				.equals(`a.c must be a string
+b[0] must be a string`)
+			attest(summaryOf([["a"], "required"], [["b", 0], "domain"]))
+				.equals(`a must be a string (was missing)
+b[0] must be a string`)
+			attest(summaryOf([["a"], "domain", "Enter a."], [["b", 0], "domain"]))
+				.equals(`a: Enter a.
+b[0] must be a string`)
+			attest(summaryOf([["b"], "domain"])).equals(`b must be a string`)
+			// a path changed in place after its summary is read is written again
+			const path: PropertyKey[] = ["d"]
+			attest(summaryOf([path, "domain"])).equals(`d must be a string`)
+			path.push(1)
+			attest(summaryOf([path, "domain"])).equals(`d[1] must be a string`)
+			// an index where the last summary had a key, at the same depth
+			attest(summaryOf([["e", "f"], "domain"])).equals(`e.f must be a string`)
+			attest(summaryOf([["e", 0], "domain"])).equals(`e[0] must be a string`)
+		}
+	})
+
+	it("reads a summary of one issue as the first line kept, unless what it's written from changed", () => {
+		for (const Errors of [ArkErrors, LeanErrors]) {
+			const summaryOf = (...issues: Partial<ArkIssue>[]) => {
+				const errors = new Errors()
+				for (const issue of issues) {
+					errors._.push({
+						code: "domain",
+						path: ["a", 0],
+						data: 1,
+						expected: "a string",
+						...issue
+					})
+				}
+				return errors.summary
+			}
+			// its first line kept by a summary of two
+			attest(summaryOf({}, { path: ["b"] })).equals(`a[0] must be a string
+b must be a string`)
+			attest(summaryOf({})).equals("a[0] must be a string")
+			// at the same path, each of what's expected, the code, a message, a
+			// key's kind and a union's line changed
+			attest(summaryOf({ expected: "a number" })).equals(
+				"a[0] must be a number"
+			)
+			attest(summaryOf({ code: "required" })).equals(
+				"a[0] must be a string (was missing)"
+			)
+			attest(summaryOf({ message: "Enter a." })).equals("a[0]: Enter a.")
+			attest(summaryOf({ path: ["a", "0"] })).equals(`a["0"] must be a string`)
+			attest(summaryOf({ code: "union", _l: "a[0] must be x or y" })).equals(
+				"a[0] must be x or y"
+			)
+			attest(summaryOf({})).equals("a[0] must be a string")
+		}
+	})
+
+	it("writes each line after a union's again, which isn't kept", () => {
+		for (const Errors of [ArkErrors, LeanErrors]) {
+			const summaryOf = (unionLine: string) => {
+				const errors = new Errors()
+				errors._.push({
+					code: "union",
+					path: ["a"],
+					data: 1,
+					expected: undefined,
+					_l: unionLine
+				})
+				errors._.push({
+					code: "domain",
+					path: ["b"],
+					data: 1,
+					expected: "a string"
+				})
+				return errors.summary
+			}
+			attest(summaryOf("a must be x or y")).equals(`a must be x or y
+b must be a string`)
+			// the union's line changed before a line that didn't
+			attest(summaryOf("a must be x or z")).equals(`a must be x or z
+b must be a string`)
 		}
 	})
 
