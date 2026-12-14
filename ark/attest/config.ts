@@ -1,5 +1,5 @@
 import { ensureDir, fromCwd } from "@ark/fs"
-import { tryParseNumber, type JsonObject } from "@ark/util"
+import { tryParseNumber, type JsonObject } from "arktype/util"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import type * as prettier from "prettier"
@@ -47,6 +47,8 @@ type BaseAttestConfig = {
 
 export type AttestConfig = Partial<BaseAttestConfig>
 
+export const defaultFormatCmd = `npm exec --no -- prettier --write`
+
 export const getDefaultAttestConfig = (): BaseAttestConfig => ({
 	tsconfig:
 		existsSync(fromCwd("tsconfig.json")) ? fromCwd("tsconfig.json") : undefined,
@@ -62,7 +64,7 @@ export const getDefaultAttestConfig = (): BaseAttestConfig => ({
 	benchErrorOnThresholdExceeded: true,
 	filter: undefined,
 	testDeclarationAliases: ["bench", "it", "test"],
-	formatCmd: `npm exec --no -- prettier --write`,
+	formatCmd: defaultFormatCmd,
 	shouldFormat: true,
 	typeToStringFormat: {}
 })
@@ -92,6 +94,7 @@ const getParamValue = (param: keyof AttestConfig) => {
 	}
 
 	const raw = process.argv[paramIndex + 1]
+	if (raw === undefined) return
 	if (raw === "true") return true
 
 	if (raw === "false") return false
@@ -112,12 +115,16 @@ const getParamValue = (param: keyof AttestConfig) => {
 export const attestEnvPrefix = "ATTEST_"
 
 const addEnvConfig = (config: BaseAttestConfig) => {
-	for (const [k, v] of Object.entries(process.env as Record<string, string>)) {
-		if (k.startsWith(attestEnvPrefix)) {
-			const optionName = k.slice(attestEnvPrefix.length)
-			if (optionName === "CONFIG") Object.assign(config, JSON.parse(v))
-			else (config as any)[optionName] = JSON.parse(v)
-		}
+	// the config setup() passes to child processes comes first, so an option
+	// set on its own overrides it wherever the platform orders the environment
+	const { ATTEST_CONFIG, ATTEST_CACHE_DIR, ...env } = process.env as Record<
+		string,
+		string
+	>
+	if (ATTEST_CONFIG) Object.assign(config, JSON.parse(ATTEST_CONFIG))
+	for (const [k, v] of Object.entries(env)) {
+		if (k.startsWith(attestEnvPrefix))
+			(config as any)[k.slice(attestEnvPrefix.length)] = JSON.parse(v)
 	}
 	let k: keyof BaseAttestConfig
 	for (k in config) {
@@ -135,8 +142,11 @@ export interface ParsedAttestConfig extends Readonly<BaseAttestConfig> {
 	assertionCachePath: string
 }
 
+// .attest in the working directory unless ATTEST_CACHE_DIR names another, as
+// for processes testing at once from the same directory, each of which clears
+// its cache as it starts
 const parseConfig = (): ParsedAttestConfig => {
-	const cacheDir = resolve(".attest")
+	const cacheDir = resolve(process.env.ATTEST_CACHE_DIR ?? ".attest")
 	return Object.assign(addEnvConfig(getDefaultAttestConfig()), {
 		cacheDir,
 		assertionCachePath: join(cacheDir, "assertions.json")

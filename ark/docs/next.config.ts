@@ -1,9 +1,12 @@
-import { createMDX } from "fumadocs-mdx/next"
 import type { NextConfig } from "next"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { basePath } from "./lib/basePath.ts"
+import { writeLiveWorker } from "./lib/writeLiveWorker.ts"
 import { writeMarkdown } from "./lib/writeMarkdown.ts"
+import { writeOgImages } from "./lib/writeOgImages.ts"
+import { writePrecompileWorker } from "./lib/writePrecompileWorker.ts"
 import { updateSnippetsEntrypoint } from "./lib/writeSnippetsEntrypoint.ts"
 
 // workaround for a bug in Node 25 that creates localStorage as an empty proxy,
@@ -21,21 +24,47 @@ process.env.NODE_OPTIONS ??= ""
 const tmpDir = mkdtempSync(join(tmpdir(), "ark-localstorage-"))
 process.env.NODE_OPTIONS = `${process.env.NODE_OPTIONS} --localstorage-file=${join(tmpDir, "localstorage")}`
 
-updateSnippetsEntrypoint()
-writeMarkdown()
+// the playground loads Monaco's runtime from a CDN, and its types from the
+// monaco-editor package, so it asks the CDN for the version installed
+const monacoVersion: string = JSON.parse(
+	readFileSync(
+		new URL("./node_modules/monaco-editor/package.json", import.meta.url),
+		"utf8"
+	)
+).version
 
-const config = {
+const config: NextConfig = {
 	reactStrictMode: true,
 	cleanDistDir: true,
-	serverExternalPackages: ["twoslash", "typescript", "ts-morph"],
-	// the following properties are required by nextjs-github-pages:
-	// https://github.com/gregrickaby/nextjs-github-pages
+	// the repo's AGENTS.md is shared by every agent; don't add Next's own
+	agentRules: false,
+	// twoslash runs the TypeScript compiler, which shouldn't be bundled
+	serverExternalPackages: [
+		"typescript",
+		"twoslash",
+		"@shikijs/twoslash",
+		"@typescript/vfs"
+	],
+	// pages with many twoslash blocks take minutes on a cold cache when the
+	// machine is busy; the default 60s fails them
+	staticPageGenerationTimeout: 1800,
+	// the site is a static export served from GitHub Pages
 	output: "export",
+	// a prerelease's docs are served under arktype.io/3 (see lib/basePath.ts)
+	...(basePath && { basePath }),
 	images: {
 		unoptimized: true
+	},
+	env: {
+		MONACO_VERSION: monacoVersion
 	}
-} as const satisfies NextConfig
+}
 
-const mdxConfig = createMDX()(config)
-
-export default mdxConfig
+export default async (): Promise<NextConfig> => {
+	updateSnippetsEntrypoint()
+	writeMarkdown()
+	writeLiveWorker()
+	await writeOgImages()
+	writePrecompileWorker()
+	return config
+}

@@ -2,8 +2,12 @@ import { attest, contextualize } from "@ark/attest"
 import { postfixAfterOptionalOrDefaultableMessage } from "@ark/schema"
 import { scope, type } from "arktype"
 import {
+	defaultablePostOptionalMessage,
 	multipleVariadicMesage,
 	optionalOrDefaultableAfterVariadicMessage,
+	requiredPostOptionalMessage,
+	spreadDefaultableMessage,
+	spreadOptionalMessage,
 	writeNonArraySpreadMessage
 } from "arktype/internal/parser/tupleLiteral.ts"
 
@@ -46,6 +50,18 @@ contextualize(() => {
 		attest<[string, ...boolean[]]>(types.myVariadicKeyword.infer)
 	})
 
+	it("spreads an empty tuple as no elements", () => {
+		const T = type(["string", "...", []])
+		attest<[string]>(T.infer)
+		attest(T.expression).snap("[string]")
+		attest(T(["a", 1]).toString()).snap("must be exactly 1 item")
+		attest(type(["...", []]).expression).snap("[]")
+		// unknown[] is still spread as a variadic element
+		attest(type(["string", "...", "unknown[]"]).expression).snap(
+			"[string, ...unknown[]]"
+		)
+	})
+
 	it("errors on non-array", () => {
 		attest(() =>
 			// @ts-expect-error
@@ -84,11 +100,79 @@ contextualize(() => {
 	})
 
 	it("error on optional post-variadic in spread", () => {
-		// no type error yet, ideally would have one if tuple
-		// parsing were more precise for nested spread tuples
-		attest(() => type(["...", "string[]", "...", ["string?"]])).throws(
-			optionalOrDefaultableAfterVariadicMessage
+		attest(() =>
+			// @ts-expect-error
+			type(["...", "string[]", "...", ["string?"]])
+		).throwsAndHasTypeError(optionalOrDefaultableAfterVariadicMessage)
+	})
+
+	it("spread elements are appended as if written in place", () => {
+		// @ts-expect-error
+		attest(() => type(["...", ["number?"], "string"])).throwsAndHasTypeError(
+			requiredPostOptionalMessage
 		)
+		attest(() =>
+			// @ts-expect-error
+			type(["string?", "...", ["number"]])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+		// an empty spread appends nothing, so what follows still follows "string?"
+		attest(() =>
+			// @ts-expect-error
+			type(["string?", "...", "[]", "number"])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+
+		const T = type(["...", ["number?"], "string?"])
+		attest<[number?, string?]>(T.infer)
+		attest(T.expression).snap("[number?, string?]")
+		const U = type(["string", "...", ["...", "number[]", "string"], "boolean"])
+		attest<[string, ...number[], string, boolean]>(U.infer)
+		attest(U.expression).snap("[string, ...number[], string, boolean]")
+	})
+
+	it("checks what follows a spread union against each of its branches", () => {
+		const RequiredOrOptional = type(["string"]).or(["number?"])
+		attest(() =>
+			// @ts-expect-error
+			type(["...", RequiredOrOptional, "boolean"])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", RequiredOrOptional, "boolean = false"])
+		).throwsAndHasTypeError(defaultablePostOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", type(["string"]).or(["number = 0"]), "boolean"])
+		).throwsAndHasTypeError(requiredPostOptionalMessage)
+
+		const T = type(["...", RequiredOrOptional, "boolean?"])
+		attest<[string, boolean?] | [number?, boolean?]>(T.infer)
+		attest(T.expression).snap("[number?, boolean?] | [string, boolean?]")
+	})
+
+	it("errors on an optional or defaultable spread", () => {
+		attest(() =>
+			// @ts-expect-error
+			type(["string", "...", "number[]?"])
+		).throwsAndHasTypeError(spreadOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", ["number[]", "?"]])
+		).throwsAndHasTypeError(spreadOptionalMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["...", "number[] = []"])
+		).throwsAndHasTypeError(spreadDefaultableMessage)
+	})
+
+	it("errors on optional or defaultable following variadic", () => {
+		attest(() =>
+			// @ts-expect-error
+			type(["...", "string[]", "number?"])
+		).throwsAndHasTypeError(optionalOrDefaultableAfterVariadicMessage)
+		attest(() =>
+			// @ts-expect-error
+			type(["number?", "...", "string[]", "boolean = false"])
+		).throwsAndHasTypeError(optionalOrDefaultableAfterVariadicMessage)
 	})
 
 	it("errors on postfix following optional", () => {

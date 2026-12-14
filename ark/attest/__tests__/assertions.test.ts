@@ -1,7 +1,6 @@
 import { attest } from "@ark/attest"
 import { MissingSnapshotError } from "@ark/attest/internal/assert/assertions.ts"
 import { attestInternal } from "@ark/attest/internal/assert/attest.ts"
-import { register } from "@ark/util"
 import { type } from "arktype"
 import * as assert from "node:assert/strict"
 
@@ -70,6 +69,13 @@ describe("type assertions", () => {
 
 	it("equals", () => {
 		attest(o).equals({ ark: "type" })
+		attest(-0).equals(-0)
+		attest(+0).equals(+0)
+		attest(NaN).equals(NaN)
+		assert.throws(() => attest(-0).equals(+0), assert.AssertionError)
+		assert.throws(() => attest(+0).equals(-0), assert.AssertionError)
+		assert.throws(() => attest([-0]).equals([+0]), assert.AssertionError)
+		assert.throws(() => attest(-0).is(+0), assert.AssertionError)
 	})
 
 	it("object", () => {
@@ -108,6 +114,9 @@ describe("type assertions", () => {
 		const d = new Date()
 		attest(d).instanceOf(Date)
 		assert.throws(() => attest(d).instanceOf(RegExp), assert.AssertionError)
+		attest(() => attest(Object.create(null)).instanceOf(Date)).throws.snap(
+			`AssertionError [ERR_ASSERTION]: Expected an instance of Date (was {})`
+		)
 	})
 
 	it("incorrect type", () => {
@@ -169,14 +178,48 @@ describe("type assertions", () => {
 	})
 
 	it("does not boom on Type comparison", () => {
-		const expectedRef = register(type.number)
-		const actualRef = register(type.string)
-
 		// @ts-expect-error
 		attest(() => attest(type.string).equals(type.number)).throws
 			.equals(`AssertionError [ERR_ASSERTION]: Assertion including at least one function or object was not between reference equal items
-Expected: Function(${expectedRef})
-Actual: Function(${actualRef})`)
+Expected: number
+Actual: string`)
+	})
+
+	it("an object is never equal to a primitive", () => {
+		attest(() => attest({ a: 1 } as unknown).equals(1)).throws
+			.snap(`AssertionError [ERR_ASSERTION]: Assertion including at least one function or object was not between reference equal items
+Expected: 1
+Actual: {"a":1}`)
+	})
+
+	// node:assert's diff of these exhausted memory (#1287)
+	it("does not boom on nested Types", () => {
+		// @ts-expect-error
+		attest(() => attest({ a: type.string }).equals({ a: type.boolean })).throws
+			.snap(`AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+Expected: {"a":"boolean"}
+Actual: {"a":"string"}`)
+	})
+
+	it("does not boom on a schema node", () => {
+		// @ts-expect-error
+		attest(() => attest([type.string.internal]).equals([undefined])).throws
+			.snap(`AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+Expected: [undefined]
+Actual: ["string"]`)
+	})
+
+	it("does not boom on a schema node that isn't the one expected", () => {
+		attest(() => attest(type.string.internal).is(type.number.internal)).throws
+			.snap(`AssertionError [ERR_ASSERTION]: Expected values to be reference-equal:
+Expected: number
+Actual: string`)
+	})
+
+	it("diffs plain data as node:assert does", () => {
+		attest(() =>
+			attest(new Map([["a", [1]]])).equals(new Map([["a", [2]]]))
+		).throws("+ actual - expected")
 	})
 
 	it("doesn't boom on ArkErrors vs plain object", () => {
@@ -184,22 +227,27 @@ Actual: Function(${actualRef})`)
 			.throws
 			.snap(`AssertionError [ERR_ASSERTION]: Objects did not have the same constructor:
 Expected: {"a":"five"}
-Actual: [ArkError]`)
+Actual: ArkErrors`)
 	})
 
 	it("jsdoc ", () => {
 		type O = {
 			/** FOO */
 			foo: string
+			/** A prose JSDoc description */
+			prose: string
 			bar: number
 		}
 
 		const o: O = {
 			foo: "foo",
+			prose: "prose",
 			bar: 5
 		}
 
 		attest(o.foo).jsdoc.equals("FOO")
+		attest(o.prose).jsdoc.equals("A prose JSDoc description")
+		attest(o.bar).jsdoc.equals("")
 
 		assert.throws(
 			() => attest(o.bar).jsdoc.equals("BAR"),

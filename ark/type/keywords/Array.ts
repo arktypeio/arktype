@@ -1,32 +1,42 @@
-import { genericNode, intrinsic, rootSchema } from "@ark/schema"
-import { Hkt, liftArray, type Digit } from "@ark/util"
+import {
+	genericNode,
+	intrinsic,
+	rootSchema,
+	type GenericAst
+} from "@ark/schema"
+import { arrayIndexMatcher } from "@ark/schema/runtime"
+import { Hkt, liftArray, type array, type Digit } from "@ark/util"
 import type { To } from "../attributes.ts"
 import type { Module, Submodule } from "../module.ts"
-import { Scope } from "../scope.ts"
+import { keywordModule } from "../scope.ts"
+import { regexStringNode } from "./string.ts"
 
-class liftFromHkt extends Hkt<[element: unknown]> {
-	declare body: liftArray<this[0]> extends infer lifted ?
-		(In: this[0] | lifted) => To<lifted>
+// as at runtime, an element that's an array isn't lifted, and the others are
+// lifted together, so a union's branches can be mixed in one array
+export class LiftFromHkt extends Hkt<[element: unknown]> {
+	declare body: Exclude<this[0], array> extends infer element ?
+		(In: element | element[]) => To<element[]>
 	:	never
 }
 
-const liftFrom = genericNode("element")(args => {
-	const nonArrayElement = args.element.exclude(intrinsic.Array)
-	const lifted = nonArrayElement.array()
-	return nonArrayElement
-		.rawOr(lifted)
-		.pipe(liftArray)
-		.distribute(
-			branch => branch.assertHasKind("morph").declareOut(lifted),
-			rootSchema
-		)
-}, liftFromHkt)
+const liftFrom = () =>
+	genericNode("element")(args => {
+		const nonArrayElement = args.element.exclude(intrinsic.Array)
+		const lifted = nonArrayElement.array()
+		return nonArrayElement
+			.rawOr(lifted)
+			.pipe(liftArray)
+			.distribute(
+				branch => branch.assertIs("morph").declareOut(lifted),
+				rootSchema
+			)
+	}, LiftFromHkt)
 
-export const arkArray: arkArray.module = Scope.module(
+export const arkArray: arkArray.module = keywordModule(
 	{
-		root: intrinsic.Array,
+		root: () => intrinsic.Array,
 		readonly: "root",
-		index: intrinsic.nonNegativeIntegerString,
+		index: () => regexStringNode(arrayIndexMatcher, "Array.index"),
 		liftFrom
 	},
 	{
@@ -34,17 +44,19 @@ export const arkArray: arkArray.module = Scope.module(
 	}
 ) as never
 
+type arkArray$ = {
+	root: unknown[]
+	readonly: readonly unknown[]
+	index: NonNegativeIntegerString
+	liftFrom: GenericAst<readonly [["element", unknown]], LiftFromHkt, {}, {}>
+}
+
 export declare namespace arkArray {
 	export type module = Module<submodule>
 
-	export type submodule = Submodule<$>
+	export type submodule = Submodule<arkArray$>
 
-	export type $ = {
-		root: unknown[]
-		readonly: readonly unknown[]
-		index: NonNegativeIntegerString
-		liftFrom: typeof liftFrom.t
-	}
+	export type $ = arkArray$
 }
 
 export type NonNegativeIntegerString =

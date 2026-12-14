@@ -6,34 +6,34 @@ import {
 	throwParseError,
 	type requireKeys
 } from "@ark/util"
-import { intrinsic } from "../intrinsic.ts"
+import type { BaseNode } from "../node.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
-import { compileSerializedValue } from "../shared/compile.ts"
+import type { NodeCompiler } from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
 import { ArkErrors } from "../shared/errors.ts"
 import {
-	defaultValueSerializer,
 	implementNode,
 	type nodeImplementationOf
 } from "../shared/implement.ts"
-import { registeredReference } from "../shared/registry.ts"
-import { traverseKey } from "../shared/traversal.ts"
-import { BaseProp, intersectProps, type Prop } from "./prop.ts"
+import { $ark } from "../shared/registry.ts"
+import { missingSetEngineMessage } from "../shared/sets.ts"
+import { computeDefaultValueMorph } from "../shared/traversal.ts"
+import {
+	composing,
+	elided,
+	isResolutionFinal,
+	queueUnchecked
+} from "../shared/utils.ts"
+import { BaseProp, type Prop } from "./prop.ts"
 
 export declare namespace Optional {
-	export interface Schema extends Prop.Schema {
-		default?: unknown
-	}
-
 	export interface Inner extends Prop.Inner {
 		default?: unknown
 	}
 
 	export type Declaration = declareNode<
 		Prop.Declaration<"optional"> & {
-			schema: Schema
-			normalizedSchema: Schema
 			inner: Inner
 		}
 	>
@@ -41,175 +41,209 @@ export declare namespace Optional {
 	export type Node = OptionalNode
 
 	export namespace Node {
-		export type withDefault = requireKeys<
-			Node,
-			"default" | "defaultValueMorph" | "defaultValueMorphRef"
-		>
+		export type withDefault = requireKeys<Node, "default" | "defMorph">
 	}
 }
 
 const implementation: nodeImplementationOf<Optional.Declaration> =
 	implementNode<Optional.Declaration>({
 		kind: "optional",
-		hasAssociatedError: false,
-		intersectionIsOpen: true,
+		ownErr: false,
+		stacks: true,
 		keys: {
 			key: {},
 			value: {
 				child: true,
-				parse: (schema, ctx) => ctx.$.parseSchema(schema)
+				structural: true
 			},
 			default: {
-				preserveUndefined: true
-			}
-		},
-		normalize: schema => schema,
-		reduce: (inner, $) => {
-			if ($.resolvedConfig.exactOptionalPropertyTypes === false) {
-				if (!inner.value.allows(undefined)) {
-					return $.node(
-						"optional",
-						{ ...inner, value: inner.value.or(intrinsic.undefined) },
-						{ prereduced: true }
-					)
-				}
+				keepUndef: true
 			}
 		},
 		defaults: {
-			description: node => `${node.compiledKey}?: ${node.value.description}`
-		},
-		intersections: {
-			optional: intersectProps
+			description: node => `${node.keyStr}?: ${elided(node.value.description)}`
 		}
 	})
 
 export class OptionalNode extends BaseProp<"optional"> {
 	constructor(...args: ConstructorParameters<typeof BaseProp>) {
 		super(...args)
-		if ("default" in this.inner)
-			assertDefaultValueAssignability(this.value, this.inner.default, this.key)
+		if (!$ark.sets && this.$.cfg.exactOptionalPropertyTypes === false)
+			throwParseError(missingSetEngineMessage)
+		if ("default" in this.inner) {
+			// a default of undefined would replace undefined with itself
+			assertDefaultValueAssignability(
+				this.requiredValue,
+				this.inner.default,
+				this.key,
+				this
+			)
+		}
+		// a function default can fail as it's applied, like a morph
+		this.hasMorph ||= typeof this.inner.default === "function"
+		this.ctxMorph ||= this.defMorph?.length === 2
 	}
 
-	override get rawIn(): OptionalNode {
-		const baseIn = super.rawIn
-		if (!this.hasDefault()) return baseIn as never
-
+	override getIo(ioKind: "in" | "out"): BaseNode {
+		if (ioKind === "out" || !this.hasDef()) return super.getIo(ioKind)
 		return this.$.node(
 			"optional",
-			omit(baseIn.inner, { default: true }) as never,
-			{
-				prereduced: true
-			}
+			{ key: this.key, value: this.value._in },
+			{ reduced: true }
 		)
 	}
 
+	private _requiredValue: BaseRoot | undefined
+	/**
+	 * its value where its key is required, which without
+	 * exactOptionalPropertyTypes drops the undefined its key allowed, as
+	 * TS's `-?` does
+	 */
+	get requiredValue(): BaseRoot {
+		return (this._requiredValue ??=
+			this.$.cfg.exactOptionalPropertyTypes === false ?
+				withoutUndefined(this.value)
+			:	this.value)
+	}
+
+	private _outProp: Prop.Node | undefined
+	// a default replaces undefined where it's allowed, so it's not output
 	get outProp(): Prop.Node {
-		if (!this.hasDefault()) return this
+		if (!this.hasDef()) return this
 		const { default: defaultValue, ...requiredInner } = this.inner
 
-		return this.cacheGetter(
-			"outProp",
-			this.$.node("required", requiredInner, { prereduced: true }) as never
-		)
+		return (this._outProp ??= this.$.node(
+			"required",
+			{ ...requiredInner, value: this.requiredValue },
+			{ reduced: true }
+		) as never)
 	}
 
-	expression: string =
-		this.hasDefault() ?
-			`${this.compiledKey}: ${this.value.expression} = ${printable(this.inner.default)}`
-		:	`${this.compiledKey}?: ${this.value.expression}`
+	get expression(): string {
+		return (this.c.expression ??= composing(() =>
+			this.hasDef() ?
+				`${this.keyStr}: ${elided(this.value.expression)} = ${printable(this.inner.default, { ownDataOnly: true })}`
+			:	`${this.keyStr}?: ${elided(this.value.expression)}`
+		))
+	}
 
-	defaultValueMorph: Morph | undefined = getDefaultableMorph(this)
+	/** the morph writing its default when its key is missing */
+	defMorph: Morph | undefined =
+		this.hasDef() ?
+			computeDefaultValueMorph(this.key, this.requiredValue, this.default)
+		:	undefined
 
-	defaultValueMorphRef: string | undefined =
-		this.defaultValueMorph && registeredReference(this.defaultValueMorph)
+	// without exactOptionalPropertyTypes, a default replaces undefined too
+	readonly defaultsUndefined: boolean =
+		this.hasDef() && this.$.cfg.exactOptionalPropertyTypes === false
+
+	// an undefined its default replaces is no value
+	override holdsValue(data: object): boolean {
+		return this.defaultsUndefined ?
+				(data as Record<PropertyKey, unknown>)[this.key] !== undefined
+			:	this.key in data
+	}
+
+	override jsHoldsValue(js: NodeCompiler, data: string): string {
+		return this.defaultsUndefined ?
+				`${data}${js.prop(this.key)} !== undefined`
+			:	super.jsHoldsValue(js, data)
+	}
 }
 
 export const Optional = {
-	implementation,
+	impl: implementation,
 	Node: OptionalNode
 }
 
-const defaultableMorphCache: Record<string, Morph | undefined> = {}
-
-const getDefaultableMorph = (node: Optional.Node): Morph | undefined => {
-	if (!node.hasDefault()) return
-
-	const cacheKey = `{${node.compiledKey}: ${node.value.id} = ${defaultValueSerializer(node.default)}}`
-
-	return (defaultableMorphCache[cacheKey] ??= computeDefaultValueMorph(
-		node.key,
-		node.value,
-		node.default
-	))
-}
-
-export const computeDefaultValueMorph = (
-	key: PropertyKey,
-	value: BaseRoot,
-	defaultInput: unknown
-): Morph<any> => {
-	if (typeof defaultInput === "function") {
-		// if the value has a morph, pipe context through it
-		return value.includesTransform ?
-				(data, ctx) => {
-					traverseKey(key, () => value((data[key] = defaultInput()), ctx), ctx)
-					return data
-				}
-			:	data => {
-					data[key] = defaultInput()
-					return data
-				}
-	}
-
-	// non-functional defaults can be safely cached as long as the morph is
-	// guaranteed to be pure and the output is primitive
-	const precomputedMorphedDefault =
-		value.includesTransform ? value.assert(defaultInput) : defaultInput
-
-	return hasDomain(precomputedMorphedDefault, "object") ?
-			// the type signature only allows this if the value was morphed
-			(data, ctx) => {
-				traverseKey(key, () => value((data[key] = defaultInput), ctx), ctx)
-				return data
-			}
-		:	data => {
-				data[key] = precomputedMorphedDefault
-				return data
-			}
+/**
+ * `value` without its undefined branch, the one exactOptionalPropertyTypes:
+ * false adds to an optional key or element's value, where a `-?` drops it. A
+ * value like `unknown` allowing undefined otherwise keeps it, as in TS
+ */
+export const withoutUndefined = (value: BaseRoot): BaseRoot => {
+	const branches = value.branches.filter(branch => !branch.hasUnit(undefined))
+	if (branches.length === value.branches.length) return value
+	return value.$.node("union", {
+		branches,
+		...(value.is("union") && value.ordered ? { ordered: true } : {})
+	})
 }
 
 export const assertDefaultValueAssignability = (
 	node: BaseRoot,
 	value: unknown,
-	key: PropertyKey | null
+	key: PropertyKey | null,
+	owner?: BaseNode
 ): unknown => {
-	const wrapped = isThunk(value)
+	// a function default is checked each time it's applied
+	if (isThunk(value)) return value
 
-	if (hasDomain(value, "object") && !wrapped)
+	if (hasDomain(value, "object"))
 		throwParseError(writeNonPrimitiveNonFunctionDefaultValueMessage(key))
+
+	return checkDefault(node, value, key, owner)
+}
+
+// unlike its input, a thunk's result may be an object
+export const checkDefault = (
+	node: BaseRoot,
+	value: unknown,
+	key: PropertyKey | null,
+	// the node whose creation checks it, if any
+	owner?: BaseNode
+): unknown => {
+	if (!isResolutionFinal() && node.hasAlias) {
+		// cached once it's created, which is before this is known to pass
+		if (owner) owner.c.unchecked = (owner.c.unchecked ?? 0) + 1
+		queueUnchecked(() => {
+			checkDefault(node, value, key, owner)
+			if (owner) owner.c.unchecked!--
+		})
+		return value
+	}
+
+	if ($ark.deferDefaultCheck?.(node, value, key, owner)) return value
 
 	// if the node has a default value, finalize it and apply JIT optimizations
 	// if applicable to ensure behavior + error logging is externally consistent
-	// (using .in here insead of .rawIn triggers finalization)
-	const out = (node.in as BaseRoot)(wrapped ? value() : value)
+	// (using .in here instead of ._in triggers finalization)
+	const out = (node.in as BaseRoot).traverseUnused(value)
 
 	if (out instanceof ArkErrors) {
+		const errors =
+			node.meta.description !== undefined && node.alters ?
+				inputErrors(node, value)
+			:	out
+		// a ParseError is for the developer, so it renders in English
+		const en = $ark.defaultConfig.locale
+
 		if (key === null) {
 			// e.g. "Default must be assignable to number (was string)"
-			throwParseError(`Default ${out.summary}`)
+			throwParseError(`Default ${errors.summaryIn(en)}`)
 		}
 
-		const atPath = out.transform(e =>
-			e.transform(input => ({ ...input, prefixPath: [key] }) as never)
-		)
+		const atPath = new ArkErrors(node.$.cfg)
+		atPath._merge(errors, [key])
 
 		// e.g. "Default for bar must be assignable to number (was string)"
 		// e.g. "Default for value at [0] must be assignable to number (was string)"
-		throwParseError(`Default for ${atPath.summary}`)
+		throwParseError(`Default for ${atPath.summaryIn(en)}`)
 	}
 
 	return value
 }
+
+// a default is easily mistaken for a morph's output, so a rejected one reports
+// what its input checks
+const inputErrors = (node: BaseRoot, value: unknown): ArkErrors =>
+	(node.in as BaseRoot)
+		.configure(meta =>
+			meta.description === node.meta.description ?
+				omit(meta, { description: 1 })
+			:	meta
+		)
+		.traverseUnused(value) as ArkErrors
 
 export type writeUnassignableDefaultValueMessage<
 	baseDef extends string,
@@ -222,6 +256,6 @@ export const writeNonPrimitiveNonFunctionDefaultValueMessage = (
 	const keyDescription =
 		key === null ? ""
 		: typeof key === "number" ? `for value at [${key}] `
-		: `for ${compileSerializedValue(key)} `
+		: `for ${printable(key)} `
 	return `Non-primitive default ${keyDescription}must be specified as a function like () => ({my: 'object'})`
 }

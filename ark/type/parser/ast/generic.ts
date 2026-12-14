@@ -1,9 +1,12 @@
 import type {
 	GenericAst,
 	GenericParamAst,
+	writeInvalidPropertyKeyMessage,
 	writeUnsatisfiedParameterConstraintMessage
 } from "@ark/schema"
-import type { array, ErrorMessage, Hkt, typeToString } from "@ark/util"
+import type { array, ErrorMessage, Hkt, Key, typeToString } from "@ark/util"
+import type { satisfiesGenericConstraint } from "../../generic.ts"
+import type { RecordHkt } from "../../keywords/ts.ts"
 import type { UnparsedScope } from "../../scope.ts"
 import type { inferDefinition } from "../definition.ts"
 import type { inferAstRoot, inferExpression } from "./infer.ts"
@@ -21,7 +24,16 @@ export type inferGenericInstantiation<
 	$,
 	args
 > =
-	g["bodyDef"] extends Hkt ?
+	// unlike Hkt.apply, a mapped type defers inferring V, so it can be cyclic
+	g["bodyDef"] extends RecordHkt ?
+		{
+			[k in inferExpression<argAsts[0], $, args> & Key]: inferExpression<
+				argAsts[1],
+				$,
+				args
+			>
+		}
+	: g["bodyDef"] extends Hkt ?
 		Hkt.apply<
 			g["bodyDef"],
 			{ [i in keyof argAsts]: inferExpression<argAsts[i], $, args> }
@@ -33,7 +45,7 @@ export type inferGenericInstantiation<
 				// intersect `${number}` to ensure that only array indices are mapped
 				[i in keyof g["names"] & `${number}` as g["names"][i]]: inferExpression<
 					argAsts[i & keyof argAsts],
-					resolveScope<g["arg$"], $>,
+					$,
 					args
 				>
 			}
@@ -44,7 +56,16 @@ export type validateGenericInstantiation<
 	argAsts extends unknown[],
 	$,
 	args
-> = validateGenericArgs<g["paramsAst"], argAsts, $, args, []>
+> =
+	validateGenericArgs<g["paramsAst"], argAsts, $, args, []> extends (
+		infer e extends ErrorMessage
+	) ?
+		e
+	: g["bodyDef"] extends RecordHkt ?
+		[inferAstRoot<argAsts[0], $, args>] extends [Key] ?
+			undefined
+		:	ErrorMessage<writeInvalidPropertyKeyMessage<astToString<argAsts[0]>>>
+	:	undefined
 
 type validateGenericArgs<
 	params extends array<GenericParamAst>,
@@ -55,7 +76,12 @@ type validateGenericArgs<
 > =
 	argAsts extends readonly [infer arg, ...infer argsTail] ?
 		validateAst<arg, $, args> extends infer e extends ErrorMessage ? e
-		: inferAstRoot<arg, $, args> extends params[indices["length"]][1] ?
+		: unknown extends params[indices["length"]][1] ?
+			validateGenericArgs<params, argsTail, $, args, [...indices, 1]>
+		: satisfiesGenericConstraint<
+			inferAstRoot<arg, $, args>,
+			params[indices["length"]][1]
+		> extends true ?
 			validateGenericArgs<params, argsTail, $, args, [...indices, 1]>
 		:	ErrorMessage<
 				writeUnsatisfiedParameterConstraintMessage<

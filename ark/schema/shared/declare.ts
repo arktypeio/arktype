@@ -2,32 +2,63 @@ import type { merge, show } from "@ark/util"
 import type { UnknownErrorConfigs } from "../config.ts"
 import type { nodeOfKind, reducibleKindOf } from "../kinds.ts"
 import type { Disjoint } from "./disjoint.ts"
-import type { ArkErrors } from "./errors.ts"
+import type { ArkErrorCode, ArkErrors } from "./errors.ts"
 import type { NarrowedAttachments, NodeKind } from "./implement.ts"
 import type { JsonSchema } from "./jsonSchema.ts"
 
-type withMetaPrefixedKeys<o> = {
-	[k in keyof o as k extends string ? `meta.${k}` : never]: o[k]
-}
-
 export interface DefaultArkEnv {
-	meta(): {}
-	onFail(errors: ArkErrors): ArkErrors
+	/** the scope strings resolve against, where unknown is arktype's keywords */
+	$(): unknown
 }
 
 interface NodeMeta extends JsonSchema.UniversalMeta, UnknownErrorConfigs {
 	alias?: string
+	/**
+	 * what an error's default message calls the value, e.g. "Unit price" for
+	 * "Unit price must be positive", in place of the key a summary writes
+	 * before it. JSON Schema's `title` where none is set. An empty label is
+	 * none
+	 */
+	label?: string
+	/** the flat alias of the builtin keyword whose phrase describes this node */
+	keyword?: string
+	/** the JSON Schema to write for this node in place of the one its constraints imply */
+	jsonSchema?: JsonSchema
 	onFail?: ArkErrors.Handler
 }
 
-declare global {
-	export interface ArkEnv extends DefaultArkEnv {}
+/**
+ * What a program declares for arktype, by augmenting the module it imports:
+ *
+ * declare module "arktype" {
+ *     interface ArkEnv {
+ *         meta(): { secretIngredient?: string }
+ *     }
+ * }
+ *
+ * A module's interface, not a global one, so each copy of arktype in a
+ * program (a dependency's 2.x, or another 3.x) reads only what was declared
+ * for it. A global would merge every copy's declarations into one, typing one
+ * copy's strings with another's keywords and its calls with another's onFail.
+ */
+export interface ArkEnv extends DefaultArkEnv {
+	prototypes(): never
+}
 
-	export namespace ArkEnv {
-		export type meta = show<NodeMeta & ReturnType<ArkEnv["meta"]>>
+export declare namespace ArkEnv {
+	export type meta = show<
+		NodeMeta & (ArkEnv extends { meta(...args: never): infer meta } ? meta : {})
+	>
 
-		export type onFail = ReturnType<ArkEnv["onFail"]>
-	}
+	export type onFail =
+		ArkEnv extends { onFail(...args: never): infer result } ? result : ArkErrors
+
+	/** what a call passes for its narrows and morphs to read as `ctx.context` */
+	export type context =
+		ArkEnv extends { context(...args: never): infer context } ? context : {}
+
+	/** classes `.infer` leaves opaque */
+	export type prototypes = ReturnType<ArkEnv["prototypes"]>
 }
 
 export type TypeMeta = Omit<ArkEnv.meta, "onFail">
@@ -48,25 +79,25 @@ export declare namespace TypeMeta {
 	}
 }
 
-export interface BaseNormalizedSchema extends withMetaPrefixedKeys<TypeMeta> {
+export interface BaseNodeInput {
 	readonly meta?: ArkEnv.meta | string
 }
 
 interface DeclarationInput {
 	kind: NodeKind
-	schema: unknown
-	normalizedSchema: BaseNormalizedSchema
 	inner: object
-	errorContext?: BaseErrorContext
+	errorCtx?: BaseErrorContext
 	reducibleTo?: NodeKind
-	intersectionIsOpen?: true
+	stacks?: true
 	prerequisite?: unknown
 	childKind?: NodeKind
 }
 
-export interface BaseErrorContext<kind extends NodeKind = NodeKind> {
+export interface BaseErrorContext<
+	code extends NodeKind | ArkErrorCode = NodeKind
+> {
 	readonly description?: string
-	readonly code: kind
+	readonly code: code
 	readonly meta: ArkEnv.meta
 }
 
@@ -81,11 +112,11 @@ export type declareNode<
 	} & DeclarationInput
 > = merge<
 	{
-		intersectionIsOpen: false
+		stacks: false
 		prerequisite: prerequisiteOf<d>
 		childKind: never
 		reducibleTo: d["kind"]
-		errorContext: null
+		errorCtx: null
 	},
 	d
 >
@@ -103,14 +134,12 @@ type attachedInner<d extends BaseNodeDeclaration> =
 
 export interface BaseNodeDeclaration {
 	kind: NodeKind
-	schema: unknown
-	normalizedSchema: BaseNormalizedSchema
 	inner: {}
 	reducibleTo: NodeKind
 	prerequisite: any
-	intersectionIsOpen: boolean
+	stacks: boolean
 	childKind: NodeKind
-	errorContext: BaseErrorContext | null
+	errorCtx: BaseErrorContext | null
 }
 
 export type ownIntersectionResult<d extends BaseNodeDeclaration> =

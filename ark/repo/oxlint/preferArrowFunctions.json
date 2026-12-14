@@ -1,0 +1,15 @@
+{
+	"jsPlugins": ["eslint-plugin-prefer-arrow-functions"],
+	"rules": {
+		"prefer-arrow-functions/prefer-arrow-functions": [
+			"warn",
+			{ "disallowPrototype": true }
+		]
+	},
+	"overrides": [
+		{
+			"files": ["**/__tests__/**", "**/*.bench.ts", "**/*.test.ts"],
+			"rules": { "prefer-arrow-functions/prefer-arrow-functions": "off" }
+		}
+	]
+}

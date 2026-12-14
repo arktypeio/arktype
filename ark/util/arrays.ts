@@ -1,5 +1,5 @@
 import type { GuardablePredicate } from "./functions.ts"
-import type { anyOrNever, conform } from "./generics.ts"
+import type { anyOrNever, conform, noInfer } from "./generics.ts"
 import type { isDisjoint } from "./intersections.ts"
 import type { parseNonNegativeInteger } from "./numbers.ts"
 
@@ -129,32 +129,192 @@ export declare namespace array {
 		i["length"] extends count ? result
 		:	_multiply<base, [...result, ...base], count, [...i, 1]>
 
-	export type repeat<element, count extends number> = buildFromSegments<
-		element,
-		[],
-		exponentials.max<count>,
-		count
-	>
+	export type repeat<element, count extends number> =
+		number extends count ? element[] : repeatDigits<element, `${count}`, []>
 
-	type buildFromSegments<
-		element,
-		result extends 1[],
-		segments extends 1[][],
-		count extends number,
-		next extends 1[] = [...result, ...segments[0]]
-	> =
-		// next is just right
-		next["length"] extends count ? { [i in keyof next]: element }
-		: `${count}` extends keyof next ?
-			// next is too long
-			buildFromSegments<element, result, nextSegments<segments>, count>
-		:	// next is too short
-			buildFromSegments<element, next, nextSegments<segments>, count>
-
-	type nextSegments<segments extends 1[][]> =
-		segments extends [unknown, ...infer nextSegments extends 1[][]] ?
-			nextSegments
-		:	never
+	type repeatDigits<element, digits extends string, acc extends element[]> =
+		digits extends `${infer d}${infer rest}` ?
+			repeatDigits<
+				element,
+				rest,
+				d extends "0" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc
+					]
+				: d extends "1" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element
+					]
+				: d extends "2" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element
+					]
+				: d extends "3" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element
+					]
+				: d extends "4" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "5" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "6" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "7" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "8" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				: d extends "9" ?
+					[
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						...acc,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element,
+						element
+					]
+				:	never
+			>
+		:	acc
 
 	export type minLength<element, minLength extends number> = readonly [
 		...multiply<[element], minLength>,
@@ -163,8 +323,6 @@ export declare namespace array {
 }
 
 export type listable<t> = t | readonly t[]
-
-export type flattenListable<t> = t extends array<infer element> ? element : t
 
 export type longerThan<t extends array, n extends number> =
 	`${n}` extends keyof t ? true : false
@@ -233,10 +391,6 @@ export const spliterate = <item, included extends item>(
 	}
 	return result as never
 }
-
-export const ReadonlyArray = Array as unknown as new <T>(
-	...args: ConstructorParameters<typeof Array<T>>
-) => ReadonlyArray<T>
 
 export const includes = <a extends array>(
 	array: a,
@@ -320,7 +474,7 @@ export interface ComparisonOptions<t = unknown> {
  */
 export const appendUnique = <to extends unknown[]>(
 	to: to | undefined,
-	value: NoInfer<Readonly<to> | to[number]>,
+	value: noInfer<Readonly<to> | to[number]>,
 	opts?: ComparisonOptions<to[number]>
 ): to => {
 	if (to === undefined)
@@ -388,11 +542,28 @@ export type applyElementLabels<
 	t extends readonly unknown[],
 	labels extends readonly unknown[]
 > =
+	(
+		t extends unknown ?
+			number extends t["length"] ? _applyElementLabels<t, labels>
+			: [t["length"], labels["length"]] extends (
+				[Required<t>["length"], t["length"]]
+			) ?
+				{ readonly [i in keyof labels]: t[i & keyof t] }
+			:	_applyElementLabels<t, labels>
+		:	never
+	) extends infer r extends readonly unknown[] ?
+		r
+	:	never
+
+type _applyElementLabels<
+	t extends readonly unknown[],
+	labels extends readonly unknown[]
+> =
 	labels extends [unknown, ...infer labelsTail] ?
 		t extends readonly [infer head, ...infer tail] ?
 			readonly [
 				...labelElement<head, labels>,
-				...applyElementLabels<tail, labelsTail>
+				..._applyElementLabels<tail, labelsTail>
 			]
 		:	applyOptionalElementLabels<Required<t>, labels>
 	:	t
@@ -449,61 +620,3 @@ type _setIndex<
 	arr extends readonly [infer head, ...infer tail] ?
 		_setIndex<tail, i, to, [...result, result["length"] extends i ? to : head]>
 	:	result
-
-type zero = []
-
-type one = [1]
-
-type two = [1, 1]
-
-type three = [...two, ...two]
-
-type four = [...three, ...three]
-
-type five = [...four, ...four]
-
-type six = [...five, ...five]
-
-type seven = [...six, ...six]
-
-type eight = [...seven, ...seven]
-
-type nine = [...eight, ...eight]
-
-type ten = [...nine, ...nine]
-
-type eleven = [...ten, ...ten]
-
-type twelve = [...eleven, ...eleven]
-
-type thirteen = [...twelve, ...twelve]
-
-type fourteen = [...thirteen, ...thirteen]
-
-// extending this pattern further results in:
-// "Expression produces a tuple type that is too large to represnet"
-
-type exponentials = [
-	fourteen,
-	thirteen,
-	twelve,
-	eleven,
-	ten,
-	nine,
-	eight,
-	seven,
-	six,
-	five,
-	four,
-	three,
-	two,
-	one,
-	zero
-]
-
-declare namespace exponentials {
-	export type max<n extends number> = _max<n, exponentials>
-
-	type _max<n extends number, filtered extends unknown[]> =
-		`${n}` extends keyof filtered[0] ? _max<n, tailOf<filtered>> : filtered
-}

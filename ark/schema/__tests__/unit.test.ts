@@ -13,8 +13,8 @@ contextualize(() => {
 		const T = rootSchema({ unit: "foo" })
 		attest(T.json).snap({ unit: "foo" })
 		attest(T("foo")).equals("foo")
-		attest(T("bar")?.toString()).snap('must be "foo" (was "bar")')
-		attest(T(5)?.toString()).snap('must be "foo" (was 5)')
+		attest(T("bar")?.toString()).snap('must be "foo"')
+		attest(T(5)?.toString()).snap('must be "foo"')
 	})
 	it("treats equivalent dates as equal", () => {
 		const L = rootSchema({ unit: new Date(1337) })
@@ -29,7 +29,7 @@ contextualize(() => {
 		// serializes to string for JSON
 		attest(T.json).snap({ unit: "7n" })
 		// preserves the bigint for context
-		attest(T.internal.assertHasKind("unit").errorContext).equals({
+		attest(T.internal.assertIs("unit").errorCtx).equals({
 			code: "unit",
 			description: "7n",
 			unit: 7n,
@@ -43,7 +43,7 @@ contextualize(() => {
 	it("undefined", () => {
 		const T = rootSchema({ unit: undefined })
 		attest(T.json).snap({ unit: "undefined" })
-		attest(T.internal.assertHasKind("unit").errorContext).equals({
+		attest(T.internal.assertIs("unit").errorCtx).equals({
 			code: "unit",
 			description: "undefined",
 			unit: undefined,
@@ -59,9 +59,9 @@ contextualize(() => {
 		const status = Symbol("status")
 		const T = rootSchema({ unit: status })
 		// serializes to string for JSON
-		attest(T.json).snap({ unit: "$ark.status" })
+		attest(T.json).snap({ unit: registeredReference(status) })
 		// preserves the symbol for context
-		attest(T.internal.assertHasKind("unit").errorContext).equals({
+		attest(T.internal.assertIs("unit").errorCtx).equals({
 			code: "unit",
 			description: "Symbol(status)",
 			unit: status,
@@ -76,7 +76,7 @@ contextualize(() => {
 		const ref = registeredReference(o)
 		const T = rootSchema({ unit: o })
 		attest(T.json).snap({ unit: ref })
-		attest(T.internal.assertHasKind("unit").errorContext).equals({
+		attest(T.internal.assertIs("unit").errorCtx).equals({
 			code: "unit",
 			description: "{}",
 			unit: o,
@@ -108,5 +108,38 @@ contextualize(() => {
 		attest(T.expression).snap("-Infinity")
 		attest(T.allows(-Infinity)).equals(true)
 		attest(T.allows(0)).equals(false)
+	})
+
+	it("handles Invalid Date units without throwing RangeError", () => {
+		const Invalid = rootSchema({ unit: new Date(Number.NaN) })
+		const Str = rootSchema({ unit: "Invalid Date" })
+
+		attest(Invalid.expression).equals("Invalid Date")
+		attest(Invalid.description).equals("Invalid Date")
+		attest(Invalid.equals(rootSchema({ unit: new Date("not a date") }))).equals(
+			true
+		)
+		attest(Invalid.equals(Str)).equals(false)
+		attest(Invalid.extends(rootSchema(Date))).equals(false)
+
+		const fakeDate = Object.create(Date.prototype)
+		// exercise uncompiled first call and compiled JIT path
+		for (let i = 0; i < 3; i++) {
+			attest(Invalid.allows(new Date(Number.NaN))).equals(true)
+			attest(Invalid.allows(new Date("bad"))).equals(true)
+			attest(Invalid.allows(new Date(0))).equals(false)
+			attest(Invalid.allows("Invalid Date")).equals(false)
+			attest(Invalid.allows(Number.NaN)).equals(false)
+			attest(Invalid.allows(fakeDate)).equals(false)
+			attest(Invalid(new Date(0))?.toString()).snap("must be Invalid Date")
+
+			attest(Str.allows("Invalid Date")).equals(true)
+			attest(Str.allows(new Date(Number.NaN))).equals(false)
+		}
+
+		// fake Date prototype object uses reference identity without throwing TypeError
+		const FakeUnit = rootSchema({ unit: fakeDate })
+		attest(FakeUnit.allows(fakeDate)).equals(true)
+		attest(FakeUnit.allows(Object.create(Date.prototype))).equals(false)
 	})
 })

@@ -1,4 +1,5 @@
 import type { array, join } from "./arrays.ts"
+import type { brand } from "./generics.ts"
 import type { NonNegativeIntegerLiteral } from "./numbers.ts"
 
 export type Key = string | symbol
@@ -33,7 +34,7 @@ type arkArrayKeyOf<a extends array> =
 	:	never
 
 type arkObjectLiteralKeyOf<o extends object> =
-	keyof o extends infer k ?
+	Exclude<keyof o, typeof brand> extends infer k ?
 		k extends number ?
 			`${k}`
 		:	k

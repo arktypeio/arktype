@@ -1,0 +1,20 @@
+{
+	"$schema": "./node_modules/@ark/oxfmt/configuration_schema.json",
+	"printWidth": 80,
+	"useTabs": true,
+	"semi": false,
+	"trailingComma": "none",
+	"experimentalTernaries": true,
+	"arrowParens": "avoid",
+	"experimentalSortPackageJson": false,
+	"ignorePatterns": [
+		"pnpm-lock.yaml",
+		"ark/repo/bench/external/sb/precompiled/",
+		"ark/repo/bench/bigapp/results/",
+		"ark/repo/bench/external/results/",
+		"ark/editor-conformance/highlighting/corpus/",
+		"ark/editor-conformance/highlighting/expected/",
+		"ark/editor-conformance/highlighting/differences/",
+		"ark/jetbrains/core/src/test/resources/"
+	]
+}

@@ -1,0 +1,141 @@
+{
+	"commit": "591cc38d7",
+	"apps": [
+		{
+			"app": "login",
+			"types": 1,
+			"default": 1177,
+			"smallest": 1038,
+			"valibot": 1678
+		},
+		{
+			"app": "shop",
+			"types": 23,
+			"default": 5115,
+			"smallest": 3464,
+			"valibot": 3626
+		}
+	],
+	"series": [
+		{
+			"apps": "mixed",
+			"seed": 1,
+			"rows": [
+				{
+					"types": 10,
+					"default": 4059,
+					"smallest": 3157,
+					"valibot": 3415
+				},
+				{
+					"types": 50,
+					"default": 11455,
+					"smallest": 5413,
+					"valibot": 5509
+				},
+				{
+					"types": 200,
+					"default": 33656,
+					"smallest": 11001,
+					"valibot": 11283
+				},
+				{
+					"types": 1000,
+					"default": 139110,
+					"smallest": 37175,
+					"valibot": 39481
+				}
+			]
+		},
+		{
+			"apps": "mixed",
+			"seed": 2,
+			"rows": [
+				{
+					"types": 10,
+					"default": 4691,
+					"smallest": 3298,
+					"valibot": 3536
+				},
+				{
+					"types": 50,
+					"default": 11840,
+					"smallest": 5365,
+					"valibot": 5449
+				},
+				{
+					"types": 200,
+					"default": 33912,
+					"smallest": 10797,
+					"valibot": 11057
+				},
+				{
+					"types": 1000,
+					"default": 139405,
+					"smallest": 36763,
+					"valibot": 39354
+				}
+			]
+		},
+		{
+			"apps": "mixed",
+			"seed": 3,
+			"rows": [
+				{
+					"types": 10,
+					"default": 4453,
+					"smallest": 3276,
+					"valibot": 3471
+				},
+				{
+					"types": 50,
+					"default": 10656,
+					"smallest": 5376,
+					"valibot": 5539
+				},
+				{
+					"types": 200,
+					"default": 32194,
+					"smallest": 10914,
+					"valibot": 11263
+				},
+				{
+					"types": 1000,
+					"default": 143060,
+					"smallest": 37233,
+					"valibot": 40096
+				}
+			]
+		},
+		{
+			"apps": "references",
+			"seed": 1,
+			"rows": [
+				{
+					"types": 10,
+					"default": 2145,
+					"smallest": 1807,
+					"valibot": 2056
+				},
+				{
+					"types": 50,
+					"default": 5346,
+					"smallest": 3123,
+					"valibot": 3293
+				},
+				{
+					"types": 200,
+					"default": 16275,
+					"smallest": 6899,
+					"valibot": 7216
+				},
+				{
+					"types": 1000,
+					"default": 81736,
+					"smallest": 27927,
+					"valibot": 29014
+				}
+			]
+		}
+	]
+}

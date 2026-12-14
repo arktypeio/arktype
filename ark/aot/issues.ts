@@ -1,0 +1,44 @@
+import type { ArkErrors } from "arktype/schema"
+
+import type { ArkIssue } from "arktype/schema/runtime"
+
+export interface KeptIssue {
+	code: string
+	path: PropertyKey[]
+	data: unknown
+}
+
+// the code, path and data of each issue a validator keeps
+export const keptIssuesOf = (
+	errors: ArkErrors,
+	// false reads every issue added, which a first-issue validator keeps one of
+	grouped = true
+): KeptIssue[] =>
+	keptOf(errors, grouped)
+		.map(({ code, path, data }) => ({ code, path: [...path], data }))
+		.sort((l, r) => (sortKeyOf(l) < sortKeyOf(r) ? -1 : 1))
+
+// each issue a validator keeps, as arktype keeps every one added
+export const keptOf = (errors: ArkErrors, grouped = true): ArkIssue[] => [
+	...(grouped ? errors.issues : errors._)
+]
+
+// a TraversalError's errors, as any build's errors throw it
+export const thrownErrorsOf = (thrown: unknown): ArkErrors | undefined =>
+	thrown instanceof Error && "arkErrors" in thrown ?
+		(thrown.arkErrors as ArkErrors)
+	:	undefined
+
+export const thrownIssuesOf = (
+	thrown: unknown,
+	grouped = true
+): KeptIssue[] | undefined => {
+	const errors = thrownErrorsOf(thrown)
+	return errors && keptIssuesOf(errors, grouped)
+}
+
+export const pathKeyOf = (path: readonly PropertyKey[]): string =>
+	path.map(String).join("\0")
+
+const sortKeyOf = (issue: KeptIssue) =>
+	[...issue.path.map(String), issue.code].join("\0")

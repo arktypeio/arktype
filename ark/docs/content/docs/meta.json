@@ -1,3 +1,11 @@
 {
-	"pages": ["(arktype)", "attest"]
+	"pages": [
+		"(arktype)",
+		"precompile",
+		"regex",
+		"attest",
+		"json-schema",
+		"internals",
+		"blog"
+	]
 }

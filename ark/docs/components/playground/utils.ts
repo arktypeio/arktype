@@ -12,8 +12,8 @@ const ${playgroundTypeVariableName} = type({
 })
 
 const ${playgroundOutVariableName} = ${playgroundTypeVariableName}({
-    name: "TypeScript",
-    versions: ["5.8.2", 6, 7n]
+	name: "TypeScript",
+	versions: ["5.8.2", 6, 7n]
 })
 `
 
@@ -22,9 +22,9 @@ export const editorFileUri = "file:///main.ts"
 export type ResultKind = "failure" | "success" | "none"
 
 export const backgroundsByResultKind: Record<ResultKind, string> = {
-	failure: "#17080888",
-	success: "#08161788",
-	none: "#080d17"
+	failure: "color-mix(in oklab, var(--red) 8%, var(--bg))",
+	success: "color-mix(in oklab, var(--teal) 6%, var(--bg))",
+	none: "var(--bg)"
 }
 
 type RequestMap = Map<string, number>
@@ -54,9 +54,8 @@ export const encodePlaygroundCode = (code: string): string =>
 export const decodePlaygroundCode = (encoded: string): string => {
 	try {
 		return decodeURIComponent(encoded)
-	} catch (e) {
-		console.error("Failed to decode playground code:", e)
-		return defaultPlaygroundCode
+	} catch {
+		return encoded
 	}
 }
 

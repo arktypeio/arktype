@@ -2,7 +2,7 @@
 	"name": "arkdark",
 	"displayName": "ArkType",
 	"description": "Syntax highlighting and inline errors for ArkType⛵",
-	"version": "6.6.1",
+	"version": "6.6.2",
 	"publisher": "arktypeio",
 	"type": "module",
 	"license": "MIT",
@@ -44,6 +44,7 @@
 					"source.mdx",
 					"source.svelte",
 					"source.vue",
+					"text.html.vue",
 					"source.astro",
 					"text.html.markdown"
 				],

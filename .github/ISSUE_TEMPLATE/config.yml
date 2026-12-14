@@ -1,0 +1,14 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Ask a question or get migration help (Discord)
+    url: https://arktype.io/discord
+    about: Fastest place for 3.0 migration questions, schema syntax help, and setup troubleshooting.
+  - name: GitHub Discussions (Q&A and Show and tell)
+    url: https://github.com/arktypeio/arktype/discussions
+    about: Share 3.0 migration results, precompile numbers, or ask design questions.
+  - name: Upgrading from ArkType 2.x to 3.0
+    url: https://arktype.io/docs/upgrading
+    about: Check breaking changes, peer-dependency overrides, and adapter status before filing a bug.
+  - name: Precompile (@ark/aot) Documentation
+    url: https://arktype.io/docs/precompile
+    about: Bundler plugin setup, ark.json options, and dynamic vs precompiled patterns.

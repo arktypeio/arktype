@@ -1,8 +1,16 @@
-import { flatMorph, throwInternalError } from "@ark/util"
+import { flatMorph, throwInternalError } from "arktype/util"
+import {
+	duplicateDefinitionMarkerError,
+	findDefinitionMarkers,
+	formatDefinitionPath,
+	normalizeDefinitionTargets,
+	type DefinitionsResult
+} from "../cache/definitions.ts"
 import type {
 	ArgAssertionData,
 	AssertionsByFile,
 	Completions,
+	DefinitionTarget,
 	TypeAssertionData,
 	TypeRelationship
 } from "../cache/getCachedAssertions.ts"
@@ -12,6 +20,7 @@ import { getInstantiationsContributedByNodes } from "./instantiations.ts"
 import {
 	TsgoServer,
 	ast,
+	getAliasSymbolFlag,
 	getAncestors,
 	getCallExpressionsByName,
 	getCallLocation,
@@ -76,6 +85,11 @@ const analyzeAssertCall = (
 	}
 	const jsdoc = getJsdoc(call)
 	if (jsdoc) result.jsdoc = jsdoc
+	if (hasDefinitionsCall(call)) {
+		const defs = getDefinitions(call, file)
+		if ("definitions" in defs) result.definitions = defs.definitions
+		if (defs.definitionsError) result.definitionsError = defs.definitionsError
+	}
 	return result
 }
 
@@ -194,14 +208,271 @@ const getCompletions = (
 			)?.entries ?? []
 
 		completions[prefix] = entries
-			// names of optional properties are suffixed with "?"
-			.map(entry => entry.filterText ?? entry.name)
+			// names of optional properties are suffixed with "?", but a string's
+			// filter text can be just its last word, like "/a" for "#/a"
+			.map(entry =>
+				entry.filterText && entry.name.startsWith(entry.filterText) ?
+					entry.filterText
+				:	entry.name
+			)
 			.filter(name => name.startsWith(prefix) && name.length > prefix.length)
 	}
 
 	return flatMorph(completions, (prefix, entries) =>
 		entries.length >= 1 ? [prefix, entries.sort()] : []
 	)
+}
+
+const hasDefinitionsCall = (call: CallExpression): boolean => {
+	const sk = ast.SyntaxKind
+	let current = call.parent
+	while (current) {
+		if (
+			ast.isPropertyAccessExpression(current) &&
+			current.name.text === "definitions"
+		)
+			return true
+		if (
+			ast.isPropertyAccessExpression(current) ||
+			ast.isCallExpression(current) ||
+			current.kind === sk.ParenthesizedExpression ||
+			current.kind === sk.AwaitExpression
+		)
+			current = current.parent
+		else break
+	}
+	return false
+}
+
+const findTokenAt = (root: Node, pos: number): Node | undefined => {
+	if (pos < root.getStart() || pos >= root.end) return undefined
+	let found: Node | undefined
+	root.forEachChild(child => {
+		found ??= findTokenAt(child, pos)
+	})
+	return found ?? root
+}
+
+const getTsgoNodeNameText = (node: Node): string =>
+	"text" in node && typeof node.text === "string" ? node.text : node.getText()
+
+const getNamedDeclKinds = (): Set<number> => {
+	const sk = ast.SyntaxKind
+	return new Set<number>([
+		sk.PropertySignature,
+		sk.PropertyAssignment,
+		sk.ShorthandPropertyAssignment,
+		sk.PropertyDeclaration,
+		sk.MethodSignature,
+		sk.MethodDeclaration,
+		sk.GetAccessor,
+		sk.SetAccessor,
+		sk.VariableDeclaration,
+		sk.TypeAliasDeclaration,
+		sk.InterfaceDeclaration,
+		sk.ClassDeclaration,
+		sk.FunctionDeclaration,
+		sk.EnumDeclaration,
+		sk.EnumMember,
+		sk.Parameter,
+		sk.ModuleDeclaration
+	])
+}
+
+const getTsgoDeclarationPath = (node: Node): string => {
+	const sk = ast.SyntaxKind
+	const namedDeclKinds = getNamedDeclKinds()
+	const parts: string[] = []
+	let current: Node | undefined = node
+	while (current && current.kind !== sk.SourceFile) {
+		if (namedDeclKinds.has(current.kind) && "name" in current && current.name)
+			parts.unshift(getTsgoNodeNameText(current.name as Node))
+
+		current = current.parent
+	}
+	return parts.join(".")
+}
+
+const getPropertySymbolsFromType = (
+	type: Type | undefined,
+	propName: string
+): ReturnType<
+	typeof TsgoServer.instance.project.checker.getPropertyOfType
+>[] => {
+	if (!type) return []
+	if (type.isUnionType() || type.isIntersectionType()) {
+		return type
+			.getTypes()
+			.flatMap(member => getPropertySymbolsFromType(member, propName))
+	}
+	const prop = TsgoServer.instance.project.checker.getPropertyOfType(
+		type,
+		propName
+	)
+	return prop ? [prop] : []
+}
+
+const resolveTsgoDefinitionsAtToken = (
+	tok: Node,
+	file: SourceFile
+): DefinitionTarget => {
+	const sk = ast.SyntaxKind
+	const checker = TsgoServer.instance.project.checker
+	const aliasFlag = getAliasSymbolFlag()
+	const parent = tok.parent
+	const decls: Node[] = []
+
+	if (
+		parent &&
+		parent.kind === sk.PropertyAssignment &&
+		"name" in parent &&
+		parent.name === tok
+	) {
+		const ctx = checker.getContextualType(parent.parent as never)
+		const propName = getTsgoNodeNameText(tok)
+		for (const sym of getPropertySymbolsFromType(ctx, propName)) {
+			if (!sym) continue
+			for (const declRef of sym.declarations) {
+				const resolved: Node | undefined = declRef.resolve()
+				if (resolved && resolved !== parent) decls.push(resolved)
+			}
+		}
+	} else if (
+		parent &&
+		parent.kind === sk.ShorthandPropertyAssignment &&
+		"name" in parent &&
+		parent.name === tok
+	) {
+		const ctx = checker.getContextualType(parent.parent as never)
+		const propName = getTsgoNodeNameText(tok)
+		for (const sym of getPropertySymbolsFromType(ctx, propName)) {
+			if (!sym) continue
+			for (const declRef of sym.declarations) {
+				const resolved: Node | undefined = declRef.resolve()
+				if (resolved && resolved !== parent) decls.push(resolved)
+			}
+		}
+		let valSym = checker.getShorthandAssignmentValueSymbol(parent as never)
+		if (valSym && valSym.flags & aliasFlag)
+			valSym = checker.getAliasedSymbol(valSym) ?? valSym
+		if (valSym) {
+			for (const declRef of valSym.declarations) {
+				const resolved = declRef.resolve()
+				if (resolved) decls.push(resolved)
+			}
+		}
+	} else if (
+		parent &&
+		parent.kind === sk.BindingElement &&
+		parent.parent?.kind === sk.ObjectBindingPattern
+	) {
+		const bindingParent = parent as Node & {
+			propertyName?: Node
+			name: Node
+		}
+		if (
+			bindingParent.propertyName === tok ||
+			(!bindingParent.propertyName && bindingParent.name === tok)
+		) {
+			const patternType = checker.getTypeAtLocation(parent.parent)
+			const propName = getTsgoNodeNameText(tok)
+			for (const sym of getPropertySymbolsFromType(patternType, propName)) {
+				if (!sym) continue
+				for (const declRef of sym.declarations) {
+					const resolved = declRef.resolve()
+					if (resolved) decls.push(resolved)
+				}
+			}
+		}
+	} else {
+		let sym = checker.getSymbolAtLocation(tok)
+		if (sym && sym.flags & aliasFlag) sym = checker.getAliasedSymbol(sym) ?? sym
+		if (sym) {
+			for (const declRef of sym.declarations) {
+				const resolved = declRef.resolve()
+				if (resolved) decls.push(resolved)
+			}
+		}
+	}
+
+	const paths = decls.map(decl =>
+		formatDefinitionPath({
+			callFile: file.fileName,
+			defFile: decl.getSourceFile().fileName,
+			symbolPath: getTsgoDeclarationPath(decl)
+		})
+	)
+	return normalizeDefinitionTargets(paths)
+}
+
+const unwrapTsgoTargetExpression = (expr: Node): Node => {
+	const sk = ast.SyntaxKind
+	let current = expr
+	while (true) {
+		if (
+			current.kind === sk.ParenthesizedExpression ||
+			current.kind === sk.AsExpression ||
+			current.kind === sk.SatisfiesExpression ||
+			current.kind === sk.TypeAssertionExpression ||
+			current.kind === sk.NonNullExpression
+		)
+			current = (current as Node & { expression: Node }).expression
+		else if (ast.isArrowFunction(current) && current.body.kind !== sk.Block)
+			current = current.body
+		else return current
+	}
+}
+
+const getDefinitions = (
+	call: CallExpression,
+	file: SourceFile
+): DefinitionsResult => {
+	const arg = call.arguments[0]
+	if (!arg) return { definitions: null }
+
+	const text = file.getFullText()
+	const markers = findDefinitionMarkers(text, arg.getStart(), arg.end)
+
+	if (markers.length) {
+		const map: Record<string, DefinitionTarget> = Object.create(null)
+		for (const marker of markers) {
+			const tok = findTokenAt(arg, marker.pos)
+			if (!tok) continue
+			const key = marker.label || getTsgoNodeNameText(tok)
+			if (key in map)
+				return { definitionsError: duplicateDefinitionMarkerError(key) }
+			map[key] = resolveTsgoDefinitionsAtToken(tok, file)
+		}
+		return { definitions: map }
+	}
+
+	const sk = ast.SyntaxKind
+	const target = unwrapTsgoTargetExpression(arg)
+	if (ast.isPropertyAccessExpression(target))
+		return { definitions: resolveTsgoDefinitionsAtToken(target.name, file) }
+
+	if (ast.isIdentifier(target))
+		return { definitions: resolveTsgoDefinitionsAtToken(target, file) }
+
+	if (target.kind === sk.ObjectLiteralExpression) {
+		const obj = target as Node & { properties: readonly Node[] }
+		const map: Record<string, DefinitionTarget> = Object.create(null)
+		for (const prop of obj.properties) {
+			if (
+				prop.kind !== sk.PropertyAssignment &&
+				prop.kind !== sk.ShorthandPropertyAssignment
+			)
+				continue
+			const nameNode = (prop as Node & { name: Node }).name
+			const key = getTsgoNodeNameText(nameNode)
+			if (key in map)
+				return { definitionsError: duplicateDefinitionMarkerError(key) }
+			map[key] = resolveTsgoDefinitionsAtToken(nameNode, file)
+		}
+		return { definitions: map }
+	}
+
+	return { definitions: null }
 }
 
 const getJsdoc = (call: CallExpression): string | undefined => {

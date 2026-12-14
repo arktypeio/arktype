@@ -36,4 +36,20 @@ describe("labels", () => {
 		const t = {} as applyElementLabels<string[], [a: "a", b: "b", c: "c"]>
 		attest(t).type.toString("[a?: string, b?: string, c?: string, ...string[]]")
 	})
+
+	it("distributes over union tuples", () => {
+		const sameLen = {} as applyElementLabels<
+			[string, boolean] | [number, Date],
+			[a: unknown, b: unknown]
+		>
+		attest(sameLen).type.toString.snap(`	| readonly [a: string, b: boolean]
+	| readonly [a: number, b: Date]`)
+
+		const diffLen = {} as applyElementLabels<
+			[string] | [number, boolean],
+			[a: unknown]
+		>
+		attest(diffLen).type.toString.snap(`	| readonly [a: string]
+	| readonly [a: number, boolean]`)
+	})
 })
