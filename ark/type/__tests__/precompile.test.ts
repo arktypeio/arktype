@@ -192,9 +192,15 @@ contextualize(() => {
 		const { code } = precompileStandalone({
 			T: type({ flag: "boolean", kind: "'a' | 'b'", "maybe?": "boolean" })
 		})
-		attest(code.includes(`ctx._e(_v, "discriminant", "boolean")`)).equals(true)
 		attest(
-			code.includes(`ctx._e(_v, "discriminant", "\\"a\\" or \\"b\\"")`)
+			code.includes(
+				`typeof data.flag === "boolean" || !runtime.failsKeyRead(ctx, data, "flag", data.flag, "discriminant", "boolean")`
+			)
+		).equals(true)
+		attest(
+			code.includes(
+				`!runtime.failsKeyRead(ctx, data, "kind", data.kind, "discriminant", "\\"a\\" or \\"b\\"")`
+			)
 		).equals(true)
 		// an optional key's is applied directly without megamorphic ctx._k
 		attest(code.match(/ctx\._k\(/g)).equals(null)

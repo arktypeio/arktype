@@ -95,7 +95,6 @@ export {
 	allowsInContext,
 	allowsUntracked,
 	appliesValues,
-	applyAtKey,
 	applyCyclic,
 	applyIssues,
 	applyRejected,

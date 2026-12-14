@@ -1923,15 +1923,21 @@ const naErr = (
 	base: DirectCheck,
 	fn: (data: any) => unknown,
 	desc?: string,
-	baseMsg?: string
+	baseMsg?: string | 1
 ): boolean => {
+	const nu = baseMsg === 1
+	const bm = nu ? msg : (baseMsg ?? msg)
 	const before = errCount(ctx)
 	if (base.t) {
-		if (!base(v)) return engine.d(base, v, ctx, baseMsg ?? msg)
-		return runPureNarrow(v, ctx, fn, msg, desc)
+		if (!base(v)) return engine.d(base, v, ctx, bm)
+		return (nu && v === null) || runPureNarrow(v, ctx, fn, msg, desc)
 	}
-	if (!engine.d(base, v, ctx, baseMsg ?? msg)) return false
-	return errCount(ctx) > before || runPureNarrow(v, ctx, fn, msg, desc)
+	if (!engine.d(base, v, ctx, bm)) return false
+	return (
+		errCount(ctx) > before ||
+		(nu && v === null) ||
+		runPureNarrow(v, ctx, fn, msg, desc)
+	)
 }
 
 const naOpErr: InlineOpErr = (v, ctx, msg, miss, op) => {
@@ -1946,9 +1952,11 @@ export const dNaP = (
 	base: DirectCheck,
 	fn: (data: any) => unknown,
 	desc?: string,
-	baseMsg?: string
+	baseMsg?: string | 1
 ): boolean =>
-	isTok(v) ? probe(v, naOpErr, 64, base, fn, desc, baseMsg) : base(v) && !!fn(v)
+	isTok(v) ?
+		probe(v, naOpErr, 64, base, fn, desc, baseMsg)
+	:	base(v) && ((baseMsg === 1 && v === null) || !!fn(v))
 
 export const dOptNaP = (
 	d: any,
@@ -1956,22 +1964,22 @@ export const dOptNaP = (
 	base: DirectCheck,
 	fn: (data: any) => unknown,
 	desc?: string,
-	baseMsg?: string
+	baseMsg?: string | 1
 ): boolean =>
 	pr.length > 0 && probeK(d, k, naOpErr, 65, base, fn, desc, baseMsg) ?
 		true
-	:	!(k in d) || (base(d[k]) && !!fn(d[k]))
+	:	!(k in d) || (base(d[k]) && ((baseMsg === 1 && d[k] === null) || !!fn(d[k])))
 
 export const dNaBy = (
 	v: unknown,
 	base: DirectCheck,
 	readFn: () => (data: any) => unknown,
 	desc?: string,
-	baseMsg?: string
+	baseMsg?: string | 1
 ): boolean =>
 	isTok(v) ?
 		probe(v, naOpErr, 320, base, readFn, desc, baseMsg)
-	:	base(v) && !!readFn()(v)
+	:	base(v) && ((baseMsg === 1 && v === null) || !!readFn()(v))
 
 export const dOptNaBy = (
 	d: any,
@@ -1979,11 +1987,12 @@ export const dOptNaBy = (
 	base: DirectCheck,
 	readFn: () => (data: any) => unknown,
 	desc?: string,
-	baseMsg?: string
+	baseMsg?: string | 1
 ): boolean =>
 	pr.length > 0 && probeK(d, k, naOpErr, 321, base, readFn, desc, baseMsg) ?
 		true
-	:	!(k in d) || (base(d[k]) && !!readFn()(d[k]))
+	:	!(k in d) ||
+		(base(d[k]) && ((baseMsg === 1 && d[k] === null) || !!readFn()(d[k])))
 
 export const dNaFP = ((
 	base: DirectCheck,
@@ -2052,37 +2061,47 @@ const runRejectingNarrow = (
 const naRejOpErr: InlineOpErr = (v, ctx, msg, miss, op) => {
 	const base = op[3] as DirectCheck
 	if (miss) return !ctx._e(v, "required", base.m ?? base.d ?? "an object", msg)
+	const nu = op[5] === 1
+	const bm = nu ? msg : (op[5] ?? msg)
 	const before = errCount(ctx)
 	if (base.t) {
-		if (!base(v)) return engine.d(base, v, ctx, op[5] ?? msg)
-		return runRejectingNarrow(v, ctx, op[4], op[6], msg)
+		if (!base(v)) return engine.d(base, v, ctx, bm)
+		return (nu && v === null) || runRejectingNarrow(v, ctx, op[4], op[6], msg)
 	}
-	if (!engine.d(base, v, ctx, op[5] ?? msg)) return false
-	return errCount(ctx) > before || runRejectingNarrow(v, ctx, op[4], op[6], msg)
+	if (!engine.d(base, v, ctx, bm)) return false
+	return (
+		errCount(ctx) > before ||
+		(nu && v === null) ||
+		runRejectingNarrow(v, ctx, op[4], op[6], msg)
+	)
 }
 
 export const dNaRej = (
 	v: unknown,
 	base: DirectCheck,
 	readFn: () => (data: any, ctx: any) => unknown,
-	baseMsg?: string,
+	baseMsg?: string | 1,
 	desc?: string
 ): boolean =>
 	isTok(v) ?
 		probe(v, naRejOpErr, 64, base, readFn, baseMsg, desc)
-	:	base(v) && !!readFn()(v, { reject: () => false })
+	:	base(v) &&
+		((baseMsg === 1 && v === null) || !!readFn()(v, { reject: () => false }))
 
 export const dOptNaRej = (
 	d: any,
 	k: string,
 	base: DirectCheck,
 	readFn: () => (data: any, ctx: any) => unknown,
-	baseMsg?: string,
+	baseMsg?: string | 1,
 	desc?: string
 ): boolean =>
 	pr.length > 0 && probeK(d, k, naRejOpErr, 65, base, readFn, baseMsg, desc) ?
 		true
-	:	!(k in d) || (base(d[k]) && !!readFn()(d[k], { reject: () => false }))
+	:	!(k in d) ||
+		(base(d[k]) &&
+			((baseMsg === 1 && d[k] === null) ||
+				!!readFn()(d[k], { reject: () => false })))
 
 export const dNaRejF = ((
 	base: DirectCheck,

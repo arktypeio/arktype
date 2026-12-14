@@ -731,14 +731,6 @@ export const firstIssuesClass = (): LeanIssuesClass =>
 		override failFast = true as const
 	} as never)
 
-export const applyAtKey = (
-	ctx: FailureContext,
-	apply: CompactApply,
-	data: unknown,
-	key: PropertyKey,
-	...missing: MissingText
-): boolean | undefined => ctx._k(apply, data, key, ...missing)
-
 // as issues.ts's failsKey, failsSite, failsKeySite and missingTextOf
 export const failsKey = (
 	ctx: FailureContext,

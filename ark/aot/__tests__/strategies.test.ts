@@ -148,19 +148,17 @@ contextualize(function (this: Mocha.Suite) {
 		const defersIssues = (opts: PrecompileOptions) => {
 			const { code, modules } = precompile(composed, {}, opts)
 			return [code, ...Object.values(modules)].some(written =>
-				/unread(?:CallErrors|Fast(?:Call|Undeclared))/.test(written)
+				/\bunread(?:CallErrors|FailOf|FastCall)\b/.test(written)
 			)
 		}
 
-		it("find their issues once read unless a build writes them for size", () => {
-			// unset, a build writes them for size, as it does its validators
-			attest(defersIssues({})).equals(false)
+		it("find their issues once read for called validators at any optimization", () => {
+			attest(defersIssues({})).equals(true)
 			attest(defersIssues({ optimize: "speed" })).equals(true)
-			// written as validators are unless set apart
-			attest(defersIssues({ optimize: "size" })).equals(false)
+			attest(defersIssues({ optimize: "size" })).equals(true)
 			attest(
 				defersIssues({ optimize: "speed", optimizeErrors: "size" })
-			).equals(false)
+			).equals(true)
 		})
 	})
 
@@ -222,7 +220,7 @@ contextualize(function (this: Mocha.Suite) {
 			).snap([
 				"amount for size, named by own",
 				"amount for speed, named by speed",
-				"id for speed, named by speed"
+				"id and amount for speed, named by speed"
 			])
 		})
 
@@ -429,7 +427,7 @@ export const Order = type({ id: "string", total: Money })
 			attest(unitsOf(marked, speed)).snap([
 				"amount for size, named by size",
 				"amount for speed, named by own",
-				"id for speed, named by own"
+				"id and amount for speed, named by own"
 			])
 			attest(chosenIn(marked, speed)).snap([
 				"smallest by // @ark-strategy smallest",
@@ -556,8 +554,6 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 				schemas: { "src/server/**": "fastest" }
 			})
 			attest(writtenIn(js)).snap([
-				"speed: intersection",
-				"speed: intersection",
 				"speed: intersection",
 				"speed: create",
 				"own: validators"

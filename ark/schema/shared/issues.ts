@@ -1419,14 +1419,6 @@ export class FirstIssues extends Issues {
 	}
 }
 
-export const applyAtKey = (
-	ctx: FailureContext,
-	apply: CompactApply,
-	data: unknown,
-	key: PropertyKey,
-	...missing: MissingText
-): boolean | undefined => ctx._k(apply, data, key, ...missing)
-
 export const applyIssues = (
 	apply: CompactApply,
 	data: unknown,

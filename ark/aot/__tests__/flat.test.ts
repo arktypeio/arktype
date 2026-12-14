@@ -216,9 +216,8 @@ console.log(${Array.from({ length: types }, (_, i) => `String(T${i}(${i % 2 ? "5
 		it("writes once the literals its failures repeat for bytes enough", async () => {
 			const [js] = await bundle({}, options)
 			attest(js.match(/"domain", "a number"/g)?.length).equals(1)
-			attest(js).satisfies(
-				/_p\.push\("b0"\);\s*if \([^?]+\? fails\d+\(\w+, \w+\) : fails\d+\(\w+, \w+\)\)/
-			)
+			// passed the value its condition read, as failsKeyRead is
+			attest(js).satisfies(/\bfails\d+\(\w+, \w+, "b0", \w+\.b0\)/)
 			attest(run(js)).equals(run((await bundle({ prune: false }, options))[0]))
 		})
 
@@ -236,7 +235,7 @@ members[0].name must be a string (was missing)`)
 	it("writes literals where they fail in a program repeating them for few bytes", async () => {
 		const [js] = await bundle()
 		attest(/\bfails\d+\b/.test(js)).equals(false)
-		attest(js).satisfies(/_e\(data, "minLength", "non-empty"\)/)
+		attest(js).satisfies(/, "minLength", "non-empty"\)/)
 	})
 
 	it("writes a program of less text as arrows, holding its checks in place", async () => {
@@ -835,9 +834,10 @@ true
 `)
 		attest(run(js)).equals(run(whole))
 		attest(/const \w+Validator\d* =/.test(js)).equals(false)
-		// Team's own traversals are written into its creation; those of Name,
-		// Email, User and User[], which others read too, keep their names
-		attest(declaredUnits(js)).equals(4)
+		// Team's own traversals are written into its creation; those of User
+		// and User[], which others read too, keep their names. User's Apply
+		// holds Name's and Email's, which it alone reads
+		attest(declaredUnits(js)).equals(2)
 		attest(js).satisfies(
 			/return \[\w+\(\[\w+Allows, \w+Apply]\), \w+\(\[\(data, ctx\) =>/
 		)

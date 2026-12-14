@@ -2849,12 +2849,12 @@ for (const data of [{ name: 5 }, flipping]) {
 			attest(calling.includes("._d=")).equals(true)
 			// as the class its build wrote to, with no class beside it that waits
 			attest(calling.includes("setPrototypeOf")).equals(false)
-			// errors written for size find theirs as the call returns
+			// errors written for size also wait to find theirs until read
 			attest(
 				(await bundle({ preset: undefined, optimizeErrors: "size" })).includes(
 					"._d="
 				)
-			).equals(false)
+			).equals(true)
 		})
 
 		it("finds a failing call's issues once they're read, as a build that leaves the runtime as written does", async () => {
@@ -3192,11 +3192,14 @@ ${read}
 			const reads = await built("reads.ts")
 			attest(run(asserts)).equals(run(reads))
 			// a call's errors are applied key by key past what Allows checks
-			// first and summarized from cached tails; an assert's enter each key
-			// by _k and join their lines
+			// first (a's Apply written inside T's, failing b at its path's
+			// literal, or called with a pushed) and summarized from cached tails;
+			// an assert's enter each key by _k and join their lines
+			const appliesA = (js: string) =>
+				js.includes('.push("a")') || /\["a", ?"b"\]/.test(js)
 			attest([
-				asserts.includes('.push("a")'),
-				reads.includes('.push("a")'),
+				appliesA(asserts),
+				appliesA(reads),
 				asserts.includes("new Map"),
 				reads.includes("new Map")
 			]).equals([false, true, false, true])
@@ -4336,12 +4339,12 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 		})
 
 		it("shares what a program of many chunks writes often before writing a unit into the site reading it once", async () => {
-			// forty-eight pages, each loaded by import() as a chunk of its own, of a
-			// Type of eight non-empty strings and one optional: too many modules
-			// to weigh writing compiled, so written as Direct checkers. At
-			// twenty-four, compiled gzipped 21% smaller, chunk by chunk
+			// one hundred thirty pages, each loaded by import() as a chunk of its own,
+			// of a Type of eight non-empty strings and one optional: past the 256
+			// modules a build weighs compiled code below, so written as Direct checkers.
+			// At twenty-four and forty-eight, compiled gzipped smaller, chunk by chunk
 			const files: Record<string, string> = { "/main.ts": "" }
-			for (let i = 0; i < 48; i++) {
+			for (let i = 0; i < 130; i++) {
 				const keys = Array.from(
 					{ length: 8 },
 					(_, k) => `k${i}_${k}: "string > 0"`
@@ -4370,7 +4373,7 @@ export const C = /* @__PURE__ */ $ark_create($ark_bAllows)
 			).snap([
 				'import "arktype"\nimport { #0 as $ark_#0 } from "~arktype/#1-#2"\n\nimport { #3Allows as $ark_#3Allows } from "~arktype/#4-#5"\nimport * as $ark_runtime from "arktype/runtime"\nimport { #6Allows as $ark_#6Allows } from "~arktype/#4-#5"\n\nexport const P0 = /* @__PURE__ */ $ark_#0(function _$d(d) { let _$r; return d != null && (_$r = d.k0_0, d instanceof Object || Object(d) === d) ? $ark_#3Allows(_$r) && $ark_#3Allows(d.k0_1) && $ark_#3Allows(d.k0_2) && $ark_#3Allows(d.k0_3) && $ark_#3Allows(d.k0_4) && $ark_#3Allows(d.k0_5) && $ark_#3Allows(d.k0_6) && $ark_#3Allows(d.k0_7) && $ark_runtime.dHas(d, "note", $ark_#6Allows, $ark_#6Allows) : $ark_runtime.dF(d, _$d) })\n',
 				'// ~arktype/#1-#2\nimport { precompiledForArktype_$version as precompiledForArktype_$version } from "arktype/runtime"\nimport { #0 as #0 } from "~arktype/#4-#5"\n() => precompiledForArktype_$version;\nexport { #0 }',
-				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.emptyMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
+				'// ~arktype/#4-#5\nimport * as runtime from "arktype/runtime"\nconst #0 = (allows, meta = runtime.unfrozenMeta) => {\n\tconst validator = (data, pipedFromCtx, onFail) => allows(data) ? data : runtime.dErrors(allows, data, (pipedFromCtx ? errors => pipedFromCtx.piped(errors) : onFail))\n\tvalidator.meta = meta\n\tvalidator.allows = allows\n\tvalidator["~standard"] = {\n\t\tvendor: "arktype",\n\t\tversion: 1,\n\t\tvalidate: (input, options) => runtime.standardValidated(validator, input, options)\n\t}\n\treturn validator\n}\nconst #3Allows = /* @__PURE__ */ runtime.dSR(void 0, 1)\nconst #6Allows = /* @__PURE__ */ runtime.dDom({ string: 1, undefined: 1 })\nexport { #0, #3Allows, #6Allows }'
 			])
 		})
 

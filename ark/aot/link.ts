@@ -3535,12 +3535,21 @@ const declarationsOf = (
 const siteImport = /^import {([^}]*)} from "(~arktype\/[^"]+)"/gm
 
 // a reference within a function the statement doesn't call as it runs
+const isEagerCallback = (node: Node): boolean =>
+	node.parent?.type === "CallExpression" &&
+	(node.parent.callee === node ||
+		(node.parent.callee.type === "MemberExpression" &&
+			!node.parent.callee.computed &&
+			node.parent.callee.property.type === "Identifier" &&
+			(node.parent.callee.property.name === "interned" ||
+				node.parent.callee.property.name === "intern")))
+
 const isDeferred = (id: Node, statement: Node): boolean => {
 	for (let node = id.parent; node && node !== statement; node = node.parent) {
 		if (
 			(node.type === "ArrowFunctionExpression" ||
 				node.type === "FunctionExpression") &&
-			!(node.parent?.type === "CallExpression" && node.parent.callee === node)
+			!isEagerCallback(node)
 		)
 			return true
 	}

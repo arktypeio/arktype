@@ -154,8 +154,10 @@ const itBehavesAsWhole = (
 		attest(behaviorOf(js)).equals(behaviorOf(whole))
 	})
 
+// each unit's Allows, declared by name, or as the first function of a node
+// declared alone, as [allows, apply]
 const declaredUnits = (js: string) =>
-	js.match(/\bfunction \w+Allows\(|\w+Allows = /g)?.length
+	js.match(/\bfunction \w+Allows\(|\w+Allows = |\b\w+ = \[function\b/g)?.length
 
 contextualize(function (this: Mocha.Suite) {
 	// each case bundles, which a loaded machine slows past mocha's default
@@ -205,10 +207,10 @@ abc,x,abc,x,abcd,y
 				fixture("unheld", app(`type("string > 2")`)),
 				fastest
 			)
-			// B and C share one unit above the narrow (A + B/C = 2 units), never
-			// declaring more units than the unheld keyword version (3 units)
-			attest(declaredUnits(narrowed)).equals(2)
-			attest(declaredUnits(unheld)).equals(3)
+			// the keyword's node is declared alone, where the narrow's Allows is
+			// written in the call creating its validator: A's and B's are each
+			// declared once in both
+			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld)! - 1)
 			attest(behaviorOf(narrowed))
 				.snap(`name must be valid according to an anonymous predicate
 {"name":"abc","a":{"name":"abc","id":"i"}}
@@ -1191,22 +1193,22 @@ console.log(User.allows({ name: "x" }), User.allows({ name: "abc" }))
 		moves(
 			"holds one that tests its data or rejects with a message as the test and the message",
 			`(s, ctx) => s.length > 2 || ctx.reject({ message: "Too short." })`,
-			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => \(?s\.length > 2\)?, "Too short\."\)/
+			/\bdNa\([^,]+, [^,]+, \(?s\)? => \(?s\.length > 2\)?, "Too short\."\)/
 		)
 		moves(
 			"holds one written as a conditional the same way",
 			`(s: string, ctx) => { return s.length > 2 ? true : ctx.reject({ message: 'Too short.' }) }`,
-			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => \(?s\.length > 2\)?, ["']Too short\.["']\)/
+			/\bdNa\([^,]+, [^,]+, \(?s\)? => \(?s\.length > 2\)?, ["']Too short\.["']\)/
 		)
 		moves(
 			"holds one rejecting what its condition finds as what passes it",
 			`(s, ctx) => s.length < 3 ? ctx.reject({ message: "Too short." }) : true`,
-			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
+			/\bdNa\([^,]+, [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
 		)
 		moves(
 			"holds one returning its rejection from an if the same way",
 			`(s, ctx) => { if (s.length < 3) { return ctx.reject({ message: "Too short." }) } return true }`,
-			/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
+			/\bdNa\([^,]+, [^,]+, \(?s\)? => !\(?s\.length < 3\)?, "Too short\."\)/
 		)
 		// what it returns without a report is described by its name, which is none
 		moves(
@@ -1232,11 +1234,9 @@ console.log(User.allows({ name: "x" }), User.allows({ name: "abc" }))
 				const js = await bundle(root, { preset: "smallest" })
 				attest(setsCell(js)).equals(false)
 				// the function it calls, by the name its module declares it under
-				attest(
-					/\bdNa(?:K\([^,]+, [^,]+|\([^,]+), [^,]+, \w+, "Too short\."\)/.test(
-						js
-					)
-				).equals(true)
+				attest(/\bdNa\([^,]+, [^,]+, \w+, "Too short\."\)/.test(js)).equals(
+					true
+				)
 				attest(behaviorOf(js)).equals(
 					behaviorOf(
 						await esbuildBundle(root, { preset: "smallest", prune: false })

@@ -361,11 +361,11 @@ c must be a number`)
 			// a case is written as its prop checks alone, without the key, even
 			// beside its branch's own checker
 			const cases = code.match(/runtime\.dObjK\([^\n]+/)?.[0] ?? ""
-			// a size build tests a UUID by the runtime's isUuid, read once
+			// a size build tests a UUID by the runtime's isUuidCompact, read once
 			attest([
 				cases.includes("d.last4"),
 				cases.includes("d.type"),
-				code.match(/runtime\.isUuid\b/g)?.length
+				code.match(/runtime\.isUuidCompact\b/g)?.length
 			]).equals([true, false, 1])
 		})
 
@@ -570,10 +570,11 @@ custom must be more than 5 seconds`)
 
 	it("literals reading as the code around them", async () => {
 		const Gated = type({ b: "string > 3" })
-		// a leaf's Apply is named for its content, so a key can name it
-		const apply = /!(\w+Apply)\(_v, ctx\)/.exec(
-			precompileStandalone({ Gated }).code
-		)![1]
+		// a leaf's Apply is named for its content, so a key can name it. Its
+		// unit is written first, and a speed build writes its checks inside the
+		// Apply of the object holding it, which names it only where it reads
+		// the key's check
+		const apply = `${/tApply: (\w+)\[1\]/.exec(precompileStandalone({ Gated }).code)![1]}Apply`
 		const gate = `, xR1)!ctx._k(${apply}, data, `
 		const types = {
 			Keyed: type({
