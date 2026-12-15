@@ -1,10 +1,91 @@
 "use client"
 
-import { useEffect, useRef, useState, type ComponentProps } from "react"
+import {
+	Children,
+	cloneElement,
+	isValidElement,
+	useEffect,
+	useRef,
+	useState,
+	type ComponentProps,
+	type ReactElement,
+	type ReactNode
+} from "react"
 
 export type TableProps = ComponentProps<"table"> & {
 	/** column widths as space-separated percentages, set by `alignTables` */
 	"data-widths"?: string
+}
+
+type ElementWithChildren = ReactElement<{ children?: ReactNode }>
+
+type SupportCellProps = {
+	children?: ReactNode
+	"data-support"?: string
+}
+
+const supportDispositions = new Set([
+	"supported",
+	"opaque",
+	"annotation",
+	"throws",
+	"ignored"
+])
+
+const isElement = (node: ReactNode): node is ElementWithChildren =>
+	isValidElement(node)
+
+const textOf = (node: ReactNode): string => {
+	if (typeof node === "string" || typeof node === "number") return String(node)
+	if (Array.isArray(node)) return node.map(textOf).join("")
+	if (isElement(node)) return textOf(node.props.children)
+	return ""
+}
+
+const supportColumnIndexOf = (thead: ElementWithChildren): number => {
+	const row = Children.toArray(thead.props.children).find(
+		child => isElement(child) && child.type === "tr"
+	)
+	if (!row || !isElement(row)) return -1
+	const cells = Children.toArray(row.props.children).filter(isElement)
+	return cells.findIndex(
+		cell => textOf(cell).trim().toLowerCase() === "support"
+	)
+}
+
+type AnnotatedTable = {
+	children: ReactNode
+	isSupportMatrix: boolean
+}
+
+const annotateSupportMatrix = (children: ReactNode): AnnotatedTable => {
+	const parts = Children.toArray(children)
+	const thead = parts.find(child => isElement(child) && child.type === "thead")
+	if (!thead || !isElement(thead)) return { children, isSupportMatrix: false }
+	const supportCol = supportColumnIndexOf(thead)
+	if (supportCol === -1) return { children, isSupportMatrix: false }
+
+	const annotated = Children.map(children, child => {
+		if (!isElement(child) || child.type !== "tbody") return child
+		const rows = Children.map(child.props.children, row => {
+			if (!isElement(row) || row.type !== "tr") return row
+			let col = 0
+			const cells = Children.map(row.props.children, cell => {
+				if (!isElement(cell)) return cell
+				const idx = col++
+				if (idx !== supportCol) return cell
+				const disposition = textOf(cell).trim().toLowerCase()
+				if (!supportDispositions.has(disposition)) return cell
+				return cloneElement(cell as ReactElement<SupportCellProps>, {
+					"data-support": disposition
+				})
+			})
+			return cloneElement(row, undefined, cells)
+		})
+		return cloneElement(child, undefined, rows)
+	})
+
+	return { children: annotated, isSupportMatrix: true }
 }
 
 /**
@@ -19,6 +100,8 @@ export const Table = ({
 }: TableProps) => {
 	const frame = useRef<HTMLDivElement>(null)
 	const [label, setLabel] = useState<string>()
+	const { children: tableChildren, isSupportMatrix } =
+		annotateSupportMatrix(children)
 	useEffect(() => {
 		const element = frame.current!
 		const observer = new ResizeObserver(() =>
@@ -44,7 +127,7 @@ export const Table = ({
 				"aria-label": label
 			})}
 		>
-			<table {...props}>
+			<table data-support-matrix={isSupportMatrix ? "" : undefined} {...props}>
 				{widths && (
 					<colgroup>
 						{widths.split(" ").map((width, i) => (
@@ -52,7 +135,7 @@ export const Table = ({
 						))}
 					</colgroup>
 				)}
-				{children}
+				{tableChildren}
 			</table>
 		</div>
 	)

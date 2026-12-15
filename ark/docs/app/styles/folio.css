@@ -3088,6 +3088,111 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 	color: var(--copper);
 }
 
+/* JSON Schema keyword support matrix: quiet editorial disposition ink, never neon pills */
+.folio table[data-support-matrix] {
+	width: 100%;
+}
+
+.folio table[data-support-matrix] :is(th, td) {
+	vertical-align: top;
+	line-height: 1.55;
+}
+
+.folio table[data-support-matrix] :is(th, td):first-child {
+	width: 31%;
+	padding-right: 16px;
+}
+
+.folio table[data-support-matrix] :is(th, td):nth-child(2) {
+	width: 17%;
+	padding-right: 16px;
+	white-space: nowrap;
+}
+
+.folio table[data-support-matrix] td[data-support] {
+	font: 500 12.5px / 1.55 var(--mono);
+	letter-spacing: 0.01em;
+}
+
+.folio table[data-support-matrix] td[data-support]::before {
+	display: inline-block;
+	width: 11px;
+	margin-right: 6px;
+	font-size: 9.5px;
+	text-align: center;
+	vertical-align: 1px;
+}
+
+.folio table[data-support-matrix] td[data-support="supported"] {
+	color: var(--teal);
+}
+
+.folio table[data-support-matrix] td[data-support="supported"]::before {
+	content: "◆" / "";
+}
+
+.folio table[data-support-matrix] td[data-support="opaque"] {
+	color: var(--gold);
+}
+
+:root[data-theme="light"]
+	.folio
+	table[data-support-matrix]
+	td[data-support="opaque"] {
+	color: var(--copper);
+}
+
+.folio table[data-support-matrix] td[data-support="opaque"]::before {
+	content: "◇" / "";
+}
+
+.folio table[data-support-matrix] td[data-support="annotation"] {
+	color: color-mix(in oklab, var(--sky) 86%, var(--ink-2));
+}
+
+.folio table[data-support-matrix] td[data-support="annotation"]::before {
+	content: "◦" / "";
+	font-size: 11px;
+	vertical-align: 0;
+}
+
+.folio table[data-support-matrix] td[data-support="throws"] {
+	color: var(--red);
+}
+
+.folio table[data-support-matrix] td[data-support="throws"] strong {
+	color: inherit;
+	font-weight: 650;
+}
+
+.folio table[data-support-matrix] td[data-support="throws"]::before {
+	content: "×" / "";
+	font-size: 12px;
+	font-weight: 600;
+	vertical-align: 0;
+}
+
+.folio table[data-support-matrix] td[data-support="ignored"] {
+	color: var(--ink-3);
+}
+
+.folio table[data-support-matrix] td[data-support="ignored"] strong {
+	color: inherit;
+	font-weight: 500;
+}
+
+.folio table[data-support-matrix] td[data-support="ignored"]::before {
+	content: "—" / "";
+	font-size: 10px;
+	vertical-align: 1px;
+}
+
+@media (max-width: 640px) {
+	.folio table[data-support-matrix] {
+		min-width: 560px;
+	}
+}
+
 @media (max-width: 640px) {
 	.folio table[data-mig-table="2"] {
 		min-width: 520px;
