@@ -2917,6 +2917,24 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 		font-size: 16px;
 	}
 
+	.folio .ref-input::placeholder {
+		text-overflow: ellipsis;
+	}
+
+	.folio .ref-toggle {
+		height: 34px;
+		padding: 0 12px;
+	}
+
+	.folio .ref-tab {
+		padding-block: 10px;
+	}
+
+	.folio .compile-try,
+	.folio .compile-act {
+		padding: 6px 11px;
+	}
+
 	.folio .ref-tabs {
 		flex-wrap: nowrap;
 		overflow-x: auto;
@@ -5060,6 +5078,10 @@ dialog.readers-key::backdrop {
 
 	.ledger-links a {
 		min-height: 40px;
+	}
+
+	.ledger-foot {
+		padding-bottom: max(14px, env(safe-area-inset-bottom));
 	}
 
 	.scrim {
