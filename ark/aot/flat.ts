@@ -11,7 +11,7 @@ import {
 	virtualSource
 } from "./link.ts"
 import { parseCode, SourceModule } from "./module.ts"
-import { writeImportsAhead } from "./output.ts"
+import { typeDeclarationsNamed, writeImportsAhead } from "./output.ts"
 import {
 	exportNameOf,
 	isWriteTarget,
@@ -361,6 +361,11 @@ const flatSiteOf = (
 				for (const [start, end] of declared.memberReads!.spans)
 					s.remove(start, end)
 			}
+			for (const { start, end } of typeDeclarationsNamed(
+				site.program,
+				declared.name
+			))
+				s.remove(start, end)
 		} else {
 			const local = `${prefix}_${name}`
 			s.overwrite(start, end, local)

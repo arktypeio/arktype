@@ -151,7 +151,7 @@
 		"@orpc/arktype": "1.15.7",
 		"@orpc/openapi": "1.15.7",
 		"@orpc/server": "1.15.7",
-		"@rspack/core": "2.2.9",
+		"@rspack/core": "2.3.7",
 		"@standard-schema/spec": "1.0.0",
 		"@t3-oss/env-core": "0.13.11",
 		"@tanstack/form-core": "1.33.5",
