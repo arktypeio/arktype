@@ -26,13 +26,15 @@ export const ApiMember = ({ group, example, children }: ApiMemberProps) => {
 				{heading}
 				<span className="api-group">{group}</span>
 			</div>
-			{body}
-			{example && (
-				<details className="api-ex">
-					<summary>example</summary>
-					{rest.at(-1)}
-				</details>
-			)}
+			<div className="api-body">
+				{body}
+				{example && (
+					<details className="api-ex">
+						<summary>example</summary>
+						{rest.at(-1)}
+					</details>
+				)}
+			</div>
 		</section>
 	)
 }

@@ -3,25 +3,26 @@
 import { usePathname } from "next/navigation"
 import { useEffect } from "react"
 
-/** scrolls the current page's link in the server-rendered sidebar into view */
+/** scrolls the current page's link in the server-rendered ledger into view */
 export const SidebarEffects = () => {
 	const pathname = usePathname()
 
 	useEffect(() => {
-		const container = document.querySelector<HTMLElement>(".docs-sidebar")
-		const link = container?.querySelector<HTMLElement>(
-			".side-nav [aria-current='page']"
-		)
-		// on phones the sidebar is the drawer, which scrolls itself when it opens
+		const container = document.querySelector<HTMLElement>(".ledger-scroll")
+		const link = container?.querySelector<HTMLElement>("[aria-current='page']")
+		const ledger = container?.closest(".ledger")
+		// on phones the ledger is the drawer, which scrolls itself when it opens
 		if (
 			!container ||
 			!link ||
-			getComputedStyle(container).position !== "sticky"
+			!ledger ||
+			getComputedStyle(ledger).position !== "sticky"
 		)
 			return
-		const top = link.offsetTop - container.scrollTop
-		if (top < 72 || top > container.clientHeight - link.offsetHeight - 24)
-			container.scrollTop = link.offsetTop - container.clientHeight / 3
+		const top =
+			link.getBoundingClientRect().top - container.getBoundingClientRect().top
+		if (top < 40 || top > container.clientHeight - link.offsetHeight - 40)
+			container.scrollTop += top - container.clientHeight / 3
 	}, [pathname])
 
 	useEffect(() => {

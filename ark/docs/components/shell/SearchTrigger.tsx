@@ -40,3 +40,19 @@ export const SearchIconButton = () => (
 		<SearchIcon aria-hidden />
 	</button>
 )
+
+/** the ledger's search line: a rule to type on, and the key that opens it */
+export const LedgerSearch = () => (
+	<button
+		type="button"
+		className="ledger-search"
+		aria-keyshortcuts={shortcuts}
+		onPointerEnter={preloadSearch}
+		onFocus={preloadSearch}
+		onClick={() => openSearch()}
+	>
+		<SearchIcon aria-hidden />
+		<span>Search</span>
+		<kbd aria-hidden>/</kbd>
+	</button>
+)

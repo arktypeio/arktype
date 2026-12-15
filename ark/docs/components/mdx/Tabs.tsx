@@ -4,7 +4,7 @@ import {
 	type ReactElement,
 	type ReactNode
 } from "react"
-import { Pre, type PreProps } from "./CodeFrame.tsx"
+import { Pre, TokensPre, type PreProps } from "./CodeFrame.tsx"
 import { TabGroup } from "./TabGroup.tsx"
 
 export type TabsProps = {
@@ -41,7 +41,8 @@ const bareCodeOf = (
 	if (nodes.length !== 1 || !isValidElement<PreProps>(only)) return
 	if (only.type !== Pre || !only.props["data-lang"]) return
 	const { "data-title": _, ...props } = only.props
-	return <pre key={key} {...props} />
+	// its tokens are HTML, which only TokensPre sets
+	return <TokensPre key={key} {...props} />
 }
 
 /** panels as code-only content when every one of them is a lone code block */

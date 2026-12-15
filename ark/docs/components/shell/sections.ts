@@ -5,14 +5,15 @@ import type {
 	Section
 } from "../../lib/content/pageTree.ts"
 
-/** what each section is for, in the drawer's section switcher */
+/** what each section is for, in the ledger's section switcher */
 const blurbs: Record<string, string> = {
 	"(arktype)": "the validator",
 	precompile: "validators at build time",
 	regex: "regex with types",
 	attest: "type-level testing",
 	"json-schema": "convert and compare",
-	internals: "nodes and schemas"
+	internals: "nodes and schemas",
+	blog: "releases and notes"
 }
 
 export type DocsSection = {
@@ -22,16 +23,18 @@ export type DocsSection = {
 	blurb: string
 }
 
-/** the sections in the switcher; the blog is a top nav link instead */
+/** every section the ledger's switcher lists: the docs' sections, then the blog */
+export const volumesOf = (tree: PageTree): DocsSection[] =>
+	tree.sections.map(section => ({
+		id: section.id,
+		title: section.title,
+		url: section.url,
+		blurb: blurbs[section.id] ?? section.description
+	}))
+
+/** the docs' sections, without the blog, which the top nav links to itself */
 export const docsSectionsOf = (tree: PageTree): DocsSection[] =>
-	tree.sections
-		.filter(section => section.id !== "blog")
-		.map(section => ({
-			id: section.id,
-			title: section.title,
-			url: section.url,
-			blurb: blurbs[section.id] ?? section.description
-		}))
+	volumesOf(tree).filter(section => section.id !== "blog")
 
 /** whether a page is a navigation item or inside one */
 export const containsPage = (item: NavItem, page: Page): boolean =>

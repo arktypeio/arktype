@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react"
 import { Brand } from "./Brand.tsx"
 import { menuButtonId, setDrawerOpen, useDrawerOpen } from "./drawer.ts"
 import { closePopups } from "./searchEvents.ts"
+import { ThemeToggle } from "./ThemeToggle.tsx"
 
 const phoneQuery = "(max-width: 900px)"
 
@@ -21,7 +22,7 @@ const useIsPhone = () => {
 	return phone
 }
 
-/** the top nav's menu button, which opens the drawer on phones */
+/** the running head's menu button, which opens the drawer on phones */
 export const MenuButton = () => (
 	<button
 		type="button"
@@ -37,11 +38,12 @@ export const MenuButton = () => (
 )
 
 /** what the open drawer covers, which can't take focus while it is open */
-const backgroundSelector = ".skip, .topbar, #main"
+const backgroundSelector = ".skip, .banner, .folio-page"
 
 /**
- * The docs sidebar, which becomes a modal drawer on phones. Closed, it is
- * hidden and inert there, so its links never take focus off screen.
+ * The docs' ledger, which becomes a modal drawer on phones. Closed, it is
+ * hidden and inert there, so its links never take focus off screen. Its head
+ * holds the brand and the theme toggle, and on phones the button that closes it.
  */
 export const Drawer = ({ children }: { children: ReactNode }) => {
 	const open = useDrawerOpen()
@@ -68,7 +70,7 @@ export const Drawer = ({ children }: { children: ReactNode }) => {
 		if (!open) return
 		closePopups()
 		drawer.current
-			?.querySelector(".side-nav [aria-current='page']")
+			?.querySelector(".ledger-index [aria-current='page']")
 			?.scrollIntoView({ block: "nearest" })
 		closeButton.current?.focus({ preventScroll: true })
 	}, [open])
@@ -92,7 +94,7 @@ export const Drawer = ({ children }: { children: ReactNode }) => {
 			<aside
 				ref={drawer}
 				id="drawer"
-				className="docs-sidebar"
+				className="ledger"
 				aria-label="Docs navigation"
 				role={modal ? "dialog" : undefined}
 				aria-modal={modal || undefined}
@@ -102,12 +104,13 @@ export const Drawer = ({ children }: { children: ReactNode }) => {
 					if (e.key === "Escape" && open) close()
 				}}
 			>
-				<div className="drawer-head">
+				<div className="ledger-head">
 					<Brand />
+					<ThemeToggle className="ledger-theme" />
 					<button
 						ref={closeButton}
 						type="button"
-						className="tb-icon"
+						className="tb-icon ledger-close"
 						aria-label="Close navigation"
 						onClick={close}
 					>
