@@ -317,10 +317,12 @@ if (values.json) {
 	)
 } else for (const line of report.lines) console.log(line)
 
-// any error fails a build, unless --fail-under holds the project to a rate
+// any error fails a build, unless --fail-under holds the project to a rate.
+// Set as the exit code rather than exiting, as exiting before a pipe's reader
+// takes the report cuts it at the pipe's buffer
 if (
 	failUnder === undefined ?
 		report.errors
 	:	report.rate < failUnder || report.errorsOutsideSites
 )
-	process.exit(1)
+	process.exitCode = 1
