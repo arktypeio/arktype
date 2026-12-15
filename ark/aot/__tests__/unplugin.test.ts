@@ -4218,6 +4218,71 @@ try {
 		})
 	})
 
+	it("builds a program whole where its scan runs out of memory, naming the heap limit", () => {
+		// 40 modules of 200 kB, which the scan holds at about 50 times their
+		// size, twice the limit, where a module at a time is well within it
+		const functionOf = (m: number, f: number) =>
+			`export function f${m}_${f}(a, b) {\n\tconst s = { t: a + ${f}, items: [b, a, "${m}-${f}"] }\n\treturn s.t > ${m} ? s.items.map((x, i) => ({ x, i })) : [s]\n}\n`
+		const files: Record<string, string> = {
+			"types.js": `import { type } from "arktype"\nexport const User = type({ name: "string" })\n`,
+			// read for its side effects, so no module importing arktype reads its imports
+			"widgets.js": "",
+			"main.js": `import "./widgets.js"\nimport { User } from "./types.js"\nconsole.log(User({ name: 5 }).toString())\n`,
+			"build.ts": `import { precompile } from "@ark/aot/unplugin"
+import { rspack } from "@rspack/core"
+import { join } from "node:path"
+
+const compiler = rspack({
+	mode: "production",
+	context: import.meta.dirname,
+	entry: "./main.js",
+	target: "node",
+	cache: false,
+	output: { path: join(import.meta.dirname, "out") },
+	plugins: [precompile.rspack({ cwd: import.meta.dirname })]
+})
+compiler.run((error, stats) =>
+	compiler.close(() => {
+		if (error) throw error
+		const { warnings, errors } = stats.toJson({ all: false, warnings: true, errors: true })
+		console.log(JSON.stringify([warnings, errors].map(all => all.map(({ message }) => message))))
+	})
+)
+`
+		}
+		for (let m = 0; m < 40; m++) {
+			files[`w${m}.js`] = Array.from({ length: 1200 }, (_, f) =>
+				functionOf(m, f)
+			).join("")
+			files["widgets.js"] +=
+				`import { f${m}_0 } from "./w${m}.js"\nf${m}_0(1, 2)\n`
+		}
+		const root = writeFixture(files, tempPath("outOfMemory"))
+		const { stdout, stderr } = spawnSync(
+			process.execPath,
+			["--conditions", "ark-ts", "build.ts"],
+			{
+				cwd: root,
+				encoding: "utf8",
+				env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=256" }
+			}
+		)
+		const [warnings, errors] = JSON.parse(stdout || stderr) as string[][]
+		attest(errors).equals([])
+		attest(
+			warnings.map(warning =>
+				stripVTControlCharacters(warning).trim().replace(/^⚠ /, "")
+			)
+		).equals([
+			"prune: off, because @ark/aot's precompiler ran out of memory reading the bundle's modules, at its heap limit of 256 MB, so the build keeps every member of its validators. To prune, give it more with NODE_OPTIONS=--max-old-space-size=512, or set prune: false to build them whole without this warning."
+		])
+		attest(
+			spawnSync(process.execPath, [join(root, "out", "main.js")], {
+				encoding: "utf8"
+			}).stdout
+		).equals("name must be a string\n")
+	})
+
 	// TypeScript compiling to CommonJS requires each import where it stands,
 	// where a bundler reading ES modules would have hoisted it
 	describe("a loader compiling TypeScript to CommonJS", () => {

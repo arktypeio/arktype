@@ -132,7 +132,11 @@ import {
 } from "./settings.ts"
 import type { UnseenBuilt } from "./precompile.ts"
 import { unwrite, type WrittenModule } from "./unwrite.ts"
-import { createAsyncPrecompiler, type BundlerResolve } from "./worker.ts"
+import {
+	createAsyncPrecompiler,
+	isOutOfMemory,
+	type BundlerResolve
+} from "./worker.ts"
 
 export type { PrecompilePluginOptions } from "./driver.ts"
 
@@ -786,11 +790,11 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			typeof asBuilt === "string" ?
 				[asBuilt, {} as Record<string, string>]
 			:	withoutBuilt(asBuilt)
-		const usage =
+		let usage =
 			typeof program === "string" ?
 				writeUnprunedMessage(program)
 			:	await scanChoosing(resolve, program).catch(unreadMessageOf)
-		const scanned =
+		let scanned =
 			(
 				typeof program !== "string" &&
 				typeof usage !== "string" &&
@@ -798,16 +802,26 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			) ?
 				program
 			:	undefined
+		read.answering = true
+		// a module it leaves as it is needn't build again, which only a read shows
+		let rewritten: Set<string> | undefined
+		if (scanned) {
+			try {
+				rewritten = new Set(await rewrittenIn(scanned, compilation, resolve))
+			} catch (e) {
+				// as where the scan ran out: the thread starts again, holding no
+				// program, and each module is built again whole
+				if (!isOutOfMemory(e)) throw e
+				usage = unreadMessageOf(e)
+				scanned = undefined
+			}
+		}
 		if (typeof usage === "string") warn(usage)
 		else {
 			for (const warning of warningsOf(usage)) warn(warning)
 			if (scanned) read.issues = usage.issues
 		}
 		read.program = scanned
-		read.answering = true
-		// a module it leaves as it is needn't build again, which only a read shows
-		const rewritten =
-			scanned && new Set(await rewrittenIn(scanned, compilation, resolve))
 		const modules = [...(compilation.modules as Iterable<BuiltBundlerModule>)]
 		const written = modules.filter(({ resource }) => {
 			if (!resource) return false
@@ -2464,7 +2478,12 @@ const warningsOf = (usage: ScannedUsage): string[] =>
 	)
 
 const unreadMessageOf = (e: unknown): string =>
-	writeUnprunedMessage(`reading the bundle's modules threw ${String(e)}`)
+	isOutOfMemory(e) ?
+		writeUnprunedMessage(
+			`@ark/aot's precompiler ran out of memory reading the bundle's modules, at its heap limit of ${e.limitMb} MB`,
+			`To prune, give it more with NODE_OPTIONS=--max-old-space-size=${e.limitMb * 2}, or set prune: false to build them whole without this warning.`
+		)
+	:	writeUnprunedMessage(`reading the bundle's modules threw ${String(e)}`)
 
 // a plugin after this one may load a module unlike it was read
 const unprunedBeforePlugin = [
