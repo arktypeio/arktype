@@ -19,6 +19,28 @@ html:has(.folio) {
 	scroll-padding-top: calc(var(--top) + 28px);
 	/* the spread stays put when search or the drawer stops the page scrolling */
 	scrollbar-gutter: stable;
+	scrollbar-color: color-mix(in oklab, var(--copper) 38%, transparent) var(--bg);
+}
+
+/* fine-press antique-brass selection wash, zero browser blue */
+.folio ::selection {
+	background: color-mix(in oklab, var(--gold) 26%, transparent);
+	color: var(--ink);
+}
+
+:root[data-theme="light"] .folio ::selection {
+	background: color-mix(in oklab, var(--gold) 34%, #f4e6b8);
+	color: var(--ink);
+}
+
+.folio pre.shiki ::selection {
+	background: color-mix(in oklab, var(--gold) 22%, transparent);
+	color: inherit;
+}
+
+:root[data-theme="light"] .folio pre.shiki ::selection {
+	background: color-mix(in oklab, var(--gold) 32%, transparent);
+	color: inherit;
 }
 
 /* editorial brass-ruled skip-to-content bookplate on keyboard focus */
@@ -3224,7 +3246,10 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 		.ref-reset,
 		.pg,
 		.bookplate-link,
-		.bookplate-star
+		.bookplate-star,
+		.compile-act,
+		.compile-try,
+		.compile details.compile-helpers > summary
 	):focus-visible {
 	outline: 1.5px solid var(--gold);
 	outline-offset: 2px;

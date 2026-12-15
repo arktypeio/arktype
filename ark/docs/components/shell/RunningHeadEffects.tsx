@@ -2,6 +2,7 @@
 
 import { usePathname } from "next/navigation"
 import { useEffect } from "react"
+import { scrollspyLine } from "./scrollspy.ts"
 import { ShortcutsDialog, toggleShortcuts } from "./ShortcutsDialog.tsx"
 
 const romanNumerals = [
@@ -70,11 +71,16 @@ export const RunningHeadEffects = () => {
 		let raf = 0
 		const update = () => {
 			raf = 0
-			const cutoff = head.offsetHeight + 48
+			const root = document.documentElement
 			let current = -1
-			for (let i = 0; i < sections.length; i++) {
-				if (sections[i].getBoundingClientRect().top <= cutoff) current = i
-				else break
+			if (innerHeight + scrollY >= root.scrollHeight - 4)
+				current = sections.length - 1
+			else {
+				const cutoff = scrollspyLine()
+				for (let i = 0; i < sections.length; i++) {
+					if (sections[i].getBoundingClientRect().top <= cutoff) current = i
+					else break
+				}
 			}
 			if (current >= 0) {
 				const numeral = toRoman(current + 1)
@@ -88,10 +94,13 @@ export const RunningHeadEffects = () => {
 		update()
 		addEventListener("scroll", onScroll, { passive: true })
 		addEventListener("resize", onScroll)
+		addEventListener("hashchange", onScroll)
+		void document.fonts.ready.then(onScroll)
 		return () => {
 			if (raf) cancelAnimationFrame(raf)
 			removeEventListener("scroll", onScroll)
 			removeEventListener("resize", onScroll)
+			removeEventListener("hashchange", onScroll)
 			badge.textContent = ""
 			delete badge.dataset.active
 		}
