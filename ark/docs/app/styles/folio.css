@@ -975,11 +975,13 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 	align-items: baseline;
 	gap: 6px;
 	max-width: 100%;
-	padding: 3px 10px 3px 9px;
-	border: 1px solid color-mix(in oklab, var(--gold) 36%, transparent);
+	padding: 3px 9px;
+	border: 1px solid color-mix(in oklab, var(--gold) 42%, transparent);
 	border-radius: 2px;
 	background: color-mix(in oklab, var(--bg) 94%, var(--surface));
-	box-shadow: 0 4px 14px -8px rgb(0 0 0 / 0.55);
+	box-shadow: 0 4px 12px -8px rgb(0 0 0 / 0.55);
+	font-size: 12px;
+	line-height: 1;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -3234,12 +3236,33 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 }
 
 @media (max-width: 640px) {
+	/* 2-column bilingual concordance fits side-by-side inside 390px without pushing ArkType off-screen */
 	.folio table[data-mig-table="2"] {
-		min-width: 520px;
+		table-layout: fixed;
+		width: 100%;
+		min-width: 0;
+	}
+
+	.folio table[data-mig-table="2"] :is(th, td):first-child {
+		width: 48%;
+		padding-left: 4px;
+		padding-right: 10px;
+	}
+
+	.folio table[data-mig-table="2"] :is(th, td):nth-child(2) {
+		width: 52%;
+		padding-left: 10px;
+		padding-right: 4px;
+	}
+
+	.folio .prose .table-scroll table[data-mig-table="2"] td code {
+		white-space: normal;
+		overflow-wrap: anywhere;
+		font-size: 12px;
 	}
 
 	.folio table[data-mig-table="3"] {
-		min-width: 660px;
+		min-width: 600px;
 	}
 }
 
@@ -4632,6 +4655,14 @@ html:has(.folio) .ledger-search kbd {
 	border-radius: 2px;
 	background: color-mix(in oklab, var(--sunk) 65%, var(--raised));
 	font: 400 11px / 1.3 var(--mono);
+	color: var(--ink-2);
+}
+
+:root[data-theme="light"] .pg-key,
+html[data-theme="light"]:has(.folio) .search kbd {
+	background: color-mix(in oklab, var(--sunk) 55%, var(--surface));
+	border-color: color-mix(in oklab, var(--copper) 32%, var(--rule));
+	color: var(--ink-2);
 }
 
 html:has(.folio) .ledger-search kbd {
