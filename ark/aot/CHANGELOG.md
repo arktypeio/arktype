@@ -1,5 +1,14 @@
 # @ark/aot
 
+## 3.0.10
+
+- Fixed non-ECMA assets (e.g. images) imported in Rspack/Rsbuild builds being mutated by the precompiler plugin (#1841, #1832).
+- Fixed false property-read errors in `ark check` and precompilation by checking module reads only where an import actually binds a `Type`, keeping non-arktype modules on the fast path while still checking `typeof` queries and exported `Type` aliases (#1842, #1832).
+- Sized the precompiler worker heap to 50% of available machine/container RAM (floor: V8 default; `--max-old-space-size` wins), added `prune: off` fallback for post-scan OOM, and surfaced the heap limit with a doubling flag hint (#1848, #1832).
+- Fixed `ark check` truncating piped stdout (sets `process.exitCode` instead of `process.exit`), throwing `EISDIR` on script-named directories, and skipping nested source directories named `build`/`out`/`dist` when not beside `package.json`/`tsconfig.json` or at the checked root (#1848, #1832).
+- Moved pruned module rebuilds from `finishModules` to `compiler.hooks.finishMake` (stage 1000) and updated Rspack batched rebuild error handling for `@rspack/core` 2.3.3+ compatibility (#1848, #1832).
+- Removed top-level `type`/`interface` declarations sharing a pruned `const`'s name in `flat.ts` and `link.ts` so SWC preserves the re-exported runtime binding (#1848, #1832).
+
 ## 3.0.9
 
 - Reverted speed-mode (`fastest`, the default build) error-path codegen and runtime caches (`fastApply`, `FastUnread`/`FastFirstIssues`, `unreadFailOf`, 5-deep nested Apply inlining, `directKeyApply`/`checksKeysAllowsFirst`, `readsCallErrors`, and the `summaryLines`/`pathNode` cache tree in `issues.ts`) while keeping all valid-path speedups, cold-start improvements, and `preset: "smallest"` wins. Cuts default (`fastest`) app bundle sizes by 40–64% gzipped (50% geomean; 46–75% minified) and recovers cold-start latency (-37%, 1.39 ms → 0.88 ms).
