@@ -9,6 +9,12 @@ import { HashRedirect } from "../../../components/shell/HashRedirect.tsx"
 import { PageFooter } from "../../../components/shell/PageFooter.tsx"
 import { PageHeader } from "../../../components/shell/PageHeader.tsx"
 import { Redirect } from "../../../components/shell/Redirect.tsx"
+import {
+	CheatSheetExplorer,
+	KeywordExplorer,
+	MigratingExplorer,
+	TypeApiExplorer
+} from "../../../components/shell/ReferenceExplorer.tsx"
 import { RunningHead } from "../../../components/shell/RunningHead.tsx"
 import { groupTitleOf } from "../../../components/shell/sections.ts"
 import { Ledger } from "../../../components/shell/Sidebar.tsx"
@@ -113,6 +119,7 @@ export default async function DocsPage({ params }: Props) {
 	}
 	// a post is filed under its date, a chapter under its group and number
 	const chapter = section.pages.indexOf(page) + 1
+	const readingTime = isBlog && !isPost ? undefined : readingTimeOf(body)
 
 	return (
 		<>
@@ -121,6 +128,7 @@ export default async function DocsPage({ params }: Props) {
 				of every page: {siteUrl}/llms.txt
 			</div>
 			<DocsShell
+				section={section.id}
 				className={`${newsreader.variable} ${newsreaderItalic.variable}`}
 				ledger={<Ledger tree={tree} section={section} page={page} />}
 				head={
@@ -138,15 +146,27 @@ export default async function DocsPage({ params }: Props) {
 				mobileToc={entries.length > 0 && <MobileToc entries={entries} />}
 			>
 				<PageHeader
+					section={section.id}
+					sectionTitle={section.title}
 					title={page.frontmatter.title}
 					description={page.frontmatter.description}
 					kicker={published ? longDate(published) : groupTitleOf(section, page)}
 					chapter={isBlog || !chapter ? undefined : chapter}
+					readingTime={readingTime}
 				/>
+				{page.url === "/docs/cheat-sheet" && <CheatSheetExplorer />}
+				{page.url === "/docs/keywords" && <KeywordExplorer />}
+				{page.url === "/docs/migrating" && <MigratingExplorer />}
+				{page.url === "/docs/type-api" && <TypeApiExplorer />}
 				<div className="prose">
 					<Content components={mdxComponents} />
 				</div>
-				<PageFooter {...(page.listed ? neighborsOf(tree, page) : {})}>
+				<PageFooter
+					section={section.id}
+					markdownUrl={markdownUrl}
+					editUrl={editUrl}
+					{...(page.listed ? neighborsOf(tree, page) : {})}
+				>
 					<Colophon {...colophon} />
 				</PageFooter>
 			</DocsShell>
@@ -163,3 +183,18 @@ const longDateFormat = new Intl.DateTimeFormat("en-US", {
 })
 
 const longDate = (date: string) => longDateFormat.format(new Date(date))
+
+/** estimated prose reading time from raw MDX, omitted on long reference tables */
+const readingTimeOf = (mdx: string): string | undefined => {
+	const prose = mdx
+		.replace(/```[\s\S]*?```/g, " ")
+		.replace(/^import\s+.*$/gm, "")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/[#`*_\-[\]()|>]/g, " ")
+		.trim()
+	const words = prose ? prose.split(/\s+/).length : 0
+	if (!words) return undefined
+	const minutes = Math.max(1, Math.round(words / 220))
+	if (minutes > 20) return undefined
+	return `${minutes} min`
+}

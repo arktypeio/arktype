@@ -12,9 +12,12 @@ import type {
 import { ReleaseNotice } from "./ReleaseBanner.tsx"
 import { LedgerSearch } from "./SearchTrigger.tsx"
 import { SectionSwitcher } from "./SectionSwitcher.tsx"
+import { ShortcutsTrigger } from "./ShortcutsDialog.tsx"
 import { containsPage, volumesOf } from "./sections.ts"
 import { SidebarEffects } from "./SidebarEffects.tsx"
-import { externalLinks } from "./TopNav.tsx"
+
+const githubUrl = "https://github.com/arktypeio/arktype"
+const discordUrl = "https://arktype.io/discord"
 
 export type LedgerProps = {
 	tree: PageTree
@@ -49,20 +52,33 @@ export const Ledger = ({ tree, section, page }: LedgerProps) => (
 		<div className="ledger-foot">
 			<ReleaseNotice />
 			<div className="ledger-links">
-				<Link href="/playground" prefetch={false}>
+				<Link href="/playground" prefetch={false} className="ledger-play">
 					Playground
 				</Link>
-				{externalLinks.map(link => (
-					<a
-						key={link.title}
-						className="ext"
-						href={link.href}
-						target="_blank"
-						rel="noreferrer"
+				<a
+					className="ledger-star"
+					href={githubUrl}
+					target="_blank"
+					rel="noreferrer"
+					aria-label="Star ArkType on GitHub"
+				>
+					<svg
+						className="star-glyph"
+						viewBox="0 0 16 16"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="1.25"
+						strokeLinejoin="round"
+						aria-hidden
 					>
-						{link.title}
-					</a>
-				))}
+						<path d="M8 1.9 9.85 5.65 14 6.25 11 9.18 11.71 13.3 8 11.35 4.29 13.3 5 9.18 2 6.25 6.15 5.65Z" />
+					</svg>
+					GitHub
+				</a>
+				<a className="ext" href={discordUrl} target="_blank" rel="noreferrer">
+					Discord
+				</a>
+				<ShortcutsTrigger />
 			</div>
 		</div>
 		<SidebarEffects />

@@ -3,6 +3,8 @@ import type { ReactNode } from "react"
 import { Drawer } from "./MobileNav.tsx"
 
 export type DocsShellProps = {
+	/** active section id, e.g. "(arktype)", "precompile", "regex", "blog" */
+	section?: string | undefined
 	/** the ledger's contents, which are also the drawer's on phones */
 	ledger: ReactNode
 	/** the running head over the reading area */
@@ -20,6 +22,7 @@ export type DocsShellProps = {
  * which is a running head over the article and its margin.
  */
 export const DocsShell = ({
+	section,
 	ledger,
 	head,
 	margin,
@@ -27,7 +30,7 @@ export const DocsShell = ({
 	className,
 	children
 }: DocsShellProps) => (
-	<div className={cx("folio", className)}>
+	<div className={cx("folio", className)} data-section={section}>
 		<Drawer>{ledger}</Drawer>
 		<div className="folio-page">
 			{head}

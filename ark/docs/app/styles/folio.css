@@ -15,7 +15,7 @@
 
 html:has(.folio) {
 	/* the running head is all that sticks to the top of a docs page */
-	--top: 48px;
+	--top: 52px;
 	scroll-padding-top: calc(var(--top) + 28px);
 	/* the spread stays put when search or the drawer stops the page scrolling */
 	scrollbar-gutter: stable;
@@ -35,6 +35,12 @@ html:has(.folio) {
 	--hair-strong: color-mix(in oklab, var(--ink) 30%, transparent);
 	--plate-r: 3px;
 	--leaf-shadow: rgb(0 0 0 / 0.95);
+	--binding-edge: color-mix(in oklab, var(--copper) 24%, transparent);
+	--binding-glint: color-mix(in oklab, var(--gold) 10%, transparent);
+	--spine-crease: rgb(0 0 0 / 0.46);
+	--vol-accent: var(--gold);
+	--boat-hull: #36455d;
+	--boat-deck: #c9b280;
 
 	flex: 1;
 	display: grid;
@@ -43,8 +49,58 @@ html:has(.folio) {
 	line-height: 1.7;
 }
 
+.folio[data-section="precompile"] {
+	--vol-accent: var(--sky);
+}
+
+.folio[data-section="regex"] {
+	--vol-accent: var(--teal);
+}
+
+.folio[data-section="attest"] {
+	--vol-accent: var(--violet-text);
+}
+
+.folio[data-section="json-schema"] {
+	--vol-accent: var(--copper);
+}
+
+.folio[data-section="internals"] {
+	--vol-accent: color-mix(in oklab, var(--sky) 68%, var(--ink));
+}
+
+.folio[data-section="blog"] {
+	--vol-accent: color-mix(in oklab, var(--copper) 58%, var(--gold));
+}
+
 :root[data-theme="light"] .folio {
 	--leaf-shadow: rgb(74 52 16 / 0.42);
+	--binding-edge: var(--rule-soft);
+	--binding-glint: rgb(255 255 255 / 0.55);
+	--spine-crease: rgb(74 52 16 / 0.09);
+	--boat-hull: #213252;
+	--boat-deck: #92662b;
+}
+
+:root[data-theme="light"] .folio[data-section="internals"] {
+	--vol-accent: var(--blue);
+}
+
+:root[data-theme="light"]
+	.vol-list
+	a[data-vol="internals"]:hover
+	.vol-item-mark,
+:root[data-theme="light"]
+	.vol-list
+	a[data-vol="internals"][aria-current]
+	.vol-item-mark {
+	color: var(--blue);
+}
+
+.section-mark {
+	display: block;
+	width: 100%;
+	height: 100%;
 }
 
 /* the mark of where you are: a brass lozenge */
@@ -84,6 +140,21 @@ html:has(.folio) {
 	background: var(--sunk);
 	font-size: 14.5px;
 	line-height: 1.4;
+}
+
+/* subtle cloth-binding register thread across the top of the volume's board */
+.ledger::before {
+	content: "";
+	position: absolute;
+	inset: 0 0 auto;
+	height: 2px;
+	background: linear-gradient(
+		to right,
+		color-mix(in oklab, var(--vol-accent) 72%, transparent),
+		color-mix(in oklab, var(--vol-accent) 18%, transparent) 68%,
+		transparent
+	);
+	pointer-events: none;
 }
 
 .ledger-head {
@@ -164,10 +235,11 @@ html:has(.folio) {
 }
 
 .vol-current {
+	position: relative;
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) auto;
+	grid-template-columns: auto minmax(0, 1fr) auto;
 	align-items: center;
-	gap: 1px 10px;
+	gap: 0 10px;
 	width: 100%;
 	padding: 0 2px 16px;
 	border-bottom: 1px solid var(--rule);
@@ -175,72 +247,206 @@ html:has(.folio) {
 	cursor: pointer;
 }
 
+/* delicate volume-colored register rule overlaid on the left third */
+.vol-current::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	bottom: -1px;
+	width: 40%;
+	height: 1px;
+	background: linear-gradient(
+		to right,
+		color-mix(in oklab, var(--vol-accent) 85%, transparent),
+		transparent
+	);
+	pointer-events: none;
+}
+
+.vol-emblem {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	padding: 5px;
+	border: 1px solid color-mix(in oklab, var(--vol-accent) 30%, transparent);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--vol-accent) 6%, transparent);
+	color: var(--vol-accent);
+	transition:
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.vol-current:hover .vol-emblem,
+.vol-current[aria-expanded="true"] .vol-emblem {
+	border-color: color-mix(in oklab, var(--vol-accent) 55%, transparent);
+	background: color-mix(in oklab, var(--vol-accent) 10%, transparent);
+}
+
+.vol-copy {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+
 .vol-name {
-	font: 500 1.5rem / 1.15 var(--serif);
+	font: 500 1.45rem / 1.12 var(--serif);
 	letter-spacing: -0.012em;
 	color: var(--ink);
 }
 
 .vol-blurb {
-	grid-column: 1;
-	font: 400 11.5px / 1.5 var(--mono);
+	font: 400 11px / 1.45 var(--mono);
 	color: var(--ink-3);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
-.vol-current svg {
-	grid-area: 1 / 2 / span 2;
+.vol-chevron {
 	width: 15px;
 	height: 15px;
 	color: var(--ink-3);
 	transition: color var(--t-micro);
 }
 
-.vol-current:hover svg,
-.vol-current[aria-expanded="true"] svg {
+.vol-current:hover .vol-chevron,
+.vol-current[aria-expanded="true"] .vol-chevron {
 	color: var(--gold);
 }
 
 .vol-list {
 	position: absolute;
-	inset: calc(100% + 6px) -8px auto;
+	inset: calc(100% + 8px) -8px auto;
 	z-index: var(--z-menu);
 	display: grid;
+	min-width: 248px;
 	padding: 6px;
 	border: 1px solid var(--rule);
+	border-top: 2px solid color-mix(in oklab, var(--gold) 58%, transparent);
 	border-radius: var(--plate-r);
 	background: var(--raised);
-	box-shadow: var(--shadow-deep);
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 4px color-mix(in oklab, var(--bg) 62%, transparent),
+		0 0 0 5px var(--rule-soft);
 }
 
 .vol-list:not([hidden]) {
 	animation: pop-in var(--t-pop-in) var(--ease-pop);
 }
 
+.vol-list-head {
+	margin: 2px 6px 6px;
+	padding: 0 4px 6px;
+	border-bottom: 1px solid var(--hair);
+	font: 500 9.5px / 1 var(--mono);
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--ink-3);
+}
+
 .vol-list a {
+	--item-accent: var(--gold);
 	position: relative;
 	display: grid;
-	gap: 1px;
-	padding: 6px 8px 7px 24px;
+	grid-template-columns: 18px minmax(0, 1fr) auto;
+	align-items: start;
+	gap: 0 10px;
+	padding: 7px 10px 8px 24px;
 	border-radius: 2px;
 	color: var(--ink-2);
 	line-height: 1.3;
+	transition:
+		color var(--t-micro),
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
+}
+
+.vol-list a[data-vol="precompile"] {
+	--item-accent: var(--sky);
+}
+
+.vol-list a[data-vol="regex"] {
+	--item-accent: var(--teal);
+}
+
+.vol-list a[data-vol="attest"] {
+	--item-accent: var(--violet-text);
+}
+
+.vol-list a[data-vol="json-schema"] {
+	--item-accent: var(--copper);
+}
+
+.vol-list a[data-vol="internals"] {
+	--item-accent: color-mix(in oklab, var(--sky) 68%, var(--ink));
+}
+
+:root[data-theme="light"] .vol-list a[data-vol="internals"] {
+	--item-accent: var(--blue);
+}
+
+.vol-list a[data-vol="blog"] {
+	--item-accent: color-mix(in oklab, var(--copper) 58%, var(--gold));
+}
+
+.vol-item-mark {
+	width: 17px;
+	height: 17px;
+	margin-top: 1px;
+	color: var(--ink-3);
+	transition: color var(--t-micro);
+}
+
+.vol-item-copy {
+	display: grid;
+	gap: 1px;
+	min-width: 0;
+}
+
+.vol-index {
+	align-self: center;
+	font: 500 11px / 1 var(--serif);
+	letter-spacing: 0.08em;
+	color: var(--ink-3);
+	transition: color var(--t-micro);
+}
+
+.vol-index.is-journal {
+	font: italic 400 12px / 1 var(--serif-italic);
+	letter-spacing: 0.01em;
 }
 
 .vol-list a:hover,
 .vol-list a:focus-visible {
 	color: var(--ink);
-	background: color-mix(in oklab, var(--ink) 5%, transparent);
+	background: color-mix(in oklab, var(--item-accent) 7%, transparent);
+	box-shadow: inset 2px 0 0 var(--item-accent);
 	outline-offset: -2px;
+}
+
+.vol-list a:hover .vol-item-mark,
+.vol-list a[aria-current] .vol-item-mark {
+	color: var(--item-accent);
+}
+
+.vol-list a:hover .vol-index,
+.vol-list a[aria-current] .vol-index {
+	color: var(--item-accent);
 }
 
 .vol-list a[aria-current] {
 	color: var(--ink);
 	font-weight: 650;
+	background: color-mix(in oklab, var(--item-accent) 5%, transparent);
 }
 
 .vol-list a[aria-current]::before {
 	left: 9px;
-	top: 13px;
+	top: 14px;
 }
 
 .vol-list small {
@@ -271,6 +477,13 @@ html:has(.folio) {
 	padding: 22px 16px 28px 28px;
 	scrollbar-width: none;
 	/* chapters fade under the volume's rule rather than being cut by it */
+	-webkit-mask-image: linear-gradient(
+		to bottom,
+		transparent 0,
+		#000 18px,
+		#000 calc(100% - 28px),
+		transparent 100%
+	);
 	mask-image: linear-gradient(
 		to bottom,
 		transparent 0,
@@ -362,14 +575,18 @@ html:has(.folio) {
 
 .ledger-links {
 	display: flex;
-	flex-wrap: wrap;
-	gap: 4px 18px;
+	flex-wrap: nowrap;
+	align-items: center;
+	gap: 4px 9px;
+	font-size: 12px;
 }
 
 .ledger-links a {
 	display: inline-flex;
 	align-items: center;
+	gap: 4px;
 	min-height: 26px;
+	white-space: nowrap;
 	transition: color var(--t-micro);
 }
 
@@ -377,9 +594,53 @@ html:has(.folio) {
 	color: var(--ink);
 }
 
+.ledger-key {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 21px;
+	height: 21px;
+	margin-left: auto;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--bg) 42%, transparent);
+	font: 500 11px / 1 var(--mono);
+	color: var(--ink-3);
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.ledger-key:hover {
+	border-color: color-mix(in oklab, var(--gold) 60%, transparent);
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--gold);
+}
+
+.star-glyph {
+	width: 13px;
+	height: 13px;
+	flex: none;
+	color: var(--copper);
+	fill: transparent;
+	transition:
+		fill var(--t-micro),
+		color var(--t-micro);
+}
+
+.ledger-star:hover .star-glyph,
+.running-star:hover .star-glyph,
+.bookplate-star:hover .star-glyph {
+	fill: var(--gold);
+	color: var(--gold);
+}
+
 /* the release announcement, shown until it's closed (ReleaseBanner.tsx) */
 .notice {
-	display: none;
+	display: flex;
 	align-items: center;
 	justify-content: space-between;
 	gap: 8px;
@@ -387,8 +648,8 @@ html:has(.folio) {
 	color: var(--ink-2);
 }
 
-:root[data-banner="open"] .notice {
-	display: flex;
+:root[data-banner="closed"] .notice {
+	display: none;
 }
 
 .notice a {
@@ -415,7 +676,7 @@ html:has(.folio) {
 }
 
 .notice button {
-	display: grid;
+	display: none;
 	place-items: center;
 	flex: none;
 	width: 24px;
@@ -424,6 +685,10 @@ html:has(.folio) {
 	border-radius: var(--r-sm);
 	color: var(--ink-3);
 	cursor: pointer;
+}
+
+:root[data-banner] .notice button {
+	display: grid;
 }
 
 .notice button:hover {
@@ -441,8 +706,8 @@ html:has(.folio) {
 
 /* ===== the running head ===== */
 
-/* the page is a leaf lying on the ledger's board: its edge is a hairline and
-   the shadow it casts, not a border */
+/* the page is a leaf lying on the ledger's board: its edge is a hairline,
+   the shadow it casts, and a whisper-subtle open-book spine crease */
 .folio-page {
 	position: relative;
 	display: flex;
@@ -450,8 +715,10 @@ html:has(.folio) {
 	min-width: 0;
 	background: var(--bg);
 	box-shadow:
-		-1px 0 0 var(--rule-soft),
-		-20px 0 40px -24px var(--leaf-shadow);
+		-1px 0 0 var(--binding-edge),
+		-22px 0 42px -22px var(--leaf-shadow),
+		inset 1px 0 0 var(--binding-glint),
+		inset 18px 0 22px -12px var(--spine-crease);
 }
 
 .running {
@@ -474,11 +741,10 @@ html:has(.folio) {
 
 .running-in {
 	position: relative;
-	/* the boat sails behind what the head holds, never over it */
 	isolation: isolate;
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 16px;
 	height: 100%;
 }
 
@@ -491,15 +757,184 @@ html:has(.folio) {
 	background: var(--rule);
 }
 
+/* serene open horizon track between the chapter title and right-side actions */
 .running-boat {
-	left: var(--gutter);
-	right: var(--gutter);
-	bottom: 0;
-	z-index: -1;
+	position: relative;
+	inset: auto;
+	flex: 1 1 80px;
+	min-width: 64px;
+	height: 100%;
+	align-self: stretch;
+	z-index: 1;
+	overflow: hidden;
+	pointer-events: none;
+	-webkit-mask-image: linear-gradient(
+		90deg,
+		transparent,
+		#000 16px,
+		#000 calc(100% - 16px),
+		transparent
+	);
+	mask-image: linear-gradient(
+		90deg,
+		transparent,
+		#000 16px,
+		#000 calc(100% - 16px),
+		transparent
+	);
+}
+
+.running-boat .boat {
+	bottom: 2px;
+}
+
+.running-boat .boat-trigger {
+	pointer-events: auto;
+	display: block;
+	padding: 6px 2px 0;
+	border: 0;
+	background: none;
+	cursor: pointer;
+}
+
+.running-boat .boat-trigger:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	border-radius: 2px;
 }
 
 .running .boat svg {
-	height: 17px;
+	height: 20px;
+	transition:
+		transform 0.55s var(--ease-out),
+		filter var(--t-micro);
+}
+
+@media (hover: hover) {
+	.running-boat .boat-trigger:hover svg {
+		filter: brightness(1.16);
+	}
+}
+
+.running-boat[data-tacked] .boat svg {
+	transform: scaleX(-1);
+}
+
+.boat-ripple,
+.boat-wake {
+	position: absolute;
+	left: 50%;
+	bottom: -1px;
+	width: 14px;
+	height: 6px;
+	translate: -50% 0;
+	border: 1px solid var(--gold);
+	border-radius: 999px;
+	pointer-events: none;
+	animation: boat-ripple 0.9s var(--ease-out) forwards;
+}
+
+.boat-wake {
+	width: 24px;
+	height: 2px;
+	bottom: -2px;
+	border: 0;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		color-mix(in oklab, var(--gold) 78%, transparent),
+		transparent
+	);
+	animation: boat-wake 1.05s 0.12s var(--ease-out) forwards;
+	opacity: 0;
+}
+
+@keyframes boat-ripple {
+	from {
+		opacity: 0.85;
+		scale: 0.7;
+	}
+	to {
+		opacity: 0;
+		scale: 3.4 2.4;
+	}
+}
+
+@keyframes boat-wake {
+	0% {
+		opacity: 0.78;
+		scale: 0.6 1;
+	}
+	100% {
+		opacity: 0;
+		scale: 4.2 1;
+	}
+}
+
+.boat-whisper {
+	position: absolute;
+	inset: 4px 12px auto;
+	z-index: 2;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+	opacity: 0;
+	translate: 0 3px;
+	transition:
+		opacity 0.26s var(--ease-out),
+		translate 0.26s var(--ease-out);
+}
+
+.boat-whisper[data-visible] {
+	opacity: 1;
+	translate: none;
+}
+
+.boat-log-slip {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 6px;
+	max-width: 100%;
+	padding: 3px 10px 3px 9px;
+	border: 1px solid color-mix(in oklab, var(--gold) 36%, transparent);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--bg) 94%, var(--surface));
+	box-shadow: 0 4px 14px -8px rgb(0 0 0 / 0.55);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+:root[data-theme="light"] .boat-log-slip {
+	border-color: color-mix(in oklab, var(--copper) 38%, transparent);
+	background: color-mix(in oklab, var(--surface) 96%, var(--bg));
+	box-shadow: 0 4px 14px -10px rgb(74 52 16 / 0.28);
+}
+
+.boat-log-stat {
+	flex: none;
+	font: 500 10.5px / 1 var(--mono);
+	letter-spacing: 0.04em;
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .boat-log-stat {
+	color: var(--copper);
+}
+
+.boat-log-sep {
+	flex: none;
+	color: var(--copper);
+	opacity: 0.75;
+}
+
+.boat-log-note {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	font: italic 400 12.5px / 1.1 var(--serif-italic);
+	letter-spacing: 0.005em;
+	color: var(--ink-2);
 }
 
 .running .brand {
@@ -510,13 +945,81 @@ html:has(.folio) {
 	display: flex;
 	align-items: baseline;
 	gap: 0;
+	flex: 0 1 auto;
+	max-width: 44%;
 	min-width: 0;
-	margin-right: auto;
 	font: 500 10.5px / 1 var(--mono);
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
 	color: var(--ink-3);
 	white-space: nowrap;
+}
+
+/* engraved monograph actions: Playground + GitHub Star ex-libris */
+.running-actions {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 10px;
+}
+
+.running-play {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 28px;
+	padding: 0 4px;
+	font: 400 12.5px / 1 var(--sans);
+	color: var(--ink-3);
+	transition: color var(--t-micro);
+}
+
+.running-play:hover {
+	color: var(--ink);
+}
+
+.running-play-arrow {
+	display: inline-block;
+	font-size: 0.85em;
+	color: var(--copper);
+	transition:
+		translate var(--t-micro) var(--ease-out),
+		color var(--t-micro);
+}
+
+.running-play:hover .running-play-arrow {
+	translate: 2px -2px;
+	color: var(--gold);
+}
+
+.running-star {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--rule);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 3%, transparent);
+	font: 500 12px / 1 var(--mono);
+	letter-spacing: 0.01em;
+	color: var(--ink-2);
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.running-star:hover {
+	border-color: color-mix(in oklab, var(--gold) 65%, transparent);
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--ink);
+}
+
+.running-sep {
+	width: 1px;
+	height: 14px;
+	background: var(--line);
 }
 
 .running-title a {
@@ -564,6 +1067,37 @@ html:has(.folio) {
 		color var(--t-micro);
 }
 
+/* live Roman section numeral (I, II, III...) joining the running head on scroll */
+.running-section {
+	flex: none;
+	font: 500 11.5px / 1 var(--serif);
+	letter-spacing: 0.08em;
+	color: var(--copper);
+	opacity: 0;
+	translate: 0 3px;
+	visibility: hidden;
+	transition:
+		opacity var(--t-ui) var(--ease-out),
+		translate var(--t-ui) var(--ease-out),
+		visibility 0s var(--t-ui);
+}
+
+.running-section::before {
+	content: "·" / "";
+	display: inline-block;
+	margin: 0 0.65em;
+	color: var(--rule);
+}
+
+.running[data-scrolled] .running-section[data-active] {
+	opacity: 1;
+	translate: none;
+	visibility: visible;
+	transition:
+		opacity var(--t-ui) var(--ease-out),
+		translate var(--t-ui) var(--ease-out);
+}
+
 /* ----- copy page: the page's one action, as quiet as the head ----- */
 
 .copy-page {
@@ -591,6 +1125,10 @@ html:has(.folio) {
 	color: var(--ink);
 }
 
+.copy-page:has(.copy-face[data-state="copied"]) .cp-main {
+	color: var(--teal);
+}
+
 .cp-more {
 	padding: 0 2px !important;
 }
@@ -610,12 +1148,16 @@ html:has(.folio) {
 	right: -6px;
 	top: calc(100% + 8px);
 	z-index: var(--z-menu);
-	width: 230px;
+	width: 238px;
 	padding: 6px;
 	border: 1px solid var(--rule);
-	border-radius: var(--plate-r);
+	border-top: 2px solid color-mix(in oklab, var(--gold) 58%, transparent);
+	border-radius: 3px;
 	background: var(--raised);
-	box-shadow: var(--shadow-deep);
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 4px color-mix(in oklab, var(--bg) 62%, transparent),
+		0 0 0 5px var(--rule-soft);
 }
 
 .cp-menu:not([hidden]) {
@@ -624,20 +1166,24 @@ html:has(.folio) {
 
 .cp-menu a {
 	display: grid;
-	gap: 1px;
-	padding: 7px 10px;
+	gap: 2px;
+	padding: 8px 11px;
 	border-radius: 2px;
+	transition:
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
 }
 
 .cp-menu a:hover,
 .cp-menu a:focus-visible {
-	background: color-mix(in oklab, var(--ink) 5%, transparent);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+	box-shadow: inset 2px 0 0 var(--gold);
 	outline-offset: -2px;
 }
 
 .cp-menu b {
-	font-size: 14px;
-	font-weight: 600;
+	font: 500 15px / 1.25 var(--serif);
+	letter-spacing: -0.008em;
 	color: var(--ink);
 }
 
@@ -713,6 +1259,23 @@ html:has(.folio) {
 	padding-bottom: 28px;
 }
 
+/* hairline vertical reading progress thread drawn along the marginalia spine */
+.toc-progress {
+	position: absolute;
+	left: -1px;
+	top: 0;
+	bottom: 28px;
+	width: 1px;
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklab, var(--vol-accent) 75%, transparent),
+		var(--gold)
+	);
+	transform-origin: top;
+	scale: 1 var(--progress, 0);
+	pointer-events: none;
+}
+
 .toc-list {
 	list-style: none;
 	margin: 0;
@@ -724,7 +1287,7 @@ html:has(.folio) {
 	display: grid;
 	grid-template-columns: 2.1em minmax(0, 1fr);
 	gap: 0 4px;
-	padding: 4.5px 0 4.5px 14px;
+	padding: 4.5px 0 4.5px 15px;
 	color: var(--ink-3);
 	transition: color var(--t-micro);
 }
@@ -739,6 +1302,7 @@ html:has(.folio) {
 	font: 500 11px / 1.65 var(--serif);
 	letter-spacing: 0.06em;
 	color: var(--copper);
+	transition: color var(--t-micro);
 }
 
 .toc-list .sub a::before {
@@ -746,7 +1310,7 @@ html:has(.folio) {
 }
 
 .toc-list .sub a {
-	padding-left: 26px;
+	padding-left: 27px;
 	font-size: 12.5px;
 }
 
@@ -755,13 +1319,20 @@ html:has(.folio) {
 	color: var(--ink);
 }
 
-/* beside the first line of the section being read, however many it runs to:
-   its link's top, plus the link's padding and half a line */
+.toc-list a[aria-current]::before {
+	color: var(--gold);
+}
+
+/* gliding gilded diamond astride the spine beside the active section's first line */
 .toc-mark {
-	left: -3px;
-	top: -2.5px;
+	width: 7px;
+	height: 7px;
+	left: -4px;
+	top: -3.5px;
+	background: var(--gold);
+	box-shadow: 0 0 0 2px var(--bg);
 	translate: 0 calc(var(--y, -40px) + 4.5px + 0.5lh);
-	transition: translate var(--t-ui) var(--ease-out);
+	transition: translate 0.28s var(--ease-out);
 }
 
 /* ----- the colophon ----- */
@@ -810,8 +1381,10 @@ html:has(.folio) {
 	text-decoration-color: var(--copper);
 }
 
-/* in the article's foot, only where there is no margin to hold it */
-.page-foot .colophon {
+/* in the article's foot, only where there is no margin to hold it;
+   the bookplate already carries Markdown and Edit links */
+.page-foot .colophon,
+.page-foot .colophon-links {
 	display: none;
 }
 
@@ -824,7 +1397,7 @@ html:has(.folio) {
 .chapter-kicker {
 	display: flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 	margin: 0 0 18px;
 	font: 500 10.5px / 1.4 var(--mono);
 	letter-spacing: 0.14em;
@@ -832,27 +1405,51 @@ html:has(.folio) {
 	color: var(--copper);
 }
 
+.chapter-emblem {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 20px;
+	height: 20px;
+	color: var(--vol-accent);
+}
+
 .chapter-no {
 	display: inline-flex;
 	align-items: center;
-	gap: 14px;
+	gap: 12px;
 	color: var(--ink-3);
 	font-variant-numeric: tabular-nums;
 }
 
 .chapter-numero {
-	margin-right: -8px;
+	margin-right: -6px;
 	font: italic 400 14px / 1 var(--serif-italic);
 	letter-spacing: 0;
 	text-transform: none;
 }
 
 /* a dash between what it's filed under and its number */
-.chapter-kicker > span + .chapter-no::before {
+.chapter-kicker > .chapter-group + .chapter-no::before {
 	content: "";
-	width: 22px;
+	width: 20px;
 	height: 1px;
 	background: var(--rule);
+}
+
+.chapter-read {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--ink-3);
+	font-variant-numeric: tabular-nums;
+	text-transform: lowercase;
+	letter-spacing: 0.06em;
+}
+
+.chapter-read::before {
+	content: "·" / "";
+	color: var(--copper);
 }
 
 .chapter-head h1 {
@@ -877,8 +1474,8 @@ html:has(.folio) {
 	margin: 34px 0 0 14px;
 	background: linear-gradient(
 		to right,
-		color-mix(in oklab, var(--copper) 75%, transparent),
-		var(--rule) 30%,
+		color-mix(in oklab, var(--vol-accent) 72%, transparent),
+		var(--rule) 32%,
 		var(--rule-soft)
 	);
 }
@@ -886,6 +1483,16 @@ html:has(.folio) {
 .chapter-rule::before {
 	left: -14px;
 	top: -2px;
+}
+
+.chapter-rule::after {
+	content: "";
+	position: absolute;
+	right: 0;
+	top: -2px;
+	width: 1px;
+	height: 5px;
+	background: var(--rule);
 }
 
 /* ===== the text ===== */
@@ -911,10 +1518,11 @@ html:has(.folio) {
 	font: 700 1rem / 1.35 var(--sans);
 }
 
-/* code in a heading is still code: upright, in the mono */
+/* code in a heading is still code: upright, in the mono, unboxed */
 .folio .prose :is(h2, h3, h4, h5, h6) code:not(.api-sig, .kw-name) {
 	padding: 0;
 	background: none;
+	box-shadow: none;
 	font-family: var(--mono);
 	font-style: normal;
 	font-size: 0.8em;
@@ -960,42 +1568,287 @@ html:has(.folio) {
 	line-height: 1.8;
 }
 
+/* quiet italic glint when a heading anchor copies its deep-link URL */
+.folio .prose :is(h2, h3, h4, h5, h6)[data-copied]::after {
+	content: "◆ copied" / "";
+	display: inline-block;
+	margin-left: 12px;
+	vertical-align: middle;
+	font: italic 400 12.5px / 1 var(--serif-italic);
+	letter-spacing: 0.02em;
+	color: var(--gold);
+	animation: anchor-glint 0.22s var(--ease-out);
+}
+
+@keyframes anchor-glint {
+	from {
+		opacity: 0;
+		translate: -4px 0;
+	}
+}
+
+/* editorial opening cadence + raised Newsreader initial for blog essays (skipped on the Posts card index) */
+.folio[data-section="blog"] .prose > p:first-child {
+	font-size: 1.08rem;
+	line-height: 1.75;
+	color: var(--ink);
+}
+
+.folio[data-section="blog"] .prose > p:first-child::first-letter {
+	font: 500 1.56em / 1 var(--serif);
+	color: var(--gold);
+	margin-right: 0.015em;
+	vertical-align: -0.02em;
+}
+
+:root[data-theme="light"]
+	.folio[data-section="blog"]
+	.prose
+	> p:first-child::first-letter {
+	color: var(--copper);
+}
+
 .folio .prose strong {
 	font-weight: 650;
 }
 
-.folio .prose code:not(pre code, .api-sig, .kw-name) {
+.folio
+	.prose
+	code:not(pre code, :is(h2, h3, h4, h5, h6) code, .api-sig, .kw-name) {
 	border-radius: 2px;
 	background: color-mix(in oklab, var(--ink) 6.5%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.prose
+	code:not(pre code, :is(h2, h3, h4, h5, h6) code, .api-sig, .kw-name) {
+	background: color-mix(in oklab, var(--copper) 8.5%, var(--surface));
+	box-shadow: inset 0 0 0 1px
+		color-mix(in oklab, var(--copper) 16%, transparent);
+	color: var(--ink);
+}
+
+/* refined thin copper scrollbars on wide code plates and reference tables */
+.folio .cb pre.shiki,
+.folio .table-scroll,
+.folio .prose > pre {
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in oklab, var(--copper) 38%, transparent)
+		transparent;
+}
+
+.folio .cb pre.shiki::-webkit-scrollbar,
+.folio .table-scroll::-webkit-scrollbar,
+.folio .prose > pre::-webkit-scrollbar {
+	height: 6px;
+	width: 6px;
+}
+
+.folio .cb pre.shiki::-webkit-scrollbar-track,
+.folio .table-scroll::-webkit-scrollbar-track,
+.folio .prose > pre::-webkit-scrollbar-track {
+	background: transparent;
+}
+
+.folio .cb pre.shiki::-webkit-scrollbar-thumb,
+.folio .table-scroll::-webkit-scrollbar-thumb,
+.folio .prose > pre::-webkit-scrollbar-thumb {
+	border-radius: 3px;
+	background: color-mix(in oklab, var(--copper) 34%, transparent);
+}
+
+.folio .cb pre.shiki::-webkit-scrollbar-thumb:hover,
+.folio .table-scroll::-webkit-scrollbar-thumb:hover,
+.folio .prose > pre::-webkit-scrollbar-thumb:hover {
+	background: color-mix(in oklab, var(--gold) 55%, transparent);
 }
 
 .folio .prose li::marker {
 	color: var(--copper);
 }
 
-.folio .prose blockquote {
-	padding-left: 1.2rem;
-	border-left: 1px solid var(--copper);
-	font: italic 400 1.18rem / 1.55 var(--serif-italic);
+.folio .prose > ol > li::marker {
+	font: 500 0.85em / 1 var(--mono);
+	font-variant-numeric: tabular-nums;
+	color: var(--copper);
+}
+
+/* fine-press collapsible disclosures (excluding API examples, compile helpers and callout notes) */
+.folio .prose > details:not(.api-ex, .compile-helpers) {
+	margin: 1.5rem 0 1.8rem;
+	padding: 0.72rem 1.1rem;
+	border: 1px solid var(--hair);
+	border-left: 2px solid color-mix(in oklab, var(--copper) 52%, transparent);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--surface) 48%, transparent);
+	transition:
+		border-color 0.18s var(--ease-out),
+		background-color 0.18s var(--ease-out);
+}
+
+.folio .prose > details[open]:not(.api-ex, .compile-helpers) {
+	border-color: color-mix(in oklab, var(--copper) 38%, var(--hair));
+	border-left-color: var(--gold);
+	background: color-mix(in oklab, var(--surface) 74%, transparent);
+}
+
+.folio .prose > details:not(.api-ex, .compile-helpers) > summary {
+	font-weight: 500;
 	color: var(--ink-2);
 }
 
-/* a break in the text: a short rule with the lozenge at its middle */
+.folio .prose > details:not(.api-ex, .compile-helpers) > summary::before {
+	color: var(--copper);
+}
+
+.folio .prose > details[open]:not(.api-ex, .compile-helpers) > summary {
+	color: var(--ink);
+}
+
+.folio .prose > details[open]:not(.api-ex, .compile-helpers) > summary::before {
+	color: var(--gold);
+}
+
+.folio .prose > details:not(.api-ex, .compile-helpers) > summary:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 3px;
+	border-radius: 2px;
+}
+
+.folio .prose > details:not(.api-ex, .compile-helpers) > :last-child {
+	margin-bottom: 0;
+}
+
+.folio .prose blockquote {
+	position: relative;
+	margin: 2.1rem 0;
+	padding: 0.95rem 1.35rem 0.95rem 1.5rem;
+	border-left: 2px solid color-mix(in oklab, var(--gold) 68%, var(--copper));
+	border-top: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
+	border-bottom: 1px solid color-mix(in oklab, var(--rule) 55%, transparent);
+	border-radius: 0 2px 2px 0;
+	background: color-mix(in oklab, var(--surface) 64%, transparent);
+	font: italic 400 1.2rem / 1.62 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+:root[data-theme="light"] .folio .prose blockquote {
+	background: color-mix(in oklab, var(--copper) 4.5%, var(--surface));
+}
+
+.folio .prose blockquote::before {
+	content: "";
+	position: absolute;
+	left: -2px;
+	top: -1px;
+	width: 18px;
+	height: 1px;
+	background: color-mix(in oklab, var(--gold) 75%, var(--copper));
+}
+
+.folio .prose blockquote > p:first-child {
+	margin-top: 0;
+}
+
+.folio .prose blockquote > p:last-child {
+	margin-bottom: 0;
+}
+
+/* a break in the text: classic typographic diamond fleuron flanked by fading hairlines */
 .folio .prose hr {
 	position: relative;
-	width: 120px;
-	margin: 3rem auto;
-	border-top: 1px solid var(--rule);
+	width: 180px;
+	height: 1px;
+	margin: 3.1rem auto;
+	border: 0;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		var(--rule) 26%,
+		var(--rule) 74%,
+		transparent
+	);
 	overflow: visible;
 }
 
 .folio .prose hr::before {
-	left: calc(50% - 2.5px);
-	top: -3px;
+	width: 6px;
+	height: 6px;
+	left: calc(50% - 3px);
+	top: -2.5px;
+	box-shadow: 0 0 0 5px var(--bg);
 }
 
 .folio .prose :is(img, video) {
 	border-radius: var(--plate-r);
+}
+
+/* motion plates: demo & walkthrough videos mounted like specimen plates */
+.folio .prose video {
+	border: 1px solid var(--hair);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+}
+
+.folio .prose > div:has(> div > video) {
+	margin: 1.8rem 0 2.1rem;
+}
+
+/* legacy prose figures (e.g. 2.0 blog runtime graph) framed between hairlines */
+.folio
+	.prose
+	> figure:not(.cb, .claim-chart, .size-chart, .b-panel, .code-card) {
+	margin: 1.8rem 0 2.1rem;
+	padding: 18px 0 16px;
+	border-top: 1px solid var(--hair-strong);
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio
+	.prose
+	> figure:not(.cb, .claim-chart, .size-chart, .b-panel, .code-card)
+	figcaption
+	> span {
+	font: 500 1.25rem / 1.25 var(--serif);
+	letter-spacing: -0.008em;
+	color: var(--ink);
+}
+
+/* bare output <pre> blocks: fine-press transcript slips */
+.folio .prose > pre,
+.folio .tab-panel > pre:not(.shiki) {
+	margin: 1.35rem 0 1.65rem;
+	padding: 12px 18px 14px;
+	overflow-x: auto;
+	border: 1px solid var(--hair);
+	border-left: 2px solid color-mix(in oklab, var(--copper) 62%, transparent);
+	border-radius: 0 var(--plate-r) var(--plate-r) 0;
+	background: color-mix(in oklab, var(--sunk) 54%, var(--code-bg));
+	font: 400 13px / 1.65 var(--mono);
+	color: var(--ink-2);
+}
+
+.folio .prose > pre::before,
+.folio .tab-panel > pre:not(.shiki)::before {
+	content: "output" / "";
+	display: block;
+	margin-bottom: 6px;
+	font: italic 400 11px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	letter-spacing: 0.02em;
+	color: var(--copper);
+}
+
+.folio .prose > pre code,
+.folio .tab-panel > pre:not(.shiki) code {
+	display: block;
+	font: inherit;
+	color: inherit;
+	background: none;
+	padding: 0;
 }
 
 /* ===== plates: code ===== */
@@ -1008,19 +1861,149 @@ html:has(.folio) {
 	box-shadow:
 		0 0 0 4px var(--bg),
 		0 0 0 5px var(--rule-soft);
+	transition:
+		border-color 0.18s var(--ease-out),
+		box-shadow 0.18s var(--ease-out);
 }
 
 .folio .cb-head {
-	height: 38px;
-	padding: 0 6px 0 18px;
+	position: relative;
+	height: 36px;
+	padding: 0 8px 0 16px;
 	border-bottom: 1px solid var(--hair);
+	background: color-mix(in oklab, var(--copper) 3%, transparent);
+}
+
+/* delicate engraved brass register tick on specimen plate headers */
+.folio .cb-head:not(:has(.tabs-list))::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 9px;
+	bottom: 9px;
+	width: 2px;
+	background: color-mix(in oklab, var(--vol-accent) 55%, transparent);
+	transition: background-color 0.18s var(--ease-out);
+}
+
+@media (hover: hover) {
+	.folio .cb:hover {
+		border-color: color-mix(in oklab, var(--copper) 34%, var(--hair));
+		box-shadow:
+			0 0 0 4px var(--bg),
+			0 0 0 5px color-mix(in oklab, var(--copper) 24%, transparent);
+	}
+
+	.folio .cb:hover .cb-head:not(:has(.tabs-list))::before {
+		background: var(--vol-accent);
+	}
+
+	.folio .cb:hover .cb-try {
+		color: var(--ink-2);
+		border-color: color-mix(in oklab, var(--rule) 90%, transparent);
+	}
+}
+
+.folio .cb-plate .cb-head {
+	height: 32px;
 }
 
 /* a plate's caption, in ArkDark's cursive */
 .folio .cb-title {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 8px;
 	font: italic 400 12.5px / 1 var(--cursive);
 	font-feature-settings: "ss01";
+	color: var(--ink-2);
+}
+
+.folio .cb-title-lang {
+	font: 400 10px / 1 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
 	color: var(--ink-3);
+	opacity: 0.72;
+}
+
+.folio .cb-lang {
+	font: italic 400 12px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	letter-spacing: 0.02em;
+	color: var(--ink-3);
+}
+
+.folio .cb-actions {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	gap: 4px;
+	margin-left: auto;
+}
+
+/* whisper-quiet Twoslash discovery cue on the first interactive plate */
+.folio .cb-hint {
+	margin-right: 6px;
+	font: italic 400 12px / 1 var(--serif-italic);
+	color: var(--ink-3);
+	text-decoration: underline dotted
+		color-mix(in oklab, var(--copper) 62%, transparent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 3px;
+	white-space: nowrap;
+	pointer-events: none;
+	transition: opacity 0.28s var(--ease-out);
+}
+
+.folio .cb-hint[data-dismissed] {
+	opacity: 0;
+}
+
+@media (pointer: coarse), (max-width: 560px) {
+	.folio .cb-hint {
+		display: none;
+	}
+}
+
+.folio .cb-try-slot {
+	display: inline-flex;
+	align-items: center;
+}
+
+.folio .cb-try {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	height: 24px;
+	padding: 0 8px;
+	border: 1px solid transparent;
+	border-radius: 2px;
+	font: 400 11.5px / 1 var(--mono);
+	color: var(--ink-3);
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.folio .cb .cb-try:hover {
+	color: var(--gold);
+	border-color: color-mix(in oklab, var(--gold) 45%, transparent);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+}
+
+.folio .cb-try-arrow {
+	display: inline-block;
+	font-size: 0.9em;
+	color: var(--copper);
+	transition:
+		translate var(--t-micro) var(--ease-out),
+		color var(--t-micro);
+}
+
+.folio .cb-try:hover .cb-try-arrow {
+	translate: 1.5px -1.5px;
+	color: var(--gold);
 }
 
 .folio .cb pre.shiki {
@@ -1030,7 +2013,21 @@ html:has(.folio) {
 }
 
 .folio .cb-copy {
+	height: 24px;
+	padding: 0 7px;
+	border: 1px solid transparent;
 	border-radius: 2px;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro),
+		opacity var(--t-micro);
+}
+
+.folio .cb-copy[data-state="copied"] {
+	border-color: color-mix(in oklab, var(--teal) 36%, transparent);
+	background: color-mix(in oklab, var(--teal) 7%, transparent);
+	color: var(--teal);
 }
 
 /* ----- tabs: labels on a rule, the chosen one underscored in brass ----- */
@@ -1041,29 +2038,62 @@ html:has(.folio) {
 }
 
 .folio .tabs-list [role="tab"] {
-	padding: 0 11px;
+	padding: 0 12px;
 	font: 400 12px / 1 var(--mono);
 	letter-spacing: 0.01em;
+	white-space: nowrap;
 }
 
 .folio .cb-head .tabs-list {
-	margin-left: -11px;
+	margin-left: -12px;
 }
 
 .folio .tabs-list [role="tab"]::after,
 .folio .tabs-ink {
-	height: 1px;
+	height: 1.5px;
 	border-radius: 0;
 }
 
 .folio .tabs-list [role="tab"]::after {
-	inset-inline: 11px;
+	inset-inline: 12px;
+}
+
+.folio [data-ready] .tabs-ink {
+	transition:
+		translate 0.26s var(--ease-out),
+		width 0.26s var(--ease-out);
+}
+
+.folio .tabs-whisper {
+	margin-left: 10px;
+	font: italic 400 12px / 1 var(--serif-italic);
+	color: var(--copper);
+	white-space: nowrap;
+	pointer-events: none;
+	opacity: 0;
+	translate: -3px 0;
+	transition:
+		opacity 0.24s var(--ease-out),
+		translate 0.24s var(--ease-out);
+}
+
+.folio .tabs-whisper[data-visible] {
+	opacity: 0.9;
+	translate: none;
 }
 
 /* a list that scrolls sideways clips what hangs under it, so outside a plate
    it reaches over the bar's rule and draws the ink on its own last line */
 .folio .tabs-bar > .tabs-list {
 	height: calc(100% + 1px);
+	-webkit-mask-image: linear-gradient(
+		90deg,
+		#000,
+		#000 calc(100% - 18px),
+		transparent
+	);
+	mask-image: linear-gradient(90deg, #000, #000 calc(100% - 18px), transparent);
+	padding-right: 16px;
 }
 
 .folio .tabs-bar > .tabs-list > [role="tab"]::after,
@@ -1071,11 +2101,53 @@ html:has(.folio) {
 	bottom: 0;
 }
 
-/* ----- result lines and ^? results: bands ruled above and below ----- */
+.folio .tabs > .tab-panel > .cb:first-child {
+	margin-top: 1.25rem;
+}
+
+/* ----- result lines, ^? results and twoslash annotations ----- */
+
+.folio .twoslash-hover {
+	text-decoration-color: color-mix(in oklab, var(--copper) 52%, transparent);
+}
+
+.folio .twoslash-hover:hover,
+.folio .twoslash-hover[data-open] {
+	background: color-mix(in oklab, var(--sky) 14%, transparent);
+}
+
+.folio .twoslash-hover:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+/* code diff and highlighted lines harmonize with Folio specimen plates */
+.folio pre.shiki .line.highlighted {
+	margin-inline: calc(-1 * var(--pre-x));
+	padding-inline: var(--pre-x);
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	box-shadow: inset 2px 0 0 color-mix(in oklab, var(--gold) 75%, transparent);
+}
+
+.folio pre.shiki .line.diff.add {
+	margin-inline: calc(-1 * var(--pre-x));
+	padding-inline: var(--pre-x);
+	background: color-mix(in oklab, var(--teal) 9%, transparent);
+	box-shadow: inset 2px 0 0 color-mix(in oklab, var(--teal) 75%, transparent);
+}
+
+.folio pre.shiki .line.diff.remove {
+	margin-inline: calc(-1 * var(--pre-x));
+	padding-inline: var(--pre-x);
+	background: color-mix(in oklab, var(--red) 8%, transparent);
+	box-shadow: inset 2px 0 0 color-mix(in oklab, var(--red) 72%, transparent);
+}
 
 .folio pre.shiki .line.error-line.runtime {
 	background: color-mix(in oklab, var(--red) 8%, transparent);
 	box-shadow:
+		inset 2px 0 0 color-mix(in oklab, var(--red) 75%, transparent),
 		inset 0 1px 0 color-mix(in oklab, var(--red) 26%, transparent),
 		inset 0 -1px 0 color-mix(in oklab, var(--red) 26%, transparent);
 }
@@ -1084,6 +2156,7 @@ html:has(.folio) {
 .folio .twoslash-error-line {
 	background: color-mix(in oklab, var(--violet) 9%, transparent);
 	box-shadow:
+		inset 2px 0 0 color-mix(in oklab, var(--violet) 82%, transparent),
 		inset 0 1px 0 color-mix(in oklab, var(--violet) 30%, transparent),
 		inset 0 -1px 0 color-mix(in oklab, var(--violet) 30%, transparent);
 }
@@ -1103,8 +2176,16 @@ html:has(.folio) {
 	padding-block: 7px;
 	background: color-mix(in oklab, var(--sky) 6%, transparent);
 	box-shadow:
-		inset 0 1px 0 color-mix(in oklab, var(--sky) 26%, transparent),
-		inset 0 -1px 0 color-mix(in oklab, var(--sky) 26%, transparent);
+		inset 2px 0 0 color-mix(in oklab, var(--sky) 75%, transparent),
+		inset 0 1px 0 color-mix(in oklab, var(--sky) 24%, transparent),
+		inset 0 -1px 0 color-mix(in oklab, var(--sky) 24%, transparent);
+}
+
+.folio .query-block::before {
+	font-family: var(--cursive);
+	font-style: italic;
+	font-feature-settings: "ss01";
+	color: color-mix(in oklab, var(--sky) 82%, var(--ink-3));
 }
 
 /* Touch: copy is always shown and the code keeps 48px clear of it (code.css),
@@ -1135,9 +2216,11 @@ html:has(.folio) {
 	--co: var(--sky);
 	position: relative;
 	margin: 2.1rem 0 2rem;
-	padding: 17px 0 15px 1.3rem;
-	border-top: 1px solid color-mix(in oklab, var(--co) 45%, transparent);
+	padding: 18px 18px 16px 1.35rem;
+	border-top: 1px solid color-mix(in oklab, var(--co) 46%, transparent);
 	border-bottom: 1px solid var(--hair);
+	border-left: 2px solid color-mix(in oklab, var(--co) 54%, transparent);
+	background: color-mix(in oklab, var(--co) 2.5%, transparent);
 	font-size: 15.5px;
 	line-height: 1.65;
 }
@@ -1157,17 +2240,27 @@ html:has(.folio) {
 /* the label sits on the rule, which stops for it */
 .prose .co-type {
 	position: absolute;
-	left: 0;
+	left: -2px;
 	top: 0;
 	translate: 0 -55%;
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
 	max-width: none;
 	margin: 0;
-	padding-right: 12px;
+	padding: 0 12px 0 2px;
 	background: var(--bg);
 	font: 500 10.5px / 1.4 var(--mono);
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
 	color: color-mix(in oklab, var(--co) 88%, var(--ink));
+}
+
+.prose .co-type::before {
+	content: "◇" / "";
+	font-size: 10px;
+	line-height: 1;
+	color: var(--co);
 }
 
 .co-body {
@@ -1214,12 +2307,13 @@ html:has(.folio) {
 }
 
 .folio .table-scroll :is(th, td) {
-	padding: 9px 20px 9px 0;
+	padding: 9px 16px 9px 2px;
 	border-bottom: 1px solid var(--hair);
+	font-variant-numeric: tabular-nums;
 }
 
 .folio .table-scroll :is(th, td):last-child {
-	padding-right: 0;
+	padding-right: 12px;
 }
 
 .folio .table-scroll th {
@@ -1230,14 +2324,15 @@ html:has(.folio) {
 .folio .table-scroll thead th {
 	padding-block: 10px 8px;
 	border-bottom: 1px solid var(--hair-strong);
-	font: 500 10.5px / 1.5 var(--mono);
-	letter-spacing: 0.12em;
+	font: 500 10px / 1.5 var(--mono);
+	letter-spacing: 0.08em;
 	text-transform: uppercase;
 	color: var(--ink-3);
 }
 
 .folio .table-scroll tbody :is(th, td) {
 	height: 38px;
+	transition: background-color var(--t-micro);
 }
 
 .folio .table-scroll tbody tr:last-child :is(th, td) {
@@ -1245,11 +2340,537 @@ html:has(.folio) {
 }
 
 .folio .table-scroll tbody tr:hover :is(th, td) {
-	background: color-mix(in oklab, var(--ink) 2.5%, transparent);
+	background: color-mix(in oklab, var(--gold) 4.5%, transparent);
+}
+
+/* benchmark standings tables: warm brass highlight on ArkType's rows */
+.folio .table-scroll tbody tr[data-ours="primary"] td {
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--ink);
+	font-weight: 600;
+}
+
+.folio .table-scroll tbody tr[data-ours="primary"] td:first-child {
+	padding-left: 10px;
+	box-shadow: inset 2.5px 0 0 var(--gold);
+	color: var(--gold);
+}
+
+.folio .table-scroll tbody tr[data-ours="secondary"] td {
+	background: color-mix(in oklab, var(--gold) 3.8%, transparent);
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.folio .table-scroll tbody tr[data-ours="secondary"] td:first-child {
+	padding-left: 10px;
+	box-shadow: inset 2px 0 0 color-mix(in oklab, var(--copper) 68%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.table-scroll
+	tbody
+	tr[data-ours="primary"]
+	td {
+	background: color-mix(in oklab, var(--gold-fill) 22%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.table-scroll
+	tbody
+	tr[data-ours="primary"]
+	td:first-child {
+	box-shadow: inset 2.5px 0 0 var(--copper);
+	color: var(--copper);
+}
+
+:root[data-theme="light"]
+	.folio
+	.table-scroll
+	tbody
+	tr[data-ours="secondary"]
+	td {
+	background: color-mix(in oklab, var(--gold-fill) 10%, transparent);
+}
+
+.folio .prose .table-scroll td code:not(.kw-name) {
+	padding: 0.08em 0.36em;
+	border: 1px solid var(--hair);
+	background: color-mix(in oklab, var(--ink) 4.5%, transparent);
+	font-size: 0.85em;
+}
+
+.folio .keyword-table :is(th, td):first-child {
+	width: 18.2rem;
+}
+
+.folio .keyword-table :is(th, td) {
+	padding-block: 10px;
+}
+
+.folio .keyword-table .kw-name {
+	font-size: 13px;
+	letter-spacing: -0.01em;
+}
+
+.folio .keyword-table .kw-copy {
+	display: inline-flex;
+	align-items: baseline;
+	gap: 8px;
+	max-width: 100%;
+	padding: 0;
+	border: 0;
+	background: none;
+	text-align: left;
+	cursor: pointer;
+}
+
+.folio .keyword-table .kw-copy:focus-visible {
+	outline: 1px solid var(--gold);
+	outline-offset: 3px;
+	border-radius: 2px;
+}
+
+.folio .keyword-table .kw-copy::after {
+	content: "copy" / "";
+	flex: none;
+	font: italic 400 11.5px / 1 var(--serif-italic);
+	color: var(--ink-3);
+	opacity: 0;
+	transition:
+		opacity var(--t-micro),
+		color var(--t-micro);
+}
+
+@media (hover: hover) {
+	.folio .keyword-table .kw-copy:hover::after {
+		opacity: 0.72;
+	}
+
+	.folio .keyword-table .kw-copy:hover .kw-name {
+		text-decoration: underline;
+		text-decoration-color: color-mix(in oklab, var(--copper) 62%, transparent);
+		text-decoration-thickness: 1px;
+		text-underline-offset: 3px;
+	}
+}
+
+.folio .keyword-table .kw-copy[data-copied]::after {
+	content: "◆ copied" / "";
+	opacity: 1;
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .folio .keyword-table .kw-copy[data-copied]::after {
+	color: var(--copper);
+}
+
+/* ===== monograph reference explorer (/docs/keywords, /docs/type-api) ===== */
+
+.folio [data-ref-hidden] {
+	display: none !important;
+}
+
+.folio .ref-index {
+	margin: 0 0 2.1rem;
+	border: 1px solid var(--hair);
+	border-top: 2px solid color-mix(in oklab, var(--vol-accent) 62%, transparent);
+	border-radius: var(--plate-r);
+	background: color-mix(in oklab, var(--surface) 74%, var(--bg));
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+	transition:
+		border-color 0.18s var(--ease-out),
+		box-shadow 0.18s var(--ease-out);
+}
+
+.folio .ref-index:focus-within {
+	border-color: color-mix(in oklab, var(--gold) 52%, var(--hair));
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--gold) 24%, transparent);
+}
+
+.folio .ref-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	min-height: 48px;
+	padding: 6px 14px;
+}
+
+.folio .ref-icon {
+	width: 15px;
+	height: 15px;
+	flex: none;
+	color: var(--copper);
+}
+
+.folio .ref-input {
+	flex: 1 1 180px;
+	min-width: 0;
+	height: 34px;
+	padding: 0;
+	border: 0;
+	background: none;
+	font: 400 14.5px / 1.4 var(--sans);
+	color: var(--ink);
+	caret-color: var(--gold);
+}
+
+.folio .ref-input::placeholder {
+	color: var(--ink-3);
+}
+
+.folio .ref-input:focus {
+	outline: none;
+}
+
+.folio .ref-input::-webkit-search-cancel-button {
+	display: none;
+}
+
+.folio .ref-clear {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: 2px;
+	background: none;
+	color: var(--ink-3);
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.folio .ref-clear:hover {
+	color: var(--ink);
+	background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.folio .ref-clear svg {
+	width: 14px;
+	height: 14px;
+}
+
+.folio .ref-count {
+	flex: none;
+	font: italic 400 13.5px / 1 var(--serif-italic);
+	font-variant-numeric: tabular-nums;
+	color: var(--ink-3);
+	white-space: nowrap;
+}
+
+.folio .ref-count[data-filtered] {
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .folio .ref-count[data-filtered] {
+	color: var(--copper);
+}
+
+.folio .ref-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex: none;
+	height: 28px;
+	padding: 0 10px;
+	border: 1px solid var(--rule);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--bg) 55%, transparent);
+	font: 400 11.5px / 1 var(--mono);
+	color: var(--ink-2);
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.folio .ref-toggle-glyph {
+	color: var(--copper);
+	font-weight: 600;
+}
+
+.folio .ref-toggle:hover,
+.folio .ref-toggle[aria-pressed="true"] {
+	border-color: color-mix(in oklab, var(--gold) 62%, transparent);
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--gold);
+}
+
+.folio .ref-toggle[aria-pressed="true"] .ref-toggle-glyph {
+	color: var(--gold);
+}
+
+.folio .ref-tabs {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0 2px;
+	padding: 0 10px;
+	border-top: 1px solid var(--hair);
+	background: color-mix(in oklab, var(--copper) 2.2%, transparent);
+}
+
+/* scrollable single-row tab strip for pages with many sections (e.g. Cheat sheet) */
+.folio .ref-tabs-scroll {
+	flex-wrap: nowrap;
+	overflow-x: auto;
+	scrollbar-width: none;
+	padding-right: 26px;
+	-webkit-mask-image: linear-gradient(
+		90deg,
+		#000,
+		#000 calc(100% - 26px),
+		transparent
+	);
+	mask-image: linear-gradient(90deg, #000, #000 calc(100% - 26px), transparent);
+}
+
+.folio .ref-tabs-scroll::-webkit-scrollbar {
+	display: none;
+}
+
+.folio .ref-tab {
+	position: relative;
+	flex: none;
+	height: 34px;
+	padding: 0 8px;
+	border: 0;
+	background: none;
+	font: 400 12px / 1 var(--mono);
+	color: var(--ink-3);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: color var(--t-micro);
+}
+
+.folio .ref-tab:hover {
+	color: var(--ink);
+}
+
+.folio .ref-tab[aria-selected="true"] {
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.folio .ref-tab[aria-selected="true"]::after {
+	content: "";
+	position: absolute;
+	inset: auto 8px 0;
+	height: 1.5px;
+	background: var(--gold);
+}
+
+.folio .ref-empty {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 16px;
+	padding: 13px 16px;
+	border-top: 1px solid var(--hair);
+	background: color-mix(in oklab, var(--bg) 60%, transparent);
+}
+
+.folio .ref-empty p {
+	margin: 0;
+	font: italic 400 14.5px / 1.4 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.folio .ref-reset {
+	padding: 4px 10px;
+	border: 1px solid var(--rule);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 5%, transparent);
+	font: 400 11.5px / 1.2 var(--mono);
+	color: var(--gold);
+	cursor: pointer;
+	transition:
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.folio .ref-reset:hover {
+	border-color: var(--gold);
+	background: color-mix(in oklab, var(--gold) 12%, transparent);
+}
+
+@media (max-width: 640px) {
+	.folio .ref-bar {
+		padding: 8px 12px;
+		gap: 8px 10px;
+	}
+
+	.folio .ref-input {
+		flex-basis: calc(100% - 30px);
+		font-size: 16px;
+	}
+
+	.folio .ref-tabs {
+		flex-wrap: nowrap;
+		overflow-x: auto;
+		scrollbar-width: none;
+		padding-right: 22px;
+		-webkit-mask-image: linear-gradient(
+			90deg,
+			#000,
+			#000 calc(100% - 20px),
+			transparent
+		);
+		mask-image: linear-gradient(
+			90deg,
+			#000,
+			#000 calc(100% - 20px),
+			transparent
+		);
+	}
+
+	.folio .ref-tabs::-webkit-scrollbar {
+		display: none;
+	}
 }
 
 .folio .keyword-table tr:target td {
 	background: color-mix(in oklab, var(--gold) 9%, transparent);
+}
+
+.folio .keyword-table tr:target td:first-child {
+	box-shadow: inset 2px 0 0 var(--gold);
+	padding-left: 10px;
+}
+
+/* migration concordance: muted source column(s) on left, luminous ArkType on right */
+.folio table[data-mig-table] {
+	width: 100%;
+}
+
+.folio table[data-mig-table] :is(th, td) {
+	padding-block: 10px;
+	vertical-align: top;
+	line-height: 1.55;
+}
+
+.folio table[data-mig-table="2"] :is(th, td):first-child {
+	width: 46%;
+	padding-right: 18px;
+	color: var(--ink-2);
+}
+
+.folio table[data-mig-table="2"] :is(th, td):nth-child(2) {
+	width: 54%;
+}
+
+.folio table[data-mig-table="3"] {
+	table-layout: fixed;
+}
+
+.folio table[data-mig-table="3"] :is(th, td):not(:last-child) {
+	width: 31%;
+	padding-right: 14px;
+	color: var(--ink-2);
+}
+
+.folio table[data-mig-table="3"] :is(th, td):nth-child(2) {
+	padding-left: 14px;
+	border-left: 1px solid color-mix(in oklab, var(--hair) 65%, transparent);
+}
+
+.folio table[data-mig-table="3"] :is(th, td):last-child {
+	width: 38%;
+}
+
+.folio .prose .table-scroll table[data-mig-table="3"] td code {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+.folio table[data-mig-table] :is(th, td):last-child {
+	padding-left: 18px;
+	border-left: 1px solid var(--hair);
+	color: var(--ink);
+}
+
+.folio table[data-mig-table] thead th:last-child {
+	color: var(--copper);
+}
+
+.folio .prose .table-scroll table[data-mig-table] td:not(:last-child) code {
+	color: var(--ink-2);
+	background: color-mix(in oklab, var(--ink) 4%, transparent);
+	border-color: var(--hair);
+}
+
+.folio .prose .table-scroll table[data-mig-table] td:last-child code {
+	color: var(--ink);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+	border-color: color-mix(in oklab, var(--copper) 28%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.prose
+	.table-scroll
+	table[data-mig-table]
+	td:last-child
+	code {
+	background: color-mix(in oklab, var(--copper) 9%, var(--surface));
+	border-color: color-mix(in oklab, var(--copper) 24%, transparent);
+}
+
+@media (max-width: 640px) {
+	.folio table[data-mig-table="2"] {
+		min-width: 520px;
+	}
+
+	.folio table[data-mig-table="3"] {
+		min-width: 660px;
+	}
+}
+
+/* crisp warm brass keyboard focus rings across Folio interactive chrome */
+.folio
+	:is(
+		.running-title a,
+		.running-play,
+		.running-star,
+		.copy-page button,
+		.ledger-theme,
+		.running-theme,
+		.ledger-search,
+		.vol-current,
+		.ledger-index a,
+		.ledger-links a,
+		.ledger-key,
+		.cb-try,
+		.cb-copy,
+		.ref-toggle,
+		.ref-clear,
+		.ref-reset,
+		.pg,
+		.bookplate-link,
+		.bookplate-star
+	):focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+.folio :is(.ref-tab, .tabs-list [role="tab"], .vol-list a):focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: -2px;
+	border-radius: 2px;
 }
 
 @media (min-width: 1281px) {
@@ -1365,11 +2986,15 @@ html:has(.folio) {
 	display: grid;
 	grid-template-columns: minmax(0, 1fr) auto;
 	gap: 4px 20px;
-	padding: 20px 0 21px;
+	margin-inline: -12px;
+	padding: 20px 12px 21px;
 	border: 0;
-	border-radius: 0;
+	border-radius: 2px;
 	border-top: 1px solid var(--hair);
 	background: none;
+	transition:
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
 }
 
 .folio .prose > .card + .card {
@@ -1381,7 +3006,8 @@ html:has(.folio) {
 }
 
 .folio .card[data-link]:hover {
-	background: none;
+	background: color-mix(in oklab, var(--gold) 3.5%, transparent);
+	box-shadow: inset 2px 0 0 var(--gold);
 }
 
 .folio .card-kicker {
@@ -1397,6 +3023,83 @@ html:has(.folio) {
 	font: 500 1.45rem / 1.25 var(--serif);
 	letter-spacing: -0.01em;
 	color: var(--ink);
+	transition: color var(--t-micro);
+}
+
+.folio .card[data-link]:hover .card-title {
+	color: var(--gold);
+}
+
+/* flagship monograph cover entry for the latest Journal / Blog release */
+.folio[data-section="blog"] .prose > .card:first-child {
+	margin: 0 0 30px;
+	padding: 26px 26px 24px;
+	gap: 8px 20px;
+	border: 1px solid var(--hair);
+	border-top: 2px solid var(--vol-accent);
+	border-radius: var(--plate-r);
+	background: color-mix(in oklab, var(--surface) 76%, var(--bg));
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+	transition:
+		border-color 0.18s var(--ease-out),
+		box-shadow 0.18s var(--ease-out),
+		background-color 0.18s var(--ease-out);
+}
+
+.folio[data-section="blog"] .prose > .card:first-child:hover {
+	border-color: color-mix(in oklab, var(--gold) 52%, var(--hair));
+	background: color-mix(in oklab, var(--gold) 4%, var(--surface));
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--gold) 24%, transparent);
+}
+
+.folio[data-section="blog"] .prose > .card:first-child .card-kicker {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio[data-section="blog"] .prose > .card:first-child .card-kicker::before {
+	content: "◆ LATEST RELEASE ·" / "";
+	color: var(--gold);
+}
+
+:root[data-theme="light"]
+	.folio[data-section="blog"]
+	.prose
+	> .card:first-child
+	.card-kicker::before {
+	color: var(--copper);
+}
+
+.folio[data-section="blog"] .prose > .card:first-child .card-title {
+	font: 500 2.05rem / 1.12 var(--serif);
+	letter-spacing: -0.02em;
+	margin-top: 4px;
+}
+
+.folio[data-section="blog"] .prose > .card:first-child .card-description {
+	font: italic 400 1.16rem / 1.48 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.folio[data-section="blog"] .prose > .card:first-child .card-arrow {
+	font-size: 1.25rem;
+}
+
+@media (max-width: 640px) {
+	.folio[data-section="blog"] .prose > .card:first-child {
+		padding: 20px 18px 18px;
+	}
+
+	.folio[data-section="blog"] .prose > .card:first-child .card-title {
+		font-size: 1.65rem;
+	}
 }
 
 .folio .card-arrow {
@@ -1405,9 +3108,13 @@ html:has(.folio) {
 	font-family: var(--sans);
 	font-size: 1rem;
 	color: var(--copper);
+	transition:
+		translate var(--t-micro) var(--ease-out),
+		color var(--t-micro);
 }
 
 .folio .card[data-link]:hover .card-arrow {
+	translate: 4px 0;
 	color: var(--gold);
 }
 
@@ -1418,16 +3125,24 @@ html:has(.folio) {
 }
 
 .folio .prose > .card:first-child {
-	padding-top: 6px;
+	padding-top: 12px;
 	border-top: 0;
 }
 
 /* ===== figures: charts and the live precompiler ===== */
 
+/* stack ClaimCharts cleanly 1-up inside Folio's reading measure so bars breathe */
+.folio .claim-charts {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 1.8rem;
+	margin: 1.9rem 0 2.2rem;
+}
+
 /* a chart is a figure between two rules, like a table */
 .folio .claim-chart,
 .folio .size-chart {
-	padding: 18px 0 20px;
+	position: relative;
+	padding: 20px 0 22px;
 	border: 0;
 	border-top: 1px solid var(--hair-strong);
 	border-bottom: 1px solid var(--hair);
@@ -1435,19 +3150,51 @@ html:has(.folio) {
 	background: none;
 }
 
+.folio .claim-chart figcaption {
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--hair);
+}
+
+.folio .claim-chart .cc-row {
+	grid-template-columns: 11.5rem minmax(0, 1fr);
+	gap: 1rem;
+	padding: 4px 10px;
+	margin-inline: -10px;
+	border-radius: 2px;
+}
+
+.folio .claim-chart .cc-row.is-precompiled {
+	padding-block: 6px;
+	background: color-mix(in oklab, var(--gold) 6.5%, transparent);
+	box-shadow: inset 2px 0 0 var(--gold);
+}
+
+.folio .claim-chart::before,
+.folio .size-chart::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: -1px;
+	width: 48px;
+	height: 2px;
+	background: var(--gold);
+}
+
 .folio .cc-title,
 .folio .size-chart figcaption > :first-child {
-	font: 500 1.3rem / 1.25 var(--serif);
-	letter-spacing: -0.008em;
+	font: 500 1.35rem / 1.22 var(--serif);
+	letter-spacing: -0.01em;
 	color: var(--ink);
 }
 
 .folio .cc-unit {
-	font: 400 11.5px / 1.5 var(--mono);
+	font: 500 10.5px / 1.5 var(--mono);
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
 }
 
 .folio .cc-bar {
-	height: 1.25rem;
+	height: 1.15rem;
 	border-radius: 1px;
 }
 
@@ -1455,13 +3202,34 @@ html:has(.folio) {
 	border-radius: 1px 0 0 1px;
 }
 
-.folio .sc-dot {
+.folio .size-chart .sc-dot {
 	stroke: var(--bg);
 }
 
-/* the precompiler's two cards are plates, joined by the build step */
+.folio .size-chart .sc-grid {
+	stroke: color-mix(in oklab, var(--copper) 16%, var(--hair));
+}
+
+.folio .size-chart .sc-tick {
+	font-family: var(--mono);
+	font-size: 10.5px;
+}
+
+.folio .size-chart .sc-legend {
+	padding-top: 10px;
+	border-top: 1px solid var(--hair);
+	font: 400 12.5px / 1.4 var(--mono);
+	color: var(--ink-2);
+}
+
+.folio .size-chart .sc-note {
+	font: italic 400 14px / 1.5 var(--serif-italic);
+	color: var(--ink-3);
+}
+
+/* the precompiler's two cards are fine-press plates, joined by the @ark/aot seal */
 .folio .compile {
-	margin: 1.9rem 0 2.1rem;
+	margin: 2rem 0 2.3rem;
 }
 
 .folio .compile .code-card {
@@ -1473,31 +3241,213 @@ html:has(.folio) {
 		0 0 0 5px var(--rule-soft);
 }
 
+.folio .compile .compile-in[data-editing] {
+	border-color: color-mix(in oklab, var(--gold) 60%, transparent);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--gold) 28%, transparent);
+}
+
+.folio .compile .compile-in[data-editing] > figcaption {
+	background: color-mix(in oklab, var(--gold) 6%, transparent);
+}
+
+.folio .compile .compile-in[data-editing] > figcaption::before {
+	background: var(--gold);
+}
+
+.folio .compile .compile-edit::selection {
+	background: color-mix(in oklab, var(--gold) 24%, transparent);
+}
+
+.folio .compile .compile-out[data-fail] {
+	border-color: color-mix(in oklab, var(--red) 52%, transparent);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--red) 24%, transparent);
+}
+
+.folio .compile .compile-out[data-fail] > figcaption {
+	background: color-mix(in oklab, var(--red) 6.5%, transparent);
+	border-bottom-color: color-mix(in oklab, var(--red) 26%, transparent);
+}
+
+.folio .compile .compile-out[data-fail] > figcaption::before {
+	background: var(--red);
+}
+
+.folio .compile .compile-out[data-fail] .compile-step b {
+	color: var(--red-text);
+}
+
+.folio .compile .compile-out[data-fail] > footer {
+	border-top-color: color-mix(in oklab, var(--red) 22%, transparent);
+	background: color-mix(in oklab, var(--red) 3.5%, transparent);
+}
+
+.folio .prose .compile p.compile-fail {
+	margin: 22px 20px;
+	padding: 15px 18px 16px 20px;
+	border: 1px solid color-mix(in oklab, var(--red) 28%, transparent);
+	border-left: 2.5px solid var(--red);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--red) 6.5%, transparent);
+	font: 400 13.5px / 1.65 var(--mono);
+	color: var(--red-ink);
+}
+
+.folio .prose .compile p.compile-fail::before {
+	content: "◇ BUILD HALTED · TYPE ERROR";
+	display: block;
+	margin-bottom: 8px;
+	font: 500 10.5px / 1.3 var(--mono);
+	letter-spacing: 0.13em;
+	color: var(--red-text);
+}
+
+:root[data-theme="light"] .folio .prose .compile p.compile-fail {
+	background: color-mix(in oklab, var(--red) 5%, transparent);
+}
+
 .folio .compile .code-card > figcaption {
+	position: relative;
+	padding: 10px 16px 10px 18px;
 	border-bottom-color: var(--hair);
+	background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+}
+
+.folio .compile .code-card > figcaption::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 9px;
+	bottom: 9px;
+	width: 2px;
+	background: color-mix(in oklab, var(--vol-accent) 62%, transparent);
 }
 
 .folio .compile .code-card > footer {
+	padding: 10px 18px;
 	border-top-color: var(--hair);
+	background: color-mix(in oklab, var(--copper) 2.2%, transparent);
+	font-size: 12px;
+	color: var(--ink-3);
 }
 
-.folio .compile-pipe {
-	height: 44px;
+.folio .compile-step {
+	font: 500 1.08rem / 1.2 var(--serif);
+	letter-spacing: -0.008em;
+	color: var(--ink);
 }
 
-/* a step's number is a numeral in the copy, not a badge */
+/* a step's number is a serif numeral in brass, not a pill badge */
 .folio .compile-step b {
 	display: inline;
 	width: auto;
 	height: auto;
 	border-radius: 0;
 	background: none;
-	font: 500 1.15rem / 1 var(--serif);
+	font: italic 500 1.15rem / 1 var(--serif-italic);
 	color: var(--gold);
 }
 
 .folio .compile-step b::after {
 	content: ".";
+}
+
+.folio .compile-file {
+	font: italic 400 12.5px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	color: var(--ink-3);
+}
+
+.folio .compile-act {
+	padding: 4px 10px;
+	border-radius: 2px;
+	border: 1px solid color-mix(in oklab, var(--gold) 52%, transparent);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+	font: 500 11.5px / 1.2 var(--mono);
+	font-style: normal;
+	color: var(--gold);
+	transition:
+		background-color var(--t-micro),
+		border-color var(--t-micro),
+		color var(--t-micro);
+}
+
+.folio .compile-act:hover {
+	border-color: var(--gold);
+	background: color-mix(in oklab, var(--gold) 15%, transparent);
+	color: var(--ink);
+}
+
+.folio .compile-try {
+	padding: 4px 9px;
+	border-radius: 2px;
+	border: 1px solid var(--rule);
+	background: color-mix(in oklab, var(--bg) 55%, transparent);
+	font: 400 11.5px / 1.25 var(--mono);
+	color: var(--ink-2);
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.folio .compile-try:hover {
+	color: var(--ink);
+	border-color: color-mix(in oklab, var(--copper) 65%, transparent);
+	background: color-mix(in oklab, var(--gold) 6%, transparent);
+}
+
+.folio .compile-try[aria-pressed="true"] {
+	color: var(--gold);
+	border-color: color-mix(in oklab, var(--gold) 65%, transparent);
+	background: color-mix(in oklab, var(--gold) 10%, transparent);
+}
+
+.folio .compile-pipe {
+	height: 46px;
+}
+
+.folio .compile-pipe-tag {
+	padding: 3px 11px;
+	border-radius: 2px;
+	border: 1px solid var(--rule);
+	background: var(--bg);
+	box-shadow: 0 0 0 3px var(--bg);
+	font: 500 11px / 1.4 var(--mono);
+	letter-spacing: 0.04em;
+	color: var(--copper);
+}
+
+.folio .compile-pipe[data-fail]::before {
+	background: linear-gradient(
+		180deg,
+		var(--rule),
+		color-mix(in oklab, var(--red) 62%, transparent) 45%,
+		color-mix(in oklab, var(--red) 62%, transparent)
+	);
+}
+
+.folio .compile-pipe[data-fail] .compile-pipe-tag {
+	border-color: color-mix(in oklab, var(--red) 52%, transparent);
+	background: color-mix(in oklab, var(--red) 8%, var(--bg));
+	color: var(--red-ink);
+}
+
+.folio .prose .compile details.compile-helpers > summary {
+	border-radius: 2px;
+	border: 1px solid transparent;
+	font-size: 12px;
+	transition:
+		background-color var(--t-micro),
+		border-color var(--t-micro);
+}
+
+.folio .prose .compile details.compile-helpers > summary:hover {
+	border-color: color-mix(in oklab, var(--gold) 32%, transparent);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
 }
 
 /* the benchmark's switches are labels on a rule, like tabs */
@@ -1526,8 +3476,103 @@ html:has(.folio) {
 	content: "";
 	position: absolute;
 	inset: auto 10px -1px;
-	height: 1px;
+	height: 1.5px;
 	background: var(--gold);
+}
+
+.folio .bench .b-panel {
+	padding: 22px 0 18px;
+	border-top: 1px solid var(--hair);
+}
+
+.folio .bench .b-panel:first-child {
+	border-top-color: var(--hair-strong);
+}
+
+.folio .bench .b-title {
+	font: 500 1.28rem / 1.22 var(--serif);
+	letter-spacing: -0.008em;
+	color: var(--ink);
+}
+
+.folio .bench .b-blurb {
+	font: italic 400 13.5px / 1.45 var(--serif-italic);
+	color: var(--ink-3);
+}
+
+/* a panel's verdict is a note beside its title, not a badge */
+.folio .bench .b-pill {
+	padding: 0;
+	border: 0;
+	border-radius: 0;
+	font: italic 400 14.5px / 1.3 var(--serif-italic);
+	color: var(--copper);
+}
+
+.folio .bench .b-pill.is-loss {
+	color: var(--ink);
+}
+
+/* Folio's brass lozenge replaces the glowing round dot on the 1× rule */
+.folio .bench .b-dot {
+	width: 9px;
+	height: 9px;
+	margin: -4.5px 0 0 -4.5px;
+	border-radius: 1px;
+	rotate: 45deg;
+	background: var(--gold);
+	box-shadow: 0 0 0 2px var(--bg);
+}
+
+.folio .bench .k-ours i {
+	width: 8px;
+	height: 8px;
+	border-radius: 1px;
+	rotate: 45deg;
+}
+
+.folio .bench .b-bar {
+	height: 7px;
+	margin-top: -3.5px;
+	border-radius: 0 2px 2px 0;
+}
+
+.folio .bench .b-row.is-ours {
+	background: color-mix(in oklab, var(--gold) 5.5%, transparent);
+	border-radius: 2px;
+}
+
+:root[data-theme="light"] .folio .bench .b-row.is-ours {
+	background: color-mix(in oklab, var(--gold-fill) 16%, transparent);
+}
+
+.folio .bench .b-row.is-ours .bv-ns,
+.folio .bench .b-row.is-ours .bv-x {
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .folio .bench .b-row.is-ours .bv-ns,
+:root[data-theme="light"] .folio .bench .b-row.is-ours .bv-x {
+	color: var(--copper);
+}
+
+.folio .bench .b-tie {
+	border-radius: 2px;
+	border-color: var(--rule);
+	background: color-mix(in oklab, var(--copper) 8%, transparent);
+	color: var(--ink-2);
+}
+
+.folio .bench .b-ticks {
+	border-top-color: var(--hair);
+}
+
+.folio .bench .b-bar.to-left {
+	border-radius: 2px 0 0 2px;
+}
+
+.folio .bench .k-bar i {
+	border-radius: 0 2px 2px 0;
 }
 
 .folio .bench .b-tip {
@@ -1540,36 +3585,23 @@ html:has(.folio) {
 	border-inline: 0;
 }
 
+.folio .bench .b-table :is(th, td) {
+	padding: 8px 12px;
+}
+
+.folio .bench .b-table :is(th, td):first-child {
+	padding-left: 6px;
+}
+
 .folio .bench .b-table thead th {
 	background: var(--bg);
 }
 
-.folio .bench .b-title {
-	font: 500 1.22rem / 1.25 var(--serif);
-	letter-spacing: -0.006em;
-}
-
-/* a panel's verdict is a note beside its title, not a badge */
-.folio .bench .b-pill {
-	padding: 0;
-	border: 0;
-	border-radius: 0;
-	font: italic 400 14.5px / 1.3 var(--serif-italic);
-	color: var(--ink-2);
-}
-
-.folio .bench .b-pill.is-loss {
-	color: var(--ink);
+.folio .bench .b-table tbody tr:hover :is(th, td) {
+	background: color-mix(in oklab, var(--gold) 4.5%, transparent);
 }
 
 .folio .bench :is(.pre-tag, .draft) {
-	border-radius: 2px;
-}
-
-.folio .compile-pipe-tag,
-.folio .compile-act,
-.folio .compile-try,
-.folio .prose .compile details.compile-helpers > summary {
 	border-radius: 2px;
 }
 
@@ -1612,6 +3644,15 @@ html:has(.folio) {
 	top: -3px;
 }
 
+.pager[data-single="prev"]::before {
+	left: 0;
+}
+
+.pager[data-single="next"]::before {
+	left: auto;
+	right: 0;
+}
+
 .pg {
 	display: grid;
 	align-content: start;
@@ -1626,10 +3667,42 @@ html:has(.folio) {
 }
 
 .pg-dir {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
 	font: 500 10.5px / 1.4 var(--mono);
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
 	color: var(--ink-3);
+}
+
+.pg-key {
+	display: inline-grid;
+	place-items: center;
+	min-width: 19px;
+	height: 19px;
+	padding: 0 4px;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--sunk) 50%, var(--bg));
+	font: 400 10.5px / 1 var(--mono);
+	letter-spacing: 0;
+	color: var(--ink-3);
+	transition:
+		border-color var(--t-micro),
+		color var(--t-micro);
+}
+
+.pg:hover .pg-key {
+	border-color: color-mix(in oklab, var(--gold) 55%, transparent);
+	color: var(--gold);
+}
+
+@media (pointer: coarse), (max-width: 900px) {
+	.pg-key {
+		display: none;
+	}
 }
 
 .pg-arrow {
@@ -1658,17 +3731,95 @@ html:has(.folio) {
 }
 
 .page-foot {
+	display: grid;
+	gap: 18px;
+	margin-top: 3.5rem;
+}
+
+/* monograph bookplate colophon bar */
+.bookplate {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 18px;
+	padding: 14px 0;
+	border-top: 1px solid var(--hair);
+	border-bottom: 1px solid var(--hair);
+}
+
+.bookplate-seal {
+	display: inline-grid;
+	place-items: center;
+	flex: none;
+	width: 22px;
+	height: 22px;
+	color: var(--vol-accent);
+	opacity: 0.85;
+}
+
+.bookplate-links {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 20px;
+	font: 400 12.5px / 1.4 var(--mono);
+	color: var(--ink-3);
+}
+
+.bookplate-link {
+	color: var(--ink-2);
+	transition: color var(--t-micro);
+}
+
+.bookplate-link:hover {
+	color: var(--ink);
+}
+
+.bookplate-star {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px;
+	border: 1px solid var(--rule);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 3.5%, transparent);
+	color: var(--ink-2);
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.bookplate-star:hover {
+	border-color: color-mix(in oklab, var(--gold) 65%, transparent);
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--ink);
+}
+
+.page-foot-meta {
 	display: flex;
 	flex-wrap: wrap;
 	align-items: baseline;
 	justify-content: space-between;
 	gap: 8px 24px;
-	margin-top: 4rem;
 }
 
 .imprint {
 	margin: 0;
 	font: italic 400 13.5px / 1.5 var(--serif-italic);
+	color: var(--ink-3);
+}
+
+.imprint-sep {
+	margin: 0 0.55em;
+	font-style: normal;
+	color: var(--copper);
+}
+
+.imprint-license {
+	font: 500 11px / 1 var(--mono);
+	font-style: normal;
+	letter-spacing: 0.08em;
 	color: var(--ink-3);
 }
 
@@ -1812,35 +3963,78 @@ html:has(.folio)[data-theme="light"] {
 }
 
 html:has(.folio) .qi {
-	padding: 11px 15px;
-	border-color: color-mix(in oklab, var(--sky) 30%, transparent);
+	padding: 12px 16px;
+	border: 1px solid color-mix(in oklab, var(--rule) 85%, var(--sky));
+	border-top: 2px solid color-mix(in oklab, var(--sky) 65%, var(--gold));
 	border-radius: 3px;
 	box-shadow:
 		var(--shadow-deep),
-		0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
+		0 0 0 4px color-mix(in oklab, var(--bg) 72%, transparent),
+		0 0 0 5px var(--rule-soft);
+}
+
+html:has(.folio) .qi-caret {
+	top: -5.5px;
+	border-top: 1.5px solid color-mix(in oklab, var(--sky) 65%, var(--gold));
+	border-left: 1.5px solid color-mix(in oklab, var(--sky) 65%, var(--gold));
+}
+
+html:has(.folio) .qi[data-side="top"] .qi-caret {
+	top: auto;
+	bottom: -5px;
+	border-top: 1px solid color-mix(in oklab, var(--rule) 85%, var(--sky));
+	border-left: 1px solid color-mix(in oklab, var(--rule) 85%, var(--sky));
+}
+
+html:has(.folio) .qi-body {
+	scrollbar-width: thin;
+	scrollbar-color: color-mix(in oklab, var(--copper) 38%, transparent)
+		transparent;
 }
 
 html:has(.folio) .qi .twoslash-popup-docs {
-	border-top-color: var(--line);
+	border-top-color: var(--rule-soft);
 }
 
 html:has(.folio) .twoslash-completion-list {
-	border-color: var(--rule);
+	padding: 5px 6px;
+	border: 1px solid var(--rule);
+	border-top: 2px solid color-mix(in oklab, var(--gold) 58%, transparent);
 	border-radius: 3px;
-	box-shadow: var(--shadow-deep);
+	background: var(--raised);
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 3px color-mix(in oklab, var(--bg) 65%, transparent);
+}
+
+html:has(.folio) .twoslash-completion-list li {
+	padding: 2px 4px;
+	border-radius: 2px;
+}
+
+html:has(.folio) .twoslash-completion-list li:first-child {
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+}
+
+html:has(.folio) .twoslash-completions-matched {
+	color: var(--gold);
+	font-weight: 600;
 }
 
 html:has(.folio) dialog.search {
 	border: 1px solid var(--rule);
-	border-radius: 4px;
+	border-top: 2px solid color-mix(in oklab, var(--gold) 55%, transparent);
+	border-radius: 3px;
+	background: var(--raised);
 	box-shadow:
 		var(--shadow-deep),
-		0 0 0 5px color-mix(in oklab, var(--bg) 55%, transparent);
+		0 0 0 4px color-mix(in oklab, var(--bg) 65%, transparent),
+		0 0 0 5px var(--rule-soft);
 }
 
 /* a veil in the board's own colour, so the page fades rather than dims */
 html:has(.folio) dialog.search::backdrop {
-	background: color-mix(in oklab, var(--sunk) 74%, transparent);
+	background: color-mix(in oklab, var(--sunk) 76%, transparent);
 	-webkit-backdrop-filter: none;
 	backdrop-filter: none;
 }
@@ -1848,22 +4042,29 @@ html:has(.folio) dialog.search::backdrop {
 html:has(.folio) .search-input {
 	height: 60px;
 	padding: 0 20px;
+	border-bottom-color: var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2.5%, transparent);
+}
+
+html:has(.folio) .search-input svg {
+	color: var(--copper);
 }
 
 html:has(.folio) .search-input input {
-	font-size: 18px;
+	font: 400 18px / 1 var(--sans);
 }
 
 /* scopes are labels on the rule, as tabs are: the chosen one underscored */
 html:has(.folio) .search-scope {
 	gap: 4px;
 	padding: 0 14px;
+	border-bottom-color: var(--line);
 }
 
 html:has(.folio) .search-scope button {
 	position: relative;
 	height: 38px;
-	padding: 0 8px;
+	padding: 0 9px;
 	border: 0;
 	border-radius: 0;
 	font: 400 12px / 1 var(--mono);
@@ -1872,36 +4073,50 @@ html:has(.folio) .search-scope button {
 html:has(.folio) .search-scope button[aria-checked="true"] {
 	background: none;
 	color: var(--ink);
-	font-weight: 400;
+	font-weight: 500;
 }
 
 html:has(.folio) .search-scope button[aria-checked="true"]::after {
 	content: "";
 	position: absolute;
-	inset: auto 8px 0;
-	height: 1px;
+	inset: auto 9px 0;
+	height: 1.5px;
 	background: var(--gold);
 }
 
 html:has(.folio) .search-results {
-	padding: 8px;
+	padding: 6px 10px 10px;
 }
 
 html:has(.folio) .sr-group {
-	padding: 12px 12px 5px;
-	font: 500 10.5px / 1.4 var(--mono);
-	letter-spacing: 0.14em;
-	text-transform: uppercase;
+	padding: 13px 12px 5px;
+	font:
+		italic 400 14.5px / 1.3 var(--font-newsreader-italic),
+		Georgia,
+		serif;
+	letter-spacing: 0.01em;
+	color: var(--copper);
 }
 
 html:has(.folio) .sr-item a {
 	padding: 9px 12px;
 	border-radius: 2px;
+	transition:
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
+}
+
+html:has(.folio) .sr-title {
+	font:
+		500 15.5px / 1.3 var(--font-newsreader),
+		Georgia,
+		serif;
+	letter-spacing: -0.008em;
 }
 
 html:has(.folio) .sr-item[aria-selected="true"] a {
-	background: color-mix(in oklab, var(--gold) 8%, transparent);
-	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--gold) 22%, transparent);
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+	box-shadow: inset 2px 0 0 var(--gold);
 }
 
 html:has(.folio) .sr-kind {
@@ -1909,13 +4124,306 @@ html:has(.folio) .sr-kind {
 	color: var(--copper);
 }
 
+html:has(.folio) .search mark {
+	padding: 0 3px;
+	margin: 0 -1px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 16%, transparent);
+	box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--gold) 45%, transparent);
+	color: var(--gold-hi);
+	font-weight: 600;
+}
+
+html:has(.folio)[data-theme="light"] .search mark {
+	background: color-mix(in oklab, var(--gold-fill) 42%, transparent);
+	box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--copper) 48%, transparent);
+	color: var(--ink);
+}
+
 html:has(.folio) .search kbd,
 html:has(.folio) .ledger-search kbd {
+	padding: 1px 5px;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
 	border-radius: 2px;
+	background: color-mix(in oklab, var(--sunk) 65%, var(--raised));
+	font: 400 11px / 1.3 var(--mono);
+}
+
+html:has(.folio) .ledger-search kbd {
+	border: 0;
+	background: none;
+	padding: 0;
 }
 
 html:has(.folio) .search-foot {
 	padding: 10px 20px;
+	border-top-color: var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2%, transparent);
+}
+
+/* ===== Monograph Reader's Key (? shortcuts dialog) ===== */
+
+dialog.readers-key {
+	width: min(440px, calc(100% - 32px));
+	max-width: none;
+	margin: 15vh auto auto;
+	padding: 0;
+	border: 1px solid var(--rule);
+	border-top: 2px solid color-mix(in oklab, var(--gold) 60%, transparent);
+	border-radius: 3px;
+	background: var(--raised);
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 4px color-mix(in oklab, var(--bg) 68%, transparent),
+		0 0 0 5px var(--rule-soft);
+	color: var(--ink);
+	overflow: hidden;
+}
+
+dialog.readers-key[open] {
+	animation: pop-in 0.16s var(--ease-pop);
+}
+
+dialog.readers-key:focus {
+	outline: none;
+}
+
+dialog.readers-key::backdrop {
+	background: color-mix(in oklab, var(--sunk) 76%, transparent);
+	animation: fade-in 0.16s ease-out;
+}
+
+.rk-head {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding: 16px 16px 14px 20px;
+	border-bottom: 1px solid var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2.5%, transparent);
+}
+
+.rk-seal {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 28px;
+	height: 28px;
+	padding: 5px;
+	border: 1px solid color-mix(in oklab, var(--gold) 36%, transparent);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 6%, transparent);
+	color: var(--gold);
+}
+
+.rk-heading {
+	min-width: 0;
+}
+
+.rk-heading h2 {
+	margin: 0;
+	font: 500 1.25rem / 1.15 var(--serif);
+	letter-spacing: -0.012em;
+	color: var(--ink);
+}
+
+.rk-heading p {
+	margin: 2px 0 0;
+	font: 400 11.5px / 1.3 var(--mono);
+	color: var(--ink-3);
+}
+
+.rk-close {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 30px;
+	height: 30px;
+	margin-left: auto;
+	border-radius: 2px;
+	color: var(--ink-3);
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.rk-close:hover {
+	color: var(--ink);
+	background: color-mix(in oklab, var(--ink) 6%, transparent);
+}
+
+.rk-close:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	color: var(--ink);
+}
+
+.rk-close svg {
+	width: 15px;
+	height: 15px;
+}
+
+.rk-list {
+	margin: 0;
+	padding: 8px 20px;
+}
+
+.rk-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 9px 0;
+	border-bottom: 1px solid var(--hair);
+}
+
+.rk-row:last-child {
+	border-bottom: 0;
+}
+
+.rk-row dt {
+	font: 400 14px / 1.4 var(--sans);
+	color: var(--ink-2);
+}
+
+.rk-row dd {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	margin: 0;
+}
+
+.rk-row kbd {
+	display: inline-grid;
+	place-items: center;
+	min-width: 22px;
+	height: 22px;
+	padding: 0 6px;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--sunk) 62%, var(--raised));
+	font: 500 11.5px / 1 var(--mono);
+	color: var(--ink);
+}
+
+.rk-or {
+	margin: 0 2px;
+	font: italic 400 12px / 1 var(--serif-italic);
+	color: var(--ink-3);
+}
+
+.rk-row .kbd-mac,
+.rk-row .kbd-other {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+
+.rk-foot {
+	padding: 11px 20px;
+	border-top: 1px solid var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2%, transparent);
+	font: italic 400 13px / 1.4 var(--serif-italic);
+	color: var(--ink-3);
+	text-align: center;
+}
+
+/* ===== Monograph 404 (app/not-found.tsx) ===== */
+
+.nf-folio {
+	--serif:
+		var(--font-newsreader), "Iowan Old Style", "Palatino Linotype", Georgia,
+		serif;
+	--serif-italic: var(--font-newsreader-italic), var(--serif);
+	padding-top: 12vh;
+}
+
+.nf-seal {
+	display: inline-grid;
+	place-items: center;
+	width: 44px;
+	height: 44px;
+	margin: 0 auto 20px;
+	padding: 9px;
+	border: 1px solid color-mix(in oklab, var(--gold) 36%, transparent);
+	border-radius: 3px;
+	background: color-mix(in oklab, var(--gold) 6%, transparent);
+	color: var(--gold);
+}
+
+.nf-folio .nf-label {
+	font: 500 10.5px / 1.4 var(--mono);
+	letter-spacing: 0.16em;
+	text-transform: uppercase;
+	color: var(--copper);
+}
+
+.nf-folio h1 {
+	margin: 14px 0 12px;
+	font: 500 clamp(2.4rem, 1.8rem + 2vw, 3.3rem) / 1.06 var(--serif);
+	letter-spacing: -0.022em;
+	color: var(--ink);
+}
+
+.nf-lede {
+	margin: 0 auto;
+	font: italic 400 1.3rem / 1.45 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.nf-rule {
+	position: relative;
+	display: block;
+	width: 140px;
+	height: 1px;
+	margin: 28px auto 0;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		var(--rule) 25%,
+		var(--rule) 75%,
+		transparent
+	);
+}
+
+.nf-rule::before {
+	content: "";
+	position: absolute;
+	left: calc(50% - 2.5px);
+	top: -2px;
+	width: 5px;
+	height: 5px;
+	rotate: 45deg;
+	background: var(--gold);
+}
+
+.nf-folio .search-btn {
+	border-color: var(--rule);
+	border-radius: 3px;
+	background: color-mix(in oklab, var(--copper) 3%, var(--surface));
+}
+
+.nf-folio .nf-links {
+	margin-top: 26px;
+	gap: 8px 22px;
+	font: 400 14px / 1.4 var(--mono);
+}
+
+.nf-folio .nf-links a {
+	color: var(--ink-2);
+	text-decoration: underline;
+	text-decoration-color: var(--rule);
+	text-underline-offset: 4px;
+	transition:
+		color var(--t-micro),
+		text-decoration-color var(--t-micro);
+}
+
+.nf-folio .nf-links a:hover {
+	color: var(--gold);
+	text-decoration-color: var(--gold);
 }
 
 /* ===== narrower desktops: everything draws in ===== */
@@ -1937,6 +4445,11 @@ html:has(.folio) .search-foot {
 	.volumes,
 	.ledger-foot {
 		margin-inline: 24px;
+	}
+
+	.ledger-links {
+		gap: 4px 7px;
+		font-size: 11.5px;
 	}
 }
 
@@ -1990,13 +4503,22 @@ html:has(.folio) .search-foot {
 		flex-wrap: wrap;
 		gap: 4px 20px;
 	}
+
+	.running-play,
+	.ledger-key {
+		display: none;
+	}
 }
 
 /* the narrowest ledger still fits its three links on one line */
 @media (min-width: 901px) and (max-width: 1180px) {
 	.ledger-links {
-		column-gap: 11px;
-		font-size: 12.5px;
+		column-gap: 8px;
+		font-size: 12px;
+	}
+
+	.ledger-links a {
+		gap: 4px;
 	}
 }
 
@@ -2004,13 +4526,17 @@ html:has(.folio) .search-foot {
 
 @media (max-width: 900px) {
 	html:has(.folio) {
-		--top: 52px;
+		--top: 58px;
 	}
 
 	.folio {
 		--gutter: 20px;
 		display: block;
 		font-size: 16px;
+	}
+
+	.folio-page {
+		box-shadow: none;
 	}
 
 	.ledger {
@@ -2089,26 +4615,65 @@ html:has(.folio) .search-foot {
 	}
 
 	.running-in {
+		align-items: flex-start;
 		gap: 2px;
-		padding: 0 8px 0 6px;
+		padding: 4px 8px 0 6px;
 	}
 
-	.running-in::after,
-	.running-boat {
+	.running-in::after {
 		inset-inline: 0;
 	}
 
-	/* small enough to pass under the head's icons without touching them */
+	/* dedicated full-width bottom horizon lane below the 40px icon band */
+	.running-boat {
+		position: absolute;
+		inset: auto 0 1px;
+		flex: none;
+		width: auto;
+		min-width: 0;
+		height: 15px;
+		z-index: 0;
+		-webkit-mask-image: linear-gradient(
+			90deg,
+			transparent,
+			#000 14px,
+			#000 calc(100% - 14px),
+			transparent
+		);
+		mask-image: linear-gradient(
+			90deg,
+			transparent,
+			#000 14px,
+			#000 calc(100% - 14px),
+			transparent
+		);
+	}
+
+	.running-boat .boat {
+		bottom: 1px;
+	}
+
+	.running-boat .boat-trigger {
+		padding: 0;
+	}
+
 	.running .boat svg {
 		height: 12px;
 	}
 
+	.boat-whisper {
+		display: none;
+	}
+
 	.running .brand {
 		display: inline-flex;
+		align-self: flex-start;
+		height: 40px;
 		margin: 0 auto 0 4px;
 	}
 
-	.running-title {
+	.running-title,
+	.running-actions {
 		display: none;
 	}
 
@@ -2181,13 +4746,31 @@ html:has(.folio) .search-foot {
 		margin-left: 0;
 	}
 
-	/* code runs edge to edge, so it has no mat to sit on */
+	/* code and live precompiler plates run edge to edge on phones */
 	.folio .prose > .cb,
-	.folio .prose > .tabs .cb {
+	.folio .prose > .tabs .cb,
+	.folio .compile .code-card {
 		margin-inline: -20px;
 		border-inline: 0;
 		border-radius: 0;
 		box-shadow: none;
+	}
+
+	.folio .callout {
+		padding: 16px 14px 14px 1.1rem;
+	}
+
+	.folio .card {
+		margin-inline: 0;
+		padding-inline: 0;
+	}
+
+	.folio .claim-chart .cc-row {
+		grid-template-columns: 8.6rem minmax(0, 1fr);
+		gap: 0.6rem;
+		margin-inline: 0;
+		padding-inline: 6px;
+		font-size: 0.8rem;
 	}
 
 	.folio .prose > .tabs > .tabs-bar {
@@ -2203,6 +4786,10 @@ html:has(.folio) .search-foot {
 
 	.folio .cb pre.shiki {
 		--pre-x: 20px;
+	}
+
+	.folio .cb-head {
+		padding: 0 10px 0 20px;
 	}
 
 	.folio .api-row {
@@ -2230,8 +4817,10 @@ html:has(.folio) .search-foot {
 		margin-top: 4rem;
 	}
 
-	.pager::before {
+	.pager::before,
+	.pager[data-single="next"]::before {
 		left: 0;
+		right: auto;
 	}
 
 	.pg.next {
@@ -2240,6 +4829,10 @@ html:has(.folio) .search-foot {
 
 	.page-foot {
 		margin-top: 3rem;
+	}
+
+	.bookplate-links {
+		gap: 10px 16px;
 	}
 }
 
@@ -2258,16 +4851,38 @@ html:has(.folio) .search-foot {
 	.scrim[data-open],
 	.toc-mark,
 	.running-chapter,
-	.running[data-scrolled] .running-chapter {
+	.running[data-scrolled] .running-chapter,
+	.running-section,
+	.running[data-scrolled] .running-section[data-active],
+	.boat-whisper,
+	.folio .tabs-whisper,
+	.running .boat svg {
 		transition: none;
 	}
 
-	.running-chapter {
+	.boat-ripple,
+	.boat-wake,
+	.running-boat .boat,
+	.folio .prose :is(h2, h3, h4, h5, h6)[data-copied]::after {
+		animation: none;
+	}
+
+	::view-transition-old(root),
+	::view-transition-new(root) {
+		animation-duration: 0.001s !important;
+	}
+
+	.running-chapter,
+	.running-section,
+	.boat-whisper,
+	.folio .tabs-whisper {
 		translate: none;
 	}
 
 	.pg:hover .pg-arrow,
-	.notice a:hover .notice-arrow {
+	.notice a:hover .notice-arrow,
+	.running-play:hover .running-play-arrow,
+	.folio .cb-try:hover .cb-try-arrow {
 		translate: none;
 	}
 }

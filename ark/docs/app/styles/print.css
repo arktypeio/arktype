@@ -32,13 +32,25 @@
 	.topbar,
 	.ledger,
 	.running,
+	.boat-lane,
+	.boat-whisper,
+	.copy-page,
 	.scrim,
 	.margin,
 	.mtoc,
 	.cb-copy,
+	.cb-try,
+	.cb-hint,
+	.tabs-whisper,
+	.ref-index,
+	.ref-empty,
+	.kw-copy::after,
+	.bookplate,
+	.pg-key,
 	.pager,
 	.page-foot .colophon-links,
 	dialog.search,
+	dialog.readers-key,
 	.skip,
 	.anchor,
 	.folio .prose > h2::before,
@@ -56,6 +68,10 @@
 
 	.folio-page {
 		box-shadow: none;
+	}
+
+	.folio [data-ref-hidden] {
+		display: revert !important;
 	}
 
 	.docs-main {
@@ -88,7 +104,10 @@
 	}
 
 	.callout,
-	.api-row {
+	.api-row,
+	.claim-chart,
+	.size-chart,
+	.folio .prose > pre {
 		break-inside: avoid;
 		border-color: #ccc;
 	}

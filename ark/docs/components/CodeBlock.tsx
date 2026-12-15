@@ -36,6 +36,7 @@ export const CodeBlock = async ({
 	return (
 		<CodeFrame
 			title={title}
+			lang={lang}
 			className={includesCompletions ? "completions-block" : undefined}
 		>
 			{await highlightToJsx(src, lang)}

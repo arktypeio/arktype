@@ -48,13 +48,14 @@ export type TocProps = {
 }
 
 /**
- * The page's margin: its sections as numbered marginal notes, with a brass
- * mark on the one being read, and the colophon at its foot. A long list
- * scrolls on its own, so the colophon stays where it is.
+ * The page's margin: its sections as Roman-numbered marginal notes with a
+ * smoothly gliding gilded diamond and vertical reading-progress hairline,
+ * and the colophon anchored at its foot.
  */
 export const Toc = ({ entries, children }: TocProps) => {
 	const active = useActiveEntry(entries)
 	const scroller = useRef<HTMLDivElement>(null)
+	const track = useRef<HTMLDivElement>(null)
 	const list = useRef<HTMLOListElement>(null)
 	const mark = useRef<HTMLSpanElement>(null)
 
@@ -62,13 +63,40 @@ export const Toc = ({ entries, children }: TocProps) => {
 		const link = list.current?.querySelectorAll("a")[active]
 		const container = scroller.current
 		if (!link || !mark.current || !container) return
-		// the link's top: the mark's styles set it beside the first line from there
+		// the link's top: the gilded diamond's styles center it beside the first line
 		mark.current.style.setProperty("--y", `${link.offsetTop}px`)
 		const top =
 			link.getBoundingClientRect().top - container.getBoundingClientRect().top
 		if (top < 48 || top > container.clientHeight - link.offsetHeight - 48)
 			container.scrollTop += top - container.clientHeight / 3
 	}, [active])
+
+	useEffect(() => {
+		const article = document.querySelector<HTMLElement>(".docs-article")
+		const element = track.current
+		if (!article || !element) return
+		let raf = 0
+		const update = () => {
+			raf = 0
+			const rect = article.getBoundingClientRect()
+			const read = -rect.top / Math.max(1, rect.height - innerHeight)
+			element.style.setProperty(
+				"--progress",
+				Math.min(1, Math.max(0, read)).toFixed(3)
+			)
+		}
+		const onScroll = () => {
+			if (!raf) raf = requestAnimationFrame(update)
+		}
+		update()
+		addEventListener("scroll", onScroll, { passive: true })
+		addEventListener("resize", onScroll)
+		return () => {
+			if (raf) cancelAnimationFrame(raf)
+			removeEventListener("scroll", onScroll)
+			removeEventListener("resize", onScroll)
+		}
+	}, [entries])
 
 	return (
 		<>
@@ -78,7 +106,8 @@ export const Toc = ({ entries, children }: TocProps) => {
 						<p className="margin-label" id="toc-label">
 							Contents
 						</p>
-						<div className="toc-track">
+						<div className="toc-track" ref={track}>
+							<span className="toc-progress" aria-hidden />
 							<ol className="toc-list" ref={list}>
 								<TocLinks entries={entries} active={active} />
 							</ol>
@@ -92,8 +121,12 @@ export const Toc = ({ entries, children }: TocProps) => {
 	)
 }
 
+export type MobileTocProps = {
+	entries: TocEntry[]
+}
+
 /** the outline bar under the running head where there is no room for a margin */
-export const MobileToc = ({ entries }: { entries: TocEntry[] }) => {
+export const MobileToc = ({ entries }: MobileTocProps) => {
 	const active = useActiveEntry(entries)
 	const [open, setOpen] = useState(false)
 	const bar = useRef<HTMLDivElement>(null)

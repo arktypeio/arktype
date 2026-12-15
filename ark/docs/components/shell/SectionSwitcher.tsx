@@ -4,7 +4,10 @@ import { ChevronsUpDownIcon } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useEffect, useId, useRef, useState } from "react"
+import { SectionMark } from "../icons/SectionMark.tsx"
 import type { DocsSection } from "./sections.ts"
+
+const volumeNumerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
 
 export type SectionSwitcherProps = {
 	sections: DocsSection[]
@@ -13,8 +16,8 @@ export type SectionSwitcherProps = {
 }
 
 /**
- * The section being read, set like a volume's title on a spine, and the list
- * of the others behind it. It stands in for the top bar's row of section tabs.
+ * The section being read, set like a volume's title on a spine with its
+ * bespoke colophon mark, and the collector's slipcase list of the others.
  */
 export const SectionSwitcher = ({
 	sections,
@@ -72,9 +75,14 @@ export const SectionSwitcher = ({
 				aria-controls={listId}
 				onClick={() => setOpen(!open)}
 			>
-				<span className="vol-name">{active.title}</span>
-				<span className="vol-blurb">{active.blurb}</span>
-				<ChevronsUpDownIcon aria-hidden />
+				<span className="vol-emblem" aria-hidden>
+					<SectionMark section={active.id} />
+				</span>
+				<span className="vol-copy">
+					<span className="vol-name">{active.title}</span>
+					<span className="vol-blurb">{active.blurb}</span>
+				</span>
+				<ChevronsUpDownIcon className="vol-chevron" aria-hidden />
 			</button>
 			<nav
 				ref={list}
@@ -83,18 +91,34 @@ export const SectionSwitcher = ({
 				aria-label="Sections"
 				hidden={!open}
 			>
-				{sections.map(section => (
-					<Link
-						key={section.id}
-						href={section.url}
-						prefetch={false}
-						aria-current={section.id === current ? "true" : undefined}
-						onClick={() => setOpen(false)}
-					>
-						<span>{section.title}</span>
-						<small>{section.blurb}</small>
-					</Link>
-				))}
+				<p className="vol-list-head" aria-hidden>
+					Volumes
+				</p>
+				{sections.map((section, i) => {
+					const isBlog = section.id === "blog"
+					return (
+						<Link
+							key={section.id}
+							href={section.url}
+							prefetch={false}
+							data-vol={section.id}
+							aria-current={section.id === current ? "true" : undefined}
+							onClick={() => setOpen(false)}
+						>
+							<SectionMark section={section.id} className="vol-item-mark" />
+							<span className="vol-item-copy">
+								<span>{section.title}</span>
+								<small>{section.blurb}</small>
+							</span>
+							<span
+								className={isBlog ? "vol-index is-journal" : "vol-index"}
+								aria-hidden
+							>
+								{isBlog ? "Journal" : (volumeNumerals[i] ?? String(i + 1))}
+							</span>
+						</Link>
+					)
+				})}
 			</nav>
 		</div>
 	)
