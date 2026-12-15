@@ -5662,6 +5662,63 @@ console.log(out instanceof type.errors ? out.summary : out)
 console.log(typeof User["~standard"].validate)
 `
 
+		// a Type exported with a type of its name, which merges with its const
+		// but not with the import of its validator arktype's plugin writes:
+		// SWC, as Rsbuild runs it after the plugin, then reads `export { User }`
+		// as the type's and erases it
+		describe("Rspack transpiling with SWC after it", () => {
+			const user = `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+export type User = typeof User.infer
+`
+
+			const fixture = (test: string, files: Record<string, string>) =>
+				writeFixture(files, tempPath("prunedWebpack", "swc", test))
+
+			const swc = {
+				entry: "./main.ts",
+				module: {
+					rules: [
+						{
+							test: /\.ts$/,
+							loader: "builtin:swc-loader",
+							options: {
+								jsc: { parser: { syntax: "typescript" }, target: "es2022" }
+							}
+						}
+					]
+				}
+			}
+
+			it("builds a module exporting a Type and a type of its name", async () => {
+				const root = fixture("sameName", {
+					"types.ts": user,
+					"main.ts": `import { User } from "./types.ts"
+
+console.log(User.assert({ name: "Ada" }).name)
+`
+				})
+				attest(output(await bundle("Rspack", root, {}, swc))).equals("Ada\n")
+			})
+
+			// Team's reading User links its validator into the module for size
+			it("builds a module exporting Types and types of their names for size", async () => {
+				const root = fixture("sameNameLinked", {
+					"types.ts": `${user}export const Team = type({ lead: User })
+export interface Team extends Readonly<typeof Team.infer> {}
+`,
+					"main.ts": `import { Team, User } from "./types.ts"
+
+console.log(User.assert({ name: "Ada" }).name, Team.allows({ lead: {} }))
+`
+				})
+				attest(
+					output(await bundle("Rspack", root, { preset: "smallest" }, swc))
+				).equals("Ada false\n")
+			})
+		})
+
 		for (const name of names) {
 			describe(name, () => {
 				const fixture = (test: string, files: Record<string, string>) =>

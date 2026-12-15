@@ -11,7 +11,7 @@ import type {
 } from "oxc-parser"
 import { mapToSource } from "./host.ts"
 import { SourceModule } from "./module.ts"
-import { writeImportsAhead } from "./output.ts"
+import { typeDeclarationsNamed, writeImportsAhead } from "./output.ts"
 import {
 	exportNameOf,
 	isWriteTarget,
@@ -4457,6 +4457,12 @@ class Linker {
 				)
 			}
 		}
+		// and a type of its name, which would merge with no import
+		for (const { start, end } of typeDeclarationsNamed(
+			site.module.program,
+			name
+		))
+			site.edits.remove(start, end)
 		return true
 	}
 
