@@ -21,6 +21,56 @@ html:has(.folio) {
 	scrollbar-gutter: stable;
 }
 
+/* editorial brass-ruled skip-to-content bookplate on keyboard focus */
+html:has(.folio) .skip {
+	position: fixed;
+	left: 16px;
+	top: -80px;
+	z-index: var(--z-skip);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 14px;
+	border: 1px solid var(--rule);
+	border-top: 2px solid var(--gold);
+	border-radius: 3px;
+	background: var(--raised);
+	color: var(--ink);
+	font: 500 12.5px / 1 var(--mono);
+	letter-spacing: 0.02em;
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 3px color-mix(in oklab, var(--bg) 72%, transparent),
+		0 0 0 4px var(--rule-soft);
+	transition: top var(--t-micro) var(--ease-out);
+}
+
+html:has(.folio) .skip::before {
+	content: "◆" / "";
+	font-size: 9px;
+	color: var(--gold);
+}
+
+html:has(.folio) .skip:focus,
+html:has(.folio) .skip:focus-visible {
+	top: 12px;
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+}
+
+html[data-theme="light"]:has(.folio) .skip {
+	border-top-color: var(--copper);
+}
+
+html[data-theme="light"]:has(.folio) .skip::before {
+	color: var(--copper);
+}
+
+html[data-theme="light"]:has(.folio) .skip:focus,
+html[data-theme="light"]:has(.folio) .skip:focus-visible {
+	outline-color: var(--copper);
+}
+
 .folio {
 	--ledger: 288px;
 	--marginw: 232px;
@@ -1146,6 +1196,9 @@ html:has(.folio) {
 }
 
 .copy-page:has(.copy-face[data-state="copied"]) .cp-main {
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--teal) 8%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--teal) 32%, transparent);
 	color: var(--teal);
 }
 
@@ -1198,6 +1251,14 @@ html:has(.folio) {
 .cp-menu a:focus-visible {
 	background: color-mix(in oklab, var(--gold) 7%, transparent);
 	box-shadow: inset 2px 0 0 var(--gold);
+}
+
+.cp-menu a:focus:not(:focus-visible) {
+	outline: none;
+}
+
+.cp-menu a:focus-visible {
+	outline: 1.5px solid var(--gold);
 	outline-offset: -2px;
 }
 
@@ -5065,6 +5126,7 @@ dialog.readers-key::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
+	html:has(.folio) .skip,
 	.ledger,
 	.ledger[data-open],
 	.scrim,
