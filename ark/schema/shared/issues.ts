@@ -14,7 +14,6 @@ import {
 	listsUnions,
 	mayDefineTraversalError,
 	namesTraversalError,
-	readsCallErrors,
 	readsErrors,
 	readsIssues,
 	readsSummary,
@@ -134,39 +133,6 @@ export interface FailureContext {
 	): boolean | undefined
 }
 
-// a path's copy, written as a literal to the depth most paths are: copying
-// one by slice or by spread is several times what building it is (~20ns).
-// Errors only an assert throws copy by slice, as their Error costs more
-const copyPath = (p: readonly PropertyKey[]): PropertyKey[] =>
-	readsCallErrors !== true ? p.slice()
-	: p.length === 0 ? []
-	: p.length === 1 ? [p[0]]
-	: p.length === 2 ? [p[0], p[1]]
-	: p.length === 3 ? [p[0], p[1], p[2]]
-	: p.slice()
-
-const copyPathWith = (
-	p: readonly PropertyKey[],
-	k: PropertyKey
-): PropertyKey[] =>
-	readsCallErrors !== true ? [...p, k]
-	: p.length === 0 ? [k]
-	: p.length === 1 ? [p[0], k]
-	: p.length === 2 ? [p[0], p[1], k]
-	: p.length === 3 ? [p[0], p[1], p[2], k]
-	: p.length === 4 ? [p[0], p[1], p[2], p[3], k]
-	: [...p, k]
-
-// An empty list of issues or a path. The Array constructor builds one with
-// room for a few elements, where a first push onto [] grows its backing store
-// to 17 (~5ns of each list a failing call fills), and its site, once one has
-// held an issue or a key, builds them to hold either, as the runtime's does
-const emptyList = <t>(): t[] => new Array<t>()
-
-// the path errors share whose issues are found by an Apply pushing no key onto
-// it (at -1, the runtime's pathFree), so it needn't be built for each
-const noPath: PropertyKey[] = /* @__PURE__ */ emptyList()
-
 const addIssue = (
 	list: ArkIssue[],
 	path: PropertyKey[],
@@ -201,307 +167,17 @@ export interface SiteFailureContext {
 	): boolean | undefined
 }
 
-const dotCache = /* @__PURE__ */ new Map<string, string>()
-
-// an index's segment, written once: writing a number is most of what a
-// segment costs, and most indices are small
-const indexSegs: string[] = []
-
-const segOf = (k: PropertyKey, dot: boolean): string => {
-	if (reportsIndices && typeof k === "number")
-		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
-	if (typeof k === "string") {
-		if (bracketsKeys) {
-			let s = dotCache.get(k)
-			if (s === undefined) {
-				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-				if (dotCache.size < 256) dotCache.set(k, s)
-			}
-			return (
-				dot ? s
-				: s.charCodeAt(0) === 46 ? k
-				: s
-			)
-		}
-		return dot ? "." + k : k
-	}
-	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
-}
-
-// what a line writes after its path where nothing configured its message,
-// by what's expected: one of few for each, so written once
-const tails = /* @__PURE__ */ new Map<string, string>()
-const missingTails = /* @__PURE__ */ new Map<string, string>()
-
-const tailOf = (issue: ArkIssue): string => {
-	const expected = issue.expected
-	if (expected === undefined) return " " + messageOf(issue)
-	const cache = issue.code === "required" ? missingTails : tails
-	let tail = cache.get(expected)
-	if (tail === undefined) {
-		tail = " " + messageOf(issue)
-		if (cache.size < 256) cache.set(expected, tail)
-	}
-	return tail
-}
-
-// A path a summary has written, by its keys from the root: the paths a
-// program's data fails at are few and fail again, so each is written once and
-// a line at it is read rather than joined from its keys again. Reading a key's
-// child costs a comparison or an element where joining its segment costs a
-// Map lookup and a concatenation, and a line read whole costs none of the
-// concatenations its path and its tail do (on the invalid product's 16 lines,
-// ~390ns a summary where this is ~200ns)
-interface PathNode {
-	// the path through it, as a summary writes it
-	s: string
-	// its children at small indices, by index
-	i: (PathNode | undefined)[] | undefined
-	// its children's string keys, and the child at each, compared in turn: a
-	// path's keys are a schema's, few at each, and comparing each is less than
-	// a Map finding one
-	k: string[] | undefined
-	c: PathNode[] | undefined
-	// what the last issue at it expected, whether it was missing, its line and
-	// its line after a newline
-	e: string | undefined
-	r: boolean
-	l: string
-	n: string
-}
-
-const pathNode = (s: string): PathNode => ({
-	s,
-	i: undefined,
-	k: undefined,
-	c: undefined,
-	e: undefined,
-	r: false,
-	l: "",
-	n: ""
-})
-
-const rootPath: PathNode = /* @__PURE__ */ pathNode("")
-
-// as dotCache, bounded: a program failing at more paths writes the rest whole
-let pathNodes = 0
-
-// the child at k it adds, or undefined where it holds as many as it may
-const addPathNode = (
-	node: PathNode,
-	k: PropertyKey,
-	top: boolean
-): PathNode | undefined => {
-	if (pathNodes >= 256) return
-	let child: PathNode
-	if (typeof k === "string") {
-		if (node.k && node.k.length >= 32) return
-		child = pathNode(top ? segOf(k, false) : node.s + segOf(k, true))
-		if (node.k) {
-			node.k.push(k)
-			node.c!.push(child)
-		} else {
-			node.k = [k]
-			node.c = [child]
-		}
-	} else if (typeof k === "number" && k >= 0 && k < 64 && k % 1 === 0) {
-		child = pathNode(top ? segOf(k, false) : node.s + segOf(k, true))
-		;(node.i ??= [])[k] = child
-	} else return
-	pathNodes++
-	return child
-}
-
-const pathNodeOf = (p: readonly PropertyKey[]): PathNode | undefined => {
-	let node = rootPath
-	for (let j = 0; j < p.length; j++) {
-		const k = p[j]
-		let child: PathNode | undefined
-		if (typeof k === "string") {
-			const keys = node.k
-			if (keys !== undefined) {
-				const n = keys.length
-				let i = 0
-				while (i < n && keys[i] !== k) i++
-				if (i < n) child = node.c![i]
-			}
-		} else if (
-			typeof k === "number" &&
-			node.i !== undefined &&
-			k < node.i.length
-		)
-			child = node.i[k]
-		if (!child && !(child = addPathNode(node, k, j === 0))) return
-		node = child
-	}
-	return node
-}
-
-// A line the last summary wrote at its index, with what it was written from:
-// its issue's keys, expected, code and message, and the line before it.
-// Data fails at the same paths in the same order again, so a line whose issue
-// and the line before it are the last's is read with the summary through it,
-// costing a comparison of each key and field, where reading the line from
-// the path tree searches each key's siblings and concatenates it (on the
-// invalid product's 16 lines, ~300ns a summary where this is ~150ns). A
-// union's line and a label's are written from more, so neither is kept, nor
-// any past the 64th, which few summaries reach
-interface SummaryLine {
-	k: PropertyKey[]
-	e: string | undefined
-	c: ArkErrorCode
-	m: string | undefined
-	// The line before it as it was written, and the summary through it. A
-	// line is new each time it's written, so one whose line before it is the
-	// one this summary read or wrote at the index before follows the summary
-	// so far, as comparing the summary before it would tell, but comparing
-	// two objects rather than two strings: past the first line, a summary is
-	// a string it concatenated, which only a call compares (~1ns of each line)
-	b: SummaryLine | undefined
-	t: string
-}
-
-const summaryLines: (SummaryLine | undefined)[] = []
-
-// what a summary has read or written once it writes a line it doesn't keep:
-// the summary through it isn't one a kept line could say it follows, so none
-// after it is kept or read, and no kept line follows this
-const unkeptLine: SummaryLine = {
-	k: [],
-	e: undefined,
-	c: "predicate",
-	m: undefined,
-	b: undefined,
-	t: ""
-}
-
-// written from the cached path tree when errors a call returns are read; an
-// assert's are joined, as their Error costs more than either. Chosen as an
-// expression, which a bundler folds, so a bundle of the join drops the caches
-const linesOf: (issues: readonly ArkIssue[]) => string =
-	!readsCallErrors ?
-		issues => issues.map(issueLineOf).join("\n")
-	:	issues => {
-			let out = ""
-			// the line read or written at the index before
-			let prev: SummaryLine | undefined
-			for (let idx = 0; idx < issues.length; idx++) {
-				const issue = issues[idx]
-				const p = issue.path
-				const last = summaryLines[idx]
-				// most issues have no message, so a line's is compared with
-				// undefined first: comparing two that may be either is a call
-				if (
-					last !== undefined &&
-					last.b === prev &&
-					last.e === issue.expected &&
-					last.c === issue.code &&
-					(last.m === undefined ?
-						issue.message === undefined
-					:	last.m === issue.message) &&
-					last.k.length === p.length &&
-					(listsUnions !== true || issue._l === undefined) &&
-					(labelsValues !== true || issue._n === undefined)
-				) {
-					const k = last.k
-					let j = 0
-					// an index compared apart from a key, each only ever with its
-					// own kind: two keys compare as pointers, where comparing
-					// either kind with the other is a call (on the invalid
-					// product's 16 lines, ~120ns a summary where this is ~85ns)
-					for (; j < p.length; j++) {
-						const key = p[j]
-						// operands reversed in one arm so esbuild doesn't fold the two sites into one
-						if (typeof key === "number" ? key !== k[j] : k[j] !== key) break
-					}
-					if (j === p.length) {
-						out = last.t
-						prev = last
-						continue
-					}
-				}
-				if (
-					(listsUnions === true && issue._l !== undefined) ||
-					issue.message !== undefined
-				) {
-					if (idx) out += "\n"
-					out += issueLineOf(issue)
-				} else if (p.length) {
-					const node = pathNodeOf(p)
-					if (node) {
-						const missing = issue.code === "required"
-						if (
-							node.e === undefined ||
-							node.e !== issue.expected ||
-							node.r !== missing
-						) {
-							node.e = issue.expected
-							node.r = missing
-							node.l = node.s + tailOf(issue)
-							node.n = "\n" + node.l
-						}
-						out += idx ? node.n : node.l
-					} else {
-						if (idx) out += "\n"
-						out += segOf(p[0], false)
-						for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
-						out += tailOf(issue)
-					}
-				} else {
-					if (idx) out += "\n"
-					out += messageOf(issue)
-				}
-				if (
-					idx < 64 &&
-					prev !== unkeptLine &&
-					(listsUnions !== true || issue._l === undefined) &&
-					(labelsValues !== true || issue._n === undefined)
-				) {
-					summaryLines[idx] = prev = {
-						k: copyPath(p),
-						e: issue.expected,
-						c: issue.code,
-						m: issue.message,
-						b: prev,
-						t: out
-					}
-				} else prev = unkeptLine
-			}
-			return out
-		}
-
-// The summary of errors holding one issue, as most failing calls' do, where
-// it's the issue the line kept first was written from: that line, read
-// without entering linesOf, whose loop and the state it carries between
-// lines are most of what reading one line costs. Small enough that V8
-// inlines it where a summary is read (errors moltar's ~7ns summary ~5.5ns).
-// A line with a message, a union's or a label's is left to linesOf
-const onlyLineOf = (issue: ArkIssue): string | undefined => {
-	const last = summaryLines[0]
-	if (
-		last === undefined ||
-		last.e !== issue.expected ||
-		last.c !== issue.code ||
-		last.m !== undefined ||
-		issue.message !== undefined ||
-		(listsUnions === true && issue._l !== undefined) ||
-		(labelsValues === true && issue._n !== undefined)
-	)
-		return
-	const p = issue.path
-	const k = last.k
-	if (k.length !== p.length) return
-	for (let j = 0; j < p.length; j++) {
-		const key = p[j]
-		// operands reversed in one arm so esbuild doesn't fold the two sites into one
-		if (typeof key === "number" ? key !== k[j] : k[j] !== key) return
-	}
-	return last.t
-}
+const segOf = (k: PropertyKey, dot: boolean): string =>
+	reportsIndices && typeof k === "number" ? `[${k}]`
+	: typeof k === "string" ?
+		bracketsKeys && !identifierMatcher.test(k) ? `[${JSON.stringify(k)}]`
+		: dot ? "." + k
+		: k
+	: bracketsKeys ? `[${String(k)}]`
+	: (dot ? "." : "") + String(k)
 
 const summaryOf = (issues: readonly ArkIssue[]): string =>
-	(readsCallErrors === true && issues.length === 1 && onlyLineOf(issues[0])) ||
-	linesOf(issues)
+	issues.map(issueLineOf).join("\n")
 
 /** @internal symbol key for first-only stop flag, kept off own string keys */
 const stopKey: unique symbol = Symbol.for("ark.s") as never
@@ -517,8 +193,8 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
-		this._ = emptyList()
-		this._p = emptyList()
+		this._ = []
+		this._p = []
 		this[stopKey] = 0
 	}
 
@@ -555,7 +231,7 @@ class ReadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	): true | undefined {
 		return addIssue(
 			this._,
-			copyPath(this._p),
+			this._p.slice(),
 			data,
 			code,
 			expected,
@@ -618,11 +294,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 	declare [stopKey]: number
 
 	constructor(data?: unknown, at?: unknown, apply?: CompactApply) {
-		// at -1, the runtime's pathFree, is the only at below 0: an index isn't,
-		// and at is undefined where it's neither. Compared with < rather than
-		// ===, which V8 compiles to a call where at is both a Smi and undefined,
-		// as it is once a program's errors are of more than one validator
-		this._p = (at as number) < 0 ? noPath : emptyList()
+		this._p = []
 		this._a = apply
 		this._d = data
 		this._f = undefined
@@ -641,7 +313,7 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 
 	/** @internal finds its issues, as when they're first read */
 	_r(): ArkIssue[] {
-		const found = (this._f = emptyList())
+		const found = (this._f = [])
 		// data a write or a getter has made valid since fails as a whole
 		if (this._a && (this._a(this._d, this), !found.length))
 			this._e(this._d, "predicate", "valid", "is invalid")
@@ -668,8 +340,8 @@ class UnreadIssues implements StandardSchemaV1.FailureResult, FailureContext {
 		text?: SiteContext["text"]
 	): true | undefined {
 		return addIssue(
-			this._f ?? (this._f = emptyList()),
-			copyPath(this._p),
+			this._f ?? (this._f = []),
+			this._p.slice(),
 			data,
 			code,
 			expected,
@@ -730,7 +402,7 @@ export const failsKey = (
 	if (p !== undefined) {
 		;(ctx as Issues)._.push({
 			code: isMissing ? "required" : code,
-			path: copyPathWith(p, key),
+			path: [...p, key],
 			data: isMissing ? data : value,
 			expected: isMissing ? missing : expected,
 			message: undefined
@@ -746,187 +418,6 @@ export const failsKey = (
 			ctx._e(data, "required", missing)
 		:	ctx._e(value, code, expected)
 	path.pop()
-	return stops
-}
-
-// Each of failsKeyRead, failsKeyIn, failsAtIn and failsVal adds its issue
-// itself only to errors at the root, which is where a speed build's errors
-// find theirs, and calls out of line for the rest: a missing key, text to
-// write, a traversal's path, or errors a key below the root. V8 inlines each
-// into every Apply calling it, so an Apply holds only the path its failures
-// take, and the rest is one call: a failing call's issues cost 1-2% fewer
-// instructions (issues product -1.6%, first product -2.2%)
-
-/**
- * @internal as failsKey, passed the key's value as its caller read it: read
- * here, by a key each caller passes another of, it's a megamorphic load, and
- * where it's undefined an `in` too (~4ns of each a failing key's issue costs).
- * A required site is one whose caller found its key missing
- */
-export const failsKeyRead = (
-	ctx: FailureContext,
-	data: unknown,
-	key: PropertyKey,
-	value: unknown,
-	code: ArkErrorCode,
-	expected?: string,
-	missing?: string
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
-	if (value === undefined || p === undefined || p.length !== 0)
-		return failsKeyReadAt(ctx, data, key, value, code, expected, missing)
-	;(ctx as Issues)._.push({
-		code,
-		path: [key],
-		data: value,
-		expected,
-		message: undefined
-	})
-	return stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-}
-
-// failsKeyRead's failure below the root or in a traversal
-const failsKeyReadAt = (
-	ctx: FailureContext,
-	data: unknown,
-	key: PropertyKey,
-	value: unknown,
-	code: ArkErrorCode,
-	expected: string | undefined,
-	missing = expected
-): boolean | undefined => {
-	const isMissing =
-		value === undefined && (code === "required" || !(key in (data as object)))
-	const p = (ctx as Issues)._p
-	if (p !== undefined) {
-		;(ctx as Issues)._.push({
-			code: isMissing ? "required" : code,
-			path: copyPathWith(p, key),
-			data: isMissing ? data : value,
-			expected: isMissing ? missing : expected,
-			message: undefined
-		})
-		return (
-			stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-		)
-	}
-	const path = (ctx as ContextPath).path!
-	path.push(key)
-	const stops =
-		isMissing ?
-			ctx._e(data, "required", missing)
-		:	ctx._e(value, code, expected)
-	path.pop()
-	return stops
-}
-
-/**
- * @internal as failsKeyRead, at rel below the path its ctx is at, which ends
- * with the key: a speed build writes a nested object's Apply inside its
- * parent's, where each failure's path is a literal of the keys below its
- * data. Its ctx's path is pushed for a traversal, which writes its own
- */
-export const failsKeyIn = (
-	ctx: FailureContext,
-	data: unknown,
-	key: PropertyKey,
-	value: unknown,
-	rel: PropertyKey[],
-	code: ArkErrorCode,
-	expected?: string,
-	missing?: string
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
-	if (value === undefined || p === undefined || p.length !== 0)
-		return failsKeyInAt(ctx, data, key, value, rel, code, expected, missing)
-	;(ctx as Issues)._.push({
-		code,
-		path: rel,
-		data: value,
-		expected,
-		message: undefined
-	})
-	return stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-}
-
-// failsKeyIn's failure below the root or in a traversal
-const failsKeyInAt = (
-	ctx: FailureContext,
-	data: unknown,
-	key: PropertyKey,
-	value: unknown,
-	rel: PropertyKey[],
-	code: ArkErrorCode,
-	expected: string | undefined,
-	missing = expected
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
-	if (p !== undefined) {
-		const isMissing =
-			value === undefined && (code === "required" || !(key in (data as object)))
-		;(ctx as Issues)._.push({
-			code: isMissing ? "required" : code,
-			path: p.length === 0 ? rel : [...p, ...rel],
-			data: isMissing ? data : value,
-			expected: isMissing ? missing : expected,
-			message: undefined
-		})
-		return (
-			stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-		)
-	}
-	const path = (ctx as ContextPath).path!
-	const above = rel.length - 1
-	for (let i = 0; i < above; i++) path.push(rel[i])
-	const stops = failsKeyReadAt(ctx, data, key, value, code, expected, missing)
-	for (let i = 0; i < above; i++) path.pop()
-	return stops
-}
-
-/** @internal as a ctx's _e, at rel below the path it's at: see failsKeyIn */
-export const failsAtIn = (
-	ctx: FailureContext,
-	data: unknown,
-	rel: PropertyKey[],
-	code: ArkErrorCode,
-	expected?: string,
-	message?: string,
-	text?: SiteContext["text"]
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
-	if (p === undefined || p.length !== 0 || text !== undefined)
-		return failsAtInAt(ctx, data, rel, code, expected, message, text)
-	;(ctx as Issues)._.push({ code, path: rel, data, expected, message })
-	return stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-}
-
-// failsAtIn's failure below the root, writing text, or in a traversal
-const failsAtInAt = (
-	ctx: FailureContext,
-	data: unknown,
-	rel: PropertyKey[],
-	code: ArkErrorCode,
-	expected: string | undefined,
-	message: string | undefined,
-	text: SiteContext["text"]
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
-	if (p !== undefined) {
-		return addIssue(
-			(ctx as Issues)._,
-			p.length === 0 ? rel : [...p, ...rel],
-			data,
-			code,
-			expected,
-			message,
-			text,
-			(ctx as Issues)[stopKey]
-		)
-	}
-	const path = (ctx as ContextPath).path!
-	for (let i = 0; i < rel.length; i++) path.push(rel[i])
-	const stops = ctx._e(data, code, expected, message, text)
-	for (let i = 0; i < rel.length; i++) path.pop()
 	return stops
 }
 
@@ -946,27 +437,10 @@ export const failsVal = (
 ): boolean | undefined => {
 	const value = (data as Keyed)[key]
 	const p = (ctx as Issues)._p
-	if (p === undefined || p.length !== 0 || text !== undefined)
-		return failsValAt(ctx, key, value, code, expected, message, text)
-	;(ctx as Issues)._.push({ code, path: [key], data: value, expected, message })
-	return stopsAtFirst === true || ((ctx as Issues)[stopKey] ? true : undefined)
-}
-
-// failsVal's failure below the root, writing text, or in a traversal
-const failsValAt = (
-	ctx: FailureContext,
-	key: PropertyKey,
-	value: unknown,
-	code: ArkErrorCode,
-	expected: string | undefined,
-	message: string | undefined,
-	text: SiteContext["text"]
-): boolean | undefined => {
-	const p = (ctx as Issues)._p
 	if (p !== undefined) {
 		return addIssue(
 			(ctx as Issues)._,
-			copyPathWith(p, key),
+			[...p, key],
 			value,
 			code,
 			expected,
@@ -1021,55 +495,13 @@ export const missingTextOf = (missing: SiteContext | undefined): MissingText =>
 
 // each a class only where a build's flag leaves it, as a bundler keeps a class
 // that extends another, and all it reads, but drops one in a branch it folds.
-// the fields of errors that find their issues once read, as their class and
-// the runtime's firstIssue write them
-interface UnreadFields {
-	_d: unknown
-	_j: unknown
-	_f: ArkIssue[] | undefined
-	_p: PropertyKey[]
-	_1: ArkIssue | undefined
-	[stopKey]: number
-}
-
-// Errors a build writes to find their issues once read (findsOnRead) are
-// passed to firstIssue by a program reading only its first, which stops them
-// at it (their stop flag), adds it to them (as _1) and writes its message.
-// Each written first mid-run deoptimizes every Apply and failure that read
-// the field before (its constness or type changes), and the added _1 every
-// getter of the errors (their shape, left unstable). So each field is written
-// here once, as arktype's runtime does for the errors it builds to wait
-// (unreadClassOf), and only where a program reads the errors its calls return.
-// Called via @__PURE__ so bundles importing only TransformErrors drop Issues
-const seeded = (Ctx: IssuesClass): IssuesClass => {
-	if (findsOnRead && readsCallErrors) {
-		const seed = new Ctx(0, 0, () => true) as Issues & UnreadFields
-		// data and at, each a Smi or not: at is undefined where an Apply's errors
-		// start at no element, but a Smi where they do or it pushes no key
-		seed._d = seed._j = undefined
-		seed._f = []
-		seed._p = []
-		seed[stopKey] = 1
-		const issue: ArkIssue = {
-			code: "domain",
-			path: [],
-			data: 0,
-			expected: "",
-			message: undefined
-		}
-		issue.data = issue.message = ""
-		seed._1 = issue
-	}
-	return Ctx
-}
-
 // Errors read whole, as most programs read theirs, are one class extending
 // none, which is about 25 bytes of a bundle less than one that does: so it
 // writes ReadIssues's members again, each as that one's is, and a build that
 // reads errors whole drops ReadIssues. Each is written once more for errors
 // that find their issues once read, as UnreadIssues is and why
-const Issues: IssuesClass = /* @__PURE__ */ seeded(
-	(readsErrors ?
+const Issues: IssuesClass = (
+	readsErrors ?
 		findsOnRead ?
 			// named apart, as one bundle may hold both and a name is one class's
 			class UnreadArkIssues
@@ -1083,7 +515,7 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 				declare [stopKey]: number
 
 				constructor(data?: unknown, at?: unknown, apply?: CompactApply) {
-					this._p = (at as number) < 0 ? noPath : emptyList()
+					this._p = []
 					this._a = apply
 					this._d = data
 					this._f = undefined
@@ -1096,7 +528,7 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 				}
 
 				_r(): ArkIssue[] {
-					const found = (this._f = emptyList())
+					const found = (this._f = [])
 					if (this._a && (this._a(this._d, this), !found.length))
 						this._e(this._d, "predicate", "valid", "is invalid")
 					return found
@@ -1122,8 +554,8 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 					text?: SiteContext["text"]
 				): true | undefined {
 					return addIssue(
-						this._f ?? (this._f = emptyList()),
-						copyPath(this._p),
+						this._f ?? (this._f = []),
+						this._p.slice(),
 						data,
 						code,
 						expected,
@@ -1198,8 +630,8 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 				declare [stopKey]: number
 
 				constructor() {
-					this._ = emptyList()
-					this._p = emptyList()
+					this._ = []
+					this._p = []
 					this[stopKey] = 0
 				}
 
@@ -1224,7 +656,7 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 				): true | undefined {
 					return addIssue(
 						this._,
-						copyPath(this._p),
+						this._p.slice(),
 						data,
 						code,
 						expected,
@@ -1309,7 +741,6 @@ const Issues: IssuesClass = /* @__PURE__ */ seeded(
 		}
 	: findsOnRead ? UnreadIssues
 	: ReadIssues) as never
-)
 
 /**
  * @internal an errors class: built with nothing, or as a traversal is, with
@@ -1561,8 +992,6 @@ export const pathOf = (issue: {
 }): string => {
 	const p = issue.path
 	if (!p.length) return ""
-	const node = pathNodeOf(p)
-	if (node) return node.s
 	let path = segOf(p[0], false)
 	for (let i = 1; i < p.length; i++) path += segOf(p[i], true)
 	return path

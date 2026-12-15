@@ -648,7 +648,7 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 			} else if (v === true) caseResult = "true"
 			else if (js.trav !== "Apply") {
 				const isInlinableBranch =
-					js.directKeyApply &&
+					!js.shortest &&
 					!fallback &&
 					v.is("intersection") &&
 					!v.basis &&

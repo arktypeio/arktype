@@ -1,5 +1,9 @@
 # @ark/aot
 
+## 3.0.9
+
+- Reverted speed-mode (`fastest`, the default build) error-path codegen and runtime caches (`fastApply`, `FastUnread`/`FastFirstIssues`, `unreadFailOf`, 5-deep nested Apply inlining, `directKeyApply`/`checksKeysAllowsFirst`, `readsCallErrors`, and the `summaryLines`/`pathNode` cache tree in `issues.ts`) while keeping all valid-path speedups, cold-start improvements, and `preset: "smallest"` wins. Cuts default (`fastest`) app bundle sizes by 40–64% gzipped (50% geomean; 46–75% minified) and recovers cold-start latency (-37%, 1.39 ms → 0.88 ms) with no regression in valid-path speed.
+
 ## 3.0.8
 
 - Restored speed + lazy (`optimize: "speed"`, `lazy: true`) as the default precompile build (keeping `preset: "fastest"` as an alias of the default and `preset: "smallest"` for frontend bundles) and restored the automatic browser size-estimate fallback and warning when `optimize` is unset.

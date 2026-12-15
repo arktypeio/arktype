@@ -596,8 +596,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 		if (!predicates) {
 			const sequence = this.inlinedSequence
 			if (sequence) sequence.compile(js)
-			else if (js.directKeyApply && structure && !structure.sharesTfs)
-				structure.compileDirectApply(js)
 			else js.return(js.inv(structure!))
 			return
 		}

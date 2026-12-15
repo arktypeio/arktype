@@ -2621,7 +2621,6 @@ const passedToErrors = new Map([
 
 const passedToFailing = new Map([
 	["failsKey", ["ctx", "data", "key"]],
-	["failsKeyRead", ["ctx", "data", "key", "value"]],
 	["failsVal", ["ctx", "data", "key"]],
 	["failsWith", ["ctx", "data"]],
 	["failsKeyWith", ["ctx", "data", "key"]],

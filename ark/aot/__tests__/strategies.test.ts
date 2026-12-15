@@ -216,7 +216,7 @@ contextualize(function (this: Mocha.Suite) {
 			).snap([
 				"amount for size, named by own",
 				"amount for speed, named by speed",
-				"id and amount for speed, named by speed"
+				"id for speed, named by speed"
 			])
 		})
 
@@ -417,7 +417,7 @@ export const Order = type({ id: "string", total: Money })
 			attest(unitsOf(marked, {})).snap([
 				"amount for size, named by size",
 				"amount for speed, named by own",
-				"id and amount for speed, named by own"
+				"id for speed, named by own"
 			])
 			attest(chosenIn(marked, {})).snap([
 				"smallest by // @ark-strategy smallest",
@@ -536,6 +536,8 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 			})
 			attest(writtenIn(js)).snap([
 				"speed: intersection",
+				"speed: intersection",
+				"speed: intersection",
 				"speed: create",
 				"own: validators"
 			])
@@ -565,30 +567,30 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 	})
 
 	describe("validators larger than arktype", () => {
-		// two modules of 48 Types of 48 keys, each a range no other is: compiled,
+		// two modules of 64 Types of 48 keys, each a range no other is: compiled,
 		// either outweighs arktype
 		const ranges = (name: string, from: number) =>
 			`import { type } from "arktype"\n\n${Array.from(
-				{ length: 48 },
+				{ length: 64 },
 				(_, i) =>
 					`const ${name}${i} = type({ ${Array.from({ length: 48 }, (_, j) => `${name}${j}: "number < ${from + i * 48 + j}"`).join(", ")} })`
 			).join(
 				"\n"
-			)}\n\nconsole.log(${Array.from({ length: 48 }, (_, i) => `${name}${i}({})`).join(", ")})\n`
+			)}\n\nconsole.log(${Array.from({ length: 64 }, (_, i) => `${name}${i}({})`).join(", ")})\n`
 		const files = {
 			"/hot.ts": ranges("hot", 1),
-			"/cold.ts": ranges("cold", 1 + 48 * 48),
+			"/cold.ts": ranges("cold", 1 + 64 * 48),
 			"/main.ts": `import "./hot.ts"\nimport "./cold.ts"\n`
 		}
 		const timesOf = async (opts: PrecompileOptions) =>
 			(await scanned(files, opts)).timesArktype?.toFixed(1)
 
 		it("weighs only those no key or marker chose a strategy for", async () => {
-			attest(await timesOf({})).snap("3.4")
+			attest(await timesOf({})).snap("2.3")
 			// those of cold.ts: as each module wrote them where one function
 			// declares hot.ts's too, and as that function does where it doesn't
-			attest(await timesOf({ schemas: { "hot.ts": "fastest" } })).snap("1.7")
-			attest(await timesOf({ schemas: { "hot.ts": "smallest" } })).snap("1.7")
+			attest(await timesOf({ schemas: { "hot.ts": "fastest" } })).snap("1.8")
+			attest(await timesOf({ schemas: { "hot.ts": "smallest" } })).snap("1.2")
 			attest(
 				await timesOf({
 					schemas: { "hot.ts": "fastest", "cold.ts": "smallest" }
@@ -606,7 +608,7 @@ export const Cold = type({ amount: "number > 0", currency: "string == 3" })
 			const schemas = { "hot.ts": "fastest" }
 			const [warnings, js] = await bundled(root, { schemas })
 			attest(warnings).snap([
-				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.7 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.8 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 			])
 			const [setWarnings, setJs] = await bundled(root, {
 				optimize: "size",

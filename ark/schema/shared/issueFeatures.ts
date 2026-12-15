@@ -61,13 +61,6 @@ export const readsSummary: boolean = true
 /** an errors object read other than by its issues or summary: thrown, printed or passed on */
 export const readsErrors: boolean = true
 
-/**
- * errors a validator's call returns, which a program may read as often as it
- * validates: not only those an assert throws, whose Error costs more to
- * construct than any way of writing their paths and summary
- */
-export const readsCallErrors: boolean = true
-
 /** a validator holding its expression, which printing one reads: no issue's, but found by a build and written as they are */
 export const holdsExpression: boolean = true
 

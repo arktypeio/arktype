@@ -23,8 +23,6 @@ import type { MinLengthNode } from "../refinements/minLength.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
 import {
-	isDecidedByAllows,
-	isRefinedBasis,
 	isRefinedPattern,
 	isSingleReadCond,
 	type NodeCompiler
@@ -42,7 +40,6 @@ import { copyOf } from "../shared/transform.ts"
 import {
 	applyValue,
 	computeDefaultValueMorph,
-	rejects,
 	transform,
 	travKey,
 	type AliasDepth,
@@ -455,84 +452,27 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		// (e.g. inside a union branch) so we don't traverse an element whose
 		// basis has already failed - see
 		// https://github.com/arktypeio/arktype/issues/1458
-		if (js.trav === "Apply" && js.directKeyApply) {
-			const declaresPath = js.mark
-			js.const("_p", "ctx._p ?? ctx.path")
-			this.jsElements(js, (keyExpr, node) =>
-				this.jsDirectApplyElement(js, keyExpr, node)
-			)
-			js.dropUnreadPath(declaresPath)
-		} else {
-			let elVarIdx = 0
-			this.jsElements(js, (keyExpr, node) => {
-				if (
-					js.trav === "Allows" &&
-					!js.shortest &&
-					!isRefinedPattern(node) &&
-					!node.allowsCtx &&
-					!node.hasAlias
-				) {
-					const elVar = `_e${elVarIdx++}`
-					const allowsCond = node.jsAllowsCond?.(js, elVar)
-					if (allowsCond !== undefined) {
-						return js
-							.const(elVar, `data[${keyExpr}]`)
-							.if(`!(${allowsCond})`, () => js.return(false))
-					}
+		let elVarIdx = 0
+		this.jsElements(js, (keyExpr, node) => {
+			if (
+				js.trav === "Allows" &&
+				!js.shortest &&
+				!isRefinedPattern(node) &&
+				!node.allowsCtx &&
+				!node.hasAlias
+			) {
+				const elVar = `_e${elVarIdx++}`
+				const allowsCond = node.jsAllowsCond?.(js, elVar)
+				if (allowsCond !== undefined) {
+					return js
+						.const(elVar, `data[${keyExpr}]`)
+						.if(`!(${allowsCond})`, () => js.return(false))
 				}
-				return js.travKey(keyExpr, `data[${keyExpr}]`, node)
-			})
-		}
+			}
+			return js.travKey(keyExpr, `data[${keyExpr}]`, node)
+		})
 
 		js.return(true)
-	}
-
-	private jsDirectApplyElement(
-		js: NodeCompiler,
-		keyExpr: string,
-		node: BaseRoot
-	): NodeCompiler {
-		const valExpr = `data[${keyExpr}]`
-		if (
-			node.hasMorph ||
-			node.hasAlias ||
-			(node.tfs && node.allowsCtx && node.checksCtx)
-		)
-			return js.travKey(keyExpr, valExpr, node)
-		const checksAllowsFirst =
-			node.tfs ||
-			((js.loopDepth > 0 ||
-				(js.checksKeysAllowsFirst && !node.is("union")) ||
-				(node.is("union") && !node.discriminant)) &&
-				isDecidedByAllows(node))
-		const cond =
-			node.is("union") && !checksAllowsFirst ?
-				undefined
-			:	node.jsCond?.(js, valExpr)
-		if (cond !== undefined && !node.is("union"))
-			return js.travKey(keyExpr, valExpr, node)
-		if (checksAllowsFirst && isRefinedBasis(node))
-			return js.travKey(keyExpr, valExpr, node)
-		const apply = js.traversal(node, "Apply")
-		const runApply = (arg: string) =>
-			js
-				.line(js.pushPath(keyExpr))
-				.if(`!${apply}(${arg}, ctx)`, () => js.line(js.popPath()).return(false))
-				.line(js.popPath())
-		const elem = `_e${js.loopDepth}`
-		// an element whose Apply a speed build writes inside this one is
-		// applied there, where its failures write their paths as literals
-		const mark = js.mark
-		if (js.const(elem, valExpr).inlineApply(node, elem, keyExpr)) return js
-		js.cut(mark)
-		if (!checksAllowsFirst) return runApply(valExpr)
-		js.const(elem, valExpr)
-		const guard =
-			isRefinedPattern(node) ?
-				`${js.ref(rejects)}(${js.traversal(node, "Allows")}, ${elem})`
-			: cond === undefined ? `!${js.allows(node, elem)}`
-			: `!(${node.jsCond!(js, elem)})`
-		return js.if(guard, () => runApply(elem))
 	}
 
 	private jsTf(js: NodeCompiler): void {

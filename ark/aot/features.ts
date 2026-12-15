@@ -40,7 +40,6 @@ const featureNames = Object.keys({
 	readsIssues: 1,
 	readsSummary: 1,
 	readsErrors: 1,
-	readsCallErrors: 1,
 	holdsExpression: 1,
 	namesTraversalError: 1,
 	mayDefineTraversalError: 1,
