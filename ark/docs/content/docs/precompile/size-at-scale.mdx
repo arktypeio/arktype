@@ -6,7 +6,7 @@ description: What each Type adds to a bundle, dynamic and precompiled, and where
 A bundle pays for validation twice: once for the library, and again for each Type. ArkType's two modes split that differently.
 
 - **Dynamic** arktype ships its parser and compiler, a fixed cost, and each Type adds only its definition.
-- **Precompiled**, neither ships, so the fixed cost is small, and each Type adds its validator: what shared checkers read by default, as [`preset: "smallest"`](/docs/precompile/options#presets) also sets, or with [`preset: "fastest"`](/docs/precompile/options#choosing-fastest), checks compiled for it.
+- **Precompiled**, neither ships, so the fixed cost is small, and each Type adds its validator: checks compiled for it by default, or with [`preset: "smallest"`](/docs/precompile/options#choosing-smallest), what shared checkers read.
 
 So which is smaller depends on how many Types a bundle holds, and on what they hold. This page measures both, with Valibot and Zod beside them, from <SizeScaleText id="range" />.
 
@@ -49,7 +49,7 @@ const Contact = type({
 
 <SizeScaleParagraph id="layout" />
 
-`"smallest"` here is what a build with nothing set writes, and `"fastest"` the [compiled build](/docs/precompile/options#choosing-fastest) a server or a hot path chooses.
+The default build here is the compiled one a server gets. Building for a browser, it [writes its validators for size](/docs/precompile/options#choosing-smallest) once they'd outweigh arktype.
 
 [Benchmarks](/docs/precompile/benchmarks#rerun-them) has how to rerun every number on this page.
 
@@ -121,11 +121,11 @@ On forms:
 
 ## Which to choose
 
-Precompile a bundle a browser loads, [for size](/docs/precompile/options#choosing-fastest), as by default, once it holds more than a handful of Types. <SizeScaleText id="smallestUntil" /> What it saves is arktype's fixed cost, which a page pays before it validates anything.
+Precompile a bundle a browser loads, with [`"smallest"`](/docs/precompile/options#choosing-smallest) once it holds more than a handful of Types. <SizeScaleText id="smallestUntil" /> What it saves is arktype's fixed cost, which a page pays before it validates anything.
 
 <SizeScaleParagraph id="outgrown" />
 
-Choose `"fastest"` for a server and for validation on a hot path, where each validator's own compiled code is [what makes it fast](/docs/precompile#speed-and-size). <SizeScaleText id="defaultUntil" /> A bundle with both kinds of Type [chooses for each definition](/docs/precompile/options#strategies-and-schemas).
+Keep the default build for a server and for validation on a hot path, where each validator's own compiled code is [what makes it fast](/docs/precompile#speed-and-size). <SizeScaleText id="defaultUntil" /> A bundle with both kinds of Type [chooses for each definition](/docs/precompile/options#strategies-and-schemas).
 
 What a Type holds moves these counts more than how many there are. <SizeScaleText id="costRatios" /> If bytes are all you're choosing by, compare the rows nearest your app above.
 

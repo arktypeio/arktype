@@ -56,7 +56,7 @@ export const createPrecompiler = (
 	// a key matching no file would choose for nothing. Read here, where a
 	// build first asks of a module, as only then is cwd the bundler's root
 	if (opts?.runtime !== "arktype")
-		new SchemaStrategies(opts ?? {}, "size", cwd).checkFiles()
+		new SchemaStrategies(opts ?? {}, "speed", cwd).checkFiles()
 	return new Precompiler(createNodeHost(opts), {
 		...opts,
 		cwd,

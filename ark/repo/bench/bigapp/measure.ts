@@ -224,7 +224,7 @@ for (const types of scaleOn ? scaleSizes : []) {
 			library: "precompiled",
 			entry: arktype.entry,
 			cwd: arktype.dir,
-			precompiled: { preset: "fastest" }
+			precompiled: {}
 		})
 		await addBuilt({
 			...common,
@@ -272,7 +272,7 @@ for (const types of scaleOn ? scaleSizes : []) {
 				library: "precompiled",
 				entry: arktype.entry,
 				cwd: arktype.dir,
-				precompiled: { preset: "fastest" }
+				precompiled: {}
 			})
 			await addBuilt({
 				...through,
@@ -351,14 +351,7 @@ if (nextOn) {
 			return dir
 		}
 		const arktype = appOf("arktype")
-		addNext(
-			group,
-			"precompiled",
-			arktype,
-			"index",
-			{ preset: "fastest" },
-			handlers
-		)
+		addNext(group, "precompiled", arktype, "index", {}, handlers)
 		addNext(
 			group,
 			"smallest",

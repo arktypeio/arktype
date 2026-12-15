@@ -95,12 +95,6 @@ const install = () => {
 			pnpm: { overrides, onlyBuiltDependencies: ["esbuild"] }
 		})
 	)
-	// each plugin builds with the "fastest" preset, the default build these
-	// were first timed with
-	writeFileSync(
-		join(workDir, "ark.json"),
-		JSON.stringify({ precompile: { preset: "fastest" } })
-	)
 	execSync("pnpm i --ignore-workspace --prefer-offline", {
 		cwd: workDir,
 		stdio: "inherit"

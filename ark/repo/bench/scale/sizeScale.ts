@@ -1,8 +1,7 @@
 // The measurements behind the docs' "Bundle size at scale"
 // (ark/docs/content/docs/precompile/size-at-scale.mdx): the whole bundle of a
 // synthetic app as its schemas grow from 1 to 5,000, in raw minified, gzip and
-// brotli bytes, for ArkType precompiled with preset: "fastest" (stored as
-// "default", the default build when first measured) and with
+// brotli bytes, for ArkType precompiled with the default options and with
 // preset: "smallest", ArkType creating its Types at runtime, Valibot, Zod and
 // Zod Mini.
 //

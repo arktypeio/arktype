@@ -1,5 +1,9 @@
 # arktype
 
+## 3.0.8
+
+- Lockstep release with `@ark/aot@3.0.8`, restoring speed + lazy as the default precompile build (with `preset: "smallest"` recommended for frontend bundles) and fixing multi-property creator unwrapping in `optimize: "size"` bundles.
+
 ## 3.0.7
 
 ### Standalone & runtime performance

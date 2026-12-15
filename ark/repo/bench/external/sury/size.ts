@@ -96,8 +96,7 @@ const sizeOf = async (
 		alias: { sury: join(sury, "packages/sury/index.mjs") },
 		logLevel: "error",
 		...(production && { conditions: ["production"] }),
-		plugins:
-			precompiled ? [precompile.esbuild({ cwd: here, preset: "fastest" })] : []
+		plugins: precompiled ? [precompile.esbuild({ cwd: here })] : []
 	})
 	const contents = outputFiles[0].contents
 	const { p } = await import(

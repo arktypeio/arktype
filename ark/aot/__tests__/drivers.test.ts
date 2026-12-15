@@ -492,10 +492,7 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 				},
 				tempPath("readsNodesNode")
 			)
-			// an island's errors are type.errors only where they're written for speed
-			attest(
-				node(["main.ts"], { optimizeErrors: "speed" }, root).stdout
-			).equals("true false\n")
+			attest(node(["main.ts"], {}, root).stdout).equals("true false\n")
 		})
 
 		it("a workspace package configured with dependencies arktype under Node", () => {
@@ -526,11 +523,8 @@ console.log(Dyn.allows({ a: "x" }), Dyn.allows({ a: 1 }))
 				"junction"
 			)
 			attest(
-				node(
-					["main.ts"],
-					{ dependencies: { "@acme/dep": "arktype" }, optimizeErrors: "speed" },
-					root
-				).stdout
+				node(["main.ts"], { dependencies: { "@acme/dep": "arktype" } }, root)
+					.stdout
 			).equals("true false\n")
 		})
 
@@ -555,8 +549,7 @@ console.log(T({ a: { b: 1 } }).toString())
 				},
 				tempPath("pipesToIsland")
 			)
-			attest(node(["main.ts"], { optimizeErrors: "speed" }, root).stdout)
-				.snap(`a.b must be a string
+			attest(node(["main.ts"], {}, root).stdout).snap(`a.b must be a string
 `)
 		})
 
@@ -879,15 +872,12 @@ e must be an address
 ${Array.from({ length: 200 }, (_, i) => `export const T${i} = type({ id: "string", f${i}: "number" })`).join("\n")}
 `
 			})
-			// created at their first call where they're compiled to check fastest
-			const fastest = { preset: "fastest" } as const
-			const production = load(dir, "main.ts", fastest, "production").out
+			const production = load(dir, "main.ts", {}, "production").out
 			attest(production).equals(
-				load(dir, "main.ts", { ...fastest, defers: true }, "production").out
+				load(dir, "main.ts", { defers: true }, "production").out
 			)
 			attest(
-				production ===
-					load(dir, "main.ts", { ...fastest, defers: false }, "production").out
+				production === load(dir, "main.ts", { defers: false }, "production").out
 			).equals(false)
 		})
 
@@ -1152,14 +1142,8 @@ console.log(Value, note, load, await import("#shared/lazy"))
 					},
 					readFileSync(runtimeShim, "utf8")
 				)
-			attest(shimOf({})).snap('export * from "../type/schemaRuntimeLean.ts"\n')
-			attest(shimOf({ preset: "fastest" })).snap(
-				'export * from "../type/schemaRuntime.ts"\n'
-			)
+			attest(shimOf({})).snap('export * from "../type/schemaRuntime.ts"\n')
 			attest(shimOf({ errors: "none" })).snap(
-				'export * from "../type/schemaRuntimeNoneLean.ts"\n'
-			)
-			attest(shimOf({ errors: "none", preset: "fastest" })).snap(
 				'export * from "../type/schemaRuntimeNone.ts"\n'
 			)
 			attest(shimOf({ optimize: "size" })).snap(

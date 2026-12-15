@@ -27,7 +27,7 @@ const another = /^\s*(?:export\s+)?(?:const|let|var|function|import)\b/m
 
 const oneDeclaration = "This file is one declaration: const Shape = type(…)"
 
-/** a check as optimize: "speed" writes it, where other checks are in scope beside it */
+/** a check as the default build writes it, where other checks are in scope beside it */
 const check = /^const (\w+)Allows = function \(data, ctx\) {[\S\s]*?\n }$/gm
 
 /**

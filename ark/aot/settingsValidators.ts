@@ -1828,7 +1828,7 @@ export const precompileJsonSchema = {
 		lazy: {
 			type: "boolean",
 			description:
-				"Create validators lazily on first read instead of eagerly at module load (default false, true under optimize: 'speed')"
+				"Create validators lazily on first read instead of eagerly at module load (default true, false under 'smallest')"
 		},
 		members: {
 			type: "object",
@@ -1900,7 +1900,7 @@ export const precompileJsonSchema = {
 			type: "string",
 			enum: ["size", "speed"],
 			description:
-				"Optimize generated validators for 'size' (default, shared runtime checkers) or 'speed' (compiled per Type)"
+				"Optimize generated validators for 'speed' (default, compiled per Type) or 'size' (shared runtime checkers)"
 		},
 		optimizeErrors: {
 			type: "string",
@@ -1912,7 +1912,7 @@ export const precompileJsonSchema = {
 			type: "string",
 			enum: ["fastest", "introspectable", "smallest"],
 			description:
-				"Named preset of defaults: 'fastest' compiles each validator for speed, created at its first call; 'smallest' is the default, sizes validators down and creates each as its module loads; 'introspectable' keeps all introspection members"
+				"Named preset of defaults: 'fastest' is the default, compiles each validator for speed; 'smallest' minimizes bundle size for frontend apps; 'introspectable' keeps all introspection members"
 		},
 		prune: {
 			type: "boolean",

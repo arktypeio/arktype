@@ -103,7 +103,7 @@ export const ntwineArms = (dir: string) => {
 		arktype: {
 			entry: join(dir, "index.ts"),
 			cwd: dir,
-			precompiled: { config: "./ark-config.ts", preset: "fastest" as const }
+			precompiled: { config: "./ark-config.ts" }
 		},
 		// written to zod 3, and runs unchanged on the zod this repo's benches use
 		zod: {

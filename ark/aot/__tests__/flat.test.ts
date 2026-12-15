@@ -67,8 +67,6 @@ export const Later = type("number")
 	tempPath("flat")
 )
 
-// every case here was written for the flat function speed and lazy creation
-// write, so each bundle pins them unless its options override them
 const bundle = async (
 	opts: PrecompileUnpluginOptions = {},
 	{ plugins = [], ...options }: BuildOptions = {}
@@ -80,10 +78,7 @@ const bundle = async (
 		format: "esm",
 		conditions,
 		logLevel: "silent",
-		plugins: [
-			precompile.esbuild({ conditions, preset: "fastest", ...opts }),
-			...plugins
-		],
+		plugins: [precompile.esbuild({ conditions, ...opts }), ...plugins],
 		...options
 	})
 	return outputFiles!.map(file => file.text)
@@ -110,7 +105,7 @@ const viteBundle = async (
 			logLevel: "silent",
 			plugins: [
 				...plugins,
-				precompile.vite({ conditions: ["ark-ts"], preset: "fastest", ...opts })
+				precompile.vite({ conditions: ["ark-ts"], ...opts })
 			],
 			resolve: { conditions: ["ark-ts", ...defaultClientConditions] },
 			build: {
@@ -167,7 +162,7 @@ console.log(JSON.stringify(Long({ name: "a".repeat(11) })))
 			platform: "node",
 			conditions,
 			absWorkingDir: root,
-			plugins: [precompile.esbuild({ cwd: root, preset: "fastest" })]
+			plugins: [precompile.esbuild({ cwd: root })]
 		})
 		const js = outputFiles[0].text
 		attest(run(js))
@@ -556,10 +551,7 @@ console.log(User.allows({ name: "Ada" }), User.assert({ name: "Ada" }))
 			format: "esm",
 			conditions,
 			logLevel: "silent",
-			plugins: [
-				loader,
-				precompile.esbuild({ conditions, cwd: root, preset: "fastest" })
-			]
+			plugins: [loader, precompile.esbuild({ conditions, cwd: root })]
 		}).catch((e: { errors: { text: string }[] }) => e)
 		attest("errors" in result && result.errors.map(error => error.text)).equals(
 			[writeUnscannedFlatMessage("main.ts")]
@@ -587,7 +579,7 @@ console.log(User.allows({ name: "Ada" }), User.assert({ name: "Ada" }))
 			format: "esm",
 			conditions,
 			logLevel: "silent",
-			plugins: [precompile.esbuild({ conditions, preset: "fastest" })]
+			plugins: [precompile.esbuild({ conditions })]
 		})
 		attest(outputFiles.some(file => factoryParam.test(file.text))).equals(false)
 		mkdirSync(outdir, { recursive: true })
@@ -914,10 +906,7 @@ export { unit }
 				format: "esm",
 				conditions,
 				logLevel: "silent",
-				plugins: [
-					swapping(to),
-					precompile.esbuild({ conditions, cwd: files, preset: "fastest" })
-				]
+				plugins: [swapping(to), precompile.esbuild({ conditions, cwd: files })]
 			}).catch((e: { errors: { text: string }[] }) => e)
 
 		it("fails where its validators would read a copy of a unit", async () => {

@@ -1,6 +1,5 @@
 // bundles arktype.ts into out/dynamic.mjs and, precompiled as a production
-// build with the "fastest" preset, the default build when first measured,
-// out/b1.mjs, resolving schema-benchmarks'
+// build with the default options, out/b1.mjs, resolving schema-benchmarks'
 // workspace imports to its sources; child.ts runs them
 // SB=<schema-benchmarks clone> SB_MODULES=<its dependencies> node sb/bundle.ts
 import { precompile } from "@ark/aot/unplugin"
@@ -57,7 +56,7 @@ await build({
 
 for (const [name, options] of [
 	["dynamic", undefined],
-	["b1", { preset: "fastest" }]
+	["b1", {}]
 ] as const) {
 	await build({
 		entryPoints: [join(here, "arktype.ts")],

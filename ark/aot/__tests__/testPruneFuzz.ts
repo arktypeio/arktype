@@ -492,10 +492,10 @@ interface App {
 const presets: PrecompileUnpluginOptions[] = [
 	{},
 	{},
-	{ preset: "fastest" },
+	{ preset: "smallest" },
 	{ errors: "none" },
-	{ optimize: "speed", lazy: false },
-	{ lazy: true },
+	{ lazy: false },
+	{ optimize: "size" },
 	{ inline: true },
 	{ freeze: false },
 	{ members: { meta: false } },

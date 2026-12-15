@@ -238,7 +238,7 @@ export const check = (
 		if (precompilerOptions.runtime !== "arktype") {
 			const definitionless = new SchemaStrategies(
 				precompilerOptions,
-				"size",
+				"speed",
 				realPathOf(cwd)
 			).definitionlessIn(new Set(files.map(realPathOf)), choosing)
 			report.lines.push(...definitionless)

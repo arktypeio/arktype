@@ -20,7 +20,7 @@ The ESLint rule reports the same errors as code is written: add `configs.recomme
 }
 ```
 
-With nothing set, validators and their errors are written for size, as calls to small checkers they share, and each is created as its module loads. For a server or validation on a hot path, set `"preset": "fastest"`, which compiles each validator for speed and creates it at its first call. A `// @ark-runtime` island or a dependency run on arktype returns arktype's errors, which errors written for size can't be among, so a build with either sets `"optimizeErrors": "speed"` (or `"preset": "fastest"`).
+With nothing set, `@ark/aot` compiles each validator for speed and creates it at its first call (`"preset": "fastest"` is an alias for the default). For frontend apps where bundle size matters most, set `"preset": "smallest"` in `ark.json` (`optimize: "size"`, `lazy: false`). Note that a `// @ark-runtime` island or a dependency run on `arktype` requires `"optimizeErrors": "speed"` (the default).
 
 ### Bundlers
 
@@ -163,7 +163,6 @@ Each build error names the file, line and column, then why, then the fix on its 
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `` `limit` is a parameter of makeField ...; its value is known only at runtime ``             | call the helper where that value is known, with it; see the table above                                                                                                             |
 | `` `shape` is a parameter of createFinalSchema ..., which nothing calls by name; ... ``       | mark the definition `// @ark-runtime`: only arktype sees what the caller, like a library, passes it                                                                                 |
-| `a runtime island returns arktype's errors, which aren't instances of type.errors ...`        | set `"optimizeErrors": "speed"` (or `"preset": "fastest"`) in `ark.json`                                                                                                            |
 | `T.or reads or, which a standalone validator lacks`                                           | compose inside a definition, make the helper one expression, or consts, `if`s that return and a final `return`, or make it a Generic                                                |
 | `` `text` (...) is not a static helper: it runs `let ...` ... ``                              | rewrite the helper's body as one expression, or consts, `if`s that return and a final `return`                                                                                      |
 | `` `Base` has a narrow that `.merge()` drops `` (warning, `dropped-narrow`)                   | derive from the base properties and apply `.narrow()` to the result, add `// @ark-allow-drop-narrow` (or `/* @ark-allow-drop-narrow */`) if intended, or set `droppedNarrow: false` |

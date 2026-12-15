@@ -1,5 +1,5 @@
-// the "smallest" preset (b2) on moltar's four cases, beside the "fastest"
-// preset (b1) and moltar's own Valibot and Zod cases (cases/valibot.ts and
+// the "smallest" preset (b2) on moltar's four cases, beside the default build
+// (b1) and moltar's own Valibot and Zod cases (cases/valibot.ts and
 // cases/zod.ts at 499f3fb) on ark/repo's Valibot and Zod 4. Each process runs
 // cjs/child.ts's call shape on moltar's data without a clone of moltar's.
 // After build.ts, write the arms count.ts reads, then count them:

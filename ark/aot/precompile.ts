@@ -364,7 +364,7 @@ import {
 	writeUnitTable,
 	writeValidators
 } from "./output.ts"
-import { programSizesOf } from "./runtimeSize.ts"
+import { programSizesOf, validatorsToArktypeOf } from "./runtimeSize.ts"
 import {
 	combinesChecks,
 	shapesPayIn,
@@ -582,6 +582,9 @@ export interface PrecompiledModule extends ModuleAnalysis {
 	modules: Record<string, string>
 	// what its validators' issues may hold, where it writes any
 	issues?: IssueFeatures | undefined
+	// each local it reads a validator by whose strategy a key or marker chose,
+	// which a build weighing what its own options write leaves out
+	chosen?: string[] | undefined
 	// the helpers it exports whose calls the build folds, which only a precompiled module can call
 	foldedHelpers: string[]
 }
@@ -807,6 +810,7 @@ export class Precompiler {
 	private standalone: StandaloneOptions
 	// whether nothing chose what its validators are compiled for, so a program
 	// they leave larger than arktype would is one to say so of
+	private optimizeUnset: boolean
 	// what its options choose for each definition, beside what a marker does
 	private strategies: SchemaStrategies
 	private declarationsByModule = new WeakMap<SourceModule, NamedDeclaration[]>()
@@ -902,21 +906,25 @@ export class Precompiler {
 		this.errors = opts.errors
 		this.variant = runtimeVariantOf(opts)
 		this.mutatesInput = opts.mutatesInput
-		const optimize = opts.optimize ?? "size"
 		this.standalone = {
 			members: this.members,
 			errors: this.errors,
 			freeze: opts.freeze !== false,
-			lazy: opts.lazy ?? optimize === "speed",
+			lazy: opts.lazy !== false,
 			checks,
 			mutatesInput: this.mutatesInput,
-			optimize,
+			optimize: opts.optimize ?? "speed",
 			defersIssues: true,
 			jsonInput: opts.jsonInput,
 			bakedLimit: opts.bakedLimit,
 			esm: opts.esm
 		}
-		this.strategies = new SchemaStrategies(opts, optimize, opts.cwd)
+		this.optimizeUnset = opts.optimize === undefined
+		this.strategies = new SchemaStrategies(
+			opts,
+			this.standalone.optimize!,
+			opts.cwd
+		)
 		this.lackedMembers = new Set(
 			defaultMembers.flatMap(member =>
 				this.members[member] !== false ? []
@@ -1317,6 +1325,17 @@ export class Precompiler {
 			}
 		}
 		if (canPrune) unwrapSingleValidatorPrototype(written)
+		// one function declares the units of each validator it flattens, those a
+		// key or marker chose with the rest, which are told apart only as written
+		// before it: the rest weigh no more than either, so the lesser is theirs
+		const unflattened =
+			(
+				flattens &&
+				this.optimizeUnset &&
+				Object.values(written).some(module => module.chosen)
+			) ?
+				{ ...written }
+			:	undefined
 		usage.flat =
 			flattens ?
 				this.flattenWritten(written, plan.sources, program, runtimes)
@@ -1324,6 +1343,15 @@ export class Precompiler {
 		usage.written = written
 		const issues = this.issuesOf(program, written, used, !!usage.stopsAtFirst)
 		usage.issues = issues
+		const timesArktype =
+			this.optimizeUnset ?
+				Math.min(
+					validatorsToArktypeOf(written, new Set(usage.flat?.replaced)),
+					unflattened && usage.flat ?
+						validatorsToArktypeOf(unflattened, new Set())
+					:	Infinity
+				)
+			:	0
 		return {
 			dropped,
 			linked,
@@ -1344,6 +1372,7 @@ export class Precompiler {
 				narrowsIssues(issues),
 			unpruned,
 			lost: readings.lost.length ? writeLostMessage(readings.lost) : undefined,
+			timesArktype: timesArktype > 1 ? timesArktype : undefined,
 			baked: readings.decisions,
 			issues
 		}
@@ -3463,8 +3492,9 @@ export class Precompiler {
 		const imports: Record<string, Record<string, string>> = {}
 		let issues: IssueFeatures | undefined
 		let inputImports = ""
+		let chosen: string[] = []
 		if (this.mode === "standalone") {
-			;[issues, inputImports] = this.writeStandalone(
+			;[issues, inputImports, chosen] = this.writeStandalone(
 				module,
 				sites,
 				s,
@@ -3494,6 +3524,7 @@ export class Precompiler {
 			diagnostics,
 			modules: this.inline ? {} : modules,
 			issues,
+			...(chosen.length && { chosen }),
 			foldedHelpers:
 				this.mode === "standalone" ?
 					this.foldedHelpersOf(module).map(([name]) => name)
@@ -3578,8 +3609,8 @@ export class Precompiler {
 		imports: Record<string, Record<string, string>>,
 		diagnostics: Diagnostic[],
 		reads: ProgramReads
-	): [issues: IssueFeatures, inputImports: string] {
-		const [inputImports, written, folded, kept] = this.foldSites(
+	): [issues: IssueFeatures, inputImports: string, chosen: string[]] {
+		const [inputImports, written, chosen, folded, kept] = this.foldSites(
 			module,
 			sites,
 			s,
@@ -3607,7 +3638,8 @@ export class Precompiler {
 							.map(name => `${formatImportName(name)} as ${locals[name]}`)
 							.join(", ")} } from ${JSON.stringify(specifier)}`
 				)
-				.join("")
+				.join(""),
+			chosen
 		]
 	}
 
@@ -4264,6 +4296,9 @@ export class Precompiler {
 	): [
 		inputImports: Record<string, Record<string, string>>,
 		issues: IssueFeatures,
+		// each local a site reads a validator by that a key or marker chose
+		// the strategy of
+		chosen: string[],
 		folded: Span[],
 		kept: Span[]
 	] {
@@ -4319,9 +4354,22 @@ export class Precompiler {
 		const unwritten = foldingOf({ validators: noValidators, strategy: "" })
 		const foldingNamed = (name: string) =>
 			foldings[written.findIndex(({ names }) => names.has(name))] ?? unwritten
+		const choosesHere = this.choosesIn(module)
+		// each local a site whose strategy was chosen reads, and each another does
+		const chosen = new Set<string>()
+		const unchosen = new Set<string>()
 		for (const [site, name] of namesBySite) {
-			this.foldSite(site, name, factoriesBySite.get(site), foldingNamed(name))
+			const folding = foldingNamed(name)
+			this.foldSite(site, name, factoriesBySite.get(site), folding)
 			folded.push(site)
+			if (!choosesHere) continue
+			const strategy = this.strategyOf(module, site)
+			const read =
+				!isKeyConflict(strategy) && strategy.name !== undefined ?
+					chosen
+				:	unchosen
+			for (const local of foldedLocalsOf(folding.validators, name, prefix))
+				read.add(local)
 		}
 		for (const { name, reads, sites } of bakes) {
 			importFolded(
@@ -4373,7 +4421,14 @@ export class Precompiler {
 				issues[feature] ||= validators.issues[feature]
 			}
 		}
-		return [inputImports, issues, folded, kept]
+		return [
+			inputImports,
+			issues,
+			// what both read is weighed, as the rest is
+			[...chosen].filter(local => !unchosen.has(local)),
+			folded,
+			kept
+		]
 	}
 
 	// the config a module's validators are stamped with, where the build configures one
@@ -8973,6 +9028,19 @@ interface Configuration {
 }
 
 let threadConfiguration: Configuration | undefined
+
+// each local a site reads its validator by: the validator's, or where it's
+// created in place, what creates it and each unit it's passed
+const foldedLocalsOf = (
+	validators: Pick<StandaloneModules, "folds" | "calls">,
+	name: string,
+	prefix: string
+): string[] => {
+	const created = validators.calls[name]
+	return created ?
+			created.flatMap(read => (read[0] === '"' ? [] : `${prefix}_${read}`))
+		:	[prefix + (validators.folds[name]?.[0] ?? name)]
+}
 
 // what a link declares anew it names for its content alone, so a strategy's
 // are named under it again, apart from the build's own

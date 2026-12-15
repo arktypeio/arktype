@@ -2,8 +2,7 @@
 // budget.json. The generated apps need a build, not the network; ntwine's, a local
 // check, skips loudly where benchBigApp hasn't cloned it. Lower a budget
 // as size work lands, never raise one to pass: a raise is a decision about the
-// release's claims. Each is of the "fastest" preset, the default build the
-// budgets were set against.
+// release's claims.
 import { mkdirSync, readFileSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { gzipSync } from "node:zlib"
@@ -32,12 +31,7 @@ for (const [types, budget] of Object.entries(budgets.narrows)) {
 	const entry = writeApp(Number(types), "arktype", true, dir)
 	check(
 		`${types} Types with narrows`,
-		await bundle({
-			entry,
-			cwd: dir,
-			precompiled: { preset: "fastest" },
-			minify: true
-		}),
+		await bundle({ entry, cwd: dir, precompiled: {}, minify: true }),
 		budget
 	)
 }
