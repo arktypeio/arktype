@@ -19,6 +19,8 @@ export default {
 }
 ```
 
+By default, precompiling compiles each validator for maximum throughput. For frontend apps where bundle size matters most, pass `{ preset: "smallest" }` (or set `"preset": "smallest"` in `ark.json`) — see [Choosing smallest](https://arktype.io/docs/precompile/options#choosing-smallest).
+
 [Setup](https://arktype.io/docs/precompile/setup) covers every bundler, test runner and Next.
 
 A precompiled validator accepts and rejects what the Type it replaces does, with the same error messages. The cost is a build step. [Every error it reports names its fix](https://arktype.io/docs/precompile#with-agents), so an agent can run it.
@@ -27,7 +29,7 @@ A precompiled validator accepts and rejects what the Type it replaces does, with
 
 A validator that compiles at runtime ships its compiler, and one that interprets ships its interpreter. A precompiled build ships neither: only the checks your Types need, and the runtime that reports their errors. Build the fastest validator or the smallest from the same definitions. The [options](https://arktype.io/docs/precompile/options) decide which.
 
-**Runtime** (instructions per call, lower is better): moltar's parseSafe benchmark (validate, removing undeclared keys), run by us on Node 24, ArkType precompiled with the "fastest" preset. Precompiled ArkType isn't in moltar's published results yet. Source: [moltar/typescript-runtime-type-benchmarks](https://github.com/moltar/typescript-runtime-type-benchmarks)
+**Runtime** (instructions per call, lower is better): moltar's parseSafe benchmark (validate, removing undeclared keys), run by us on Node 24, ArkType precompiled with the default options. Precompiled ArkType isn't in moltar's published results yet. Source: [moltar/typescript-runtime-type-benchmarks](https://github.com/moltar/typescript-runtime-type-benchmarks)
 
 - ArkType (precompiled): 184
 - ArkType (dynamic): 200
@@ -35,7 +37,7 @@ A validator that compiles at runtime ships its compiler, and one that interprets
 - ata-validator (AOT): 220
 - @sx3/gate: 233
 
-**Bundle size** (bytes gzipped, lower is better): the login form as valibot.dev writes it, with its messages, bundled by us with bundlejs's esbuild settings; each reports an error for every invalid field. ArkType is precompiled with the "fastest" preset in a production build. Zod Mini's form is written so it runs: as valibot.dev writes it, it throws at its first parse. Source: [the form from valibot.dev's comparison](https://valibot.dev/guides/comparison/)
+**Bundle size** (bytes gzipped, lower is better): the login form as valibot.dev writes it, with its messages, bundled by us with bundlejs's esbuild settings; each reports an error for every invalid field. ArkType is precompiled with its default options in a production build. Zod Mini's form is written so it runs: as valibot.dev writes it, it throws at its first parse. Source: [the form from valibot.dev's comparison](https://valibot.dev/guides/comparison/)
 
 - ArkType (precompiled): 917
 - Valibot: 1,564
@@ -43,7 +45,7 @@ A validator that compiles at runtime ships its compiler, and one that interprets
 - Zod: 25,076
 - ArkType (dynamic): 98,064
 
-In our runs of moltar's benchmark, precompiled ArkType is the fastest on parseSafe and assertLoose. Precompiled "fastest", it reports an error for every invalid field of Valibot's own login form, with the form's messages, in a smaller bundle than Valibot. Each chart names its benchmark and the options ArkType was built with.
+In our runs of moltar's benchmark, precompiled ArkType is the fastest on parseSafe and assertLoose. Precompiled with its defaults, it reports an error for every invalid field of Valibot's own login form, with the form's messages, in a smaller bundle than Valibot. Each chart names its benchmark and the options ArkType was built with.
 
 A precompiled Type costs nothing to create: it was built when you built. Since nothing is generated at runtime, it runs under a Content-Security-Policy that blocks `eval`.
 
@@ -204,7 +206,7 @@ updates:
 
 ## Bundlers
 
-`@ark/aot/unplugin` precompiles a program as your bundler builds it.
+`@ark/aot/unplugin` precompiles a program as your bundler builds it. By default it compiles each validator for speed; for frontend apps where bundle size matters most, pass `{ preset: "smallest" }` or set `"preset": "smallest"` in [`ark.json`](https://arktype.io/docs/precompile/options#choosing-smallest).
 
 **Vite**
 
@@ -499,7 +501,7 @@ Nothing else is set for the workspace:
 - A definition can read an object that a package built to CommonJS shares between its modules, like an enum. `require()` hands each of them the whole module, so the build can't tell that none writes it, and the validator checks the value it read as it's created, as it does in every build.
 - An `import()` of a computed specifier, like ``import(`./icons/${name}`)``, doesn't keep the build from pruning: webpack builds a module for each file the specifier can name, and the build keeps each member only where one of them exports a validator.
 
-Leave [`prune`](https://arktype.io/docs/precompile/options#prune) unset. A build that can't read the bundle whole warns `prune: off, because ...`, naming what kept it from reading it, and builds every validator whole, which can cost more than arktype did. Where the build warns that it bakes each introspection member, set the [`members`](https://arktype.io/docs/precompile/options#members) no code reads to `false`, as the warning lists them. An app holding many Types that validates input as it arrives, like forms, is smallest built for size, as [by default](https://arktype.io/docs/precompile/options#choosing-fastest).
+Leave [`prune`](https://arktype.io/docs/precompile/options#prune) unset. A build that can't read the bundle whole warns `prune: off, because ...`, naming what kept it from reading it, and builds every validator whole, which can cost more than arktype did. Where the build warns that it bakes each introspection member, set the [`members`](https://arktype.io/docs/precompile/options#members) no code reads to `false`, as the warning lists them. An app holding many Types that validates input as it arrives, like forms, is smallest built with [`preset: "smallest"`](https://arktype.io/docs/precompile/options#choosing-smallest).
 
 ## Node
 
@@ -534,7 +536,7 @@ A program `tsc` compiles to run from its `outDir` precompiles what it emits with
 
 It reads the nearest `tsconfig.json`, or the one `--tsconfig` names, and the tsconfigs it references. Each module reading arktype, directly or through a Type it imports, is precompiled from its source as a bundler would and emitted again over what `tsc` wrote, in the module format, target and source maps the tsconfig sets, with `arktype` and its other entries imported or required as `arktype/runtime`. Other modules and declarations stay as `tsc` emitted them. It takes the options `ark check` does, reads `ark.json`, and fails on what a build would, writing nothing. Since it emits from source, run anything that rewrites `tsc`'s output, like `tsc-alias`, after it.
 
-Dependencies are left to Node, so one that imports `arktype` loads it beside the runtime rather than failing the build. That includes one that [opts in](https://arktype.io/docs/precompile/advanced#libraries), whose Types are arktype's at runtime, so a definition reading one of them fails the build, naming the fix. `errors: "none"` and `optimizeErrors: "size"` need a copy of `arktype/schema/runtime` that only a bundler or the Node driver can load in place of the one `arktype/runtime` imports, so `ark emit` refuses them where they're set, and otherwise writes errors for speed, beside validators written as `optimize` says. A library publishes what `tsc` emits without `ark emit`, and [opts in](https://arktype.io/docs/precompile/advanced#libraries) so its consumers' builds precompile it.
+Dependencies are left to Node, so one that imports `arktype` loads it beside the runtime rather than failing the build. That includes one that [opts in](https://arktype.io/docs/precompile/advanced#libraries), whose Types are arktype's at runtime, so a definition reading one of them fails the build, naming the fix. `errors: "none"` and `optimizeErrors: "size"`, which `preset: "smallest"` sets, need a copy of `arktype/schema/runtime` that only a bundler or the Node driver can load in place of the one `arktype/runtime` imports, so `ark emit` refuses them. A library publishes what `tsc` emits without `ark emit`, and [opts in](https://arktype.io/docs/precompile/advanced#libraries) so its consumers' builds precompile it.
 
 `ark emit --declare` also writes [declarations](https://arktype.io/docs/precompile/advanced#declarations) as `ark declare` does. `ark emit` reads the compiler API of TypeScript 5.5 to 6, so in a TypeScript 7 project, install TypeScript 6 beside it: `npm i -D typescript-6@npm:typescript@6` (which `ark declare` also reads before TypeScript 7.1).
 
@@ -642,7 +644,7 @@ src/forms.ts:14:19  type(`string <= ${limit}`) cannot be precompiled
 
 A directory, like `src`, stands for each JavaScript and TypeScript file it holds. Without a pattern, it checks every JavaScript and TypeScript file under the current directory outside `node_modules`, `dist`, `out` and `build`. It also checks each script outside the current directory that one it checks imports, as the build transforms it too, like a workspace package's source. Where `NODE_ENV` is `production`, it also prints the warning a production bundle of those files would give where it [can't prune](https://arktype.io/docs/precompile/options#prune). It reads no Svelte, Vue or Astro component or MDX page, whose reads of a validator only its framework's compiled code shows, so it names those under the current directory that import a module, which only the build checks.
 
-It reads [`ark.json`](https://arktype.io/docs/precompile/options#arkjson) as a build does, and the options a plugin call passes in a file at the project's root, like `precompile.vite({ config: "src/config.ts" })` in `vite.config.ts`, saying where it found them. An option that isn't a literal there, or a plugin loaded in a way it can't follow, fails it, asking for the option in `ark.json` or as a flag. Each [option](https://arktype.io/docs/precompile/options) is a flag that overrides both, like `--preset fastest`, `--optimize-errors speed`, `--no-freeze` or `--members '{"assert":false}'`.
+It reads [`ark.json`](https://arktype.io/docs/precompile/options#arkjson) as a build does, and the options a plugin call passes in a file at the project's root, like `precompile.vite({ config: "src/config.ts" })` in `vite.config.ts`, saying where it found them. An option that isn't a literal there, or a plugin loaded in a way it can't follow, fails it, asking for the option in `ark.json` or as a flag. Each [option](https://arktype.io/docs/precompile/options) is a flag that overrides both, like `--preset smallest`, `--optimize-errors size`, `--no-freeze` or `--members '{"assert":false}'`.
 
 It exits with 1 where the build would fail. `--fail-under <percent>` exits with 1 only if less than that percent of definitions can be precompiled, or on an error outside a definition, so CI can hold a project to it while it migrates. Pass `--json` for a machine-readable JSON report (with `files`, `sites`, `accepted`, `islands`, `rate`, `errors`, `errorsOutsideSites` and `diagnostics`).
 
@@ -777,22 +779,22 @@ precompile.vite({
 A preset sets options for one goal, and any option set elsewhere overrides it:
 
 ```ts
-precompile.vite({ preset: "fastest", members: { meta: false } })
+precompile.vite({ preset: "smallest", members: { meta: false } })
 ```
 
 | Preset | Sets | Gives up |
 | - | - | - |
-| `"fastest"` | `optimize: "speed"`, `lazy: true` | bytes, more the more Types a bundle holds |
-| `"smallest"` | `optimize: "size"`, `lazy: false`, as nothing set does | speed, runtime islands, creating validators as first read |
+| `"fastest"` | `optimize: "speed"`, `lazy: true` (the default) | bundle size at scale |
+| `"smallest"` | `optimize: "size"`, `lazy: false` | speed, runtime islands, creating validators as first read |
 | `"introspectable"` | each introspection member in [`members`](https://arktype.io/docs/precompile/options#members) | size |
 
 No preset changes what a program observes: none sets `errors`, `mutatesInput` or `jsonInput`, or drops a member some code may read, since the build can't see a member read by code it doesn't build, like a library reading `~standard`. A [production bundle](https://arktype.io/docs/precompile/options#prune) leaves out the members it proves nothing reads. With `runtime: "arktype"`, a preset sets nothing.
 
-### Choosing fastest
+### Choosing smallest
 
-With nothing set, a build writes each validator as calls to a runtime of small checkers, shared by every validator, so each Type adds about what its definition says. `"fastest"` compiles each to the code that checks its Type fastest. The more Types a bundle holds, the more the default saves:
+The default build compiles each validator to the code that checks its Type fastest. `"smallest"` writes it as calls to a runtime of small checkers, shared by every validator, so each Type adds about what its definition says. The more Types a bundle holds, the more that saves:
 
-| App, gzipped production bundle | `"fastest"` | `"smallest"` | Valibot |
+| App, gzipped production bundle | Default | `"smallest"` | Valibot |
 | - | - | - | - |
 | a login form, 1 Type | 1.2 KB | 1.0 KB | 1.7 KB |
 | a shop, 23 Types | 5.1 KB | 3.5 KB | 3.6 KB |
@@ -801,11 +803,11 @@ With nothing set, a build writes each validator as calls to a runtime of small c
 | 200 Types | 33.7 KB | 11.0 KB | 11.3 KB |
 | 1,000 Types | 139 KB | 37.2 KB | 39.5 KB |
 
-What the default costs is speed: the compact direct predicates and shared error helpers validate more slowly than fully inlined code, and with [`lazy: false`](https://arktype.io/docs/precompile/options#lazy) the bundle creates every validator as it loads, so it starts more slowly too. Across our 32-scenario benchmark, "smallest" is 7.8x faster than Zod 4 (8.8x on valid data), 7.6x faster than Valibot (15.8x on valid), 17.4x faster than Zod Mini and 3.4x faster than Zod 4's z.compile, while the "fastest" preset is 2.1x faster than "smallest" (1.9x on valid). [How it was measured](https://github.com/arktypeio/arktype/blob/main/ark/repo/bench/external/README.md#the-smallest-presets-speed). The [benchmarks](https://arktype.io/docs/precompile/benchmarks) measure `"fastest"`. Choose `"fastest"` for a server and for validation on a hot path. Keep the default where your bundle holds more than a handful of Types and validates input as it arrives, like a frontend's forms and API responses. A program with both chooses [for each definition](https://arktype.io/docs/precompile/options#strategies-and-schemas). A program reading only [`.allows`](https://arktype.io/docs/type-api) gets each validator written as the function checking it, as `"fastest"` writes it, so it's no larger built for size. `"smallest"` sets what nothing set does, for a configuration that names it.
+What it costs is speed: the compact direct predicates and shared error helpers validate more slowly than fully inlined code, and with [`lazy: false`](https://arktype.io/docs/precompile/options#lazy) the bundle creates every validator as it loads, so it starts more slowly too. Across our 32-scenario benchmark, "smallest" is 7.8x faster than Zod 4 (8.8x on valid data), 7.6x faster than Valibot (15.8x on valid), 17.4x faster than Zod Mini and 3.4x faster than Zod 4's z.compile, while the default build is 2.1x faster than "smallest" (1.9x on valid). [How it was measured](https://github.com/arktypeio/arktype/blob/main/ark/repo/bench/external/README.md#the-smallest-presets-speed). The [benchmarks](https://arktype.io/docs/precompile/benchmarks) measure the default build. Choose `"smallest"` where your bundle holds more than a handful of Types and validates input as it arrives, like a frontend's forms and API responses. Keep the default for a server and for validation on a hot path. A program with both chooses [for each definition](https://arktype.io/docs/precompile/options#strategies-and-schemas). A program reading only [`.allows`](https://arktype.io/docs/type-api) gets each validator written as the function checking it, as the default writes it, so it's no larger built `"smallest"`.
 
-Compiled code grows with each Type, and arktype doesn't, so a program with enough Types, or Types large enough, is larger built `"fastest"` than it would be shipping arktype. [Size at scale](https://arktype.io/docs/precompile/size-at-scale) measures each build, dynamic arktype and other libraries as an app's Types grow, with and without messages and narrows.
+Compiled code grows with each Type, and arktype doesn't, so a program with enough Types, or Types large enough, is larger compiled than it would be shipping arktype. A [production bundle](https://arktype.io/docs/precompile/options#prune) built with `optimize` unset estimates that from the code it wrote. Where its validators would outweigh arktype and a browser loads the bundle, as esbuild's `platform`, a webpack or Rspack compiler's `target`, Bun's `target` or a Vite client build says, the build writes them as `optimize: "size"` does instead, reading the bundle a second time, and warns that it did. It keeps the errors `optimizeErrors: "speed"` writes unless you set that, and leaves `lazy` as it was, so `"smallest"` is smaller still. A server's bundle stays compiled, as nothing downloads it. A build that can't tell what loads its bundle only warns: Turbopack's, whose one read holds the server's modules with the browser's, a Vite build of several environments, and a Rollup or Rolldown build. Set `optimize: "size"` or `"smallest"` to build so without the warning or the second read, or `optimize: "speed"` to keep them compiled. [Size at scale](https://arktype.io/docs/precompile/size-at-scale) measures each build, dynamic arktype and other libraries as an app's Types grow, with and without messages and narrows.
 
-A [production bundle](https://arktype.io/docs/precompile/options#prune) built as one chunk for size with `lazy: false`, as by default, also decides, from the Types it holds, how to write them smallest: checkers or compiled code, whichever is smaller gzipped, as a browser downloads it (compiled code repeats itself, so a few dozen Types compiled gzip smaller than the checkers' runtime and start faster), each validator declared once among the checkers others read, what many validators repeat made once, and common Types like `1 <= string <= 50`, `number.integer >= 0`, `string[] <= 10` and `string | null` as checkers of their own where enough of them repay that runtime. A Type that can't be written as a checker, like one in a cycle or a morph reading its `ctx`, stays compiled, and a bundle ships what morphs, aliases and narrows reading their `ctx` need only if it holds one. A narrow that tests its data and otherwise only rejects with a message, as in `(data, ctx) => isSlug(data) || ctx.reject({ message: "Use lowercase letters and dashes." })`, isn't one of those: it's written as its test and its message, and fails as a built-in check does.
+A [production bundle](https://arktype.io/docs/precompile/options#prune) built as one chunk by `"smallest"` also decides, from the Types it holds, how to write them smallest: checkers or compiled code, whichever is smaller gzipped, as a browser downloads it (compiled code repeats itself, so a few dozen Types compiled gzip smaller than the checkers' runtime and start faster), each validator declared once among the checkers others read, what many validators repeat made once, and common Types like `1 <= string <= 50`, `number.integer >= 0`, `string[] <= 10` and `string | null` as checkers of their own where enough of them repay that runtime. A Type that can't be written as a checker, like one in a cycle or a morph reading its `ctx`, stays compiled, and a bundle ships what morphs, aliases and narrows reading their `ctx` need only if it holds one. A narrow that tests its data and otherwise only rejects with a message, as in `(data, ctx) => isSlug(data) || ctx.reject({ message: "Use lowercase letters and dashes." })`, isn't one of those: it's written as its test and its message, and fails as a built-in check does.
 
 ## Production builds
 
@@ -815,7 +817,7 @@ In development and tests, validators check at runtime what the build verified, s
 - [`creationChecks`](https://arktype.io/docs/precompile/options#creationchecks): a factory checks at creation that each Type, Module, Scope and Generic it receives is the one the build read, as a module mock or hot reload could replace it, and that what it reads through an import cycle is already set.
 - [`config`](https://arktype.io/docs/precompile/options#configuration): the first validator created fixes the configuration, so a `configure()` the build didn't find throws.
 
-A production build leaves these out, as `freeze: false`, `creationChecks: "none"` and `config: false`, unless an option or `ark.json` sets one. A factory still checks each function another module supplies, and each value its definition read off an object or array the program could change. A build reading the bundle whole refuses a definition where it sees the write. A write it can't see, like one by a module loaded with `require()`, throws as the validator is created, naming the value. A build written for size, as by default, checks as much and leaves the names out of the bundle, so it throws `A value a validator reads is 4, but was precompiled as 3`: build with `optimize: "speed"` to read which. A list or enum read whole, like `Object.values(Plan.Enum)`, is checked by a digest of its keys and values, so the validator doesn't name each again. What counts as production:
+A production build leaves these out, as `freeze: false`, `creationChecks: "none"` and `config: false`, unless an option or `ark.json` sets one. A factory still checks each function another module supplies, and each value its definition read off an object or array the program could change. A build reading the bundle whole refuses a definition where it sees the write. A write it can't see, like one by a module loaded with `require()`, throws as the validator is created, naming the value. A build written for size, as `optimize: "size"` or [`"smallest"`](https://arktype.io/docs/precompile/options#presets) sets, checks as much and leaves the names out of the bundle, so it throws `A value a validator reads is 4, but was precompiled as 3`: build with another `optimize` to read which. A list or enum read whole, like `Object.values(Plan.Enum)`, is checked by a digest of its keys and values, so the validator doesn't name each again. What counts as production:
 
 - Vite's `build` command, outside Vitest
 - webpack, Rspack and Rsbuild in `production` mode, their default
@@ -834,7 +836,7 @@ The plugin, the Node and Bun drivers, Turbopack, `ark` and the ESLint rule each 
 {
 	"$schema": "./node_modules/@ark/aot/ark.schema.json",
 	"precompile": {
-		"preset": "fastest",
+		"preset": "smallest",
 		"config": "./src/config.ts"
 	}
 }
@@ -909,18 +911,19 @@ precompile.vite({
 
 ### optimize and optimizeErrors
 
-`optimize: "size"`, the default, writes validators for size rather than speed, and `optimize: "speed"`, as `"fastest"` sets, compiles each to the code checking its Type fastest. With detailed errors, each node of a size build becomes a call to one of a few small runtime checkers, like `props({ name: ... })`, each describing what it checks from its rule, so the build writes a description only where yours differs, and each site creates its validator in place. A Type configured with a `message`, like a form's field, is the checker of what it checks, wrapped to say that message at each of its sites and where its key is missing, so fields checking the same thing share one checker and each holds only its own text. A module whose Types are too few to pay for the checkers' runtime has its nodes compiled instead. Validators are then slower, most where one calls several others in turn. Writing a default copies data as other builds do, except that an instance of any native class, not only those arktype lists, is written in place.
+`optimize: "size"` writes validators for size rather than speed. With detailed errors, each node becomes a call to one of a few small runtime checkers, like `props({ name: ... })`, each describing what it checks from its rule, so the build writes a description only where yours differs, and each site creates its validator in place. A Type configured with a `message`, like a form's field, is the checker of what it checks, wrapped to say that message at each of its sites and where its key is missing, so fields checking the same thing share one checker and each holds only its own text. A module whose Types are too few to pay for the checkers' runtime has its nodes compiled instead. Validators are then slower, most where one calls several others in turn. Writing a default copies data as other builds do, except that an instance of any native class, not only those arktype lists, is written in place.
 
-`optimizeErrors` writes errors the same way, and is `optimize` unless set, so `"size"` by default, except under [`ark emit`](https://arktype.io/docs/precompile/setup#tsc), which writes them for speed unless set. Errors written for speed [find their issues once they're read](https://arktype.io/docs/precompile/advanced#valid-and-invalid-data), so a failing call whose errors nothing reads costs little more than its check. Errors written for size are the smallest a build can return, find their issues as a call fails, and are slower to read, but they have the same `count`, `issues`, `summary`, `throw()`, `toJSON()` and `toString()` as other errors, and `instanceof type.errors` recognizes them.
+`optimizeErrors` writes errors the same way, and is `optimize` unless set. Errors written for speed [find their issues once they're read](https://arktype.io/docs/precompile/advanced#valid-and-invalid-data), so a failing call whose errors nothing reads costs little more than its check. Errors written for size are the smallest a build can return, find their issues as a call fails, and are slower to read, but they have the same `count`, `issues`, `summary`, `throw()`, `toJSON()` and `toString()` as other errors, and `instanceof type.errors` recognizes them.
 
-The build loads `arktype/schema/runtime/lean` in place of `arktype/schema/runtime` for them, or `arktype/schema/runtime/none-lean` with `errors: "none"`, and a runtime island fails the build, as under [`errors: "none"`](https://arktype.io/docs/precompile/options#errors). So a program with a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands), or a package [`dependencies`](https://arktype.io/docs/precompile/options#dependencies) runs on arktype, sets `optimizeErrors: "speed"` or builds `"fastest"`.
+The build loads `arktype/schema/runtime/lean` in place of `arktype/schema/runtime` for them, or `arktype/schema/runtime/none-lean` with `errors: "none"`, and a runtime island fails the build, as under [`errors: "none"`](https://arktype.io/docs/precompile/options#errors).
 
 ### strategies and schemas
 
-`optimize` is one choice for a whole build. `schemas` makes it for each definition: it maps a module, or one of a module's declarations, to the name of a strategy, and the build writes each validator as its strategy says. Every build has two strategies: `"fastest"` writes a validator as `optimize: "speed"` does, and `"smallest"` as `optimize: "size"` does. A definition no key matches is written as the build's own `optimize` or preset says. So a bundle that validates forms and also validates on a hot path can build for size, as by default, and compile that path alone:
+`optimize` is one choice for a whole build. `schemas` makes it for each definition: it maps a module, or one of a module's declarations, to the name of a strategy, and the build writes each validator as its strategy says. Every build has two strategies: `"fastest"` writes a validator as `optimize: "speed"` does, and `"smallest"` as `optimize: "size"` does. A definition no key matches is written as the build's own `optimize` or preset says. So a bundle that validates forms and also validates on a hot path can build `"smallest"` and compile that path alone:
 
 ```ts
 precompile.vite({
+	preset: "smallest",
 	schemas: {
 		// each Type a request handler validates with
 		"src/server/**": "fastest",
@@ -930,12 +933,11 @@ precompile.vite({
 })
 ```
 
-A build compiled `"fastest"` writes the Types of its forms as checkers the other way around:
+A build left compiled writes the Types of its forms as checkers the other way around:
 
 ```json
 {
 	"precompile": {
-		"preset": "fastest",
 		"schemas": { "src/forms/**": "smallest" }
 	}
 }
@@ -969,13 +971,13 @@ export const Money = type({ amount: "number > 0", currency: "string == 3" })
 
 A second `//` starts a reason the build ignores. Without one, what follows the marker is the strategy's name, so a misspelled one fails the build.
 
-Where more than one chooses for a definition, the most specific does: a key naming its declaration, then a marker, then a key naming its module's path, the module's own over its directory's, then a glob, and of two globs the one writing more of the path before its first wildcard. Two globs writing as much that choose otherwise fail the build, naming both and the module. What chooses for a definition overrides `optimize` and a preset, each of which decides only what nothing chose for.
+Where more than one chooses for a definition, the most specific does: a key naming its declaration, then a marker, then a key naming its module's path, the module's own over its directory's, then a glob, and of two globs the one writing more of the path before its first wildcard. Two globs writing as much that choose otherwise fail the build, naming both and the module. What chooses for a definition overrides `optimize`, a preset and the size a build [chooses for a browser's bundle](https://arktype.io/docs/precompile/options#choosing-smallest), each of which decides only what nothing chose for. That build's estimate weighs only the validators nothing chose for, too.
 
 A strategy writes a definition's whole validator, the Types it composes included, whatever their own definitions are written as. With `Money` written `"fastest"` and a form's `Order` holding it written `"smallest"`, `Money`'s checks are written twice: compiled for `Money`, and as checkers within `Order`. A bundle with validators of both kinds also holds what each reads of the runtime. So choosing costs size where Types written differently compose each other, and on a few Types it can cost more than it saves.
 
 Two definitions of one Type, like `type({ id: "string" })` written twice, are one validator, as they're one Type to arktype. Within a module it's written as the fastest of their strategies, and across modules as the definition created first is.
 
-A [production bundle](https://arktype.io/docs/precompile/options#prune) written as one chunk declares in one function the units the build's own options compile, and not those a key or marker compiles. With [`lazy: false`](https://arktype.io/docs/precompile/options#lazy), it declares the units written for size in one module, those of the build's own options apart from those a key or marker chose. `lazy` is the build's for every validator, so a `"fastest"` build choosing `"smallest"` for its forms writes them smaller with `lazy: false`, as a build with nothing set has.
+A [production bundle](https://arktype.io/docs/precompile/options#prune) written as one chunk declares in one function the units the build's own options compile, and not those a key or marker compiles. With [`lazy: false`](https://arktype.io/docs/precompile/options#lazy), it declares the units written for size in one module, those of the build's own options apart from those a key or marker chose. `lazy` is the build's for every validator, so a compiled build choosing `"smallest"` for its forms writes them smaller with `lazy: false`, as the `"smallest"` preset sets.
 
 The build fails on a name that isn't a strategy, a key matching no file and a key naming a declaration that holds no definition, each naming the nearest that would do, and on a key naming or a marker on a definition [`// @ark-runtime`](https://arktype.io/docs/precompile/advanced#runtime-islands) leaves to arktype. Where `schemas` has a key, `ark check` prints after each definition what it's written with and what chose that, and fails a key whose modules define nothing:
 
@@ -1011,7 +1013,7 @@ A site whose baked introspection members total more than `bakedLimit` characters
 
 ### lazy
 
-`lazy: false` creates each validator as its module loads rather than where it's first read, so an error creating one throws on import. It's the default unless `optimize` is `"speed"`, as `"fastest"` sets, where each validator is created at its first call, as most of a program's are never called on a given page.
+`lazy: false` creates each validator as its module loads rather than where it's first read, so an error creating one throws on import.
 
 ### creationChecks
 
@@ -1019,7 +1021,7 @@ A site whose baked introspection members total more than `bakedLimit` characters
 
 ### prune
 
-A [production](https://arktype.io/docs/precompile/options#production-builds) bundle reads every module its entries reach before it precompiles one, and leaves out of its validators each member of [`members`](https://arktype.io/docs/precompile/options#members) no read needs. A validator only called, or read for `.allows`, keeps neither `assert`, `meta`, `~standard` nor `methods`, and one read as `User.assert(data)` keeps `assert`. It follows a validator into the code it's passed to as it does for the introspection members, so one Hono's `sValidator` holds keeps `~standard`, which it validates through, and nothing else. One an MCP tool's `inputSchema` holds keeps each, without a warning, as where it bakes each introspection member. With `lazy: false`, the default, it also writes a checker that only one validator reads where that validator is created, rather than as a declaration of its own, and, in a bundle of several chunks, declares the units many of its modules read in one module, and those the same modules reach in one module each, so a bundler that copies a small module into each chunk reading it, as webpack and Rspack do, holds them once. A long call to the runtime such a module writes more than once is declared there once, and each module declares only what the program's validators read of it.
+A [production](https://arktype.io/docs/precompile/options#production-builds) bundle reads every module its entries reach before it precompiles one, and leaves out of its validators each member of [`members`](https://arktype.io/docs/precompile/options#members) no read needs. A validator only called, or read for `.allows`, keeps neither `assert`, `meta`, `~standard` nor `methods`, and one read as `User.assert(data)` keeps `assert`. It follows a validator into the code it's passed to as it does for the introspection members, so one Hono's `sValidator` holds keeps `~standard`, which it validates through, and nothing else. One an MCP tool's `inputSchema` holds keeps each, without a warning, as where it bakes each introspection member. With `lazy: false`, as `"smallest"` sets, it also writes a checker that only one validator reads where that validator is created, rather than as a declaration of its own, and, in a bundle of several chunks, declares the units many of its modules read in one module, and those the same modules reach in one module each, so a bundler that copies a small module into each chunk reading it, as webpack and Rspack do, holds them once. A long call to the runtime such a module writes more than once is declared there once, and each module declares only what the program's validators read of it.
 
 A bundle written as one chunk, an esbuild build with one entry and neither `splitting` nor `inject`, or a Rollup, Rolldown, Vite, webpack or Rspack build with one entry that imports nothing dynamically, also declares the units its validators share in one function wherever that's smaller, which V8 inlines as it does a factory's parameters. Built for size, it declares them in one module instead, each validator among them. A module the build didn't read as the bundle holds it, like a file changed after the build read it or precompiled code another plugin loads, fails the build where it reads one of those units.
 
@@ -1077,7 +1079,7 @@ An esbuild build reads each module as it loads it, and fails where another plugi
 
 A [workspace package](https://arktype.io/docs/precompile/setup#frameworks), which the build precompiles with the program, runs on arktype too where `"arktype"` names it, by the name its `package.json` declares, as its modules resolve to its own directory rather than to `node_modules`.
 
-A package run on arktype ships arktype's parser for the Types it creates, under the program's configuration. Its errors are instances of `type.errors`, as a precompiled validator's are, and its Types are Standard Schemas, so the rest of the program reads them as it reads any. `"arktype"` fails the build with `errors: "none"` or `optimizeErrors: "size"`, whose errors are a class of their own, and with Turbopack or Bun's runtime plugin, which replace arktype for every importer. `optimizeErrors` is `"size"` unless `optimize` is `"speed"`, so set `optimizeErrors: "speed"` or build `"fastest"` to use it. A name the program can't resolve fails the build.
+A package run on arktype ships arktype's parser for the Types it creates, under the program's configuration. Its errors are instances of `type.errors`, as a precompiled validator's are, and its Types are Standard Schemas, so the rest of the program reads them as it reads any. `"arktype"` fails the build with `errors: "none"` or `optimizeErrors: "size"`, whose errors are a class of their own, and with Turbopack or Bun's runtime plugin, which replace arktype for every importer. A name the program can't resolve fails the build.
 
 A package precompiled with `"aot"` is read as the program is, so a value it returns that the build can't tell from a Type is checked where it's read: `JSON.stringify(env)` on t3-env's result fails as reading `toJSON`, unless `env` is annotated with its type.
 
@@ -1140,7 +1142,7 @@ A program configuring `errors` or `mutatesInput` builds with the same value. Con
 A bundle pays for validation twice: once for the library, and again for each Type. ArkType's two modes split that differently.
 
 - **Dynamic** arktype ships its parser and compiler, a fixed cost, and each Type adds only its definition.
-- **Precompiled**, neither ships, so the fixed cost is small, and each Type adds its validator: what shared checkers read by default, as [`preset: "smallest"`](https://arktype.io/docs/precompile/options#presets) also sets, or with [`preset: "fastest"`](https://arktype.io/docs/precompile/options#choosing-fastest), checks compiled for it.
+- **Precompiled**, neither ships, so the fixed cost is small, and each Type adds its validator: checks compiled for it by default, or with [`preset: "smallest"`](https://arktype.io/docs/precompile/options#choosing-smallest), what shared checkers read.
 
 So which is smaller depends on how many Types a bundle holds, and on what they hold. This page measures both, with Valibot and Zod beside them, from 1 to 5,000 Types.
 
@@ -1183,13 +1185,13 @@ const Contact = type({
 
 26% of an app's modules, spread evenly from where its seed starts them, hold the handlers of the Types they define, and the rest have theirs in a module that imports the Types. That's how that frontend is laid out: code in the module declaring a Type uses 55 of its 210 Types, and in 42 of the 46 files with such a Type, that's every Type the file declares. Which of the two a handler is in moves no build's gzipped bundle by more than 0.5%.
 
-`"smallest"` here is what a build with nothing set writes, and `"fastest"` the [compiled build](https://arktype.io/docs/precompile/options#choosing-fastest) a server or a hot path chooses.
+The default build here is the compiled one a server gets. Building for a browser, it [writes its validators for size](https://arktype.io/docs/precompile/options#choosing-smallest) once they'd outweigh arktype.
 
 [Benchmarks](https://arktype.io/docs/precompile/benchmarks#rerun-them) has how to rerun every number on this page.
 
 ## Models
 
-| Types | "smallest" | "fastest" | Dynamic | Valibot | Zod | Zod Mini |
+| Types | "smallest" | Default | Dynamic | Valibot | Zod | Zod Mini |
 | - | - | - | - | - | - | - |
 | 1 | 1.1 KB | 1.3 KB | 124 KB | 1.8 KB | 25.8 KB | 6.4 KB |
 | 10 | 4.8 KB | 4.4 KB | 125 KB | 3.4 KB | 28.2 KB | 10.4 KB |
@@ -1201,15 +1203,15 @@ const Contact = type({
 | 2,500 | 93.6 KB | 293 KB | 224 KB | 99.0 KB | 121 KB | 105 KB |
 | 5,000 | 182 KB | 575 KB | 323 KB | 195 KB | 214 KB | 201 KB |
 
-With one Type of a model, the "smallest" build gzips to 1.1 KB and the "fastest" build to 1.3 KB, where dynamic arktype is 124 KB, Valibot 1.8 KB, Zod Mini 6.4 KB and Zod 25.8 KB.
+With one Type of a model, the "smallest" build gzips to 1.1 KB and the default build to 1.3 KB, where dynamic arktype is 124 KB, Valibot 1.8 KB, Zod Mini 6.4 KB and Zod 25.8 KB.
 
 Against Valibot on models, "smallest" gzips larger at 10 to 500 Types, by 3.4% to 42%; smaller at 1,000 to 5,000 Types, by 1.4% to 6.8%. In raw bytes it's smaller at every count measured from 10 to 5,000 Types, by 1.3% to 25%.
 
-On models, "smallest" gzips smaller at every count measured, and each Type adds 35.4 B to it and 39.6 B to dynamic arktype, so more Types only widen its lead. The "fastest" build gzips smaller until about 1,600 Types, as each Type adds 116 B to it and 39.6 B to dynamic arktype: it's the smaller at 1,000 and the larger at 2,500, and the seeds' lines cross between 1,500 and 1,600.
+On models, "smallest" gzips smaller at every count measured, and each Type adds 35.4 B to it and 39.6 B to dynamic arktype, so more Types only widen its lead. The default build gzips smaller until about 1,600 Types, as each Type adds 116 B to it and 39.6 B to dynamic arktype: it's the smaller at 1,000 and the larger at 2,500, and the seeds' lines cross between 1,500 and 1,600.
 
 Before compression:
 
-| Types | "smallest" | "fastest" | Dynamic | Valibot | Zod | Zod Mini |
+| Types | "smallest" | Default | Dynamic | Valibot | Zod | Zod Mini |
 | - | - | - | - | - | - | - |
 | 1 | 2.3 KB | 3.0 KB | 373 KB | 5.0 KB | 87.4 KB | 18.4 KB |
 | 10 | 10.1 KB | 15.7 KB | 375 KB | 10.5 KB | 96.4 KB | 32.9 KB |
@@ -1223,7 +1225,7 @@ Before compression:
 
 ## Forms
 
-| Types | "smallest" | "fastest" | Dynamic | Valibot | Zod | Zod Mini |
+| Types | "smallest" | Default | Dynamic | Valibot | Zod | Zod Mini |
 | - | - | - | - | - | - | - |
 | 1 | 1.6 KB | 1.9 KB | 124 KB | 1.9 KB | 25.8 KB | 6.5 KB |
 | 10 | 5.5 KB | 6.8 KB | 125 KB | 3.8 KB | 28.6 KB | 10.9 KB |
@@ -1237,11 +1239,11 @@ Before compression:
 
 On forms, "smallest" gzips larger at 10 to 500 Types, by 3.2% to 46%; smaller at 1,000 to 5,000 Types, by 1.1% to 7.7%. In raw bytes it's larger at 10 Types, by 0.1% to 4.9%; smaller at 50 to 5,000 Types, by 4.4% to 24%.
 
-On forms, "smallest" gzips smaller at every count measured, and each Type adds 53.8 B to it and 63.5 B to dynamic arktype, so more Types only widen its lead. In raw bytes it's smaller at every count measured, and each Type adds 248 B to it and 411 B to dynamic arktype, so more Types only widen its lead. The "fastest" build gzips smaller until about 1,200 Types, as each Type adds 159 B to it and 63.5 B to dynamic arktype: it's the smaller at 1,000 and the larger at 2,500, and the seeds' lines cross near 1,200.
+On forms, "smallest" gzips smaller at every count measured, and each Type adds 53.8 B to it and 63.5 B to dynamic arktype, so more Types only widen its lead. In raw bytes it's smaller at every count measured, and each Type adds 248 B to it and 411 B to dynamic arktype, so more Types only widen its lead. The default build gzips smaller until about 1,200 Types, as each Type adds 159 B to it and 63.5 B to dynamic arktype: it's the smaller at 1,000 and the larger at 2,500, and the seeds' lines cross near 1,200.
 
 Before compression:
 
-| Types | "smallest" | "fastest" | Dynamic | Valibot | Zod | Zod Mini |
+| Types | "smallest" | Default | Dynamic | Valibot | Zod | Zod Mini |
 | - | - | - | - | - | - | - |
 | 1 | 3.3 KB | 4.6 KB | 373 KB | 5.1 KB | 87.4 KB | 18.7 KB |
 | 10 | 11.9 KB | 23.6 KB | 376 KB | 11.7 KB | 97.7 KB | 34.8 KB |
@@ -1262,7 +1264,7 @@ A bundle's bytes are close to a line: what it costs before its first Type, then 
 | Build | Fixed, gzip | Each Type, gzip | Fixed, raw | Each Type, raw |
 | - | - | - | - | - |
 | ArkType precompiled, "smallest" | 5.8 KB | 35.4 B (35.1 to 35.8) | 8.9 KB | 156 B (155 to 157) |
-| ArkType precompiled, "fastest" | 6.3 KB | 116 B (113 to 119) | 17.2 KB | 811 B (792 to 832) |
+| ArkType precompiled, default | 6.3 KB | 116 B (113 to 119) | 17.2 KB | 811 B (792 to 832) |
 | ArkType dynamic | 125 KB | 39.6 B (39.4 to 40.0) | 371 KB | 235 B (233 to 237) |
 | Valibot | 3.8 KB | 38.2 B (37.8 to 38.6) | 8.0 KB | 209 B (208 to 211) |
 | Zod | 28.5 KB | 37.1 B (36.9 to 37.5) | 93.2 KB | 214 B (213 to 217) |
@@ -1273,7 +1275,7 @@ On forms:
 | Build | Fixed, gzip | Each Type, gzip | Fixed, raw | Each Type, raw |
 | - | - | - | - | - |
 | ArkType precompiled, "smallest" | 6.7 KB | 53.8 B (53.3 to 54.5) | 11.0 KB | 248 B (247 to 251) |
-| ArkType precompiled, "fastest" | 9.9 KB | 159 B (155 to 163) | 23.2 KB | 1,145 B (1,121 to 1,178) |
+| ArkType precompiled, default | 9.9 KB | 159 B (155 to 163) | 23.2 KB | 1,145 B (1,121 to 1,178) |
 | ArkType dynamic | 125 KB | 63.5 B (63.0 to 64.3) | 369 KB | 411 B (407 to 417) |
 | Valibot | 4.1 KB | 57.8 B (57.4 to 58.6) | 7.2 KB | 323 B (320 to 327) |
 | Zod | 28.5 KB | 58.6 B (58.1 to 59.4) | 91.2 KB | 362 B (358 to 368) |
@@ -1288,7 +1290,7 @@ Forms differ from models by their messages and narrows, so an app with only one 
 | Build | A message, gzip | A message, raw | A narrow, gzip | A narrow, raw |
 | - | - | - | - | - |
 | ArkType precompiled, "smallest" | 6.6 B | 32.5 B | 12.3 B | 51.2 B |
-| ArkType precompiled, "fastest" | 12.3 B | 65.7 B | 36.6 B | 359 B |
+| ArkType precompiled, default | 12.3 B | 65.7 B | 36.6 B | 359 B |
 | ArkType dynamic | 9.4 B | 69.3 B | 14.5 B | 95.3 B |
 | Valibot | 7.8 B | 45.4 B | 11.6 B | 59.5 B |
 | Zod | 8.7 B | 63.1 B | 11.8 B | 64.0 B |
@@ -1310,10 +1312,10 @@ Each count is where the lines between the two measured counts around it meet. On
 | "smallest" | Zod | smaller at every count | smaller at every count |
 | "smallest" | Zod Mini | smaller at every count | smaller at every count |
 | "smallest" | Dynamic | smaller at every count | smaller at every count |
-| "fastest" | Valibot | larger from 10 | larger from 10 |
-| "fastest" | Zod | smaller until about 270, then larger | smaller until about 130, then larger |
-| "fastest" | Zod Mini | smaller until about 69, then larger | smaller until about 33, then larger |
-| "fastest" | Dynamic | smaller until about 1,600, then larger | smaller until about 610, then larger |
+| Default | Valibot | larger from 10 | larger from 10 |
+| Default | Zod | smaller until about 270, then larger | smaller until about 130, then larger |
+| Default | Zod Mini | smaller until about 69, then larger | smaller until about 33, then larger |
+| Default | Dynamic | smaller until about 1,600, then larger | smaller until about 610, then larger |
 
 On forms:
 
@@ -1323,16 +1325,16 @@ On forms:
 | "smallest" | Zod | smaller at every count | smaller at every count |
 | "smallest" | Zod Mini | smaller at every count | smaller at every count |
 | "smallest" | Dynamic | smaller at every count | smaller at every count |
-| "fastest" | Valibot | larger at every count | larger from 10 |
-| "fastest" | Zod | smaller until about 180, then larger | smaller until about 89, then larger |
-| "fastest" | Zod Mini | smaller until about 38, then larger | smaller until about 21, then larger |
-| "fastest" | Dynamic | smaller until about 1,200, then larger | smaller until about 470, then larger |
+| Default | Valibot | larger at every count | larger from 10 |
+| Default | Zod | smaller until about 180, then larger | smaller until about 89, then larger |
+| Default | Zod Mini | smaller until about 38, then larger | smaller until about 21, then larger |
+| Default | Dynamic | smaller until about 1,200, then larger | smaller until about 470, then larger |
 
 ## Which to choose
 
-Precompile a bundle a browser loads, [for size](https://arktype.io/docs/precompile/options#choosing-fastest), as by default, once it holds more than a handful of Types. Built "smallest", a bundle gzips smaller than it would shipping arktype at every count measured, on models and on forms. What it saves is arktype's fixed cost, which a page pays before it validates anything.
+Precompile a bundle a browser loads, with [`"smallest"`](https://arktype.io/docs/precompile/options#choosing-smallest) once it holds more than a handful of Types. Built "smallest", a bundle gzips smaller than it would shipping arktype at every count measured, on models and on forms. What it saves is arktype's fixed cost, which a page pays before it validates anything.
 
-Choose `"fastest"` for a server and for validation on a hot path, where each validator's own compiled code is [what makes it fast](https://arktype.io/docs/precompile#speed-and-size). The "fastest" build gzips smaller than dynamic arktype until about 1,600 Types on models and until about 1,200 Types on forms, and in raw bytes until about 610 Types on models and until about 470 Types on forms. A bundle with both kinds of Type [chooses for each definition](https://arktype.io/docs/precompile/options#strategies-and-schemas).
+Keep the default build for a server and for validation on a hot path, where each validator's own compiled code is [what makes it fast](https://arktype.io/docs/precompile#speed-and-size). The default build gzips smaller than dynamic arktype until about 1,600 Types on models and until about 1,200 Types on forms, and in raw bytes until about 610 Types on models and until about 470 Types on forms. A bundle with both kinds of Type [chooses for each definition](https://arktype.io/docs/precompile/options#strategies-and-schemas).
 
 What a Type holds moves these counts more than how many there are. Gzipped, a narrow costs a "smallest" bundle 1.1x what it costs Valibot's, and a message 0.85x. If bytes are all you're choosing by, compare the rows nearest your app above.
 
@@ -1348,7 +1350,7 @@ Every number on this site comes from a benchmark in the repo. This page has the 
 
 The headline, the homepage's board and the tables below follow one rule, the same for validation speed, startup and bundle size.
 
-Ranked by geometric mean across other projects' public benchmarks and valibot.dev's login form, which we wrote in each library from Valibot's code: 22 results for validation speed, 2 for startup and 2 for bundle size; the 2 startup results time creating a schema. Each category averages the largest set of results that ArkType, Zod and three more named libraries all ran, in the unit they measure, and ranks every library that ran all of them, in plain order. ArkType is its "fastest" precompiled build in all three. We name only libraries with 100k+ npm downloads a week; every place and average counts all of them.
+Ranked by geometric mean across other projects' public benchmarks and valibot.dev's login form, which we wrote in each library from Valibot's code: 22 results for validation speed, 2 for startup and 2 for bundle size; the 2 startup results time creating a schema. Each category averages the largest set of results that ArkType, Zod and three more named libraries all ran, in the unit they measure, and ranks every library that ran all of them, in plain order. ArkType is its default precompiled build in all three. We name only libraries with 100k+ npm downloads a week; every place and average counts all of them.
 
 So the headline's words mean these averages, each the first row of a table below:
 
@@ -1364,7 +1366,7 @@ Each choice has a reason:
 - **The largest set of results that five libraries share**, because a library is only compared over results it ran. A graph has five lanes: ArkType, Zod and three more libraries the site names. It averages the largest set of results that ArkType, Zod and three such libraries all ran, so every bar is over the same work. Which results those are depends on who ran what and never on what anyone scored.
 - **A geometric mean**, because the results span orders of magnitude: one validates an email address, another a whole document. An arithmetic mean would be the largest result with the rest as rounding error. A geometric mean gives every result the same weight, and the ratio of two libraries' means is the mean of their ratios.
 - **The unit the benchmark measures.** Speed and startup are CPU instructions, counted with `perf` while the other project's benchmark code runs. An instruction count is the same on a busy machine and on a quiet one, and close to the same on another CPU, so a number here can be checked on a machine that isn't ours. Size is bytes, minified and gzipped.
-- **One build of ArkType in all three**, because a library that is fastest in one configuration and smallest in another is neither at once. Every row of every graph is the same build: precompiled with [`preset: "fastest"`](https://arktype.io/docs/precompile/options#choosing-fastest), bundled for production.
+- **One build of ArkType in all three**, because a library that is fastest in one configuration and smallest in another is neither at once. Every row of every graph is the same build: precompiled with the default options, bundled for production.
 - **Plain order.** A place is a library's position by its mean, lowest first, among every library that ran all of a graph's results, whether the site names it or not. Nothing counts as a tie unless two means are equal.
 - **Startup counts creating a schema**, because that is what both public startup benchmarks time. A precompiled validator creates its schema when it builds and has nothing left to create when it loads; the graph shows that difference as it was measured. Importing a real app through its first validation is [our own startup benchmark](https://arktype.io/docs/precompile/benchmarks#startup).
 
@@ -1581,8 +1583,8 @@ Zod 4 compiled on parse tree (marked \*) runs Zod's runtime parser, since z.comp
 Beyond it:
 
 - On moltar's parseSafe benchmark, precompiled ArkType takes the fewest instructions per call, and by wall clock it was faster than each of the six libraries closest to it, Typia among them, in at least 28 of 30 paired runs.
-- On apps we generated of 11 to 1,012 Types, built with esbuild, webpack and Next on Turbopack, the "fastest" build validated faster on every one than every other library measured on it (Zod 4 and Valibot on every app, z.compile and ajv on some), by 1.68x or more: nanoseconds per call over 9 paired runs on a shared machine, p ≤ 0.039.
-- On ntwine's packages/shared, the schemas of an open-source app and the code that reads them, bundled with esbuild: the "smallest" preset shipped 129 KB gzipped to Zod 4's 191 KB and Zod 3's 111 KB, the version ntwine ships; it ran 0.205G instructions through its first validation to Zod 4's 0.481G and Zod 3's 0.270G; and the "fastest" build validated a thread 11.89x as fast as Zod 4 and 41.17x as fast as Zod 3, in nanoseconds per call over 9 paired runs on a shared machine, p ≤ 0.004. Zod 4 ships less through webpack (119 KB to 125 KB) and through Next on Turbopack (276 KB to 277 KB).
+- On apps we generated of 11 to 1,012 Types, built with esbuild, webpack and Next on Turbopack, the default build validated faster on every one than every other library measured on it (Zod 4 and Valibot on every app, z.compile and ajv on some), by 1.68x or more: nanoseconds per call over 9 paired runs on a shared machine, p ≤ 0.039.
+- On ntwine's packages/shared, the schemas of an open-source app and the code that reads them, bundled with esbuild: the "smallest" preset shipped 129 KB gzipped to Zod 4's 191 KB and Zod 3's 111 KB, the version ntwine ships; it ran 0.205G instructions through its first validation to Zod 4's 0.481G and Zod 3's 0.270G; and the default build validated a thread 11.89x as fast as Zod 4 and 41.17x as fast as Zod 3, in nanoseconds per call over 9 paired runs on a shared machine, p ≤ 0.004. Zod 4 ships less through webpack (119 KB to 125 KB) and through Next on Turbopack (276 KB to 277 KB).
 
 ### Startup
 
@@ -1599,8 +1601,8 @@ From just before a fresh process imports an app's bundle to just after its first
 | Zod (compiled) | 52.4M | 51.6M | 58.6M | 126M | 72.5M | 7th |
 | TypeBox | — | 87.9M | 89.4M | 208M | 118M | 8th |
 
-- On each of the 4 apps in our startup benchmark, precompiled ArkType's "fastest" build ran fewer instructions from import through its first validation than every other library measured on it (Valibot, Zod, Zod (compiled), Zod Mini, Typia, ajv and TypeBox), by 23.8% or more, in at least 17 of 20 paired runs on Node 24.
-- From import through its first validation, the "smallest" preset ran fewer instructions than every other library on every one of those apps, by 2.8% or more through esbuild and webpack and by 2.4% or more on Turbopack, where Next's own startup is in every count, p ≤ 0.004; the "fastest" build did on 19 of them.
+- On each of the 4 apps in our startup benchmark, precompiled ArkType's default build ran fewer instructions from import through its first validation than every other library measured on it (Valibot, Zod, Zod (compiled), Zod Mini, Typia, ajv and TypeBox), by 23.8% or more, in at least 17 of 20 paired runs on Node 24.
+- From import through its first validation, the "smallest" preset ran fewer instructions than every other library on every one of those apps, by 2.8% or more through esbuild and webpack and by 2.4% or more on Turbopack, where Next's own startup is in every count, p ≤ 0.004; the default build did on 19 of them.
 
 The same apps by the clock, in milliseconds, which the homepage prints beside its startup bars:
 
@@ -1644,11 +1646,11 @@ Our own apps, each bundled with esbuild as a production build, minified and gzip
 | Zod (compiled) | 32.9 kB | 34.2 kB | 35.9 kB | — | 34.3 kB | 7th |
 | TypeBox | 41.9 kB | 41.9 kB | 42.9 kB | — | 42.2 kB | 8th |
 
-On Valibot's own login form, ArkType's "fastest" build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB.
+On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB.
 
 Dynamic ArkType is 98.1 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
 
-With the "smallest" preset, its bundle was smaller than every other library's on 20 of those 22 apps, by 31 B or more; on 11 and 46 Types through webpack with narrows, Valibot's was smaller, by up to 29 B (0.6%). It shipped less than Zod 4 on every one, by 1.18x to 10.28x. The "fastest" build shipped 1.25x to 2.48x what "smallest" did.
+With the "smallest" preset, its bundle was smaller than every other library's on 20 of those 22 apps, by 31 B or more; on 11 and 46 Types through webpack with narrows, Valibot's was smaller, by up to 29 B (0.6%). It shipped less than Zod 4 on every one, by 1.18x to 10.28x. The default build, the fastest, shipped 1.25x to 2.48x what "smallest" did.
 
 [Size at scale](https://arktype.io/docs/precompile/size-at-scale) has how each build's bundle grows with the number of Types in it, and where each is the smallest.
 
@@ -1787,8 +1789,6 @@ The reason **`calls a hook, whose result is known only as a component renders`**
 
 **`` `// @ark-runtime` marks nothing ``**, **`` `const x = 1` is marked // @ark-runtime but doesn't use arktype ``** or **`... is marked // @ark-runtime inside a definition the build precompiles`**: a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) marker leaves nothing to arktype. Put `// @ark-runtime` right before a definition arktype should run, or remove it. `allowUnsafe` doesn't change this.
 
-**`a runtime island returns arktype's errors, which aren't instances of type.errors under optimizeErrors: "size"`**: errors written for size, the default unless `optimize` is `"speed"`, are a class of their own, so a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands)'s can't be among them. Precompile the definition, or set [`optimizeErrors: "speed"`](https://arktype.io/docs/precompile/options#optimize-and-optimizeerrors) or `preset: "fastest"`.
-
 **`schemas["..."] matches no file`**, **`... names Money, which declares no definition here`**, **`... matches ..., which holds no definition`** or **`` `// @ark-strategy` marks no definition ``**: a key of [`schemas`](https://arktype.io/docs/precompile/options#strategies-and-schemas) or a strategy marker chooses for nothing. Name the module or the top-level declaration holding the definition, as the message's `Did you mean` does where one is close, or remove it.
 
 **`... names the strategy "...", which isn't one`**: a key or marker names a strategy the build lacks. Name `"fastest"`, `"smallest"` or one `strategies` defines.
@@ -1861,7 +1861,7 @@ A definition reading one of its Types, like `type({ email: Email })` with `Email
 
 **`precompile.dependencies names drizzle-arktyp, which can't be resolved from /app`**: name a package the program depends on, as its `package.json` names it.
 
-**`drizzle-arktype runs on arktype, whose errors aren't instances of type.errors under errors: "none"`** (or `optimizeErrors: "size"`): a build writing errors of its own can't mix them with arktype's. Precompile it with `"aot"` if its Types are static, or build without `errors: "none"` and with `optimizeErrors: "speed"`, as `preset: "fastest"` sets, since errors are written for size by default.
+**`drizzle-arktype runs on arktype, whose errors aren't instances of type.errors under errors: "none"`** (or `optimizeErrors: "size"`): a build writing errors of its own can't mix them with arktype's. Precompile it with `"aot"` if its Types are static, or build without that option.
 
 **`precompile.dependencies runs drizzle-arktype on arktype, which Turbopack can't`** (or Bun's runtime plugin): it replaces arktype for every importer. Set the dependency to `"aot"` if its Types are static, or build with webpack (`next build --webpack`) or `Bun.build`, or with `runtime: "arktype"`.
 
@@ -1904,6 +1904,10 @@ A definition reading one of its Types, like `type({ email: Email })` with `Email
 **`prune: keeping assert, meta, ~standard, methods and withContext, because the validator at src/schemas.ts:3:14 is lost where src/server.ts:12:30 passes it to send, which the build can't follow`**: a production build couldn't prove what its validators are read for, so it kept each member [`members`](https://arktype.io/docs/precompile/options#members) leaves to it. The warning names the first read or module that stopped it, as [prune](https://arktype.io/docs/precompile/options#prune) lists them. Set each member it names in `members`, false where no code reads it, like `assert` where nothing asserts, and true where a library may, like `~standard` for one taking a Standard Schema. The build then writes what you set without the warning, and still prunes what else it can. `prune: false` would build each unit as a module of its own as well, which is larger.
 
 **`precompile: baking each introspection member into the validator at src/router.ts:9:14, because src/router.ts:24:10 passes it to t.procedure.input, which the build can't follow`**: a production build lost track of what reads a validator, so it baked each introspection member into it, as [`members`](https://arktype.io/docs/precompile/options#members) describes. Set each in `members`, false where no code reads it, to build without the warning.
+
+**`precompile: compiled to check fastest, this bundle's validators would be about 1.4 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share`**: a production build of a bundle a browser loads holds so many Types, or Types so large, that the code compiled for them would outweigh arktype, so with `optimize` unset the build wrote them as [`optimize: "size"`](https://arktype.io/docs/precompile/options#choosing-smallest) does, reading the bundle a second time to. Set `optimize: "size"`, or `preset: "smallest"`, to build so without the warning and the second read, or `optimize: "speed"` to compile them.
+
+**`precompile: this build's validators, each compiled to check fastest, are about 1.4 times the size of arktype, which they replace`**: the same, in a build that can't tell whether a browser loads its bundle, like Turbopack's or a Rollup build, so it left them compiled and the bundle is larger precompiled than it would be creating its Types as it runs. Set [`preset: "smallest"`](https://arktype.io/docs/precompile/options#choosing-smallest), which writes them as calls to checkers they share, or `optimize: "speed"` to keep them compiled without the warning. The size is an estimate from the code the build wrote, which a minifier and the chunks a bundler splits it into change, and a build reading one module at a time, as with `prune: false`, has no bundle to size, so it doesn't warn.
 
 **`the bundle it built reads more than the modules it read: a module reads assert of a validator. Another plugin wrote or rewrote a module after it read it`**: a production build reads each module from its file to [prune](https://arktype.io/docs/precompile/options#prune), so a module another plugin wrote or rewrote can read a member the build left out. List `precompile.vite()` right after your framework's plugin and ahead of `react()` and any Babel plugin, as [Frameworks](https://arktype.io/docs/precompile/setup#frameworks) shows, so it reads your modules as you wrote them. A plugin that adds a read of a validator, like a macro, fails the build in either order, after arktype's with the message below: set the member it reads true in [`members`](https://arktype.io/docs/precompile/options#members), or `prune: false`.
 
@@ -1971,8 +1975,6 @@ export const Shaped = type(await loadShape())
 ```
 
 The marker applies to the statement or expression after it, and what follows it on its line is a reason the build ignores, as in `// @ark-runtime its shape is loaded`. arktype then ships beside `arktype/runtime` for the modules with islands alone. The build fails if an island reads a precompiled validator other than to validate with it, or reaches arktype outside an island, e.g. through a helper in another module. So an island suits a definition that stands alone. For one that composes other Types or calls a helper, like `type({ user: User, role: process.env.ROLE })`, the island would need each of them marked too, and the report of a definition the build can't precompile says so in place of suggesting the marker: `A // @ark-runtime island can't define this one alone, as what it composes is precompiled.` There, move what varies into a narrow or morph, which runs as data is validated, or build with `runtime: "arktype"`. It fails too for a marker that leaves nothing to arktype: one nothing follows, one on code that doesn't use arktype, or one inside a definition the build precompiles. `ark check` leaves islands out of its rate.
-
-An island's errors are arktype's, which errors written for size, by default unless `optimize` is `"speed"`, can't be, so a build with one sets [`optimizeErrors: "speed"`](https://arktype.io/docs/precompile/options#optimize-and-optimizeerrors) or builds [`"fastest"`](https://arktype.io/docs/precompile/options#presets).
 
 `@ark/fast-check` reads arktype's nodes, so the build requires an island to call it, and resolves its own `arktype` imports to arktype rather than its runtime. Bun and Turbopack replace `arktype` for every importer, so with them, build a program calling it with `runtime: "arktype"`.
 
@@ -2124,12 +2126,12 @@ What a build writes, and the [options](https://arktype.io/docs/precompile/option
 
 ### Valid and invalid data
 
-A build with errors written for speed, as `ark emit` and [`"fastest"`](https://arktype.io/docs/precompile/options#presets) write them, writes two functions for each Type: a check returning whether data is valid, and a pass finding its issues, which a validator runs only for data the check rejects. Valid data costs only the check. For most Types without a narrow or morph, the pass runs once the errors' `issues` or `summary` is [first read](https://arktype.io/docs/errors#arkerrors), so invalid data costs little more than its check until then. A build that writes its errors for size, as by default, finds them as it validates.
+The default build writes two functions for each Type: a check returning whether data is valid, and a pass finding its issues, which a validator runs only for data the check rejects. Valid data costs only the check. For most Types without a narrow or morph, the pass runs once the errors' `issues` or `summary` is [first read](https://arktype.io/docs/errors#arkerrors), so invalid data costs little more than its check until then. A build that writes its errors for size finds them as it validates.
 
 | Option | Saves | Costs |
 | - | - | - |
-| [`preset: "fastest"`](https://arktype.io/docs/precompile/options#choosing-fastest) | validation time, and startup, creating each validator at its first call | bytes, more the more Types a bundle holds |
-| [`optimizeErrors: "speed"`](https://arktype.io/docs/precompile/options#optimize-and-optimizeerrors) | time reading issues | bytes of the issue-finding pass |
+| [`preset: "smallest"`](https://arktype.io/docs/precompile/options#choosing-smallest) | bytes, more the more Types a bundle holds | validation speed, and startup, creating every validator |
+| [`optimizeErrors: "size"`](https://arktype.io/docs/precompile/options#optimize-and-optimizeerrors) | bytes of the issue-finding pass | time reading issues |
 | [`errors: "first"`](https://arktype.io/docs/precompile/options#errors) | time on invalid data, stopping at its first issue | the other issues |
 | [`errors: "none"`](https://arktype.io/docs/precompile/options#errors) | the issue-finding pass and every message | every issue but one root issue, `is invalid` |
 | [`members`](https://arktype.io/docs/precompile/options#members) | each member set false | reading it |
@@ -2161,7 +2163,7 @@ const Event = type.or(
 
 ### Minifiers
 
-A build for speed, as `"fastest"` sets, writes each Type's checks as small functions calling each other, which V8 inlines as it runs them. terser, webpack's default minifier, and swc, Next.js's, write a function called once into its caller, as a closure created at each call or a module variable, either of which runs slower. So the build annotates each such call `/* @__NOINLINE__ */`, which both honor and every minifier drops from its output. Minified by either, validators run as fast as unminified, and the functions they keep cost some bytes, most in a large app minified by swc. esbuild and oxc don't inline them. A build for size calls the runtime's checkers instead, and writes no annotation.
+A default build writes each Type's checks as small functions calling each other, which V8 inlines as it runs them. terser, webpack's default minifier, and swc, Next.js's, write a function called once into its caller, as a closure created at each call or a module variable, either of which runs slower. So the build annotates each such call `/* @__NOINLINE__ */`, which both honor and every minifier drops from its output. Minified by either, validators run as fast as unminified, and the functions they keep cost some bytes, most in a large app minified by swc. esbuild and oxc don't inline them. A build for size calls the runtime's checkers instead, and writes no annotation.
 
 Rolldown, which Vite 8 bundles with, keeps only `@__PURE__`, `@__NO_SIDE_EFFECTS__` and `@vite-ignore` comments, so a terser pass after it never sees the annotations. A Vite build with `build.minify: "terser"` inlines the functions, so its validators run slower. Keep Vite's default minifier, oxc, or use esbuild:
 

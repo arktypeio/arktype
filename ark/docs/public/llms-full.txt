@@ -258,7 +258,6 @@ Definitions are checked by TypeScript, so a mistake is an error in your editor, 
 ```ts
 const User = type({
 	name: "strng"
-	// TypeScript: 'strng' is unresolvable
 })
 ```
 
@@ -792,8 +791,7 @@ Global configuration goes through `configure` from `arktype/config`, in a file i
 ## Precompile
 
 ```ts
-// vite.config.ts: every Type becomes a standalone validator at build time,
-// written for size unless preset: "fastest" compiles it for speed
+// vite.config.ts: every Type becomes a standalone validator at build time
 export default {
 	plugins: [precompile.vite()]
 }
@@ -818,7 +816,7 @@ export default {
 | Mutating the argument in `.pipe` | Return a new value; a morph receives the caller's data, not a copy |
 | `type User = typeof Schema.t` | Use `typeof Schema.infer` for the output type |
 | Precompiled: `User.pick(...keys)` with `keys` known only at runtime | A Type per case, composed from static values: `const Admin = User.and({ role: "'admin'" })` |
-| Precompiled: `type()` from a runtime value | Make it static, or mark it `// @ark-runtime` with `optimizeErrors: "speed"` |
+| Precompiled: `type()` from a runtime value | Make it static, or mark it `// @ark-runtime` if it's only known at runtime |
 
 # Agents
 
@@ -3078,7 +3076,6 @@ A key like `"[k]?"` was the literal key `"[k]"`, made optional. It now throws a 
 ```ts
 // throws ParseError: Index signature [k] can't be optional. Escape its '[' with a backslash for an optional key named '[k]'
 type({ "[k]?": "string" })
-// TypeScript: Index signature [k] can't be optional. Escape its '[' with a backslash for an optional key named '[k]'
 
 // Type<{ "[k]"?: string }>
 type({ "\\[k]?": "string" })
@@ -3154,7 +3151,6 @@ An alias that resolves to itself without passing through an object, array or mor
 ```ts
 // throws ParseError: Alias 'a' has a shallow resolution cycle: a->a
 scope({ a: "a" }).export()
-// TypeScript: Alias 'a' has a shallow resolution cycle: a->a
 ```
 
 ## Configuration
@@ -5670,7 +5666,6 @@ len([1, 2]) // 2
 
 // TraversalError: [0] must be a string or an array
 len(true)
-// TypeScript: Argument of type 'boolean' is not assignable to parameter of type 'string | unknown[]'.
 ```
 
 The result is a `TypedFn`, which is introspectable:
@@ -5881,7 +5876,6 @@ if (out instanceof type.errors) {
 } else {
 	// narrowed inference to arbitrary depth
 	console.log(out.box?.box?.label)
-	// (property) label: string | undefined
 }
 ```
 
@@ -5988,7 +5982,6 @@ const half = match.in("number | string").match({
 half(4) // 2
 // ArkErrors: must be a number or a string
 half(true)
-// TypeScript: Argument of type 'boolean' is not assignable to parameter of type 'string | number'.
 ```
 
 ## Properties with `at`
@@ -6013,7 +6006,6 @@ describe({ id: 1, count: 3 }) // "3 items"
 describe({ id: 2, label: "two" }) // "two"
 // TraversalError: id must be 1 or 2
 describe({ count: 3 })
-// TypeScript: Property 'id' is missing in type '{ count: number; }' but required in type '{ id: 1; count: number; }'.
 ```
 
 `match.at(key, cases)` does the same in one call.
@@ -6572,7 +6564,6 @@ const $ = scope({
 	User: type({
 		name: "string",
 		id: "Id"
-		// TypeScript: 'Id' is unresolvable
 	})
 })
 ```
@@ -6637,7 +6628,6 @@ const $ = scope(
 )
 
 const Bad = $.type("string")
-// TypeScript: 'string' is unresolvable
 ```
 
 To allow a subset of built-in keywords or your own fallback vocabulary, pass a `Module` (such as `ark.export(...)` or another scope's `.export()`), or a plain record of `Type`s, `Generic`s and `Module`s:
@@ -6750,7 +6740,6 @@ const NonEmptyNumbers = NonEmpty("number[]")
 
 // ParseError: arr must be assignable to Array (was string)
 NonEmpty("string")
-// TypeScript: ["Invalid argument for arr", expected: unknown[]]
 ```
 
 With `type.generic`, pass a `[name, constraint]` tuple: `type.generic(["arr", "unknown[]"])("arr > 0")`.
@@ -6856,7 +6845,6 @@ const Bad = type.declare<User>().type({
 	name: "string",
 	// narrower than number
 	"age?": "18"
-	// TypeScript: declared: number; inferred: 18;
 })
 ```
 
@@ -6895,7 +6883,6 @@ type Query = { page: number; limit?: number }
 
 const Bad = type.declare<Query>().type({
 	page: "string.numeric.parse",
-	// TypeScript: declared: number; inferred: (In: string) => To<number>;
 	"limit?": "number"
 })
 
@@ -6921,16 +6908,10 @@ const ContactForm = type.declare<Contact, { assignable: true }>().type({
 })
 
 type ContactForm = typeof ContactForm.infer
-// type ContactForm = {
-//     name: string;
-//     email: string;
-//     kind: "person" | "company";
-// }
 
 const Bad = type.declare<Contact, { assignable: true }>().type({
 	// wider than string
 	name: "string | number",
-	// TypeScript: declared: string; inferred: string | number;
 	kind: "string"
 })
 ```
@@ -8308,7 +8289,6 @@ declare module "arktype" {
 const Name = type("string")
 
 const Bad = type("Date")
-// TypeScript: 'Date' is unresolvable
 ```
 
 `ArkEnv.$` is type-level only — it changes what TypeScript accepts and autocompletes in string definitions, not what exists in ArkType's runtime default scope:
@@ -8356,7 +8336,7 @@ Like other [global config](https://arktype.io/docs/configuration#global), a loca
 
 Shipped locales like `arktype/locales/de` work when imported. A locale you write, or a locale function, also needs `import "arktype/i18n"` unless a shipped locale is imported. Without it, creating a Type, `summaryIn` or `messageIn` with that locale throws. This keeps other locales out of bundles that only use `en`.
 
-Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](https://arktype.io/docs/precompile) builds write English errors only; use a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`, built with `optimizeErrors: "speed"`) or `runtime: "arktype"` for localized errors.
+Only an error's `message`, the `expected` and `actual` it's written from and its line of a summary are localized. A Type's `description` and `expression`, JSON Schema, an error's `description` and `ParseError`s stay in English. Standalone [`@ark/aot`](https://arktype.io/docs/precompile) builds write English errors only; use a [runtime island](https://arktype.io/docs/precompile/advanced#runtime-islands) (`// @ark-runtime`) or `runtime: "arktype"` for localized errors.
 
 ## Labels
 
@@ -10633,7 +10613,7 @@ const User = type({
 })
 ```
 
-[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's "fastest" build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
+[Precompiled](https://arktype.io/docs/precompile), it ships no parser. Precompiled ArkType was faster than Zod 4 in all 32 scenarios of our benchmark, by a median of 15×, and faster than Zod 4's z.compile in 32 of 32, by a median of 5.3×. On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB. [Benchmarks](https://arktype.io/docs/precompile/benchmarks) has how each was measured.
 
 Without the plugin, arktype parses definitions at runtime, so it ships its parser. Dynamic ArkType is 98.1 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
 
