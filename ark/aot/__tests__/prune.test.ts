@@ -6981,7 +6981,7 @@ export const shown = type({ shown: "string" })
 						return warnings
 					}
 					attest(await warningsOf({ target: "web" })).equals([
-						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.5 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.7 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 					])
 					// a server's are left compiled
 					attest(await warningsOf({ target: "node" })).equals([])
