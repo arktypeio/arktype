@@ -1,0 +1,671 @@
+/* Folio monograph styling for the playground (/playground): fine-press running
+   head, 3px double-keyline Monaco and result specimen plates, Newsreader panel
+   headings, warm brass/copper tabs, engraved hairline editor controls, and
+   ArkLight archival parchment parity. */
+
+/* ---------- running head parity on /playground ---------- */
+html:has(.playground-page) {
+	--top: 56px;
+}
+
+html:has(.playground-page) .topbar {
+	background: var(--bg);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+	border-bottom: 1px solid var(--rule);
+}
+
+html:has(.playground-page) .tb-in {
+	max-width: min(96vw, 110rem);
+	padding: 0 4px;
+}
+
+html:has(.playground-page) .brand svg {
+	border-radius: var(--plate-r);
+}
+
+html:has(.playground-page) .sections,
+html:has(.playground-page) .brand,
+html:has(.playground-page) .search-btn,
+html:has(.playground-page) .tb-links,
+html:has(.playground-page) .tb-theme,
+html:has(.playground-page) .tb-icon {
+	position: relative;
+	z-index: 1;
+}
+
+/* open horizon lane between the nav links and search, like Folio's RunningHead */
+html:has(.playground-page) .tb-boat {
+	position: relative;
+	inset: auto;
+	flex: 1 1 48px;
+	min-width: 48px;
+	height: 100%;
+	align-self: stretch;
+	z-index: 1;
+	opacity: 1;
+	-webkit-mask-image: linear-gradient(
+		90deg,
+		transparent,
+		#000 18px,
+		#000 calc(100% - 18px),
+		transparent
+	);
+	mask-image: linear-gradient(
+		90deg,
+		transparent,
+		#000 18px,
+		#000 calc(100% - 18px),
+		transparent
+	);
+}
+
+html:has(.playground-page) .tb-boat .boat {
+	bottom: 0;
+}
+
+html:has(.playground-page) .tb-boat .boat svg {
+	height: 20px;
+}
+
+html:has(.playground-page) .search-btn {
+	margin-left: 0;
+}
+
+html:has(.playground-page) .tb-links {
+	align-items: stretch;
+	height: 100%;
+}
+
+html:has(.playground-page) .tb-links a {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+
+@media (max-width: 1280px) {
+	html:has(.playground-page) .tb-links a:not(.tb-gh) {
+		display: none;
+	}
+}
+
+html:has(.playground-page) .tb-links a[aria-current] {
+	color: var(--ink);
+	font-weight: 700;
+}
+
+html:has(.playground-page) .tb-links a[aria-current]::after {
+	content: "";
+	position: absolute;
+	left: 0;
+	right: 0;
+	bottom: -1px;
+	height: 2px;
+	background: var(--gold);
+}
+
+html[data-theme="light"]:has(.playground-page)
+	.tb-links
+	a[aria-current]::after {
+	background: var(--copper);
+}
+
+html:has(.playground-page) .sections a[aria-current]::after {
+	height: 2px;
+	border-radius: 0;
+	background: var(--gold);
+}
+
+html[data-theme="light"]:has(.playground-page)
+	.sections
+	a[aria-current]::after {
+	background: var(--copper);
+}
+
+html:has(.playground-page) .search-btn {
+	border-radius: var(--plate-r);
+	border: 1px solid var(--rule);
+	background: color-mix(in oklab, var(--sunk) 55%, var(--bg));
+	color: var(--ink-3);
+}
+
+html:has(.playground-page) .search-btn:hover {
+	border-color: color-mix(in oklab, var(--copper) 60%, transparent);
+	background: color-mix(in oklab, var(--sunk) 72%, var(--bg));
+	color: var(--ink-2);
+}
+
+html:has(.playground-page) .search-btn kbd {
+	padding: 1px 5px;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--bg) 60%, var(--raised));
+	color: var(--ink-2);
+}
+
+html:has(.playground-page) :is(.tb-theme, .tb-icon) {
+	border-radius: var(--plate-r);
+	border: 1px solid transparent;
+}
+
+html:has(.playground-page) :is(.tb-theme, .tb-icon):hover {
+	border-color: var(--rule);
+	background: color-mix(in oklab, var(--copper) 7%, transparent);
+}
+
+/* ---------- playground frame ---------- */
+.playground-page {
+	padding: 1.25rem 1rem 1.5rem;
+}
+
+.playground-frame {
+	height: calc(100dvh - var(--top) - 2.75rem);
+}
+
+.playground-loading,
+.pg-loading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 14px;
+	height: 100%;
+	padding: 2rem;
+	font: italic 400 1.05rem / 1.4 var(--serif-italic);
+	color: var(--ink-2);
+}
+
+.pg-spinner {
+	width: 26px;
+	height: 26px;
+	border-radius: 50%;
+	border: 1.5px solid var(--rule);
+	border-top-color: var(--gold);
+	animation: pg-spin 0.85s linear infinite;
+}
+
+:root[data-theme="light"] .pg-spinner {
+	border-top-color: var(--copper);
+}
+
+@keyframes pg-spin {
+	to {
+		rotate: 360deg;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.pg-spinner {
+		animation: none;
+	}
+}
+
+/* ---------- Monaco editor specimen plate ---------- */
+.pg-editor-wrap {
+	position: relative;
+	z-index: 50;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	border: 1px solid var(--hair);
+	border-radius: var(--plate-r);
+	background: var(--code-bg);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+	overflow: visible;
+	transition:
+		border-color var(--t-micro),
+		box-shadow var(--t-micro);
+}
+
+.pg-editor-head {
+	border-radius: 2px 2px 0 0;
+	min-height: 49px;
+}
+
+.pg-editor-file {
+	font: italic 400 13.5px / 1 var(--cursive);
+	font-feature-settings: "ss01";
+	color: var(--ink-2);
+}
+
+.pg-editor-body {
+	flex: 1;
+	min-height: 0;
+	position: relative;
+}
+
+.pg-editor-wrap:focus-within {
+	border-color: color-mix(in oklab, var(--gold) 52%, transparent);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--gold) 24%, transparent);
+}
+
+:root[data-theme="light"] .pg-editor-wrap:focus-within {
+	border-color: color-mix(in oklab, var(--copper) 52%, transparent);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--copper) 22%, transparent);
+}
+
+.pg-editor-wrap .monaco-editor,
+.pg-editor-wrap .overflow-guard {
+	border-radius: 0 0 2px 2px;
+	box-shadow: none;
+	backdrop-filter: none;
+	-webkit-backdrop-filter: none;
+}
+
+/* engraved icon actions docked in the editor plate header */
+.pg-editor-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.pg-icon-btn {
+	display: inline-grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid var(--rule);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--bg) 60%, transparent);
+	color: var(--ink-2);
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.pg-icon-btn:hover {
+	color: var(--gold);
+	border-color: color-mix(in oklab, var(--gold) 58%, transparent);
+	background: var(--raised);
+}
+
+.pg-icon-btn[data-copied] {
+	color: var(--teal);
+	border-color: color-mix(in oklab, var(--teal) 52%, transparent);
+	background: color-mix(in oklab, var(--teal) 10%, var(--raised));
+}
+
+:root[data-theme="light"] .pg-icon-btn {
+	background: color-mix(in oklab, var(--surface) 92%, var(--bg));
+	border-color: var(--rule);
+	color: var(--ink-2);
+}
+
+:root[data-theme="light"] .pg-icon-btn:hover {
+	color: var(--copper);
+	border-color: color-mix(in oklab, var(--copper) 58%, transparent);
+	background: var(--raised);
+}
+
+:root[data-theme="light"] .pg-icon-btn[data-copied] {
+	color: color-mix(in oklab, var(--teal) 85%, var(--ink));
+	border-color: color-mix(in oklab, var(--teal) 52%, transparent);
+	background: color-mix(in oklab, var(--teal) 10%, var(--raised));
+}
+
+.pg-restore-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+	padding: 7px 14px;
+	border: 1px solid color-mix(in oklab, var(--gold) 52%, transparent);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	color: var(--gold);
+	font: 500 12.5px / 1.2 var(--mono);
+	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		border-color var(--t-micro),
+		background-color var(--t-micro);
+}
+
+.pg-restore-btn:hover {
+	border-color: var(--gold);
+	background: color-mix(in oklab, var(--gold) 15%, transparent);
+	color: var(--ink);
+}
+
+:root[data-theme="light"] .pg-restore-btn {
+	border-color: color-mix(in oklab, var(--copper) 48%, transparent);
+	background: color-mix(in oklab, var(--copper) 8%, transparent);
+	color: var(--copper);
+}
+
+:root[data-theme="light"] .pg-restore-btn:hover {
+	border-color: var(--copper);
+	background: color-mix(in oklab, var(--copper) 14%, transparent);
+	color: var(--ink);
+}
+
+/* ---------- Result specimen plates (Type / ArkErrors / Out) ---------- */
+.pg-panel {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
+	min-height: 0;
+	border: 1px solid var(--hair);
+	border-radius: var(--plate-r);
+	background: var(--surface);
+	box-shadow:
+		0 0 0 4px var(--bg),
+		0 0 0 5px var(--rule-soft);
+	overflow: hidden;
+}
+
+.pg-panel[data-kind="failure"] {
+	border-color: color-mix(in oklab, var(--red) 38%, var(--hair));
+	background: color-mix(in oklab, var(--red) 4%, var(--surface));
+}
+
+.pg-panel[data-kind="success"] {
+	border-color: color-mix(in oklab, var(--teal) 36%, var(--hair));
+	background: color-mix(in oklab, var(--teal) 3.5%, var(--surface));
+}
+
+.pg-panel-head {
+	position: relative;
+	flex: none;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 49px;
+	padding: 10px 18px 10px 20px;
+	border-bottom: 1px solid var(--hair);
+	background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+}
+
+.pg-panel-head::before {
+	content: "";
+	position: absolute;
+	left: 0;
+	top: 8px;
+	bottom: 8px;
+	width: 2.5px;
+	background: color-mix(in oklab, var(--gold) 65%, transparent);
+}
+
+:root[data-theme="light"] .pg-panel-head::before {
+	background: color-mix(in oklab, var(--copper) 70%, transparent);
+}
+
+.pg-panel[data-kind="failure"] .pg-panel-head {
+	background: color-mix(in oklab, var(--red) 6%, transparent);
+	border-bottom-color: color-mix(in oklab, var(--red) 24%, var(--hair));
+}
+
+.pg-panel[data-kind="failure"] .pg-panel-head::before {
+	background: var(--red);
+}
+
+.pg-panel[data-kind="success"] .pg-panel-head {
+	background: color-mix(in oklab, var(--teal) 5.5%, transparent);
+	border-bottom-color: color-mix(in oklab, var(--teal) 22%, var(--hair));
+}
+
+.pg-panel[data-kind="success"] .pg-panel-head::before {
+	background: var(--teal);
+}
+
+.pg-panel-title {
+	margin: 0;
+	font: 500 1.45rem / 1.15 var(--serif);
+	letter-spacing: -0.015em;
+	color: var(--ink);
+}
+
+.pg-panel[data-kind="failure"] .pg-panel-title {
+	color: var(--red-ink);
+}
+
+.pg-panel-body {
+	flex: 1;
+	min-height: 0;
+	display: flex;
+	flex-direction: column;
+	padding: 12px 18px 16px;
+	overflow: auto;
+	font-size: 14.5px;
+	line-height: 1.55;
+	color: var(--ink-2);
+}
+
+.pg-panel-body code {
+	font-size: 0.9em;
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .pg-panel-body code {
+	color: var(--copper);
+}
+
+.pg-traverse-out {
+	flex: 1;
+	min-height: 0;
+	margin: 0;
+	padding: 14px 18px 16px;
+	overflow: auto;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font: 400 13.5px / 1.65 var(--mono);
+	color: var(--ink);
+}
+
+.pg-panel[data-kind="failure"] .pg-traverse-out {
+	color: var(--red-ink);
+}
+
+/* ---------- Playground tabs (Folio rule-tab bar) ---------- */
+.pg-tabs {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+}
+
+.pg-tablist {
+	display: flex;
+	flex: none;
+	gap: 2px;
+	margin: 0 -18px 12px;
+	padding: 0 14px;
+	border-bottom: 1px solid var(--hair);
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+
+.pg-tablist::-webkit-scrollbar {
+	display: none;
+}
+
+.pg-tab {
+	position: relative;
+	flex: none;
+	padding: 8px 10px 9px;
+	border: 0;
+	background: none;
+	font: 400 12.5px / 1.2 var(--mono);
+	color: var(--ink-3);
+	white-space: nowrap;
+	cursor: pointer;
+	transition: color var(--t-micro);
+}
+
+.pg-tab:hover {
+	color: var(--ink);
+}
+
+.pg-tab[aria-selected="true"] {
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.pg-tab[aria-selected="true"]::after {
+	content: "";
+	position: absolute;
+	left: 8px;
+	right: 8px;
+	bottom: 0;
+	height: 2px;
+	background: var(--gold);
+}
+
+:root[data-theme="light"] .pg-tab[aria-selected="true"]::after {
+	background: var(--copper);
+}
+
+.pg-tab:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: -3px;
+}
+
+:root[data-theme="light"] .pg-tab:focus-visible {
+	outline-color: var(--copper);
+}
+
+.pg-tabpanel {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+
+.pg-tab-desc {
+	margin: 0 0 10px;
+	font-size: 13px;
+	line-height: 1.45;
+	color: var(--ink-2);
+}
+
+.playground-page .colorized-code {
+	padding: 13px 15px;
+	border: 1px solid var(--hair);
+	border-radius: 2px;
+	background: var(--code-bg);
+	font: 400 13px / 1.65 var(--mono);
+	font-variant-ligatures: none;
+}
+
+/* ---------- Precompiled tab inside Playground ---------- */
+.playground-page .pc-seg {
+	padding: 2px;
+	border-radius: 2px;
+	border: 1px solid var(--rule);
+	background: var(--sunk);
+}
+
+.playground-page .pc-seg button {
+	padding: 6px 11px;
+	border-radius: 1.5px;
+	font-size: 12px;
+	color: var(--ink-3);
+}
+
+.playground-page .pc-seg button:hover {
+	color: var(--ink);
+}
+
+.playground-page .pc-seg button[aria-checked="true"] {
+	background: var(--raised);
+	color: var(--gold);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--gold) 44%, transparent);
+}
+
+:root[data-theme="light"] .playground-page .pc-seg button[aria-checked="true"] {
+	color: var(--copper);
+	box-shadow: inset 0 0 0 1px
+		color-mix(in oklab, var(--copper) 42%, transparent);
+}
+
+.playground-page .pc-gz {
+	color: var(--gold);
+	font-family: var(--serif);
+	font-size: 1.2rem;
+	font-weight: 500;
+	font-variant-numeric: lining-nums tabular-nums;
+}
+
+:root[data-theme="light"] .playground-page .pc-gz {
+	color: var(--copper);
+}
+
+.playground-page .pc-bar {
+	height: 4px;
+	border-radius: 1px;
+}
+
+.playground-page .pc-refusal {
+	padding: 10px 12px;
+	border: 1px solid color-mix(in oklab, var(--red) 28%, transparent);
+	border-left: 2.5px solid var(--red);
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--red) 6%, transparent);
+	color: var(--red-ink);
+}
+
+.playground-page .pc-foot {
+	padding-top: 8px;
+	border-top: 1px dashed var(--rule-soft);
+}
+
+@media (max-width: 900px) {
+	html:has(.playground-page) .tb-in {
+		padding: 0 8px 0 16px;
+	}
+
+	html:has(.playground-page) .tb-search {
+		margin-left: 0;
+	}
+
+	html:has(.playground-page) .tb-boat {
+		min-width: 32px;
+	}
+
+	.playground-page {
+		padding: 0.85rem 0.75rem 1rem;
+	}
+
+	.playground-frame {
+		width: 100%;
+		height: calc(100dvh - var(--top) - 1.85rem);
+	}
+
+	.playground-frame > .grid {
+		grid-template-rows: minmax(0, 1.05fr) minmax(0, 1fr);
+	}
+
+	.pg-panel-head,
+	.pg-editor-head {
+		min-height: 42px;
+		padding: 8px 14px 8px 16px;
+	}
+
+	.pg-panel-title {
+		font-size: 1.25rem;
+	}
+
+	.pg-panel-body {
+		padding: 10px 14px 12px;
+	}
+
+	.pg-tablist {
+		margin: 0 -14px 10px;
+		padding: 0 10px;
+	}
+
+	.pg-traverse-out {
+		padding: 10px 14px 12px;
+		font-size: 12.5px;
+	}
+}

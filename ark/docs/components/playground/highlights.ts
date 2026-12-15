@@ -41,9 +41,10 @@ export const editorThemes = {
 	arkdark: vsCodeThemeToMonaco(
 		{
 			...arkdarkColors,
-			// the themes' line numbers are 4.2:1, under AA
+			// align editor canvas with Folio's --code-bg and raise line numbers past AA
 			colors: {
 				...arkdarkColors.colors,
+				"editor.background": "#060c18",
 				"editorLineNumber.foreground": "#888899"
 			}
 		},
@@ -52,9 +53,10 @@ export const editorThemes = {
 	arklight: vsCodeThemeToMonaco(
 		withArkLightContrast({
 			...arklightColors,
-			// nested brackets: the deeper two were under 3:1 on parchment
+			// align editor canvas with ArkLight's --code-bg and keep nested brackets >= 3:1
 			colors: {
 				...arklightColors.colors,
+				"editor.background": "#fdfbec",
 				"editorLineNumber.foreground": "#5e5e70",
 				"editorBracketHighlight.foreground2": "#925514",
 				"editorBracketHighlight.foreground3": "#a6560c",

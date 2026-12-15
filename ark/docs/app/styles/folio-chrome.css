@@ -1,0 +1,339 @@
+/* Site-wide Folio monograph chrome shared across homepage, docs, playground
+   and 404: antique-brass selection, brass/copper focus rings, skip bookplate,
+   release banner ArkLight parity, Roman Quick Jump search dialog and 404 leaf. */
+
+html {
+	scrollbar-color: color-mix(in oklab, var(--copper) 38%, transparent) var(--bg);
+}
+
+/* fine-press antique-brass selection wash, zero browser blue */
+::selection {
+	background: color-mix(in oklab, var(--gold) 26%, transparent);
+	color: var(--ink);
+}
+
+:root[data-theme="light"] ::selection {
+	background: color-mix(in oklab, var(--gold) 34%, #f4e6b8);
+	color: var(--ink);
+}
+
+pre.shiki ::selection {
+	background: color-mix(in oklab, var(--gold) 22%, transparent);
+	color: inherit;
+}
+
+:root[data-theme="light"] pre.shiki ::selection {
+	background: color-mix(in oklab, var(--gold) 32%, transparent);
+	color: inherit;
+}
+
+/* warm antique-brass / copper keyboard focus across the site */
+:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+:root[data-theme="light"] :focus-visible {
+	outline-color: var(--copper);
+}
+
+/* editorial brass-ruled skip-to-content bookplate on keyboard focus */
+.skip {
+	position: fixed;
+	left: 16px;
+	top: -80px;
+	z-index: var(--z-skip);
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 14px;
+	border: 1px solid var(--rule);
+	border-top: 2px solid var(--gold);
+	border-radius: var(--plate-r);
+	background: var(--raised);
+	color: var(--ink);
+	font: 500 12.5px / 1 var(--mono);
+	letter-spacing: 0.02em;
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 3px color-mix(in oklab, var(--bg) 72%, transparent),
+		0 0 0 4px var(--rule-soft);
+	transition: top var(--t-micro) var(--ease-out);
+}
+
+.skip::before {
+	content: "◆" / "";
+	font-size: 9px;
+	color: var(--gold);
+}
+
+.skip:focus,
+.skip:focus-visible {
+	top: 12px;
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+}
+
+:root[data-theme="light"] .skip {
+	border-top-color: var(--copper);
+}
+
+:root[data-theme="light"] .skip::before {
+	color: var(--copper);
+}
+
+:root[data-theme="light"] .skip:focus,
+:root[data-theme="light"] .skip:focus-visible {
+	outline-color: var(--copper);
+}
+
+/* release banner: Folio hairline + ArkLight copper polish */
+.banner-pill {
+	border-radius: 2px;
+	box-shadow: none;
+}
+
+.banner a:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: -4px;
+}
+
+.banner button {
+	border-radius: 2px;
+}
+
+.banner button:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 1px;
+}
+
+:root[data-theme="light"] .banner a:focus-visible,
+:root[data-theme="light"] .banner button:focus-visible {
+	outline-color: var(--copper);
+}
+
+:root[data-theme="light"] .banner-pill,
+:root[data-theme="light"] .banner-cta {
+	color: var(--copper);
+}
+
+:root[data-theme="light"] .banner-pill {
+	border-color: color-mix(in oklab, var(--copper) 38%, transparent);
+	background: color-mix(in oklab, var(--copper) 10%, transparent);
+}
+
+/* ===== Folio search dialog (⌘K Quick Jump) site-wide ===== */
+
+dialog.search {
+	border: 1px solid var(--rule);
+	border-top: 2px solid color-mix(in oklab, var(--gold) 55%, transparent);
+	border-radius: var(--plate-r);
+	background: var(--raised);
+	box-shadow:
+		var(--shadow-deep),
+		0 0 0 4px color-mix(in oklab, var(--bg) 65%, transparent),
+		0 0 0 5px var(--rule-soft);
+}
+
+dialog.search::backdrop {
+	background: color-mix(in oklab, var(--sunk) 76%, transparent);
+	-webkit-backdrop-filter: none;
+	backdrop-filter: none;
+}
+
+.search-input {
+	height: 60px;
+	padding: 0 20px;
+	border-bottom-color: var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2.5%, transparent);
+}
+
+.search-input svg {
+	color: var(--copper);
+}
+
+.search-input input {
+	font: 400 18px / 1 var(--sans);
+}
+
+.search-scope {
+	gap: 4px;
+	padding: 0 14px;
+	border-bottom-color: var(--line);
+}
+
+.search-scope button {
+	position: relative;
+	height: 38px;
+	padding: 0 9px;
+	border: 0;
+	border-radius: 0;
+	font: 400 12px / 1 var(--mono);
+}
+
+.search-scope button[aria-checked="true"] {
+	background: none;
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.search-scope button[aria-checked="true"]::after {
+	content: "";
+	position: absolute;
+	inset: auto 9px 0;
+	height: 1.5px;
+	background: var(--gold);
+}
+
+:root[data-theme="light"] .search-scope button[aria-checked="true"]::after {
+	background: var(--copper);
+}
+
+.search-results {
+	padding: 6px 10px 10px;
+}
+
+.sr-group {
+	padding: 13px 12px 5px;
+	font: italic 400 14.5px / 1.3 var(--serif-italic);
+	letter-spacing: 0.01em;
+	color: var(--copper);
+}
+
+.sr-item a {
+	padding: 9px 12px;
+	border-radius: 2px;
+	transition:
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
+}
+
+.sr-title {
+	font: 500 15.5px / 1.3 var(--serif);
+	letter-spacing: -0.008em;
+}
+
+.sr-item[aria-selected="true"] a {
+	background: color-mix(in oklab, var(--gold) 7%, transparent);
+	box-shadow: inset 2px 0 0 var(--gold);
+}
+
+:root[data-theme="light"] .sr-item[aria-selected="true"] a {
+	background: color-mix(in oklab, var(--copper) 8%, transparent);
+	box-shadow: inset 2px 0 0 var(--copper);
+}
+
+.sr-kind {
+	border: 0;
+	color: var(--copper);
+}
+
+.sr-kind[data-marker] {
+	font: 500 11.5px / 1 var(--serif);
+	letter-spacing: 0.04em;
+	color: var(--copper);
+}
+
+.sr-item[aria-selected="true"] .sr-kind[data-marker] {
+	color: var(--gold);
+}
+
+:root[data-theme="light"] .sr-item[aria-selected="true"] .sr-kind[data-marker] {
+	color: var(--copper);
+}
+
+.search-results[data-quick] .sr-group {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 11px 12px 7px;
+}
+
+.search-results[data-quick] .sr-group::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--rule-soft);
+}
+
+.search-results[data-quick] .sr-item:last-child {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px solid var(--rule-soft);
+}
+
+.search-results[data-quick] .sr-item:last-child .sr-kind {
+	font-size: 9.5px;
+	color: var(--gold);
+}
+
+:root[data-theme="light"]
+	.search-results[data-quick]
+	.sr-item:last-child
+	.sr-kind {
+	color: var(--copper);
+}
+
+.search mark {
+	padding: 0 3px;
+	margin: 0 -1px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--gold) 16%, transparent);
+	box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--gold) 45%, transparent);
+	color: var(--gold-hi);
+	font-weight: 600;
+}
+
+:root[data-theme="light"] .search mark {
+	background: color-mix(in oklab, var(--gold-fill) 42%, transparent);
+	box-shadow: inset 0 -1px 0 color-mix(in oklab, var(--copper) 48%, transparent);
+	color: var(--ink);
+}
+
+.search kbd {
+	padding: 1px 5px;
+	border: 1px solid var(--rule);
+	border-bottom-width: 2px;
+	border-radius: 2px;
+	background: color-mix(in oklab, var(--sunk) 65%, var(--raised));
+	font: 400 11px / 1.3 var(--mono);
+	color: var(--ink-2);
+}
+
+:root[data-theme="light"] .search kbd {
+	background: color-mix(in oklab, var(--sunk) 55%, var(--surface));
+	border-color: color-mix(in oklab, var(--copper) 32%, var(--rule));
+	color: var(--ink-2);
+}
+
+.search-foot {
+	padding: 10px 20px;
+	border-top-color: var(--rule-soft);
+	background: color-mix(in oklab, var(--copper) 2%, transparent);
+}
+
+@media (max-width: 900px) {
+	dialog.search {
+		width: 100%;
+		height: 100dvh;
+		max-height: none;
+		margin: 0;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+	}
+}
+
+/* ===== 404 monograph leaf ===== */
+
+.not-found h1 {
+	font: 450 clamp(2.1rem, 1.5rem + 1.8vw, 3rem) / 1.06 var(--serif);
+	letter-spacing: -0.025em;
+}
+
+.not-found .search-btn {
+	border-radius: var(--plate-r);
+	border-color: var(--rule);
+	background: color-mix(in oklab, var(--sunk) 45%, var(--bg));
+}

@@ -42,3 +42,24 @@ export const cascadiaCursive = localFont({
 	display: "swap",
 	adjustFontFallback: false
 })
+
+/** display serif across the site: homepage hero, section titles, docs headings and playground panels */
+export const newsreader = localFont({
+	src: "./fonts/newsreader-latin-wght-normal.woff2",
+	weight: "200 800",
+	variable: "--font-newsreader",
+	display: "swap",
+	adjustFontFallback: "Times New Roman",
+	fallback: ["Iowan Old Style", "Palatino Linotype", "Georgia", "serif"]
+})
+
+/** italic display serif for emphasis lines, running heads and sub-headings */
+export const newsreaderItalic = localFont({
+	src: "./fonts/newsreader-latin-wght-italic.woff2",
+	weight: "200 800",
+	style: "italic",
+	variable: "--font-newsreader-italic",
+	display: "swap",
+	adjustFontFallback: "Times New Roman",
+	preload: false
+})

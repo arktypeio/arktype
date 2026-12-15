@@ -6,7 +6,6 @@ import { ColorizedCode } from "./ColorizedCode.tsx"
 import { Tab, Tabs } from "./PlaygroundTabs.tsx"
 import { RestoreDefault } from "./RestoreDefault.tsx"
 import {
-	backgroundsByResultKind,
 	playgroundOutVariableName,
 	playgroundTypeVariableName
 } from "./utils.ts"
@@ -46,16 +45,13 @@ export const ParseResult = ({
 
 	return (
 		<div
-			style={{
-				backgroundColor:
-					parsed instanceof Error ?
-						backgroundsByResultKind.failure
-					:	backgroundsByResultKind.none
-			}}
-			className="glass-container editor-bg flex h-full flex-col p-4 rounded-2xl"
+			className="pg-panel"
+			data-kind={parsed instanceof Error ? "failure" : "none"}
 		>
-			<h2 className="text-3xl text-ink font-semibold mb-2">{title}</h2>
-			{contents}
+			<div className="pg-panel-head">
+				<h2 className="pg-panel-title">{title}</h2>
+			</div>
+			<div className="pg-panel-body">{contents}</div>
 		</div>
 	)
 }
@@ -78,7 +74,7 @@ const createErrorResult = (e: Error, restoreDefault: () => void) =>
 	:	e.message
 
 const TabDescription = ({ children }: { children: React.ReactNode }) => (
-	<p className="mb-2 text-sm">{children}</p>
+	<p className="pg-tab-desc">{children}</p>
 )
 
 const createTypeResult = (t: Type, source: string, js: string | undefined) => (

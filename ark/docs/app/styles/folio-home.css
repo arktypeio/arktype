@@ -1,0 +1,1210 @@
+/* Folio monograph styling for the homepage (/): Newsreader display serif and
+   italic, warm antique-brass and copper hairlines, 3px double-keyline specimen
+   plates, rule-tab bars, and ArkLight archival parchment parity.
+   Imported after landing.css in app/(home)/layout.tsx; leaves every copy
+   string, link, interactive figure and animation contract untouched. */
+
+.home {
+	font-optical-sizing: auto;
+	--plate-shadow: 0 0 0 4px var(--bg), 0 0 0 5px var(--rule-soft);
+	--plate-shadow-active:
+		0 0 0 4px var(--bg),
+		0 0 0 5px color-mix(in oklab, var(--gold) 28%, transparent);
+
+	/* quieter, warmer paper-desk backdrop: keep the dark depth without neon cyan bloom */
+	&::before {
+		background:
+			radial-gradient(
+				64% 48% at 14% -6%,
+				color-mix(in oklab, var(--copper) 11%, transparent),
+				transparent 72%
+			),
+			radial-gradient(
+				52% 40% at 88% 2%,
+				color-mix(in oklab, var(--gold) 6%, transparent),
+				transparent 70%
+			);
+	}
+
+	/* ---------- running head (HomeNav) ---------- */
+	.home-nav {
+		background: color-mix(in oklab, var(--bg) 92%, transparent);
+		border-bottom: 1px solid var(--rule);
+
+		.brand {
+			letter-spacing: -0.015em;
+			svg {
+				border-radius: var(--plate-r);
+			}
+		}
+	}
+
+	.nav-links {
+		a {
+			position: relative;
+			color: var(--ink-2);
+			transition: color var(--t-micro);
+			&::after {
+				content: "";
+				position: absolute;
+				left: 0;
+				right: 0;
+				bottom: -4px;
+				height: 1.5px;
+				background: var(--gold);
+				scale: 0 1;
+				transform-origin: left;
+				transition: scale var(--t-micro) var(--ease-out);
+			}
+			&:hover {
+				color: var(--ink);
+				&::after {
+					scale: 1 1;
+				}
+			}
+		}
+	}
+
+	.search-pill {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--rule);
+		background: color-mix(in oklab, var(--sunk) 55%, var(--bg));
+		color: var(--ink-3);
+		&:hover {
+			border-color: color-mix(in oklab, var(--copper) 60%, transparent);
+			background: color-mix(in oklab, var(--sunk) 72%, var(--bg));
+			color: var(--ink-2);
+		}
+		kbd {
+			padding: 1px 5px;
+			border: 1px solid var(--rule);
+			border-bottom-width: 2px;
+			border-radius: 2px;
+			background: color-mix(in oklab, var(--bg) 60%, var(--raised));
+			color: var(--ink-2);
+		}
+	}
+
+	.icon-btn {
+		border-radius: var(--plate-r);
+		border: 1px solid transparent;
+		transition:
+			color var(--t-micro),
+			border-color var(--t-micro),
+			background-color var(--t-micro);
+		&:hover {
+			color: var(--ink);
+			border-color: var(--rule);
+			background: color-mix(in oklab, var(--copper) 7%, transparent);
+		}
+	}
+
+	.home-menu-panel {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--rule);
+		border-top: 2px solid color-mix(in oklab, var(--gold) 58%, transparent);
+		background: var(--raised);
+		box-shadow:
+			var(--shadow-deep),
+			0 0 0 4px color-mix(in oklab, var(--bg) 68%, transparent),
+			0 0 0 5px var(--rule-soft);
+		a {
+			border-radius: 2px;
+			&:hover {
+				background: color-mix(in oklab, var(--gold) 8%, transparent);
+			}
+		}
+	}
+
+	/* ---------- fine-press buttons & install plate ---------- */
+	.btn {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--rule);
+		background: color-mix(in oklab, var(--raised) 70%, var(--bg));
+		font-weight: 600;
+		letter-spacing: -0.005em;
+		transition:
+			border-color var(--t-micro),
+			background-color var(--t-micro),
+			color var(--t-micro),
+			translate var(--t-micro) var(--ease-out);
+		&:hover {
+			border-color: color-mix(in oklab, var(--gold) 58%, transparent);
+			background: color-mix(in oklab, var(--gold) 7%, var(--raised));
+			translate: 0 -1px;
+		}
+	}
+
+	.btn:not(.btn-gold, .btn-quiet) {
+		background: var(--surface);
+		border-color: color-mix(in oklab, var(--copper) 30%, var(--hair));
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 0.65),
+			0 1px 2px rgb(20 33 61 / 0.06);
+		&:hover {
+			background: color-mix(in oklab, var(--gold-fill) 14%, var(--surface));
+			border-color: color-mix(in oklab, var(--copper) 58%, transparent);
+		}
+	}
+
+	.btn-gold {
+		background: var(--gold-fill);
+		border-color: color-mix(in oklab, var(--gold-hi) 50%, var(--copper));
+		color: var(--on-gold);
+		box-shadow:
+			inset 0 1px 0 color-mix(in oklab, #fff 30%, transparent),
+			0 1px 2px rgb(0 0 0 / 0.25);
+		&:hover {
+			background: var(--gold-fill-hi);
+			border-color: var(--gold-hi);
+			color: var(--on-gold);
+			box-shadow:
+				inset 0 1px 0 color-mix(in oklab, #fff 40%, transparent),
+				0 6px 18px -8px color-mix(in oklab, var(--gold) 45%, transparent);
+		}
+	}
+
+	.btn-quiet {
+		background: transparent;
+		border-color: var(--rule);
+		color: var(--ink-2);
+		&:hover {
+			color: var(--ink);
+			border-color: color-mix(in oklab, var(--copper) 60%, transparent);
+			background: color-mix(in oklab, var(--copper) 6%, transparent);
+		}
+	}
+
+	.cmd {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--rule);
+		background: var(--code-bg);
+		box-shadow: inset 0 1px 0 color-mix(in oklab, var(--ink) 4%, transparent);
+		&:hover {
+			border-color: color-mix(in oklab, var(--gold) 55%, transparent);
+			background: color-mix(in oklab, var(--gold) 4%, var(--code-bg));
+		}
+		.copy-chip {
+			border-radius: 2px;
+			border-color: var(--rule);
+			background: color-mix(in oklab, var(--copper) 6%, transparent);
+			font-size: 11.5px;
+		}
+		&[data-state="copied"] {
+			border-color: color-mix(in oklab, var(--teal) 52%, transparent);
+			.copy-chip {
+				border-color: color-mix(in oklab, var(--teal) 46%, transparent);
+				background: color-mix(in oklab, var(--teal) 10%, transparent);
+				color: var(--teal);
+			}
+		}
+	}
+
+	/* ---------- hero: fine-press title spread ---------- */
+	.hero {
+		.eyebrow {
+			letter-spacing: 0.02em;
+			color: var(--ink-2);
+			&::before {
+				content: "◆" / "";
+				width: auto;
+				height: auto;
+				border-radius: 0;
+				background: none;
+				box-shadow: none;
+				font-size: 9px;
+				color: var(--gold);
+				margin-right: 2px;
+			}
+		}
+
+		.eyebrow-new {
+			border-radius: 2px;
+			border: 1px solid color-mix(in oklab, var(--gold) 36%, var(--rule));
+			background: color-mix(in oklab, var(--gold) 6%, transparent);
+			padding: 3px 10px;
+			font-size: 12.5px;
+			&::before {
+				width: 5px;
+				height: 5px;
+				border-radius: 0;
+				rotate: 45deg;
+				box-shadow: none;
+			}
+			&:hover {
+				border-color: color-mix(in oklab, var(--gold) 64%, transparent);
+				background: color-mix(in oklab, var(--gold) 11%, transparent);
+			}
+		}
+
+		h1 {
+			font-family: var(--serif);
+			font-weight: 450;
+			font-size: clamp(3.15rem, 2rem + 4.3vw, 5.75rem);
+			line-height: 0.96;
+			letter-spacing: -0.03em;
+			font-optical-sizing: auto;
+		}
+
+		.one,
+		a.one {
+			font-family: var(--serif-italic);
+			font-style: italic;
+			font-weight: 400;
+			letter-spacing: -0.02em;
+			color: var(--gold);
+			text-decoration-thickness: 1.5px;
+			text-underline-offset: 0.14em;
+		}
+
+		.hero-stats {
+			margin-top: 38px;
+			padding-top: 22px;
+			border-top: 1px solid var(--rule);
+			position: relative;
+			&::before {
+				content: "";
+				position: absolute;
+				top: -1px;
+				left: 0;
+				width: 84px;
+				height: 1.5px;
+				background: var(--gold);
+			}
+		}
+
+		.hero-stat {
+			padding-right: 16px;
+			& + .hero-stat {
+				padding-left: 24px;
+				border-left: 1px solid var(--rule-soft);
+			}
+			.stat-num {
+				font-family: var(--serif);
+				font-weight: 500;
+				font-size: clamp(2.85rem, 1.9rem + 2.6vw, 4.35rem);
+				line-height: 0.9;
+				letter-spacing: -0.038em;
+				font-variant-numeric: lining-nums tabular-nums;
+				text-shadow: none;
+			}
+			&:hover .stat-num {
+				color: var(--gold-hi);
+			}
+		}
+
+		.hero-stat-what {
+			font-weight: 600;
+			letter-spacing: -0.01em;
+		}
+
+		.lede {
+			color: var(--ink-2);
+			font-size: clamp(1.12rem, 1rem + 0.45vw, 1.38rem);
+			line-height: 1.55;
+		}
+	}
+
+	/* ---------- chapter rules & section display typography ---------- */
+	.block {
+		border-top: 0;
+		position: relative;
+		margin-top: 40px;
+		padding-top: 64px;
+		&::before {
+			content: "";
+			position: absolute;
+			top: 0;
+			left: 0;
+			right: 0;
+			height: 1px;
+			background: linear-gradient(
+				90deg,
+				color-mix(in oklab, var(--gold) 58%, transparent) 0%,
+				var(--rule) 22%,
+				var(--rule-soft) 100%
+			);
+		}
+	}
+
+	.sec-label {
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		font-size: 11.5px;
+		color: var(--ink-3);
+		b {
+			color: var(--copper);
+			font-family: var(--serif);
+			font-size: 13.5px;
+			font-weight: 500;
+			letter-spacing: 0.04em;
+		}
+	}
+
+	.board-head h2,
+	.point h2,
+	.proof-head h2,
+	.closer > .wrap > h2 {
+		font-family: var(--serif);
+		font-weight: 450;
+		letter-spacing: -0.026em;
+		line-height: 1.05;
+		font-optical-sizing: auto;
+	}
+
+	.closer > .wrap > h2 {
+		font-size: clamp(2.35rem, 1.65rem + 2.5vw, 3.85rem);
+		line-height: 1.04;
+	}
+
+	.board-sub {
+		font-family: var(--serif-italic);
+		font-style: italic;
+		font-weight: 400;
+		font-size: clamp(1.3rem, 1rem + 0.85vw, 1.75rem);
+		letter-spacing: -0.01em;
+		color: var(--gold);
+	}
+
+	.closer h2 .hl,
+	.point h2 .hl {
+		font-family: var(--serif-italic);
+		font-style: italic;
+		font-weight: 400;
+		letter-spacing: -0.018em;
+	}
+
+	.proof-body .point-words h3,
+	.guarantee-body h3 {
+		font-family: var(--serif);
+		font-weight: 500;
+		letter-spacing: -0.018em;
+		line-height: 1.15;
+	}
+
+	.drill-verdict {
+		font-family: var(--serif);
+		font-weight: 500;
+		letter-spacing: -0.012em;
+	}
+
+	.stat-num {
+		font-family: var(--serif);
+		font-weight: 450;
+		letter-spacing: -0.04em;
+		font-variant-numeric: lining-nums tabular-nums;
+		text-shadow: none;
+	}
+
+	/* ---------- rule-tab bars (Speed/Size/Startup & @ark/aot tabs) ---------- */
+	.stage-tabs {
+		gap: 4px;
+		padding: 0;
+		border: 0;
+		border-bottom: 1px solid var(--hair);
+		border-radius: 0;
+		background: none;
+		width: fit-content;
+		max-width: 100%;
+	}
+
+	.stage-tab {
+		position: relative;
+		padding: 10px 14px;
+		border-radius: 0;
+		border: 0;
+		background: none;
+		font: 500 13.5px / 1.2 var(--mono);
+		color: var(--ink-3);
+		transition: color var(--t-micro);
+		&:hover {
+			color: var(--ink);
+			background: none;
+		}
+		&[aria-selected="true"] {
+			background: none;
+			color: var(--ink);
+			box-shadow: none;
+			&::after {
+				content: "";
+				position: absolute;
+				left: 6px;
+				right: 6px;
+				bottom: -1px;
+				height: 2px;
+				background: var(--gold);
+			}
+			span {
+				color: var(--gold);
+			}
+		}
+	}
+
+	/* ---------- fine-press double-keyline specimen plates ---------- */
+	.graphs,
+	.card,
+	.p3,
+	.code-card,
+	.guarantee,
+	.migrate-box,
+	.term,
+	.count,
+	.boot,
+	.bytes {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--hair);
+		background: var(--code-bg);
+		box-shadow: var(--plate-shadow);
+	}
+
+	/* remove neon radial halos from code cards */
+	.code-card.glow::before {
+		display: none;
+	}
+
+	.card:hover {
+		border-color: color-mix(in oklab, var(--gold) 44%, transparent);
+		translate: 0 -2px;
+		box-shadow: var(--plate-shadow-active);
+	}
+
+	.card.is-solo:hover {
+		translate: none;
+		border-color: var(--hair);
+		box-shadow: var(--plate-shadow);
+	}
+
+	/* ---------- The Board (graphs + Pick 3 table) ---------- */
+	.graphs {
+		background: var(--surface);
+		border-top: 2px solid color-mix(in oklab, var(--gold) 42%, transparent);
+	}
+
+	.graph-head h3,
+	.graph-metric {
+		font-family: var(--serif);
+		font-weight: 500;
+		letter-spacing: -0.014em;
+	}
+
+	.graph-rank {
+		border-radius: 2px;
+		border-color: color-mix(in oklab, var(--gold) 38%, var(--rule));
+		background: color-mix(in oklab, var(--gold) 7%, transparent);
+	}
+
+	.graph-track,
+	.lane-track {
+		border-radius: 2px;
+	}
+
+	.graph-bar,
+	.lane-bar {
+		border-radius: 2px;
+	}
+
+	.graph-lane.is-ours {
+		border-radius: 2px;
+		border: 1px solid color-mix(in oklab, var(--gold) 36%, transparent);
+		border-left: 2.5px solid var(--gold);
+		background: color-mix(in oklab, var(--gold) 6%, var(--code-bg));
+		box-shadow: none;
+		&::before {
+			display: none;
+		}
+		.graph-place {
+			border-radius: 2px;
+			background: color-mix(in oklab, var(--gold) 14%, transparent);
+			border: 1px solid color-mix(in oklab, var(--gold) 44%, transparent);
+			color: var(--gold);
+			font-weight: 600;
+		}
+		.graph-val {
+			font-family: var(--serif);
+			font-weight: 500;
+			font-variant-numeric: lining-nums tabular-nums;
+			letter-spacing: -0.02em;
+			text-shadow: none;
+		}
+		.graph-track::before {
+			display: none;
+		}
+	}
+
+	.graph-badge {
+		border-radius: 2px;
+	}
+
+	.lane.is-ours .lane-bar {
+		box-shadow: none;
+	}
+
+	.p3 {
+		background: var(--surface);
+	}
+
+	.p3-table {
+		thead th {
+			border-bottom: 1px solid var(--hair-strong);
+			color: var(--ink-2);
+			font-size: 12px;
+			letter-spacing: 0.04em;
+			text-transform: uppercase;
+		}
+		tbody tr {
+			border-top: 1px solid var(--hair);
+		}
+		tr.is-ours {
+			background: color-mix(in oklab, var(--gold) 7%, transparent);
+			th {
+				box-shadow: inset 2.5px 0 0 var(--gold);
+			}
+		}
+	}
+
+	.p3-mark {
+		border-radius: 2px;
+	}
+
+	/* ---------- Code Cards, Mirror, Guarantee & Terminal ---------- */
+	.code-card > figcaption {
+		position: relative;
+		border-bottom-color: var(--hair);
+		background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+		&::before {
+			content: "";
+			position: absolute;
+			left: 0;
+			top: 9px;
+			bottom: 9px;
+			width: 2px;
+			background: color-mix(in oklab, var(--gold) 58%, transparent);
+		}
+	}
+
+	.code-card > footer {
+		border-top-color: var(--hair);
+		background: color-mix(in oklab, var(--copper) 2.2%, transparent);
+	}
+
+	.morph-tabs {
+		padding: 2px;
+		border-radius: 2px;
+		border: 1px solid var(--rule);
+		background: color-mix(in oklab, var(--sunk) 65%, transparent);
+		span {
+			border-radius: 1.5px;
+			padding: 4px 10px;
+			font-size: 12px;
+		}
+		input:checked + span {
+			background: color-mix(in oklab, var(--gold) 15%, var(--raised));
+			box-shadow: inset 0 0 0 1px
+				color-mix(in oklab, var(--gold) 42%, transparent);
+			color: var(--gold);
+		}
+		input:focus-visible + span {
+			outline: 1.5px solid var(--gold);
+			outline-offset: 1px;
+		}
+	}
+
+	.mirror-run {
+		background: color-mix(in oklab, var(--sunk) 45%, var(--code-bg));
+		border-top-color: var(--hair);
+	}
+
+	.guarantee {
+		background: var(--surface);
+	}
+
+	.guarantee-src {
+		background: var(--code-bg);
+		border-right-color: var(--hair);
+		.guarantee-file {
+			position: relative;
+			padding-left: 20px;
+			border-bottom-color: var(--hair);
+			background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+			font: italic 400 12.5px / 1.2 var(--cursive);
+			font-feature-settings: "ss01";
+			color: var(--ink-2);
+			&::before {
+				content: "";
+				position: absolute;
+				left: 0;
+				top: 7px;
+				bottom: 7px;
+				width: 2px;
+				background: color-mix(in oklab, var(--copper) 68%, transparent);
+			}
+		}
+	}
+
+	.diag {
+		border-radius: 2px;
+		border: 1px solid color-mix(in oklab, var(--red) 28%, transparent);
+		border-left: 2.5px solid var(--red);
+		background: color-mix(in oklab, var(--red) 6.5%, transparent);
+	}
+
+	.term-bar {
+		border-bottom-color: var(--hair);
+		background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+	}
+
+	.term-foot {
+		border-top-color: var(--hair);
+		background: color-mix(in oklab, var(--copper) 2.2%, transparent);
+	}
+
+	.term-replay {
+		border-radius: 2px;
+		border-color: var(--rule);
+		&:hover {
+			border-color: color-mix(in oklab, var(--gold) 50%, transparent);
+			color: var(--ink);
+		}
+	}
+
+	/* ---------- Mind the Gap figures & drill-downs ---------- */
+	.count-lane.is-ours {
+		.count-num {
+			font-family: var(--serif);
+			font-weight: 500;
+			font-variant-numeric: lining-nums tabular-nums;
+			text-shadow: none;
+		}
+		.count-stream {
+			box-shadow: none;
+		}
+	}
+
+	.boot-lane.is-ours .boot-bar,
+	.boot-lane:not(.is-ours)::after,
+	.byte.is-kept {
+		box-shadow: none;
+	}
+
+	.byte-row.is-ours .byte-size {
+		font-family: var(--serif);
+		font-weight: 500;
+		font-variant-numeric: lining-nums tabular-nums;
+	}
+
+	:is(.count-toggle, .boot-replay) {
+		border-radius: 2px;
+		border-color: var(--rule);
+		&:hover {
+			border-color: color-mix(in oklab, var(--gold) 50%, transparent);
+		}
+	}
+
+	.drill-chip {
+		border-radius: 2px;
+		border: 1px solid var(--rule);
+		background: color-mix(in oklab, var(--surface) 75%, var(--bg));
+		padding: 7px 12px 7px 10px;
+		font-size: 12.5px;
+		&:hover {
+			border-color: color-mix(in oklab, var(--copper) 65%, transparent);
+			background: color-mix(in oklab, var(--gold) 6%, var(--surface));
+		}
+		&[aria-expanded="true"] {
+			color: var(--gold);
+			border-color: color-mix(in oklab, var(--gold) 58%, transparent);
+			background: color-mix(in oklab, var(--gold) 9%, var(--surface));
+		}
+	}
+
+	.drill-panel {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--hair);
+		border-left: 2.5px solid color-mix(in oklab, var(--copper) 62%, transparent);
+		background: var(--surface);
+		box-shadow: var(--plate-shadow);
+		h3 {
+			font-family: var(--serif);
+			font-weight: 500;
+			font-size: 1.2rem;
+		}
+	}
+
+	.loses {
+		border-left-color: var(--copper);
+	}
+
+	/* ---------- Live @ark/aot precompile plates (exact Folio /docs parity) ---------- */
+	.compile {
+		.code-card {
+			border: 1px solid var(--hair);
+			border-radius: var(--plate-r);
+			background: var(--code-bg);
+			box-shadow: var(--plate-shadow);
+		}
+
+		.compile-in[data-editing] {
+			border-color: color-mix(in oklab, var(--gold) 60%, transparent);
+			box-shadow: var(--plate-shadow-active);
+			> figcaption {
+				background: color-mix(in oklab, var(--gold) 6%, transparent);
+				&::before {
+					background: var(--gold);
+				}
+			}
+		}
+
+		.compile-out[data-fail] {
+			border-color: color-mix(in oklab, var(--red) 52%, transparent);
+			box-shadow:
+				0 0 0 4px var(--bg),
+				0 0 0 5px color-mix(in oklab, var(--red) 24%, transparent);
+			> figcaption {
+				background: color-mix(in oklab, var(--red) 6.5%, transparent);
+				border-bottom-color: color-mix(in oklab, var(--red) 26%, transparent);
+				&::before {
+					background: var(--red);
+				}
+			}
+			.compile-step b {
+				color: var(--red-text);
+			}
+			> footer {
+				border-top-color: color-mix(in oklab, var(--red) 22%, transparent);
+				background: color-mix(in oklab, var(--red) 3.5%, transparent);
+			}
+		}
+
+		p.compile-fail {
+			margin: 22px 20px;
+			padding: 15px 18px 16px 20px;
+			border: 1px solid color-mix(in oklab, var(--red) 28%, transparent);
+			border-left: 2.5px solid var(--red);
+			border-radius: 2px;
+			background: color-mix(in oklab, var(--red) 6.5%, transparent);
+			font: 400 13.5px / 1.65 var(--mono);
+			color: var(--red-ink);
+			&::before {
+				content: "◇ BUILD HALTED · TYPE ERROR";
+				display: block;
+				margin-bottom: 8px;
+				font: 500 10.5px / 1.3 var(--mono);
+				letter-spacing: 0.13em;
+				color: var(--red-text);
+			}
+		}
+
+		.code-card > figcaption {
+			padding: 10px 16px 10px 18px;
+			&::before {
+				background: color-mix(in oklab, var(--sky) 64%, transparent);
+			}
+		}
+
+		.code-card > footer {
+			padding: 10px 18px;
+			font-size: 12px;
+			color: var(--ink-3);
+		}
+
+		.compile-step {
+			font: 500 1.08rem / 1.2 var(--serif);
+			letter-spacing: -0.008em;
+			color: var(--ink);
+			b {
+				display: inline;
+				width: auto;
+				height: auto;
+				border-radius: 0;
+				background: none;
+				font: italic 500 1.15rem / 1 var(--serif-italic);
+				color: var(--gold);
+				&::after {
+					content: ".";
+				}
+			}
+		}
+
+		.compile-file {
+			font: italic 400 12.5px / 1 var(--cursive);
+			font-feature-settings: "ss01";
+			color: var(--ink-3);
+			.compile-try {
+				min-width: 76px;
+				text-align: center;
+			}
+		}
+
+		.compile-act {
+			padding: 4px 10px;
+			border-radius: 2px;
+			border: 1px solid color-mix(in oklab, var(--gold) 52%, transparent);
+			background: color-mix(in oklab, var(--gold) 7%, transparent);
+			font: 500 11.5px / 1.2 var(--mono);
+			font-style: normal;
+			color: var(--gold);
+			&:hover {
+				border-color: var(--gold);
+				background: color-mix(in oklab, var(--gold) 15%, transparent);
+				color: var(--ink);
+			}
+		}
+
+		.compile-try {
+			padding: 4px 9px;
+			border-radius: 2px;
+			border: 1px solid var(--rule);
+			background: color-mix(in oklab, var(--bg) 55%, transparent);
+			font: 400 11.5px / 1.25 var(--mono);
+			color: var(--ink-2);
+			&:hover {
+				color: var(--ink);
+				border-color: color-mix(in oklab, var(--copper) 65%, transparent);
+				background: color-mix(in oklab, var(--gold) 6%, transparent);
+			}
+			&[aria-pressed="true"] {
+				color: var(--gold);
+				border-color: color-mix(in oklab, var(--gold) 65%, transparent);
+				background: color-mix(in oklab, var(--gold) 10%, transparent);
+			}
+			&[data-copied] {
+				border-color: color-mix(in oklab, var(--teal) 44%, transparent);
+				background: color-mix(in oklab, var(--teal) 10%, transparent);
+				color: var(--teal);
+			}
+		}
+
+		.compile-pipe {
+			height: 44px;
+		}
+
+		.compile-pipe-tag {
+			padding: 3px 11px;
+			border-radius: 2px;
+			border: 1px solid var(--rule);
+			background: var(--bg);
+			box-shadow: 0 0 0 3px var(--bg);
+			font: 500 11px / 1.4 var(--mono);
+			letter-spacing: 0.04em;
+			color: var(--copper);
+		}
+
+		.compile-pipe[data-fail] {
+			&::before {
+				background: linear-gradient(
+					180deg,
+					var(--rule),
+					color-mix(in oklab, var(--red) 62%, transparent) 45%,
+					color-mix(in oklab, var(--red) 62%, transparent)
+				);
+			}
+			.compile-pipe-tag {
+				border-color: color-mix(in oklab, var(--red) 52%, transparent);
+				background: color-mix(in oklab, var(--red) 8%, var(--bg));
+				color: var(--red-ink);
+			}
+		}
+
+		details.compile-helpers {
+			> summary {
+				border-radius: 2px;
+				border: 1px solid transparent;
+				font-size: 12px;
+				&:hover {
+					border-color: color-mix(in oklab, var(--gold) 32%, transparent);
+					background: color-mix(in oklab, var(--gold) 7%, transparent);
+				}
+			}
+			&[open] {
+				border-top: 1px solid var(--hair);
+				padding-top: 10px;
+				background: color-mix(in oklab, var(--sunk) 34%, transparent);
+			}
+			.compile-real + .compile-real {
+				border-top: 1px dashed var(--hair);
+				padding-top: 12px;
+			}
+		}
+	}
+
+	.aot-stage .compile-pipe {
+		height: 42px;
+	}
+
+	.aot-snippet {
+		border-radius: var(--plate-r);
+		border: 1px solid var(--hair);
+		background: var(--code-bg);
+		box-shadow: var(--plate-shadow);
+		overflow: hidden;
+		code {
+			background: color-mix(in oklab, var(--teal) 7%, var(--code-bg));
+		}
+	}
+
+	.aot-snippet-head {
+		position: relative;
+		padding: 9px 16px 9px 18px;
+		border-bottom: 1px solid var(--hair);
+		background: color-mix(in oklab, var(--copper) 3.5%, transparent);
+		font: italic 400 12.5px / 1.2 var(--cursive);
+		font-feature-settings: "ss01";
+		color: var(--ink-2);
+		&::before {
+			content: "";
+			position: absolute;
+			left: 0;
+			top: 7px;
+			bottom: 7px;
+			width: 2px;
+			background: color-mix(in oklab, var(--teal) 64%, transparent);
+		}
+	}
+
+	/* ---------- Migrate prompt box ---------- */
+	.migrate-box {
+		background: var(--surface);
+		border-top: 2px solid color-mix(in oklab, var(--gold) 45%, transparent);
+	}
+
+	.migrate-toggle {
+		border-radius: 2px;
+		border-color: var(--rule);
+		&:hover {
+			border-color: color-mix(in oklab, var(--copper) 65%, transparent);
+		}
+		&[aria-pressed="true"] {
+			border-color: color-mix(in oklab, var(--gold) 58%, transparent);
+			background: color-mix(in oklab, var(--gold) 9%, transparent);
+		}
+	}
+
+	.migrate-integrations-pills a:not(.migrate-integrations-more) {
+		border-radius: 2px;
+		border-color: var(--rule);
+		background: color-mix(in oklab, var(--bg) 55%, transparent);
+		&:hover {
+			border-color: color-mix(in oklab, var(--gold) 52%, transparent);
+			background: color-mix(in oklab, var(--gold) 7%, transparent);
+			color: var(--ink);
+		}
+	}
+
+	/* ---------- Closer & SiteFooter colophon ---------- */
+	.closer {
+		border-top-color: var(--rule);
+		.closer-go .cmd {
+			box-shadow: var(--plate-shadow);
+		}
+	}
+
+	.foot-grid {
+		border-top-color: var(--rule);
+	}
+
+	.foot-label {
+		font: 500 12px / 1.2 var(--mono);
+		color: var(--copper);
+		letter-spacing: 0.05em;
+	}
+
+	.foot-grid .brand svg {
+		border-radius: var(--plate-r);
+	}
+
+	.legal {
+		border-top: 1px solid var(--rule-soft);
+	}
+}
+
+/* ---------- ArkLight archival paper polish ---------- */
+:root[data-theme="light"] .home {
+	&::before {
+		background:
+			radial-gradient(
+				60% 44% at 15% -4%,
+				rgb(186 126 65 / 0.08),
+				transparent 70%
+			),
+			radial-gradient(
+				50% 38% at 86% 2%,
+				rgb(236 189 111 / 0.1),
+				transparent 68%
+			);
+	}
+
+	.nav-links a::after {
+		background: var(--copper);
+	}
+
+	.hero {
+		.eyebrow::before {
+			color: var(--copper);
+		}
+		.eyebrow-new {
+			border-color: color-mix(in oklab, var(--copper) 38%, transparent);
+			background: color-mix(in oklab, var(--copper) 8%, transparent);
+			color: var(--copper);
+			&::before {
+				background: var(--copper);
+			}
+			&:hover {
+				border-color: color-mix(in oklab, var(--copper) 60%, transparent);
+				background: color-mix(in oklab, var(--copper) 13%, transparent);
+			}
+		}
+		.one,
+		a.one {
+			color: var(--copper);
+		}
+		.hero-stats::before {
+			background: var(--copper);
+		}
+		.hero-stat .stat-num {
+			color: var(--copper);
+		}
+	}
+
+	.board-sub,
+	.closer h2 .hl,
+	.point h2 .hl {
+		color: var(--copper);
+	}
+
+	.btn:not(.btn-gold, .btn-quiet) {
+		background: var(--surface);
+		border-color: color-mix(in oklab, var(--copper) 30%, var(--hair));
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 0.65),
+			0 1px 2px rgb(20 33 61 / 0.06);
+		&:hover {
+			background: color-mix(in oklab, var(--gold-fill) 14%, var(--surface));
+			border-color: color-mix(in oklab, var(--copper) 58%, transparent);
+		}
+	}
+
+	.btn-gold {
+		background: var(--gold-fill);
+		border-color: color-mix(in oklab, var(--copper) 48%, transparent);
+		color: var(--on-gold);
+		box-shadow:
+			inset 0 1px 0 rgb(255 255 255 / 0.45),
+			0 1px 2px rgb(20 33 61 / 0.12);
+		&:hover {
+			background: var(--gold-fill-hi);
+			border-color: var(--copper);
+		}
+	}
+
+	.stage-tab[aria-selected="true"] {
+		&::after {
+			background: var(--copper);
+		}
+		span {
+			color: var(--copper);
+		}
+	}
+
+	.graphs {
+		border-top-color: color-mix(in oklab, var(--copper) 52%, transparent);
+	}
+
+	.graph-lane.is-ours {
+		border-color: color-mix(in oklab, var(--copper) 36%, transparent);
+		border-left-color: var(--copper);
+		background: color-mix(in oklab, var(--gold-fill) 16%, var(--code-bg));
+		.graph-place {
+			background: color-mix(in oklab, var(--gold-fill) 28%, transparent);
+			border-color: color-mix(in oklab, var(--copper) 42%, transparent);
+			color: var(--copper);
+		}
+		.graph-val {
+			color: var(--copper);
+		}
+	}
+
+	.morph-tabs input:checked + span {
+		background: color-mix(in oklab, var(--gold-fill) 28%, var(--raised));
+		box-shadow: inset 0 0 0 1px
+			color-mix(in oklab, var(--copper) 40%, transparent);
+		color: var(--copper);
+	}
+
+	.drill-chip[aria-expanded="true"] {
+		color: var(--copper);
+		border-color: color-mix(in oklab, var(--copper) 55%, transparent);
+		background: color-mix(in oklab, var(--copper) 9%, var(--surface));
+	}
+
+	.compile {
+		.compile-step b {
+			color: var(--copper);
+		}
+		.compile-act {
+			border-color: color-mix(in oklab, var(--copper) 48%, transparent);
+			background: color-mix(in oklab, var(--copper) 8%, transparent);
+			color: var(--copper);
+			&:hover {
+				border-color: var(--copper);
+				background: color-mix(in oklab, var(--copper) 14%, transparent);
+				color: var(--ink);
+			}
+		}
+		.compile-try[data-copied] {
+			border-color: color-mix(in oklab, var(--teal) 50%, transparent);
+			background: color-mix(in oklab, var(--teal) 10%, var(--surface));
+			color: color-mix(in oklab, var(--teal) 82%, var(--ink));
+		}
+		p.compile-fail {
+			background: color-mix(in oklab, var(--red) 5%, transparent);
+		}
+		details.compile-helpers > summary {
+			color: var(--copper);
+			&:hover {
+				border-color: color-mix(in oklab, var(--copper) 36%, transparent);
+				background: color-mix(in oklab, var(--copper) 8%, transparent);
+			}
+		}
+	}
+
+	.migrate-box {
+		border-top-color: color-mix(in oklab, var(--copper) 48%, transparent);
+	}
+}
+
+/* ---------- responsive refinements ---------- */
+@media (max-width: 760px) {
+	.home {
+		.block {
+			margin-top: 28px;
+			padding-top: 48px;
+		}
+		.hero {
+			.hero-stats {
+				margin-top: 22px;
+				padding-top: 16px;
+			}
+			.hero-stat {
+				padding-right: 0;
+				& + .hero-stat {
+					padding-left: 0;
+					padding-top: 12px;
+					border-left: 0;
+					border-top: 1px solid var(--rule-soft);
+				}
+				.stat-num {
+					font-size: 2.85rem;
+				}
+			}
+		}
+
+		.stage-tabs {
+			width: 100%;
+		}
+
+		.stage-tab {
+			padding: 9px 10px;
+			font-size: 12.5px;
+		}
+	}
+}

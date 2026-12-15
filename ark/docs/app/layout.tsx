@@ -10,7 +10,14 @@ import { TwoslashPopups } from "../components/TwoslashPopups.tsx"
 import { basePath, withBase } from "../lib/basePath.ts"
 import { hashRedirects } from "../lib/content/redirects.ts"
 import { Analytics } from "./analytics.tsx"
-import { atkinson, atkinsonItalic, cascadia, cascadiaCursive } from "./fonts.ts"
+import {
+	atkinson,
+	atkinsonItalic,
+	cascadia,
+	cascadiaCursive,
+	newsreader,
+	newsreaderItalic
+} from "./fonts.ts"
 import "./global.css"
 import "./styles/print.css"
 import { defineMetadata, siteUrl, tagline } from "./metadata.ts"
@@ -66,7 +73,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
 	return (
 		<html
 			lang="en"
-			className={`${atkinson.variable} ${atkinsonItalic.variable} ${cascadia.variable} ${cascadiaCursive.variable}`}
+			className={`${atkinson.variable} ${atkinsonItalic.variable} ${cascadia.variable} ${cascadiaCursive.variable} ${newsreader.variable} ${newsreaderItalic.variable}`}
 			// lets Next turn off smooth scrolling while it resets the scroll on navigation
 			data-scroll-behavior="smooth"
 			suppressHydrationWarning
