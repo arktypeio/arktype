@@ -730,6 +730,7 @@ export const MigratingExplorer = () => {
 		[]
 	)
 	const [counts, setCounts] = useState({ visible: 0, total: 0 })
+	const [copiedAnnouncement, setCopiedAnnouncement] = useState("")
 
 	useEffect(() => {
 		const prose = rootRef.current
@@ -740,7 +741,95 @@ export const MigratingExplorer = () => {
 		indexRef.current = idx
 		setLibraries(idx.libraries)
 		setCounts({ visible: idx.total, total: idx.total })
+
+		const copyTargets: HTMLElement[] = []
+		for (const el of prose.querySelectorAll<HTMLElement>(
+			"table[data-mig-table] tbody td:last-child code"
+		)) {
+			if (el.closest("a")) continue
+			const text = el.textContent?.trim()
+			if (!text) continue
+			el.setAttribute("data-mig-copy", "")
+			el.setAttribute("role", "button")
+			el.tabIndex = 0
+			el.title = "Click to copy"
+			el.setAttribute("aria-label", `Copy ${text}`)
+			copyTargets.push(el)
+		}
+
+		const timers = new Map<HTMLElement, ReturnType<typeof setTimeout>>()
+		const badges = new Map<HTMLElement, HTMLSpanElement>()
+
+		const clearCopied = (el: HTMLElement) => {
+			const prev = timers.get(el)
+			if (prev) {
+				clearTimeout(prev)
+				timers.delete(el)
+			}
+			el.removeAttribute("data-copied")
+			const badge = badges.get(el)
+			if (badge) {
+				badge.remove()
+				badges.delete(el)
+			}
+		}
+
+		const triggerCopy = (el: HTMLElement) => {
+			const text = el.textContent?.trim()
+			if (!text) return
+			navigator.clipboard?.writeText(text).catch(() => {})
+			clearCopied(el)
+			el.setAttribute("data-copied", "")
+			const badge = document.createElement("span")
+			badge.className = "mig-copied"
+			badge.setAttribute("aria-hidden", "true")
+			badge.textContent = "◆ copied"
+			el.insertAdjacentElement("afterend", badge)
+			badges.set(el, badge)
+			setCopiedAnnouncement(`Copied ${text}`)
+			timers.set(
+				el,
+				setTimeout(() => {
+					clearCopied(el)
+				}, 1400)
+			)
+		}
+
+		const onClick = (e: Event) => {
+			const target =
+				e.target instanceof Element ?
+					e.target.closest<HTMLElement>("code[data-mig-copy]")
+				:	null
+			if (!target) return
+			triggerCopy(target)
+		}
+
+		const onKeyDown = (e: Event) => {
+			if (!(e instanceof KeyboardEvent)) return
+			if (e.key !== "Enter" && e.key !== " ") return
+			const target =
+				e.target instanceof Element ?
+					e.target.closest<HTMLElement>("code[data-mig-copy]")
+				:	null
+			if (!target) return
+			e.preventDefault()
+			triggerCopy(target)
+		}
+
+		prose.addEventListener("click", onClick)
+		prose.addEventListener("keydown", onKeyDown)
+
 		return () => {
+			prose.removeEventListener("click", onClick)
+			prose.removeEventListener("keydown", onKeyDown)
+			for (const el of copyTargets) {
+				clearCopied(el)
+				el.removeAttribute("data-mig-copy")
+				el.removeAttribute("role")
+				el.removeAttribute("tabindex")
+				el.removeAttribute("title")
+				el.removeAttribute("aria-label")
+			}
 			for (const node of idx.introNodes) setHidden(node, false)
 			for (const s of idx.sections) {
 				setHidden(s.heading, false)
@@ -925,6 +1014,10 @@ export const MigratingExplorer = () => {
 					</button>
 				</div>
 			)}
+
+			<span role="status" className="visually-hidden">
+				{copiedAnnouncement}
+			</span>
 		</div>
 	)
 }

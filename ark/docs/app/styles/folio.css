@@ -47,6 +47,7 @@ html:has(.folio) {
 	grid-template-columns: var(--ledger) minmax(0, 1fr);
 	font-size: var(--fs-body-docs);
 	line-height: 1.7;
+	font-optical-sizing: auto;
 }
 
 .folio[data-section="precompile"] {
@@ -1259,21 +1260,33 @@ html:has(.folio) {
 	padding-bottom: 28px;
 }
 
-/* hairline vertical reading progress thread drawn along the marginalia spine */
+/* burnished brass bookmark ribbon drawn along the marginalia spine to the gliding diamond */
 .toc-progress {
 	position: absolute;
-	left: -1px;
+	left: -1.25px;
 	top: 0;
-	bottom: 28px;
-	width: 1px;
+	width: 1.5px;
+	height: max(0px, calc(var(--y, 0px) + 4.5px + 0.5lh));
+	max-height: calc(100% - 28px);
+	border-radius: 1px;
 	background: linear-gradient(
 		to bottom,
-		color-mix(in oklab, var(--vol-accent) 75%, transparent),
-		var(--gold)
+		color-mix(in oklab, var(--copper) 44%, transparent) 0%,
+		color-mix(in oklab, var(--vol-accent) 72%, var(--gold)) 52%,
+		var(--gold) 100%
 	);
-	transform-origin: top;
-	scale: 1 var(--progress, 0);
+	opacity: calc(0.68 + var(--read-progress, 0) * 0.32);
+	transition: height 0.28s var(--ease-out);
 	pointer-events: none;
+}
+
+:root[data-theme="light"] .toc-progress {
+	background: linear-gradient(
+		to bottom,
+		color-mix(in oklab, var(--copper) 38%, transparent) 0%,
+		color-mix(in oklab, var(--copper) 82%, var(--gold)) 58%,
+		var(--copper) 100%
+	);
 }
 
 .toc-list {
@@ -1785,26 +1798,48 @@ html:has(.folio) {
 	border-radius: var(--plate-r);
 }
 
-/* motion plates: demo & walkthrough videos mounted like specimen plates */
+/* motion plates: dark monitor canvas so transparent-alpha editor recordings stay crisp in ArkLight */
 .folio .prose video {
+	display: block;
+	max-width: 100%;
+	background: #080d17;
 	border: 1px solid var(--hair);
 	box-shadow:
 		0 0 0 4px var(--bg),
 		0 0 0 5px var(--rule-soft);
 }
 
+.folio .prose > video {
+	margin-top: 1.4rem !important;
+	margin-bottom: 2rem;
+}
+
 .folio .prose > div:has(> div > video) {
 	margin: 1.8rem 0 2.1rem;
+	max-width: 100%;
+	border-radius: var(--plate-r);
+	background: #080d17;
 }
 
 /* legacy prose figures (e.g. 2.0 blog runtime graph) framed between hairlines */
 .folio
 	.prose
 	> figure:not(.cb, .claim-chart, .size-chart, .b-panel, .code-card) {
+	max-width: 100%;
 	margin: 1.8rem 0 2.1rem;
 	padding: 18px 0 16px;
+	overflow-x: clip;
 	border-top: 1px solid var(--hair-strong);
 	border-bottom: 1px solid var(--hair);
+}
+
+.folio
+	.prose
+	> figure:not(.cb, .claim-chart, .size-chart, .b-panel, .code-card)
+	figcaption {
+	flex-wrap: wrap;
+	align-items: baseline;
+	column-gap: 6px;
 }
 
 .folio
@@ -2330,6 +2365,12 @@ html:has(.folio) {
 	color: var(--ink-3);
 }
 
+.folio .table-scroll thead th code {
+	text-transform: none;
+	letter-spacing: 0;
+	font-size: 11px;
+}
+
 .folio .table-scroll tbody :is(th, td) {
 	height: 38px;
 	transition: background-color var(--t-micro);
@@ -2827,6 +2868,88 @@ html:has(.folio) {
 	code {
 	background: color-mix(in oklab, var(--copper) 9%, var(--surface));
 	border-color: color-mix(in oklab, var(--copper) 24%, transparent);
+}
+
+.folio
+	.prose
+	.table-scroll
+	table[data-mig-table]
+	td:last-child
+	code[data-mig-copy] {
+	cursor: pointer;
+	transition:
+		border-color var(--t-micro),
+		background-color var(--t-micro),
+		color var(--t-micro);
+}
+
+@media (hover: hover) {
+	.folio
+		.prose
+		.table-scroll
+		table[data-mig-table]
+		td:last-child
+		code[data-mig-copy]:hover {
+		border-color: var(--gold);
+		background: color-mix(in oklab, var(--gold) 13%, transparent);
+	}
+
+	:root[data-theme="light"]
+		.folio
+		.prose
+		.table-scroll
+		table[data-mig-table]
+		td:last-child
+		code[data-mig-copy]:hover {
+		border-color: var(--copper);
+		background: color-mix(in oklab, var(--copper) 14%, var(--surface));
+	}
+}
+
+.folio
+	.prose
+	.table-scroll
+	table[data-mig-table]
+	td:last-child
+	code[data-mig-copy]:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+}
+
+.folio
+	.prose
+	.table-scroll
+	table[data-mig-table]
+	td:last-child
+	code[data-mig-copy][data-copied] {
+	border-color: var(--gold);
+	background: color-mix(in oklab, var(--gold) 15%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.prose
+	.table-scroll
+	table[data-mig-table]
+	td:last-child
+	code[data-mig-copy][data-copied] {
+	border-color: var(--copper);
+	background: color-mix(in oklab, var(--copper) 16%, var(--surface));
+}
+
+.folio .mig-copied {
+	display: inline-block;
+	margin: 0 3px 0 6px;
+	font: italic 400 11.5px / 1 var(--serif-italic);
+	color: var(--gold);
+	white-space: nowrap;
+	vertical-align: baseline;
+	letter-spacing: 0.01em;
+	user-select: none;
+}
+
+:root[data-theme="light"] .folio .mig-copied {
+	color: var(--copper);
 }
 
 @media (max-width: 640px) {
@@ -4021,6 +4144,18 @@ html:has(.folio) .twoslash-completions-matched {
 	font-weight: 600;
 }
 
+@media (max-width: 640px) {
+	.folio-page {
+		overflow-x: clip;
+	}
+
+	.folio .completions-block .twoslash-completion-list {
+		left: auto;
+		right: var(--pre-x);
+		max-width: calc(100% - 2 * var(--pre-x));
+	}
+}
+
 html:has(.folio) dialog.search {
 	border: 1px solid var(--rule);
 	border-top: 2px solid color-mix(in oklab, var(--gold) 55%, transparent);
@@ -4338,6 +4473,7 @@ dialog.readers-key::backdrop {
 		serif;
 	--serif-italic: var(--font-newsreader-italic), var(--serif);
 	padding-top: 12vh;
+	font-optical-sizing: auto;
 }
 
 .nf-seal {
@@ -4850,6 +4986,7 @@ dialog.readers-key::backdrop {
 	.scrim,
 	.scrim[data-open],
 	.toc-mark,
+	.toc-progress,
 	.running-chapter,
 	.running[data-scrolled] .running-chapter,
 	.running-section,

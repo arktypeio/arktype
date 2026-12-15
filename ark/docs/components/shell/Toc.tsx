@@ -62,9 +62,12 @@ export const Toc = ({ entries, children }: TocProps) => {
 	useLayoutEffect(() => {
 		const link = list.current?.querySelectorAll("a")[active]
 		const container = scroller.current
-		if (!link || !mark.current || !container) return
-		// the link's top: the gilded diamond's styles center it beside the first line
-		mark.current.style.setProperty("--y", `${link.offsetTop}px`)
+		const trackEl = track.current
+		if (!link || !mark.current || !container || !trackEl) return
+		// the link's top: both the gilded diamond and silk progress thread align to its first line
+		const y = `${link.offsetTop}px`
+		trackEl.style.setProperty("--y", y)
+		mark.current.style.setProperty("--y", y)
 		const top =
 			link.getBoundingClientRect().top - container.getBoundingClientRect().top
 		if (top < 48 || top > container.clientHeight - link.offsetHeight - 48)
@@ -80,10 +83,9 @@ export const Toc = ({ entries, children }: TocProps) => {
 			raf = 0
 			const rect = article.getBoundingClientRect()
 			const read = -rect.top / Math.max(1, rect.height - innerHeight)
-			element.style.setProperty(
-				"--progress",
-				Math.min(1, Math.max(0, read)).toFixed(3)
-			)
+			const clamped = Math.min(1, Math.max(0, read)).toFixed(3)
+			element.style.setProperty("--read-progress", clamped)
+			element.style.setProperty("--progress", clamped)
 		}
 		const onScroll = () => {
 			if (!raf) raf = requestAnimationFrame(update)

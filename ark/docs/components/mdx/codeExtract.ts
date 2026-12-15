@@ -24,8 +24,25 @@ const runnableLangs = new Set(["ts", "tsx", "typescript"])
 const playgroundEligible =
 	/\b(?:type|codec|graph)\s*[.(]|from\s+["']arktype(?:\/[^"']*)?["']/
 
-/** relative imports (e.g. `./config.ts`) cannot resolve in the standalone Playground */
-const relativeImport = /(?:^|\n)[\t ]*import\b[^\n]*["']\.\.?\//
+/** imports supported natively by the standalone /playground runtime */
+const playgroundPackages = new Set([
+	"arktype",
+	"arktype/codecs",
+	"arktype/graph"
+])
+
+const importStatement =
+	/(?:^|\n)[\t ]*import\b([^\n]*?)\bfrom\s+["']([^"']+)["']|(?:^|\n)[\t ]*import\s+["']([^"']+)["']/g
+
+const hasUnsupportedImport = (code: string): boolean => {
+	for (const match of code.matchAll(importStatement)) {
+		const clause = match[1]
+		const specifier = match[2] ?? match[3]
+		if (clause && /^\s*type\b/.test(clause)) continue
+		if (!playgroundPackages.has(specifier)) return true
+	}
+	return false
+}
 
 const usesTypeApi = /\btype\s*[.(]/
 const usesCodecApi = /\bcodec\s*[.(]/
@@ -60,7 +77,7 @@ export const playgroundSnippetOf = (pre: HTMLElement): string | undefined => {
 	const lang = pre.dataset.lang?.toLowerCase()
 	if (!lang || !runnableLangs.has(lang)) return undefined
 	const code = extractCodeOf(pre).trim()
-	if (!code || !playgroundEligible.test(code) || relativeImport.test(code))
+	if (!code || !playgroundEligible.test(code) || hasUnsupportedImport(code))
 		return undefined
 
 	const schemaNames = [...code.matchAll(primarySchemaDecl)].map(m => m[1])
