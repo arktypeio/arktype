@@ -3314,6 +3314,21 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 }
 
 /* crisp warm brass keyboard focus rings across Folio interactive chrome */
+:where(html:has(.folio)) :focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+:where(html[data-theme="light"]:has(.folio)) :focus-visible {
+	outline-color: var(--copper);
+}
+
+.folio .tok:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
+}
+
 .folio
 	:is(
 		.running-title a,
@@ -3348,6 +3363,46 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 	outline: 1.5px solid var(--gold);
 	outline-offset: -2px;
 	border-radius: 2px;
+}
+
+:root[data-theme="light"]
+	.folio
+	:is(
+		.running-title a,
+		.running-play,
+		.running-star,
+		.running-boat .boat-trigger,
+		.copy-page button,
+		.cp-menu a,
+		.ledger-theme,
+		.running-theme,
+		.ledger-search,
+		.vol-current,
+		.vol-list a,
+		.ledger-index a,
+		.ledger-links a,
+		.ledger-key,
+		.cb-try,
+		.cb-copy,
+		.ref-tab,
+		.ref-toggle,
+		.ref-clear,
+		.ref-reset,
+		.tabs-list [role="tab"],
+		.pg,
+		.bookplate-link,
+		.bookplate-star,
+		.compile-act,
+		.compile-try,
+		.compile details.compile-helpers > summary,
+		.prose > details:not(.api-ex, .compile-helpers) > summary,
+		.twoslash-hover,
+		.tok,
+		.keyword-table .kw-copy,
+		table[data-mig-table] tbody td:last-child code[data-mig-copy]
+	):focus-visible,
+:root[data-theme="light"] .rk-close:focus-visible {
+	outline-color: var(--copper);
 }
 
 @media (min-width: 1281px) {
@@ -5424,7 +5479,9 @@ dialog.readers-key::backdrop {
 	.running-section,
 	.running[data-scrolled] .running-section[data-active],
 	.boat-whisper,
+	.boat-log-slip,
 	.folio .tabs-whisper,
+	.folio .prose a[data-external]::after,
 	.running .boat svg {
 		transition: none;
 	}
