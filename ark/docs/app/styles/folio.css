@@ -639,6 +639,13 @@ html:has(.folio) {
 	color: var(--gold);
 }
 
+:root[data-theme="light"] .ledger-star:hover .star-glyph,
+:root[data-theme="light"] .running-star:hover .star-glyph,
+:root[data-theme="light"] .bookplate-star:hover .star-glyph {
+	fill: color-mix(in oklab, var(--gold) 88%, var(--copper));
+	color: var(--copper);
+}
+
 /* the release announcement, shown until it's closed (ReleaseBanner.tsx) */
 .notice {
 	display: flex;
@@ -1008,13 +1015,25 @@ html:has(.folio) {
 	transition:
 		color var(--t-micro),
 		border-color var(--t-micro),
-		background-color var(--t-micro);
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
 }
 
 .running-star:hover {
-	border-color: color-mix(in oklab, var(--gold) 65%, transparent);
-	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	border-color: color-mix(in oklab, var(--gold) 72%, transparent);
+	background: color-mix(in oklab, var(--gold) 10%, transparent);
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--gold) 16%, transparent),
+		0 1px 10px color-mix(in oklab, var(--gold) 12%, transparent);
 	color: var(--ink);
+}
+
+:root[data-theme="light"] .running-star:hover {
+	border-color: color-mix(in oklab, var(--copper) 62%, transparent);
+	background: color-mix(in oklab, var(--gold) 14%, transparent);
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--copper) 14%, transparent),
+		0 1px 8px color-mix(in oklab, var(--copper) 10%, transparent);
 }
 
 .running-sep {
@@ -3910,13 +3929,25 @@ html:has(.folio) {
 	transition:
 		color var(--t-micro),
 		border-color var(--t-micro),
-		background-color var(--t-micro);
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
 }
 
 .bookplate-star:hover {
-	border-color: color-mix(in oklab, var(--gold) 65%, transparent);
-	background: color-mix(in oklab, var(--gold) 8%, transparent);
+	border-color: color-mix(in oklab, var(--gold) 72%, transparent);
+	background: color-mix(in oklab, var(--gold) 10%, transparent);
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--gold) 16%, transparent),
+		0 1px 10px color-mix(in oklab, var(--gold) 12%, transparent);
 	color: var(--ink);
+}
+
+:root[data-theme="light"] .bookplate-star:hover {
+	border-color: color-mix(in oklab, var(--copper) 62%, transparent);
+	background: color-mix(in oklab, var(--gold) 14%, transparent);
+	box-shadow:
+		0 0 0 1px color-mix(in oklab, var(--copper) 14%, transparent),
+		0 1px 8px color-mix(in oklab, var(--copper) 10%, transparent);
 }
 
 .page-foot-meta {
@@ -4256,6 +4287,59 @@ html:has(.folio) .sr-item[aria-selected="true"] a {
 
 html:has(.folio) .sr-kind {
 	border: 0;
+	color: var(--copper);
+}
+
+html:has(.folio) .sr-kind[data-marker] {
+	font:
+		500 11.5px / 1 var(--font-newsreader),
+		Georgia,
+		serif;
+	letter-spacing: 0.04em;
+	color: var(--copper);
+}
+
+html:has(.folio) .sr-item[aria-selected="true"] .sr-kind[data-marker] {
+	color: var(--gold);
+}
+
+:root[data-theme="light"]
+	html:has(.folio)
+	.sr-item[aria-selected="true"]
+	.sr-kind[data-marker] {
+	color: var(--copper);
+}
+
+html:has(.folio) .search-results[data-quick] .sr-group {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 11px 12px 7px;
+}
+
+html:has(.folio) .search-results[data-quick] .sr-group::after {
+	content: "";
+	flex: 1;
+	height: 1px;
+	background: var(--rule-soft);
+}
+
+html:has(.folio) .search-results[data-quick] .sr-item:last-child {
+	margin-top: 4px;
+	padding-top: 4px;
+	border-top: 1px solid var(--rule-soft);
+}
+
+html:has(.folio) .search-results[data-quick] .sr-item:last-child .sr-kind {
+	font-size: 9.5px;
+	color: var(--gold);
+}
+
+:root[data-theme="light"]
+	html:has(.folio)
+	.search-results[data-quick]
+	.sr-item:last-child
+	.sr-kind {
 	color: var(--copper);
 }
 
