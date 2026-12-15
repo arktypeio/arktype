@@ -57,30 +57,21 @@ export const Tabs = ({
 	}, [activeTab, validChildren])
 
 	return (
-		<div className={cx("flex flex-col", className)} style={style}>
-			<div
-				className={cx(
-					"flex border-b border-border mb-4 flex-shrink-0",
-					tabListClassName
-				)}
-				role="tablist"
-			>
+		<div className={cx("pg-tabs", className)} style={style}>
+			<div className={cx("pg-tablist", tabListClassName)} role="tablist">
 				{items.map(value => {
 					const isActive = activeTab === value
 					return (
 						<button
 							key={value}
+							type="button"
 							role="tab"
 							aria-selected={isActive}
 							aria-controls={`tabpanel-${value}`}
 							id={`tab-${value}`}
 							onClick={() => setActiveTab(value)}
 							className={cx(
-								"px-4 py-2 -mb-px border-b-2 text-sm font-medium transition-colors duration-150 ease-in-out",
-								"focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2", // Focus styles
-								isActive ?
-									"border-primary text-primary"
-								:	"border-transparent text-muted-foreground hover:border-border hover:text-foreground",
+								"pg-tab",
 								tabButtonClassName,
 								isActive && activeTabButtonClassName
 							)}
@@ -95,7 +86,7 @@ export const Tabs = ({
 				id={`tabpanel-${activeTab}`}
 				aria-labelledby={`tab-${activeTab}`}
 				tabIndex={0}
-				className={cx("flex-grow min-h-0 overflow-y-auto", tabContentClassName)}
+				className={cx("pg-tabpanel", tabContentClassName)}
 			>
 				{activeTabContent}
 			</div>

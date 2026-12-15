@@ -3,6 +3,7 @@ import { HomeNav } from "../../components/home/HomeNav.tsx"
 import { siteUrl } from "../metadata.ts"
 import "../styles/home.css"
 import "../styles/landing.css"
+import "../styles/folio-home.css"
 
 // runs before first paint, when motion is welcome: html[data-motion] holds
 // what the page's figures animate at their start, so no final state shows and

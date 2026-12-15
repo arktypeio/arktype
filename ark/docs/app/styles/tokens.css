@@ -44,6 +44,9 @@
 	--rule: color-mix(in oklab, var(--copper) 22%, transparent);
 	--rule-soft: color-mix(in oklab, var(--copper) 13%, transparent);
 	--line: color-mix(in oklab, var(--ink) 9%, transparent);
+	--hair: var(--line);
+	--hair-strong: color-mix(in oklab, var(--ink) 30%, transparent);
+	--plate-r: 3px;
 
 	/* semantic: links, focus, logo, ok, type errors, runtime errors */
 	--sky: #80cff8;
@@ -96,6 +99,10 @@
 	--sans: var(--font-atkinson), system-ui, sans-serif;
 	--mono: var(--font-cascadia), "Cascadia Fallback", ui-monospace, monospace;
 	--cursive: var(--font-cursive), var(--mono);
+	--serif:
+		var(--font-newsreader), "Iowan Old Style", "Palatino Linotype", Georgia,
+		serif;
+	--serif-italic: var(--font-newsreader-italic), var(--serif);
 	--fs-display: clamp(3.25rem, 2.1rem + 4.6vw, 6.25rem);
 	--fs-h2-home: clamp(2rem, 1.4rem + 2vw, 3.25rem);
 	--fs-lede: clamp(1.2rem, 1.05rem + 0.7vw, 1.6rem);
@@ -169,6 +176,8 @@
 	--rule: color-mix(in oklab, var(--copper) 26%, transparent);
 	--rule-soft: color-mix(in oklab, var(--copper) 15%, transparent);
 	--line: color-mix(in oklab, var(--ink) 13%, transparent);
+	--hair: var(--line);
+	--hair-strong: color-mix(in oklab, var(--ink) 30%, transparent);
 
 	--sky: #0063b1;
 	--blue: #07538e;

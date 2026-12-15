@@ -30,7 +30,6 @@ export type TopNavProps = {
  */
 export const TopNav = ({ section, url, active }: TopNavProps) => (
 	<header className="topbar">
-		<BoatLane className="tb-boat" />
 		<div className="tb-in">
 			<Brand />
 			<nav className="sections" aria-label="Sections">
@@ -45,6 +44,7 @@ export const TopNav = ({ section, url, active }: TopNavProps) => (
 					</Link>
 				))}
 			</nav>
+			<BoatLane className="tb-boat" />
 			<SearchButton />
 			<nav className="tb-links" aria-label="Site">
 				<Link
