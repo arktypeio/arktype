@@ -733,11 +733,18 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 }
 
 .notice a {
+	border-radius: var(--r-sm);
 	transition: color var(--t-micro);
 }
 
 .notice a:hover {
 	color: var(--ink);
+}
+
+.notice a:focus-visible,
+.notice button:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 2px;
 }
 
 .notice-version {
@@ -749,6 +756,16 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 	display: inline-block;
 	color: var(--gold);
 	transition: translate var(--t-micro) var(--ease-out);
+}
+
+:root[data-theme="light"] .notice-version,
+:root[data-theme="light"] .notice-arrow {
+	color: var(--copper);
+}
+
+:root[data-theme="light"] .notice a:focus-visible,
+:root[data-theme="light"] .notice button:focus-visible {
+	outline-color: var(--copper);
 }
 
 .notice a:hover .notice-arrow {
@@ -765,6 +782,9 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 	border-radius: var(--r-sm);
 	color: var(--ink-3);
 	cursor: pointer;
+	transition:
+		color var(--t-micro),
+		background-color var(--t-micro);
 }
 
 :root[data-banner] .notice button {
@@ -773,11 +793,38 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 
 .notice button:hover {
 	color: var(--ink);
+	background: color-mix(in oklab, var(--ink) 6%, transparent);
 }
 
 .notice svg {
 	width: 13px;
 	height: 13px;
+}
+
+html:has(.folio) .banner a:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: -4px;
+}
+
+html:has(.folio) .banner button:focus-visible {
+	outline: 1.5px solid var(--gold);
+	outline-offset: 1px;
+}
+
+html[data-theme="light"]:has(.folio) .banner a:focus-visible,
+html[data-theme="light"]:has(.folio) .banner button:focus-visible {
+	outline-color: var(--copper);
+}
+
+html[data-theme="light"]:has(.folio) .banner-pill,
+html[data-theme="light"]:has(.folio) .banner-cta {
+	color: var(--copper);
+}
+
+html[data-theme="light"]:has(.folio) .banner-pill {
+	border-color: color-mix(in oklab, var(--copper) 38%, transparent);
+	background: color-mix(in oklab, var(--copper) 10%, transparent);
+	box-shadow: none;
 }
 
 .scrim {

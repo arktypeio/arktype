@@ -55,11 +55,16 @@ const importsGraph = /from\s+["']arktype\/graph["']/
 const declaresThing = /^[\t ]*(?:export\s+)?(?:const|let|var)\s+Thing\b/m
 const declaresOut = /^[\t ]*(?:export\s+)?(?:const|let|var)\s+out\b/m
 
+const nonTypeFactory =
+	/^(?:type\.(?:module|generic|fn|errors|define|scope|match)\b|type\s*\(\s*["']<)/
+
+const immediateCallOnLine = /\)\s*\(|\.(?:assert|from|allows)\s*\(/
+
 const primarySchemaDecl =
-	/^[\t ]*(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*(?:(?:type|codec|fromJsonSchema)\b|[A-Za-z_$][\w$]*\.(?:project|at)\s*\()/gm
+	/^(?:export\s+)?const\s+([A-Za-z_$][\w$]*)\s*=\s*((?:(?:type|codec|fromJsonSchema)\b|[A-Za-z_$][\w$]*\.(?:project|at)\s*\()[^\n]*)$/gm
 
 const bareSchemaCall =
-	/^([\t ]*)((?:type|codec)\s*(?:\([^;\n]*\)|\.[A-Za-z_$][\w$]*(?:\([^;\n]*\))*))/m
+	/^((?:type(?!\.(?:module|generic|fn|errors|define|scope|match|raw)\b)(?!\s*\(\s*["']<)|codec)\s*(?:\([^;\n]*\)|\.[A-Za-z_$][\w$]*(?:\([^;\n]*\))*))(?=\s*(?:\/\/[^\n]*)?$)/m
 
 const escapeRegExp = (value: string) =>
 	value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -80,18 +85,24 @@ export const playgroundSnippetOf = (pre: HTMLElement): string | undefined => {
 	if (!code || !playgroundEligible.test(code) || hasUnsupportedImport(code))
 		return undefined
 
-	const schemaNames = [...code.matchAll(primarySchemaDecl)].map(m => m[1])
+	const schemaNames = [...code.matchAll(primarySchemaDecl)]
+		.filter(m => !nonTypeFactory.test(m[2]) && !immediateCallOnLine.test(m[2]))
+		.map(m => m[1])
 	const invokedName = schemaNames.findLast(name => invocationOf(code, name))
 	const primaryName = invokedName ?? schemaNames.at(-1)
 	const hasThing = declaresThing.test(code)
-	const hasBareCall = !hasThing && !primaryName && bareSchemaCall.test(code)
+	const bareMatch =
+		!hasThing && !primaryName ? code.match(bareSchemaCall) : null
+	const hasBareCall = Boolean(
+		bareMatch && !immediateCallOnLine.test(bareMatch[1])
+	)
 
 	// only mount Try ↗ when the snippet defines or invokes a callable Type/codec
 	// that can bind `Thing` cleanly in Playground without ReferenceError/TypeError
 	if (!hasThing && !primaryName && !hasBareCall) return undefined
 
 	const body =
-		hasBareCall ? code.replace(bareSchemaCall, "$1const Thing = $2") : code
+		hasBareCall ? code.replace(bareSchemaCall, "const Thing = $1") : code
 
 	const imports: string[] = []
 	if (usesTypeApi.test(body) && !importsArktype.test(body))
