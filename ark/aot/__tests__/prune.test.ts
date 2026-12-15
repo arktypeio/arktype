@@ -3869,9 +3869,10 @@ export { aAllows }
 				attest(normalized(linked.sites["/main.ts"].code))
 					.snap(`import { aAllows as $ark_aAllows } from "~arktype/a-#0"
 import { create as $ark_create } from "~arktype/create"
+import { aAllows as A } from "~arktype/a-#0"
 import * as $ark_runtime from "arktype/runtime"
 
-export { $ark_aAllows as A }
+export { A }
 
 
 export const B = /* @__PURE__ */ $ark_create(/* @__PURE__ */ $ark_runtime.props({ a: /* @__PURE__ */ $ark_runtime.allowsOf($ark_aAllows) }))
@@ -4045,8 +4046,9 @@ export const A = /* @__PURE__ */ $ark_create($ark_aAllows)
 			attest(normalized(linked.sites["/main.ts"].code))
 				.snap(`import { aAllows as $ark_aAllows } from "~arktype/#0"
 import { create as $ark_create } from "~arktype/#0"
+import { aAllows as A } from "~arktype/#0"
 
-export { $ark_aAllows as A }
+export { A }
 `)
 		})
 
