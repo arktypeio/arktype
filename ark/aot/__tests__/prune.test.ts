@@ -77,6 +77,19 @@ const types = `import { type } from "arktype"
 export const User = type({ name: "string" })
 `
 
+// 48 Types of 48 keys, each a range no other is, so no two share a unit:
+// compiled, they outweigh arktype
+const ranges = `import { type } from "arktype"
+
+${Array.from(
+	{ length: 48 },
+	(_, i) =>
+		`const T${i} = type({ ${Array.from({ length: 48 }, (_, j) => `k${j}: "number < ${i * 48 + j + 1}"`).join(", ")} })`
+).join("\n")}
+
+console.log(${Array.from({ length: 48 }, (_, i) => `T${i}({})`).join(", ")})
+`
+
 // a barrel re-exporting what arktype/runtime lacks, which only sites read, or,
 // renamed, nothing
 const arkBarrel = (extension: string) => ({
@@ -2001,6 +2014,37 @@ try {
 			)
 		})
 
+		it("preserves private assert-only smallest creator when allows is also exposed", async () => {
+			const root = writeFixture(
+				{
+					"main.ts": `import { type } from "arktype"
+
+const Base = type({ name: "string", nested: { count: "number" } })
+const Safe = Base.onDeepUndeclaredKey("delete")
+const Strict = Base.onDeepUndeclaredKey("reject")
+
+export const parseSafe = (data: unknown) => Safe.assert(data)
+export const parseStrict = (data: unknown) => Strict.assert(data)
+export const assertLoose = (data: unknown) => Base.allows(data)
+export const assertStrict = (data: unknown) => Strict.allows(data)
+
+console.log(
+	JSON.stringify([
+		parseSafe({ name: "a", extra: 1, nested: { count: 2, drop: true } }),
+		assertLoose({ name: "a", nested: { count: 2 } }),
+		assertStrict({ name: "a", extra: 1, nested: { count: 2 } })
+	])
+)
+`
+				},
+				tempPath("smallestAssertWithAllows")
+			)
+			const js = await bundleMain(root, { preset: "smallest" })
+			attest(run(js).trim()).equals(
+				'[{"name":"a","nested":{"count":2}},true,false]'
+			)
+		})
+
 		describe("written into the runtime modules that read them", () => {
 			const issues = { ...noIssueFeatures, writesText: true }
 
@@ -2416,6 +2460,79 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		})
 	})
 
+	describe("validators larger than arktype", () => {
+		// about how many times arktype's size a scan says they are, if more than once
+		const timesFrom = async (opts: PrecompileOptions) => {
+			const usage = await usageFrom(
+				{ "/main.ts": ranges },
+				{ preset: undefined, ...opts }
+			)
+			return typeof usage === "string" || Array.isArray(usage) ?
+					usage
+				:	usage.timesArktype?.toFixed(1)
+		}
+
+		it("sizes them where they're compiled for speed with optimize unset", async () => {
+			attest(await timesFrom({})).snap("1.7")
+		})
+
+		it("doesn't under the smallest preset, which writes them as checkers", async () => {
+			attest(await timesFrom({ preset: "smallest" })).equals(undefined)
+		})
+
+		it("doesn't where optimize is set to speed", async () => {
+			attest(await timesFrom({ optimize: "speed" })).equals(undefined)
+		})
+
+		const conditions = ["ark-ts", "production"]
+		const root = writeFixture({ "main.ts": ranges }, tempPath("larger"))
+		// a production bundle's warnings and code
+		const built = async (
+			opts: PrecompileUnpluginOptions,
+			options: BuildOptions = {}
+		) => {
+			const { outputFiles, warnings } = await build({
+				entryPoints: [join(root, "main.ts")],
+				absWorkingDir: root,
+				bundle: true,
+				write: false,
+				format: "esm",
+				minify: true,
+				conditions,
+				logLevel: "silent",
+				plugins: [precompile.esbuild({ conditions, ...opts })],
+				...options
+			})
+			return [warnings.map(({ text }) => text), outputFiles![0].text] as const
+		}
+
+		it("writes them for size where a browser loads the bundle, as optimize: size would", async () => {
+			const [warnings, js] = await built({})
+			attest(warnings).snap([
+				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.7 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+			])
+			const [setWarnings, setJs] = await built({
+				optimize: "size",
+				optimizeErrors: "speed"
+			})
+			attest(setWarnings).equals([])
+			attest(js === setJs).equals(true)
+		})
+
+		it("leaves a server's compiled, saying nothing", async () => {
+			const node = { platform: "node" } as const
+			const [warnings, js] = await built({}, node)
+			attest(warnings).equals([])
+			// each key compiled code fails by name, which a checker is declared at
+			const failed = (code: string) => code.split('"k47"').length - 1
+			// as optimize: "speed" compiles them, whose errors also wait to be read
+			const [, compiled] = await built({ optimize: "speed" }, node)
+			attest(failed(js)).equals(failed(compiled))
+			const [, sized] = await built({ optimize: "size" }, node)
+			attest(failed(sized)).equals(0)
+		})
+	})
+
 	describe("ids", () => {
 		it("names each module as the precompiler does", async () => {
 			const files: Record<string, string> = {
@@ -2737,9 +2854,8 @@ console.log(User({ name: 5 }).toString())
 				},
 				tempPath("prunedIssues")
 			)
-			// compiled with errors written for speed, which an island's may be
 			const bundleOf = (entry: string) =>
-				bundle({ preset: "fastest" }, { entryPoints: [join(files, entry)] })
+				bundle({ preset: undefined }, { entryPoints: [join(files, entry)] })
 			const user = await bundleOf("user.ts")
 			attest(run(user)).snap("name must be a string\n")
 			attest(user.includes("`[${")).equals(false)
@@ -2776,7 +2892,7 @@ age must be a number
 			attest(island.includes("._t")).equals(true)
 			// an entry's export is read whole, in a bundle flattening nothing
 			const exported = await bundle(
-				{ preset: "fastest" },
+				{ preset: undefined },
 				{
 					entryPoints: [join(files, "exported.ts")],
 					splitting: true,
@@ -2808,7 +2924,7 @@ console.log(Named.allows("Ada"), Named.allows(""))
 
 		it("finds issues as a call returns where no read calls a validator", async () => {
 			const asserting = await bundle(
-				{ preset: "fastest" },
+				{ preset: undefined },
 				{
 					stdin: {
 						contents: `import { User } from "./types.ts"
@@ -2845,7 +2961,7 @@ for (const data of [{ name: 5 }, flipping]) {
 			// errors finding their issues once read hold the data until then,
 			// which only a called validator's do
 			attest(asserting.includes("._d=")).equals(false)
-			const calling = await bundle({ preset: "fastest" })
+			const calling = await bundle({ preset: undefined })
 			attest(calling.includes("._d=")).equals(true)
 			// as the class its build wrote to, with no class beside it that waits
 			attest(calling.includes("setPrototypeOf")).equals(false)
@@ -2890,8 +3006,7 @@ console.log(User({}) instanceof type.errors, JSON.stringify(User({ name: "Ada", 
 				tempPath("prunedUnread")
 			)
 			const entry = { entryPoints: [join(files, "main.ts")] }
-			// errors written for speed, which find their issues once read
-			const written = await bundle({ preset: "fastest" }, entry)
+			const written = await bundle({ preset: undefined }, entry)
 			attest(run(written)).snap(`age must be a number
 age must be a number 1
 must be a string
@@ -2903,7 +3018,7 @@ true {"name":"Ada","age":1}
 `)
 			// errors of a runtime no build wrote wait as a class beside theirs
 			attest(
-				run(await bundle({ preset: "fastest", prune: false }, entry))
+				run(await bundle({ preset: undefined, prune: false }, entry))
 			).equals(run(written))
 		})
 
@@ -3754,10 +3869,9 @@ export { aAllows }
 				attest(normalized(linked.sites["/main.ts"].code))
 					.snap(`import { aAllows as $ark_aAllows } from "~arktype/a-#0"
 import { create as $ark_create } from "~arktype/create"
-import { aAllows as A } from "~arktype/a-#0"
 import * as $ark_runtime from "arktype/runtime"
 
-export { A }
+export { $ark_aAllows as A }
 
 
 export const B = /* @__PURE__ */ $ark_create(/* @__PURE__ */ $ark_runtime.props({ a: /* @__PURE__ */ $ark_runtime.allowsOf($ark_aAllows) }))
@@ -3800,7 +3914,7 @@ export const B = /* @__PURE__ */ $ark_create(/* @__PURE__ */ $ark_runtime.props(
 					linked.modules,
 					{ exposesAllows: true }
 				)
-				// the site's `export { A }` reads it too, so no copy
+				// the site's `export { $ark_aAllows as A }` reads it too, so no copy
 				// of what creates it is written into b
 				const modules = again?.modules ?? linked.modules
 				const [, b] = Object.entries(modules).find(([specifier]) =>
@@ -3931,9 +4045,8 @@ export const A = /* @__PURE__ */ $ark_create($ark_aAllows)
 			attest(normalized(linked.sites["/main.ts"].code))
 				.snap(`import { aAllows as $ark_aAllows } from "~arktype/#0"
 import { create as $ark_create } from "~arktype/#0"
-import { aAllows as A } from "~arktype/#0"
 
-export { A }
+export { $ark_aAllows as A }
 `)
 		})
 
@@ -6841,6 +6954,37 @@ export const shown = type({ shown: "string" })
 						keepsStandard: true,
 						stdout: " function\n"
 					})
+				})
+
+				it("writes validators that would outweigh arktype for size where its target is a browser", async () => {
+					const root = fixture("larger", { "main.js": ranges })
+					const warningsOf = async (config: object) => {
+						const warnings: string[] = []
+						const stats = await built(
+							(compilers[name][0] as typeof webpack)(
+								configOf(
+									name,
+									root,
+									{},
+									{
+										...config,
+										plugins: [
+											compilers[name][1]({ cwd: root }) as never,
+											collecting(warnings)
+										]
+									}
+								)
+							)
+						)
+						if (stats?.hasErrors())
+							throw new Error(stats.toString("errors-only"))
+						return warnings
+					}
+					attest(await warningsOf({ target: "web" })).equals([
+						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.5 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+					])
+					// a server's are left compiled
+					attest(await warningsOf({ target: "node" })).equals([])
 				})
 
 				it("answers a build its cache kept as one with no cache, whichever file a read moved to", async () => {

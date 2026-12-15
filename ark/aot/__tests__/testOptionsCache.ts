@@ -42,9 +42,9 @@ const optionSets: Record<string, Record<string, unknown>> = {
 	default: {},
 	first: { errors: "first" },
 	none: { errors: "none" },
-	fastest: { preset: "fastest" },
+	smallest: { preset: "smallest" },
 	sizeSpeedErrors: { optimize: "size", optimizeErrors: "speed" },
-	speedSizeErrors: { optimize: "speed", optimizeErrors: "size" }
+	sizeErrors: { optimizeErrors: "size" }
 }
 
 // built in this order on one cache, so each set follows several others
@@ -52,11 +52,11 @@ const sequence = [
 	"default",
 	"first",
 	"none",
-	"fastest",
+	"smallest",
 	"sizeSpeedErrors",
-	"speedSizeErrors",
+	"sizeErrors",
 	"default",
-	"fastest",
+	"smallest",
 	"none",
 	"first"
 ]

@@ -100,7 +100,7 @@ const chartTitles: Record<SizeCorpusId, string> = {
 
 /**
  * Each build's gzipped bundle as an app's Types grow. The axis tops out at the
- * largest bundle that isn't the "fastest" build's, whose line would flatten the
+ * largest bundle that isn't the default build's, whose line would flatten the
  * others, so that one is clipped and the caption says where it ends.
  */
 export const SizeScaleChart = ({ corpus }: CorpusProps) => {
@@ -220,7 +220,7 @@ export const SizeScaleChart = ({ corpus }: CorpusProps) => {
 			</ul>
 			{defaultLargest > max && (
 				<p className="sc-note">
-					The <code>"fastest"</code> build's line leaves the chart: it's{" "}
+					The default build's line leaves the chart: it's{" "}
 					{kbText(defaultLargest)} at {typesText(sizeScaleLargest)}.
 				</p>
 			)}

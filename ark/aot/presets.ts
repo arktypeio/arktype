@@ -3,9 +3,8 @@ import type { PrecompileOptions } from "./precompile.ts"
 export type Preset = "fastest" | "smallest" | "introspectable"
 
 export const presets: Record<Preset, PrecompileOptions> = {
-	// compiled to check fastest, each created at its first call
-	fastest: { optimize: "speed", lazy: true },
 	// what nothing set writes, named to say so
+	fastest: { optimize: "speed", lazy: true },
 	smallest: { optimize: "size", lazy: false },
 	introspectable: {
 		members: {
@@ -35,6 +34,9 @@ export interface Environment {
 	// whether the bundle is an ES module, known only where the bundler is told
 	// its format before it loads a module, as esbuild is
 	esm?: boolean | undefined
+	// whether a browser loads the bundle, so its size is what its users wait
+	// on, or undefined where the bundler doesn't say what it builds for
+	browser?: boolean | undefined
 }
 
 // a production build leaves out runtime checks, a test checks helpers too, and
@@ -57,24 +59,21 @@ export const withEnvironment = <opts extends PrecompileOptions>(
 export const isProductionEnv = (): boolean =>
 	process.env.NODE_ENV === "production"
 
-// a preset sets what nothing else does; runtime: "arktype" takes none of it.
-// Unset, validators are written for size and created as their modules load:
-// a validator compiled to check fastest is created at its first call, as
-// most of a program's are never called on a given page
+// a preset sets what nothing else does; runtime: "arktype" takes none of it
 export const withPreset = (opts: PrecompileOptions): PrecompileOptions => {
 	const { preset, ...set } = definedOf(opts)
 	if (set.runtime === "arktype") return set
 	const defaults = preset ? presets[preset] : {}
 	const members = { ...defaults.members, ...set.members }
-	const optimize = set.optimize ?? defaults.optimize ?? "size"
+	const optimize = set.optimize ?? defaults.optimize
 	return {
 		...defaults,
 		...set,
 		...(Object.keys(members).length && { members }),
-		optimize,
-		lazy: set.lazy ?? defaults.lazy ?? optimize === "speed",
 		// errors are written as validators are unless set apart
-		optimizeErrors: set.optimizeErrors ?? defaults.optimizeErrors ?? optimize
+		...((set.optimizeErrors ?? optimize) && {
+			optimizeErrors: set.optimizeErrors ?? optimize
+		})
 	}
 }
 

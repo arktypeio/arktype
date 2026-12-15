@@ -7,10 +7,9 @@ import { join } from "node:path"
 import { usageEntries } from "../bundle.ts"
 
 /**
- * ArkType precompiled with preset: "fastest" ("default", as it was the
- * default build when these were first measured) and with preset: "smallest",
- * ArkType creating its Types at runtime ("dynamic"), and the libraries
- * synth.ts also writes an app in
+ * ArkType precompiled with the default options ("default") and with
+ * preset: "smallest", ArkType creating its Types at runtime ("dynamic"), and
+ * the libraries synth.ts also writes an app in
  */
 export const scaleBuilds = [
 	"default",
@@ -80,8 +79,7 @@ export const bundleOf = async (
 		logLevel: "error",
 		conditions: ["production"],
 		plugins:
-			library === "default" ?
-				[precompile.esbuild({ cwd: dir, preset: "fastest" })]
+			library === "default" ? [precompile.esbuild({ cwd: dir })]
 			: library === "smallest" ?
 				[precompile.esbuild({ cwd: dir, preset: "smallest" })]
 			:	[]

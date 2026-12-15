@@ -339,8 +339,7 @@ const rowsOf = (out: string, index: number) =>
 	out.split("\n").filter(line => line.startsWith(`${index} `))
 
 const strategies: Record<string, PrecompileUnpluginOptions> = {
-	// compiled, as the default wrote before it chose size
-	production: { preset: "fastest" },
+	production: {},
 	smallest: { preset: "smallest" },
 	size: { optimize: "size" },
 	"module alone": { prune: false }

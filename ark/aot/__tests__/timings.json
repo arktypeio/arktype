@@ -34,6 +34,7 @@
 	"ark/aot/__tests__/nextProgram.test.ts": 28.8,
 	"ark/aot/__tests__/order.test.ts": 0.6,
 	"ark/aot/__tests__/patterns.test.ts": 0.1,
+	"ark/aot/__tests__/prune.test.ts::prune validators larger than arktype": 17.6,
 	"ark/aot/__tests__/prune.test.ts::prune esbuild": 111.2,
 	"ark/aot/__tests__/prune.test.ts::prune vite": 60.3,
 	"ark/aot/__tests__/prune.test.ts::prune webpack and Rspack": 275.3,

@@ -4165,60 +4165,93 @@ class Linker {
 	// returned directly as `fn` when every binding calling that creator is
 	// private and read only as `.assert`
 	private readAssertAsCreated(): void {
-		const creatorPattern =
-			/\bconst (create\w+) = \([^)]*\) => {\s*const validator = { assert: ([^\n]+) }\s*return validator\s*}/g
 		for (const unit of this.units) {
 			if (unit.isSite) continue
-			for (const match of unit.module.source.matchAll(creatorPattern)) {
-				const binding = unit.module.scopes.root.bindings[match[1]]
-				if (!binding) continue
-				const reads = this.readsByBinding.get(binding)
-				if (!reads?.length) continue
-				const memberReads: [Unit, MemberExpression][] = []
-				let canUnwrap = true
-				for (const { unit: site, reference } of reads) {
-					if (!site.isSite) {
-						canUnwrap = false
-						break
-					}
-					const call = reference.id.parent
-					const declarator =
-						call?.type === "CallExpression" && call.callee === reference.id ?
-							call.parent
-						:	undefined
-					const target =
-						(
-							declarator?.type === "VariableDeclarator" &&
-							declarator.init === call &&
-							declarator.id.type === "Identifier"
-						) ?
-							site.module.scopes.bindingsById.get(declarator.id)
-						:	undefined
+			for (const statement of unit.module.program.body) {
+				if (statement.type !== "VariableDeclaration") continue
+				for (const declarator of statement.declarations) {
 					if (
-						!target?.references.length ||
-						target.exportNames.length ||
-						target.writes.length
-					) {
-						canUnwrap = false
-						break
-					}
-					for (const { id } of target.references) {
-						const parent = id.parent
-						if (!readsAssert(parent) || parent.object !== id) {
+						declarator.id.type !== "Identifier" ||
+						!declarator.id.name.startsWith("create") ||
+						declarator.init?.type !== "ArrowFunctionExpression" ||
+						declarator.init.body.type !== "BlockStatement" ||
+						declarator.init.body.body.length !== 2
+					)
+						continue
+					const [decl, ret] = declarator.init.body.body
+					if (
+						decl.type !== "VariableDeclaration" ||
+						decl.declarations.length !== 1 ||
+						ret.type !== "ReturnStatement" ||
+						ret.argument?.type !== "Identifier" ||
+						ret.argument.name !== "validator"
+					)
+						continue
+					const validatorDecl = decl.declarations[0]
+					if (
+						validatorDecl.id.type !== "Identifier" ||
+						validatorDecl.id.name !== "validator" ||
+						validatorDecl.init?.type !== "ObjectExpression" ||
+						validatorDecl.init.properties.length !== 1
+					)
+						continue
+					const prop = validatorDecl.init.properties[0]
+					if (
+						prop.type !== "Property" ||
+						prop.computed ||
+						prop.shorthand ||
+						prop.key.type !== "Identifier" ||
+						prop.key.name !== "assert"
+					)
+						continue
+					const binding = unit.module.scopes.root.bindings[declarator.id.name]
+					if (!binding) continue
+					const reads = this.readsByBinding.get(binding)
+					if (!reads?.length) continue
+					const memberReads: [Unit, MemberExpression][] = []
+					let canUnwrap = true
+					for (const { unit: site, reference } of reads) {
+						if (!site.isSite) {
 							canUnwrap = false
 							break
 						}
-						memberReads.push([site, parent])
+						const call = reference.id.parent
+						const siteDeclarator =
+							call?.type === "CallExpression" && call.callee === reference.id ?
+								call.parent
+							:	undefined
+						const target =
+							(
+								siteDeclarator?.type === "VariableDeclarator" &&
+								siteDeclarator.init === call &&
+								siteDeclarator.id.type === "Identifier"
+							) ?
+								site.module.scopes.bindingsById.get(siteDeclarator.id)
+							:	undefined
+						if (
+							!target?.references.length ||
+							target.exportNames.length ||
+							target.writes.length
+						) {
+							canUnwrap = false
+							break
+						}
+						for (const { id } of target.references) {
+							const parent = id.parent
+							if (!readsAssert(parent) || parent.object !== id) {
+								canUnwrap = false
+								break
+							}
+							memberReads.push([site, parent])
+						}
+						if (!canUnwrap) break
 					}
-					if (!canUnwrap) break
+					if (!canUnwrap) continue
+					unit.edits.remove(validatorDecl.init.start, prop.value.start)
+					unit.edits.remove(prop.value.end, validatorDecl.init.end)
+					for (const [site, read] of memberReads)
+						site.edits.remove(read.object.end, read.end)
 				}
-				if (!canUnwrap) continue
-				const open = unit.module.source.indexOf("{ assert: ", match.index)
-				const close = open + "{ assert: ".length + match[2].length
-				unit.edits.remove(open, open + "{ assert: ".length)
-				unit.edits.remove(close, close + " }".length)
-				for (const [site, read] of memberReads)
-					site.edits.remove(read.object.end, read.end)
 			}
 		}
 	}

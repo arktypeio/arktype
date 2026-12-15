@@ -1,5 +1,10 @@
 # @ark/aot
 
+## 3.0.8
+
+- Restored speed + lazy (`optimize: "speed"`, `lazy: true`) as the default precompile build (keeping `preset: "fastest"` as an alias of the default and `preset: "smallest"` for frontend bundles) and restored the automatic browser size-estimate fallback and warning when `optimize` is unset.
+- Fixed `readAssertAsCreated` in `ark/aot/link.ts` unwrapping multi-property creators (`{ assert: ..., allows: allows }`), which emitted invalid JavaScript in `preset: "smallest"` / `optimize: "size"` bundles containing both `.assert`-only and `.allows` validators.
+
 ## 3.0.7
 
 - Made size + eager (`{ optimize: "size", lazy: false }`) the default precompile build and added `preset: "fastest"` (`{ optimize: "speed", lazy: true }`), keeping `preset: "smallest"` as an alias of the default. Removed the automatic browser size-estimate fallback now that builds optimize for size by default. Under the new default, `// @ark-runtime` islands and `dependencies: { pkg: "arktype" }` require `optimizeErrors: "speed"` or `preset: "fastest"` (and `ark emit` defaults `optimizeErrors` to `"speed"`).

@@ -350,15 +350,9 @@ export const firstOf = (cards: Cards) => cards.filter(card => card.id)[0]
 	})
 
 	it("fails where a build would, or under a rate", () => {
-		// errors written for speed, so forms.ts's island is one the build allows
-		const speed = ["--optimize-errors", "speed"]
-		attest(runCli(cwd, "--check", ...speed).status).equals(1)
-		attest(
-			runCli(cwd, "--check", "--fail-under", "50", ...speed).status
-		).equals(0)
-		attest(
-			runCli(cwd, "--check", "--fail-under", "60", ...speed).status
-		).equals(1)
+		attest(runCli(cwd, "--check").status).equals(1)
+		attest(runCli(cwd, "--check", "--fail-under", "50").status).equals(0)
+		attest(runCli(cwd, "--check", "--fail-under", "60").status).equals(1)
 		const cached = runCli(cwd, "--check", "--runtime", "arktype", "forms.ts")
 		// a build with runtime: "arktype" only warns
 		attest(cached.status).equals(0)
@@ -730,19 +724,10 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 	})
 
 	it("reads an option that takes a number as one", () => {
-		// as the same check without the flag exits, with errors written for speed
-		// so forms.ts's island is one the build allows
+		// as the same check without the flag exits
 		attest(
-			runCli(
-				cwd,
-				"--check",
-				"--fail-under",
-				"50",
-				"--baked-limit",
-				"500",
-				"--optimize-errors",
-				"speed"
-			).status
+			runCli(cwd, "--check", "--fail-under", "50", "--baked-limit", "500")
+				.status
 		).equals(0)
 		attest(
 			["many", "0"].map(limit => {

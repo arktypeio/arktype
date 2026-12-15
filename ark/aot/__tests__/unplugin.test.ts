@@ -343,10 +343,6 @@ const buildDependency = async (
 // written while parsing a definition, which a standalone build never does
 const parserMessage = "is unresolvable"
 
-// what nothing set wrote before it wrote for size: compiled for speed, each
-// validator created at its first call
-const fastest = { preset: "fastest" } as const
-
 const cycles: Record<string, PrecompileUnpluginOptions["members"]> = {
 	cycle: undefined,
 	cycleFirst: { expression: true, json: true },
@@ -415,9 +411,8 @@ contextualize(function (this: Mocha.Suite) {
 
 	it("esbuild runtime islands", async () => {
 		const islands = fromHere("islands")
-		// an island's errors are type.errors only where they're written for speed
 		const standalone = await bundlers.esbuild(
-			{ cwd: islands, config: "config.ts", optimizeErrors: "speed" },
+			{ cwd: islands, config: "config.ts" },
 			islands
 		)
 		attest(run(standalone)).equals(runPlain(islands))
@@ -778,8 +773,7 @@ export const describe = (t: { description: string }) => t.description
 		const results: unknown[] = []
 		for (const opts of [
 			{ members: { expression: true } },
-			// a validator compiled for speed keeps the expected one for size leaves out
-			{ errors: "none", preset: "fastest" }
+			{ errors: "none" }
 		] as const) {
 			const config = viteConfig(opts, root)
 			const server = await withNodeEnv("development", () =>
@@ -1357,9 +1351,7 @@ console.log(failed)
 
 		it("so one ssr.noExternal names reads the runtime's errors", async () => {
 			const { output } = await ssrBuild(dependent("inlined"), {
-				noExternal: ["reads-errors"],
-				// arktype's errors are type.errors only where the build's are for speed
-				opts: { preset: "fastest" }
+				noExternal: ["reads-errors"]
 			})
 			attest(run(output[0].code)).equals("true true\n")
 		})
@@ -1424,11 +1416,7 @@ console.log(failed)
 			for (const mode of ["aot", "arktype"] as const) {
 				const { output } = await ssrBuild(dependent(`defines-${mode}`), {
 					...defining,
-					opts: {
-						dependencies: { "defines-types": mode },
-						// arktype's errors are type.errors only where the build's are for speed
-						optimizeErrors: "speed"
-					}
+					opts: { dependencies: { "defines-types": mode } }
 				})
 				attest(run(output[0].code)).equals("{ a: 'ok' }\n")
 			}
@@ -2166,8 +2154,7 @@ console.log(User({ name: "Ada" }).name)
 			watcher.on("event", onEvent)
 			try {
 				await settled(1)
-				// what nothing set writes is for size, so these settings change it
-				const write = () => writeSettings(root, { optimize: "speed" })
+				const write = () => writeSettings(root, { optimize: "size" })
 				write()
 				await settled(2, write)
 			} finally {
@@ -2413,9 +2400,7 @@ console.log(
 		const opts = {
 			cwd: root,
 			config: "config.ts",
-			dependencies: { tables: "arktype" },
-			// arktype's errors are type.errors only where the build's are for speed
-			optimizeErrors: "speed"
+			dependencies: { tables: "arktype" }
 		} as const
 		const expected = runPlain(root)
 		attest(JSON.parse(expected)).snap([
@@ -2464,9 +2449,7 @@ console.log(JSON.stringify([Row({ name: "Ada" }), Row({ name: 1 }) instanceof ty
 		)
 		const opts = {
 			cwd: root,
-			dependencies: { "@acme/tables": "arktype" },
-			// arktype's errors are type.errors only where the build's are for speed
-			optimizeErrors: "speed"
+			dependencies: { "@acme/tables": "arktype" }
 		} as const
 		const expected = runPlain(root)
 		attest(JSON.parse(expected)).snap([{ name: "Ada" }, true])
@@ -3225,10 +3208,7 @@ console.log(T.allows({ x: 1 }))
 				format: "esm",
 				conditions: [...conditions, "production"],
 				logLevel: "silent",
-				plugins: [
-					// compiled for speed, whose checks name what they read
-					precompile.esbuild({ cwd: root, conditions, ...fastest, ...opts })
-				]
+				plugins: [precompile.esbuild({ cwd: root, conditions, ...opts })]
 			}).then(
 				({ outputFiles }) => outputFiles[0].text,
 				(e: { errors: { text: string }[] }) => e.errors.map(e => e.text)
@@ -3273,10 +3253,7 @@ console.log(T.allows({ x: "abc" }))
 				format: "esm",
 				conditions: [...conditions, "production"],
 				logLevel: "silent",
-				plugins: [
-					// compiled for speed, whose checks name what they read
-					precompile.esbuild({ cwd: root, conditions, ...fastest, ...opts })
-				]
+				plugins: [precompile.esbuild({ cwd: root, conditions, ...opts })]
 			}).then(
 				({ outputFiles }) => outputFiles[0].text,
 				(e: { errors: { text: string }[] }) => e.errors.map(e => e.text)
@@ -3320,10 +3297,7 @@ ${site}`
 				format: "esm",
 				conditions: [...conditions, "production"],
 				logLevel: "silent",
-				plugins: [
-					// compiled for speed, whose checks name what they read
-					precompile.esbuild({ cwd: root, conditions, ...fastest, ...opts })
-				]
+				plugins: [precompile.esbuild({ cwd: root, conditions, ...opts })]
 			}).then(({ outputFiles }) => outputFiles[0].text)
 		const checksOf = (js: string) =>
 			js
@@ -3382,10 +3356,7 @@ console.log(T.allows({ x: 1 }))
 				format: "esm",
 				conditions: [...conditions, "production"],
 				logLevel: "silent",
-				plugins: [
-					// compiled for speed, whose checks name what they read
-					precompile.esbuild({ cwd: root, conditions, ...fastest })
-				]
+				plugins: [precompile.esbuild({ cwd: root, conditions })]
 			}).then(({ outputFiles }) => outputFiles[0].text)
 		const js = await build("main.ts")
 		attest(run(js)).equals("true true\n")
@@ -3437,7 +3408,7 @@ console.log(T.allows({ x: 1 }))
 			Object.keys(metafile.inputs).filter(path =>
 				path.includes("schema/runtime")
 			)
-		).snap(["ark/schema/runtime.ts", "ark/schema/runtimeNoneLean.ts"])
+		).snap(["ark/schema/runtime.ts", "ark/schema/runtimeNone.ts"])
 	})
 
 	it("resolves the runtime of webpack's mode", async () => {
@@ -4125,13 +4096,11 @@ try {
 		}
 	})
 
-	// app.spec.ts reads type.errors and the messages naming what a check read,
-	// which a build compiled for speed writes
 	it("vitest", async () => {
 		for (const runtime of [undefined, "arktype"] as const) {
 			const state = await runVitest(
 				app,
-				{ ...fastest, runtime },
+				{ runtime },
 				{ ARKTYPE_RUNTIME: runtime ?? "" }
 			)
 			attest(outcomesOf(state)).equals({ failed: 0, passed: 2 })
@@ -4141,11 +4110,8 @@ try {
 	it("vitest reruns with its module cache", async () => {
 		const fsModuleCachePath = tempDir()
 		const runs: object[] = []
-		for (let run = 0; run < 2; run++) {
-			runs.push(
-				outcomesOf(await runVitest(app, fastest, {}, fsModuleCachePath))
-			)
-		}
+		for (let run = 0; run < 2; run++)
+			runs.push(outcomesOf(await runVitest(app, {}, {}, fsModuleCachePath)))
 		attest(runs).equals([
 			{ failed: 0, passed: 2 },
 			{ failed: 0, passed: 2 }
@@ -4154,8 +4120,7 @@ try {
 
 	it("vitest checks factories at creation", async () => {
 		const checks = fromHere("checks")
-		// whose checks, compiled for speed, name what they read
-		const state = await runVitest(checks, { cwd: checks, ...fastest })
+		const state = await runVitest(checks, { cwd: checks })
 		attest(
 			state
 				.getFiles()

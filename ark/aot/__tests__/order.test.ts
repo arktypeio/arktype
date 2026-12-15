@@ -2,10 +2,9 @@ import { attest, contextualize } from "@ark/attest"
 import { Precompiler, renderDiagnostic } from "@ark/aot"
 import { inFreshProcess, memoryHost, normalized } from "./utils.ts"
 
-// each module's diagnostics and code, as one precompiler built them in order,
-// lazily, as a validator created at its first call is where order could tell
+// each module's diagnostics and code, as one precompiler built them in order
 const answersOf = (files: Record<string, string>, order: string[]) => {
-	const precompiler = new Precompiler(memoryHost(files), { preset: "fastest" })
+	const precompiler = new Precompiler(memoryHost(files))
 	const answers: Record<string, string[]> = {}
 	for (const id of order) {
 		const { code, diagnostics } = precompiler.precompile(files[id], id)

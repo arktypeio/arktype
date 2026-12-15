@@ -163,10 +163,7 @@ test fixed here first.
 
 **Builds.** The release candidate, built once, on Node 24.14.1.
 
-- B1: the default build, `{}`, as a production build. The default build
-  then was what the `"fastest"` preset sets now (`optimize: "speed"`,
-  `lazy: true`), and the scripts here pass it, so B1 and every "default
-  build" below stays that build.
+- B1: the default build, `{}`, as a production build.
 - B2: the `"smallest"` preset, as a production build: the size build.
 - dynamic: plain `type()`.
 
@@ -664,8 +661,7 @@ How each new suite is run, at the commits measured (schema-benchmarks
   this repo's `ark/type`), and `sb/download.patch` adds the plugin to the
   download test for that entry, as typia's is. Rolldown and tsdown can't tell
   the plugin a build is for production, so it's given what the default
-  resolves to in one: `prune: true` and the production defaults, with B1's
-  `optimize: "speed"` and `lazy: true`. After
+  resolves to in one: `prune: true` and the production defaults. After
   `vp pack --no-dts` in `schemas`, `sb/allArms.ts` lists every runtime case of
   every library and `count.ts` counts them (`COUNT_ARMS=out/sb-arms.json`);
   the download test is the suite's own script.

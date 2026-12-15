@@ -38,7 +38,7 @@ type Profile = keyof typeof profiles
 
 const presets: Record<string, PrecompileUnpluginOptions> = {
 	default: {},
-	fastest: { preset: "fastest" }
+	smallest: { preset: "smallest" }
 }
 
 const dir = mkdtempSync(join(tmpdir(), "ark-prune-parity-"))

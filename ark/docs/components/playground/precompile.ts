@@ -247,9 +247,7 @@ const optionsOf = (
 ): StandaloneOptions => ({
 	members: {},
 	freeze: true,
-	// as @ark/aot creates them: at their first call where they're written for
-	// speed, and as their module loads where they're written for size
-	lazy: optimize === "speed",
+	lazy: true,
 	checks: "types",
 	optimize,
 	called: true,

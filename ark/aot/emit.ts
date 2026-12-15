@@ -38,7 +38,7 @@ export const emitPrecompiled = (
 	opts?: PrecompilePluginOptions
 ): EmittedModules => {
 	const cwd = resolve(opts?.cwd ?? ".")
-	const set = emittedSettingsOf(withSettingsFile({ ...opts, cwd }))
+	const set = withSettingsFile({ ...opts, cwd })
 	refusePrune(set, "ark emit")
 	const resolved = resolvePrecompileOptions(set)
 	const variant = resolvedVariantOf(resolved)
@@ -360,19 +360,8 @@ const rewriterOf =
 		return file => ts.visitEachChild(file, visit, context)
 	}
 
-// errors written for size load a copy of arktype/schema's runtime in place of
-// the one the modules ark emit writes import, which only a bundler or
-// @ark/aot/node can swap in, so ark emit writes them for speed unless they're
-// set to size, which it refuses. Validators are still written as optimize says
-const emittedSettingsOf = (
-	set: PrecompilePluginOptions
-): PrecompilePluginOptions =>
-	set.runtime === "arktype" || set.optimizeErrors !== undefined ?
-		set
-	:	{ ...set, optimizeErrors: "speed" }
-
 export const writeEmittedVariantMessage = (variant: RuntimeVariant): string =>
-	`A build with ${writeVariantOption(variant)} loads a copy of arktype/schema's runtime in place of the one arktype/runtime imports, which only a bundler or @ark/aot/node can do, so ark emit can't build with it${variant === "lean" ? '. Leave optimizeErrors unset, or set it to "speed", to emit what optimize: "size" writes otherwise' : ""}`
+	`A build with ${writeVariantOption(variant)} loads a copy of arktype/schema's runtime in place of the one arktype/runtime imports, which only a bundler or @ark/aot/node can do, so ark emit can't build with it${variant === "lean" ? '. Set optimizeErrors: "speed" to emit what optimize: "size" writes otherwise' : ""}`
 
 export const writeVersionMismatchMessage = (versionExport: string): string =>
 	`This module needs arktype/runtime to export ${versionExport}, which it doesn't, so it was precompiled for another version of arktype. Rebuild it with ark emit.`

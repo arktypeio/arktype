@@ -82,7 +82,7 @@ export const ArkJsonSchema = type({
 	),
 	"precompile?": type({
 		"preset?": type(settings["preset?"]).describe(
-			"Named preset of defaults: 'fastest' compiles each validator for speed, created at its first call; 'smallest' is the default, sizes validators down and creates each as its module loads; 'introspectable' keeps all introspection members"
+			"Named preset of defaults: 'fastest' is the default, compiles each validator for speed; 'smallest' minimizes bundle size for frontend apps; 'introspectable' keeps all introspection members"
 		),
 		"runtime?": type(settings["runtime?"]).describe(
 			"Set to 'arktype' to ship arktype's runtime parser alongside precompiled validators"
@@ -135,7 +135,7 @@ export const ArkJsonSchema = type({
 			"Allow morphs and defaults to mutate input in place: false (default), true, or 'always'"
 		),
 		"optimize?": type(settings["optimize?"]).describe(
-			"Optimize generated validators for 'size' (default, shared runtime checkers) or 'speed' (compiled per Type)"
+			"Optimize generated validators for 'speed' (default, compiled per Type) or 'size' (shared runtime checkers)"
 		),
 		"optimizeErrors?": type(settings["optimizeErrors?"]).describe(
 			"Optimize generated error paths for 'speed' or 'size' (defaults to optimize)"
@@ -163,7 +163,7 @@ export const ArkJsonSchema = type({
 			"Freeze precompiled validators and their members (default true in development, false in production)"
 		),
 		"lazy?": type(settings["lazy?"]).describe(
-			"Create validators lazily on first read instead of eagerly at module load (default false, true under optimize: 'speed')"
+			"Create validators lazily on first read instead of eagerly at module load (default true, false under 'smallest')"
 		),
 		"creationChecks?": type(settings["creationChecks?"]).describe(
 			"Runtime checks emitted when validators are created: 'types' (default), 'helpers' (tests), or 'none' (production)"

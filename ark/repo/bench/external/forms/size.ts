@@ -104,9 +104,7 @@ for (const [name, file] of Object.entries(forms)) {
 				[
 					precompile.esbuild({
 						cwd: here,
-						// "default" is the "fastest" preset, the default build
-						// when these were first measured
-						preset: name.includes("smallest") ? "smallest" : "fastest"
+						...(name.includes("smallest") && { preset: "smallest" })
 					})
 				]
 			:	[]

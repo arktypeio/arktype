@@ -507,10 +507,8 @@ const sb = () => {
 		count(join(here, "out/sb-arms.json"), `sb-counts${suffix}.json`, 3)
 	}
 	// the download test is the suite's own script, the precompiled entry built
-	// as a production build resolves the "fastest" preset, the default build
-	// when first measured, which optimize: "speed" and lazy: true set as an
-	// older @ark/aot reads them too. It shells out to pnpm, so it runs under
-	// the suite's
+	// as a production build resolves the default options. It shells out to
+	// pnpm, so it runs under the suite's
 	run(
 		node26,
 		"npx",
@@ -520,8 +518,6 @@ const sb = () => {
 			env: {
 				...aot,
 				ARK_OPTIONS: JSON.stringify({
-					optimize: "speed",
-					lazy: true,
 					freeze: false,
 					creationChecks: "none",
 					config: false,

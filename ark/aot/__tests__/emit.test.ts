@@ -270,17 +270,6 @@ contextualize(() => {
 		)
 	})
 
-	it("refuses errors set to be written for size, which it writes for speed unless set", () => {
-		attest(() =>
-			emitPrecompiled({ cwd: emitted, optimizeErrors: "size" })
-		).throws(writeEmittedVariantMessage("lean"))
-		const cli = runCli(emitted, "--emit", "--optimize-errors", "size")
-		attest(cli.status).equals(1)
-		attest(cli.stderr)
-			.snap(`A build with optimizeErrors: "size" loads a copy of arktype/schema's runtime in place of the one arktype/runtime imports, which only a bundler or @ark/aot/node can do, so ark emit can't build with it. Leave optimizeErrors unset, or set it to "speed", to emit what optimize: "size" writes otherwise
-`)
-	}).timeout(60000)
-
 	it("names the tsconfig to create where none is found", () => {
 		const dir = tempDir()
 		attest(() => emitPrecompiled({ cwd: dir })).throws(
