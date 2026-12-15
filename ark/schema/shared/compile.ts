@@ -103,37 +103,6 @@ export class CompiledFunction<
 		return this.lines.join("")
 	}
 
-	/** how many lines it holds, to cut back to */
-	get mark(): number {
-		return this.lines.length
-	}
-
-	/** what it wrote since mark */
-	since(mark: number): string {
-		return this.lines.slice(mark).join("")
-	}
-
-	/** removes what it wrote since mark */
-	cut(mark: number): this {
-		this.lines.length = mark
-		return this
-	}
-
-	/** removes the line written at index */
-	drop(index: number): this {
-		this.lines.splice(index, 1)
-		return this
-	}
-
-	/**
-	 * drops the declaration of `_p` written at index, which reads the path
-	 * its ctx is at, where nothing written since reads it: an Apply pushing
-	 * no key onto it can be passed errors sharing an empty one (see pathFree)
-	 */
-	dropUnreadPath(index: number): this {
-		return /\b_p\./.test(this.since(index + 1)) ? this : this.drop(index)
-	}
-
 	constructor(...args: args) {
 		super()
 		this.argNames = args
@@ -211,12 +180,6 @@ export class CompiledFunction<
 	}
 
 	loopDepth = 0
-	// whether a key's value Allows decides is checked by its Allows before
-	// it's applied outside a loop too, as a speed build's are: Apply then
-	// enters only the keys whose values fail, as a failing call's mostly don't
-	get checksKeysAllowsFirst(): boolean {
-		return false
-	}
 	loop(prefix: string, body: (self: this) => this): this {
 		this.loopDepth++
 		this.block(prefix, body)
@@ -322,27 +285,6 @@ export declare namespace NodeCompiler {
 	export type Refs = Map<object | symbol, string>
 }
 
-// how many times each node root reaches is another's child: one reached more
-// than once is called where it's reached, rather than written inside each
-// Apply reaching it, as writing it at each would multiply its code (a type
-// reused at four keys of each level of another would be 4^n copies of it n
-// levels down)
-const referenceCounts = new WeakMap<BaseNode, Record<string, number>>()
-
-const referenceCountsOf = (root: BaseNode): Record<string, number> => {
-	let counts = referenceCounts.get(root)
-	if (!counts) {
-		counts = Object.create(null) as Record<string, number>
-		const byId = root.byId
-		for (const id in byId) {
-			for (const child of byId[id].children)
-				counts[child.id] = (counts[child.id] ?? 0) + 1
-		}
-		referenceCounts.set(root, counts)
-	}
-	return counts
-}
-
 export abstract class NodeCompiler extends CompiledFunction<
 	Fn,
 	["data", "ctx"]
@@ -356,9 +298,8 @@ export abstract class NodeCompiler extends CompiledFunction<
 	// whether a build writes for size, so Allows returns where it fails
 	declare readonly shortest?: boolean
 	// whether it writes a check in its fewest bytes over the form a speed
-	// build or a checkers build reads, as a compiled size build does: the
-	// object domain as `Object(data) === data` in each traversal, reading no
-	// key of data first, and a key's failure as its literals
+	// build or a checkers build reads, as a compiled size build does: reading
+	// no key of data first, and a key's failure as its literals
 	declare readonly fewestBytes?: boolean
 	// V8 boxes a field first written a fraction, so a copy filling nulls holds
 	// data's numbers as they are
@@ -370,102 +311,14 @@ export abstract class NodeCompiler extends CompiledFunction<
 	declare readonly readsApplied?: boolean
 	/** whether the transform it compiles checks for errors a transformed child added */
 	checksErrs = false
-	/**
-	 * the keys the data of an Apply written inside its parent's is at, below
-	 * the data of the function it's written in, as expressions: empty outside
-	 * one. A failure inside writes them as its path's literal, where a call
-	 * would push each onto its ctx's path and copy it
-	 */
-	relPath: string[] = []
-	// the label of each Apply written inside its parent's, which it returns by leaving
-	private readonly inlineLabels: string[] = []
-	private inlineCount = 0
 	/** the node whose traversal this writes, where units write it */
 	root: BaseNode | undefined
-	/** set where an Apply written inside its parent's wrote a failure it can't write at relPath */
-	inlineFails = false
 
 	constructor(ctx: NodeCompiler.Context) {
 		super("data", "ctx")
 		this.trav = ctx.kind
 		this.needsCtx = ctx.needsCtx ?? true
 		this.refs = ctx.refs
-	}
-
-	// an Apply written inside its parent's returns by leaving its block,
-	// unless it stops, which its parent does too
-	override return(expression: CoercibleValue = ""): this {
-		const label = this.inlineLabels[this.inlineLabels.length - 1]
-		if (label === undefined) return super.return(expression)
-		if (expression === true || expression === "true")
-			return this.line(`break ${label}`)
-		if (expression === false || expression === "false")
-			return this.line("return false")
-		return this.line(`if (!(${expression})) return false`).line(
-			`break ${label}`
-		)
-	}
-
-	// whether node's Apply is written inside the Apply it's a value of, as a
-	// speed build writes a nested object's
-	inlinesApply?(node: BaseNode): boolean
-	// whether what an Apply written inside its parent's wrote reports each
-	// failure at relPath
-	holdsInlined?(source: string): boolean
-
-	/**
-	 * writes node's Apply of `value`, at `key` below data, inside the Apply
-	 * being written, where its compiler writes it there: returns whether it
-	 * did. Its data is a const of the block it's written in, so the Apply's
-	 * own reads of data read it
-	 */
-	inlineApply(node: BaseNode, value: string, key: string): boolean {
-		if (
-			!this.inlinesApply?.(node) ||
-			!this.root ||
-			referenceCountsOf(this.root)[node.id] !== 1
-		)
-			return false
-		const mark = this.mark
-		const n = ++this.inlineCount
-		const priorFails = this.inlineFails
-		this.inlineFails = false
-		// a key read by a loop's variable is held, so a loop inside can't shadow it
-		const literalKey = /^(?:"(?:[^"\\]|\\.)*"|\d+)$/.test(key)
-		if (!literalKey) this.const(`_k${n}`, key)
-		this.const(`_d${n}`, value)
-		this.relPath.push(literalKey ? key : `_k${n}`)
-		this.inlineLabels.push(`_l${n}`)
-		this.block(`_l${n}:`, () => {
-			this.const("data", `_d${n}`)
-			node.compile(this)
-			return this
-		})
-		this.inlineLabels.pop()
-		this.relPath.pop()
-		const holds =
-			!this.inlineFails && (this.holdsInlined?.(this.since(mark)) ?? false)
-		this.inlineFails = priorFails
-		if (!holds) this.cut(mark)
-		return holds
-	}
-
-	/** what pushes key, below relPath, onto the path its ctx is at */
-	pushPath(key: string): string {
-		return `_p.push(${[...this.relPath, key].join(", ")})`
-	}
-
-	/** what pops what pushPath pushed */
-	popPath(): string {
-		return Array.from(
-			{ length: this.relPath.length + 1 },
-			() => "_p.pop()"
-		).join("; ")
-	}
-
-	/** fails a required key data lacks, read as `value` */
-	failsMissing(key: string, value: string, expected: string): string {
-		return `runtime.failsKeyRead(ctx, data, ${key}, ${value}, "required", ${expected})`
 	}
 
 	// written by standalone builds, whose issues hold no node contexts
@@ -538,9 +391,6 @@ export abstract class NodeCompiler extends CompiledFunction<
 		return opts?.bind ? `${base}.bind(${opts?.bind})` : base
 	}
 
-	get directKeyApply(): boolean {
-		return false
-	}
 	// overridden to rename nodes in emitted code
 	nameOf(id: NodeId): string {
 		return id
@@ -708,9 +558,7 @@ export abstract class NodeCompiler extends CompiledFunction<
 		// transforming values are checked by Allows first
 		const checksAllowsFirst =
 			node.tfs ||
-			((this.loopDepth > 0 ||
-				(this.checksKeysAllowsFirst && !node.is("union")) ||
-				(node.is("union") && !node.discriminant)) &&
+			((this.loopDepth > 0 || (node.is("union") && !node.discriminant)) &&
 				isDecidedByAllows(node))
 		const condition =
 			node.is("union") && !checksAllowsFirst ?

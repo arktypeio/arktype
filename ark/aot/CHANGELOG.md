@@ -1,5 +1,10 @@
 # @ark/aot
 
+## 3.0.9
+
+- Reverted speed-mode (`fastest`, the default build) error-path codegen and runtime caches (`fastApply`, `FastUnread`/`FastFirstIssues`, `unreadFailOf`, 5-deep nested Apply inlining, `directKeyApply`/`checksKeysAllowsFirst`, `readsCallErrors`, and the `summaryLines`/`pathNode` cache tree in `issues.ts`) while keeping all valid-path speedups, cold-start improvements, and `preset: "smallest"` wins. Cuts default (`fastest`) app bundle sizes by 40–64% gzipped (50% geomean; 46–75% minified) and recovers cold-start latency (-37%, 1.39 ms → 0.88 ms).
+- Fixed valid-path regressions on Moltar's benchmark across both default (`fastest`) and `preset: "smallest"` builds: emitted direct `validator.assert` (removing the `validatorPrototype` lazy getter wrapper that allocated a per-call closure), prefilled `null` fields in `fused.ts` to prevent V8 double-boxing on `Number.MAX_VALUE`, used fast `instanceof Object` checks in `compiledForSize`, ordered `for..in` `hasOwnProperty` checks for V8's `ForIn` fast path in `Allows` and switch-first in `Apply`, and kept `=== true || === false` boolean checks in speed-mode `Allows`.
+
 ## 3.0.8
 
 - Restored speed + lazy (`optimize: "speed"`, `lazy: true`) as the default precompile build (keeping `preset: "fastest"` as an alias of the default and `preset: "smallest"` for frontend bundles) and restored the automatic browser size-estimate fallback and warning when `optimize` is unset.

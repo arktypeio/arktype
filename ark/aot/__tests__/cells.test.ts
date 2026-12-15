@@ -202,10 +202,7 @@ abc,x,abc,x,abcd,y
 			const unheld = await esbuildBundle(
 				fixture("unheld", app(`type("string > 2")`))
 			)
-			// the keyword's node is declared alone, where the narrow's Allows is
-			// written in the call creating its validator: A's and B's are each
-			// declared once in both
-			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld)! - 1)
+			attest(declaredUnits(narrowed)).equals(declaredUnits(unheld))
 			attest(behaviorOf(narrowed))
 				.snap(`name must be valid according to an anonymous predicate
 {"name":"abc","a":{"name":"abc","id":"i"}}

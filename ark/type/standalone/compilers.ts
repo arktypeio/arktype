@@ -58,67 +58,6 @@ const domainChecks = new Map<string, string>([
 	]
 ])
 
-// what an Apply written inside its parent's may read of ctx: a failure at
-// relPath, the path a call it makes is at, and a call into an Allows or an
-// Apply passed a value read below data, which follows what pushes its key
-const inlinedCtxReads =
-	/runtime\.fails(?:KeyIn|AtIn)\(ctx, |ctx\._p \?\? ctx\.path|\((?!data, )[\w$.[\]]+, ctx\)/g
-
-// what an Apply reads of its ctx that pushes no key onto the path it's at:
-// its failures, each copying the path with the keys below it
-const pathlessCtxReads =
-	/ctx\._e\(|runtime\.fails(?:Key|KeyRead|Val|KeyIn|AtIn)\(ctx, /g
-
-// whether an Apply pushes no key onto the path it's at, so it's the same
-// at each of its failures: one reading its ctx only as those do, calling no
-// other Apply nor anything else passed its ctx (see pathFree)
-export const pushesNoPath = (source: string): boolean =>
-	!/\b_p\.|\bctx\b/.test(
-		withoutStrings(source.slice(source.indexOf("{"))).replace(
-			pathlessCtxReads,
-			""
-		)
-	)
-
-// a nested object, an array of them, or a constrained leaf, whose Apply a
-// speed build writes inside its parent's: one checking its basis and what
-// follows it, then its props or its elements, as compileDirectApply and a
-// sequence write them
-const inlinable = (node: BaseNode): boolean => {
-	if (
-		!node.is("intersection") ||
-		node.hasMorph ||
-		node.hasAlias ||
-		node.tfs ||
-		node.allowsCtx
-	)
-		return false
-	const { basis, structure } = node
-	if (!basis) return false
-	// a leaf's one predicate, where it's a keyword's check that says nothing,
-	// is passed only data (jsApplyExpression), so it's written inline too
-	if (node.inner.predicate) {
-		const predicates = node.inner.predicate
-		return (
-			!structure &&
-			predicates.length === 1 &&
-			predicates[0].says === undefined &&
-			isKeyword(predicates[0].predicate) &&
-			!node.preStruct.some(child => child.is("pattern"))
-		)
-	}
-	// a constrained leaf, unless a pattern's, whose Allows remembers what it
-	// rejected so its Apply needn't test it again
-	if (!structure) return !node.preStruct.some(child => child.is("pattern"))
-	if (structure.sharesTfs || structure.index) return false
-	return basis.is("domain") ?
-			basis.domain === "object" && !structure.sequence
-		:	basis.is("proto") &&
-				basis.proto === Array &&
-				!!structure.sequence &&
-				Object.keys(structure.inner).join() === "sequence"
-}
-
 // each site written from literals, by the call written for it: what builds
 // it and the literals it's passed, which a failure passes its ctx in place
 // of the site
@@ -135,25 +74,6 @@ const inlined = (written: string): string => {
 	return written
 }
 
-// a key failure's code as failsKeyIn is passed it: "required" where the key's
-// missing, found at the site, where `in` sees one key and the few shapes that
-// reach it. In failsKeyIn, which every site passes its own key, the same `in`
-// is megamorphic: a stub cache lookup that walks the prototype for a missing
-// key, ~5-10ns each (the invalid product's three missing image keys: resolved
-// here, issues and errors product ran 5-6% faster). Only a value read as
-// undefined is tested, so a present key costs one comparison
-const presenceResolved = (
-	keyed: string,
-	read: string,
-	data: string,
-	key: string
-): string => {
-	const code = /^"(?:[^"\\]|\\.)*"/.exec(keyed)?.[0]
-	return code === undefined || code === `"required"` ?
-			keyed
-		:	`${read} === undefined && !(${key} in ${data}) ? "required" : ${keyed}`
-}
-
 class StandaloneCompiler extends TraversalCompiler {
 	override readonly reportsFirst: boolean = false
 	// a validator's errors read the value they apply at a key: passed, it's
@@ -162,12 +82,6 @@ class StandaloneCompiler extends TraversalCompiler {
 	// named for its content as compiled, before the size forms that follow from it
 	readonly naming: boolean = this.link.unit === undefined
 	protected readonly forSize: boolean = false
-	override get directKeyApply(): boolean {
-		return !this.forSize && !this.shortest
-	}
-	override get checksKeysAllowsFirst(): boolean {
-		return !this.forSize && !this.shortest
-	}
 
 	// A site written from literals fails as them: its code, what it expects
 	// and its message, passed to the ctx where it fails, so a bundle holds no
@@ -176,29 +90,14 @@ class StandaloneCompiler extends TraversalCompiler {
 	// from a program failing at none, where every bundle holds its errors' _e.
 	// A site held as an object, as one whose text a function writes is, fails
 	// through the runtime
-	override failsSite(
-		site: string,
-		data: string,
-		key?: string,
-		value?: string
-	): string {
-		if (this.relPath.length) {
-			const inlined = this.failsInlined(site, data, key, value)
-			if (inlined !== undefined) return inlined
-			this.inlineFails = true
-		}
+	override failsSite(site: string, data: string, key?: string): string {
 		if (key !== undefined) {
 			const keyedMsg = this.keyMsgFailureOf(site)
 			if (keyedMsg !== undefined)
 				return `runtime.failsKeyMsg(ctx, ${data}, ${key}, ${keyedMsg})`
 			const keyed = this.keyFailureOf(site)
-			if (keyed !== undefined) {
-				// a speed build passes the value its condition read, which
-				// failsKey reads again by a key every site passes another of
-				return value !== undefined && this.directKeyApply ?
-						`runtime.failsKeyRead(ctx, ${data}, ${key}, ${value}, ${keyed})`
-					:	`runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
-			}
+			if (keyed !== undefined)
+				return `runtime.failsKey(ctx, ${data}, ${key}, ${keyed})`
 		}
 		const failure = this.failureOf(site)
 		if (failure === undefined) {
@@ -210,68 +109,6 @@ class StandaloneCompiler extends TraversalCompiler {
 		return key === undefined ?
 				`ctx._e(${data}, ${failure})`
 			:	`runtime.failsVal(ctx, ${data}, ${key}, ${failure})`
-	}
-
-	// A failure inside an Apply written in its parent's, at relPath below the
-	// parent's data, its path written as a literal: building one costs what
-	// copying the path a pushed key is at does, where pushing and popping each
-	// key, as a call into the Apply would, and reading the path to copy it are
-	// what an invalid moltar's issues costs most besides (~6ns of ~27). A site
-	// held as an object, or a key's message, is written by the runtime from
-	// the path its ctx is at, which the parent's call would have pushed: so its
-	// Apply is called
-	private failsInlined(
-		site: string,
-		data: string,
-		key: string | undefined,
-		value: string | undefined
-	): string | undefined {
-		const path = `[${[...this.relPath, ...(key === undefined ? [] : [key])].join(", ")}]`
-		if (key !== undefined) {
-			const keyed = this.keyFailureOf(site)
-			if (keyed !== undefined) {
-				const read = value ?? `${data}[${key}]`
-				return `runtime.failsKeyIn(ctx, ${data}, ${key}, ${read}, ${path}, ${presenceResolved(keyed, read, data, key)})`
-			}
-		}
-		const failure = this.failureOf(site)
-		if (failure === undefined) return
-		return `runtime.failsAtIn(ctx, ${key === undefined ? data : `${data}[${key}]`}, ${path}, ${failure})`
-	}
-
-	override failsMissing(key: string, value: string, expected: string): string {
-		return this.relPath.length ?
-				`runtime.failsKeyIn(ctx, data, ${key}, ${value}, [${[...this.relPath, key].join(", ")}], "required", ${expected})`
-			:	super.failsMissing(key, value, expected)
-	}
-
-	// a nested object, or an array of them, as a speed build's Apply checks
-	// one: its basis, then its props or its elements, with nothing calling
-	// back into ctx. Its Apply's failures report at the key its parent reads
-	// it at, so it's written there, a few deep: five keys, as an array of
-	// objects in an array of objects is (product's ratings[i].images[j],
-	// whose leaves were otherwise each called with five keys pushed and
-	// popped around them: issues and errors product -9%)
-	override inlinesApply(node: BaseNode): boolean {
-		return (
-			!this.forSize &&
-			this.trav === "Apply" &&
-			this.directKeyApply &&
-			this.relPath.length < 5 &&
-			inlinable(node)
-		)
-	}
-
-	// each failure is one writing relPath, each call into another Apply one
-	// passed what its parent pushed, and every return stops: else its Apply is
-	// called, as it reads ctx's path or returns from where it's written
-	override holdsInlined(source: string): boolean {
-		const code = withoutStrings(source)
-		return (
-			!/\bctx\b/.test(code.replace(inlinedCtxReads, "")) &&
-			!/\breturn (?!false\b)/.test(code) &&
-			!/=>|\bfunction\b/.test(code)
-		)
 	}
 
 	// what a ctx is passed after data for a site written from literals that's
@@ -1003,11 +840,6 @@ class UnifiedCompiler extends StandaloneCompiler {
 		)
 	}
 
-	// reports where it fails by functions of its own
-	override inlinesApply(): boolean {
-		return false
-	}
-
 	// a key's union value whose site isn't inline is applied by its own traversal
 	override failingSiteOf(prop: BaseNode): string | undefined {
 		const site = super.failingSiteOf(prop)
@@ -1324,24 +1156,6 @@ export const shapedArraysForSize: number =
 			readonly cachesUnboundedArrays = true
 		}
 	) - 1
-
-// a speed build whose errors only an assert throws applies each key's value
-// by its ctx's _k, as arktype does: the Error its errors build costs more
-// than checking keys by their Allows first saves, and the forms that do
-// are ~560B minified on valibot.dev's login form. Its in-place variant follows
-const throwsOnly = (compiler: typeof StandaloneCompiler) =>
-	class extends compiler {
-		override get directKeyApply(): boolean {
-			return false
-		}
-		override get checksKeysAllowsFirst(): boolean {
-			return false
-		}
-	}
-
-export const throwingOnly: number =
-	compilers.push(throwsOnly(StandaloneCompiler), throwsOnly(InPlaceCompiler)) -
-	2
 
 // jsonInput variants follow in the same order, each trusting data to be plain
 const jsonOffset = compilers.length

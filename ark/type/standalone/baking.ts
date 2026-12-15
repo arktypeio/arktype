@@ -186,9 +186,6 @@ export interface StandaloneOptions {
 	exposesCheck?: boolean | undefined
 	// false where no call passes a second argument, a traversal to pipe into
 	piped?: boolean | undefined
-	// false where no read hands code the errors a call returns, as an assert
-	// only throws its own: a speed build then applies keys as arktype does
-	readsCallErrors?: boolean | undefined
 	// holes a build reading the whole program found take one value
 	cells?: HoleCells | undefined
 	// what each shared unit was written as, kept across a build's artifacts
@@ -261,8 +258,6 @@ export interface Baking extends ValidatorReads {
 	compiledInputs: ReadonlySet<string>
 	// errors find their issues once read, for a call that may never read them
 	defersIssues: boolean
-	// some read hands code the errors a call returns, not only an assert's
-	readsCallErrors: boolean
 	// every validator in the bundle stops at its first issue via issueFeatures.stopsAtFirst
 	stopsAtFirst: boolean
 	bakedLimit: number
@@ -386,7 +381,6 @@ export interface IssueFeatures {
 	readsIssues: boolean
 	readsSummary: boolean
 	readsErrors: boolean
-	readsCallErrors: boolean
 	holdsExpression: boolean
 	namesTraversalError: boolean
 	mayDefineTraversalError: boolean
@@ -415,7 +409,6 @@ export const noIssueFeatures: IssueFeatures = {
 	readsIssues: false,
 	readsSummary: false,
 	readsErrors: false,
-	readsCallErrors: false,
 	holdsExpression: false,
 	namesTraversalError: false,
 	mayDefineTraversalError: false,
@@ -536,7 +529,6 @@ export const bakingOf = (
 		readsAllows: opts.readsAllows !== false,
 		exposesCheck: opts.exposesCheck === true,
 		piped: opts.piped !== false,
-		readsCallErrors: opts.readsCallErrors !== false,
 		issues: { ...noIssueFeatures },
 		sharedWrites: opts.sharedWrites ?? new Map(),
 		cells: opts.cells,

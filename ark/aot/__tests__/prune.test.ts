@@ -77,17 +77,17 @@ const types = `import { type } from "arktype"
 export const User = type({ name: "string" })
 `
 
-// 48 Types of 48 keys, each a range no other is, so no two share a unit:
+// 64 Types of 48 keys, each a range no other is, so no two share a unit:
 // compiled, they outweigh arktype
 const ranges = `import { type } from "arktype"
 
 ${Array.from(
-	{ length: 48 },
+	{ length: 64 },
 	(_, i) =>
 		`const T${i} = type({ ${Array.from({ length: 48 }, (_, j) => `k${j}: "number < ${i * 48 + j + 1}"`).join(", ")} })`
 ).join("\n")}
 
-console.log(${Array.from({ length: 48 }, (_, i) => `T${i}({})`).join(", ")})
+console.log(${Array.from({ length: 64 }, (_, i) => `T${i}({})`).join(", ")})
 `
 
 // a barrel re-exporting what arktype/runtime lacks, which only sites read, or,
@@ -1526,7 +1526,6 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
-				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1558,7 +1557,6 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
-				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1593,7 +1591,6 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
-				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1690,7 +1687,6 @@ o.run()`
 				readsIssues: true,
 				readsSummary: true,
 				readsErrors: true,
-				readsCallErrors: true,
 				holdsExpression: false,
 				namesTraversalError: true,
 				mayDefineTraversalError: true,
@@ -1759,30 +1755,6 @@ o.run()`
 			// written where it's read, so the validator holds none
 			attest(await holdsExpression("User.expression")).equals(false)
 			attest(await holdsExpression("User({})")).equals(false)
-		})
-
-		it("errors written for reading often only where a call returns them, as an assert throws its own once", async () => {
-			const readsCallErrors = async (read: string) => {
-				const issues = await issuesOf(
-					`import { type } from "arktype"\n\nconst User = type({ name: "string" })\n\n${read}\n`
-				)
-				return (
-					typeof issues === "object" &&
-					!Array.isArray(issues) &&
-					issues.readsCallErrors
-				)
-			}
-			attest(
-				await readsCallErrors(
-					`try {\n\tUser.assert({})\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
-				)
-			).equals(false)
-			attest(await readsCallErrors(`console.log(String(User({})))`)).equals(
-				true
-			)
-			attest(
-				await readsCallErrors(`console.log(User["~standard"].validate({}))`)
-			).equals(true)
 		})
 
 		it("TraversalError's class only where a program may name it, to test what an assert threw", async () => {
@@ -2473,7 +2445,7 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		}
 
 		it("sizes them where they're compiled for speed with optimize unset", async () => {
-			attest(await timesFrom({})).snap("1.7")
+			attest(await timesFrom({})).snap("1.1")
 		})
 
 		it("doesn't under the smallest preset, which writes them as checkers", async () => {
@@ -2509,7 +2481,7 @@ export const schemas = { user: type({ name: "string" }), post: type({ title: "st
 		it("writes them for size where a browser loads the bundle, as optimize: size would", async () => {
 			const [warnings, js] = await built({})
 			attest(warnings).snap([
-				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.7 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+				'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 			])
 			const [setWarnings, setJs] = await built({
 				optimize: "size",
@@ -3282,42 +3254,6 @@ console.log(out instanceof type.errors ? out.summary : out)
 			attest(run(bracketed)).snap(`a["b-c"][0] must be a string
 `)
 			attest(bracketed.includes('.join(".")')).equals(false)
-		})
-
-		it("writes errors only an assert throws as arktype does, without what a call's reads repay", async () => {
-			const program = (read: string) => `import { type } from "arktype"
-
-const T = type({ a: { b: "string" }, c: "string > 1" })
-${read}
-`
-			const files = writeFixture(
-				{
-					"asserts.ts": program(
-						`try {\n\tT.assert({ a: { b: 1 }, c: "" })\n} catch (e) {\n\tconsole.log((e as Error).message)\n}`
-					),
-					"reads.ts": program(
-						`const out = T({ a: { b: 1 }, c: "" })\nconsole.log(out instanceof type.errors ? out.summary : out)`
-					)
-				},
-				tempPath("throwsOnly")
-			)
-			const built = (entry: string) =>
-				bundle({ preset: "fastest" }, { entryPoints: [join(files, entry)] })
-			const asserts = await built("asserts.ts")
-			const reads = await built("reads.ts")
-			attest(run(asserts)).equals(run(reads))
-			// a call's errors are applied key by key past what Allows checks
-			// first (a's Apply written inside T's, failing b at its path's
-			// literal, or called with a pushed) and summarized from cached tails;
-			// an assert's enter each key by _k and join their lines
-			const appliesA = (js: string) =>
-				js.includes('.push("a")') || /\["a", ?"b"\]/.test(js)
-			attest([
-				appliesA(asserts),
-				appliesA(reads),
-				asserts.includes("new Map"),
-				reads.includes("new Map")
-			]).equals([false, true, false, true])
 		})
 
 		it("throws an Error only where no module, a dependency included, imports TraversalError", async () => {
@@ -6983,7 +6919,7 @@ export const shown = type({ shown: "string" })
 						return warnings
 					}
 					attest(await warningsOf({ target: "web" })).equals([
-						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.7 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
+						'precompile: compiled to check fastest, this bundle\'s validators would be about 1.1 times the size of arktype, which they replace, so the build wrote them as calls to checkers they share, as optimize: "size" does. Set optimize: "size", or preset: "smallest" to also create each as its module loads, to build so without this warning and without reading the bundle twice, or optimize: "speed" to compile them.'
 					])
 					// a server's are left compiled
 					attest(await warningsOf({ target: "node" })).equals([])

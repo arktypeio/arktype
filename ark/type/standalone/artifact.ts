@@ -53,11 +53,7 @@ import {
 	type Fn
 } from "@ark/util"
 import type { InternalTypedFn } from "../fn.ts"
-import {
-	pathFree,
-	type HoleKind,
-	type IntrospectionMember
-} from "../runtime.ts"
+import type { HoleKind, IntrospectionMember } from "../runtime.ts"
 import * as runtime from "../runtimeExports.ts"
 import {
 	defaultMembers,
@@ -106,13 +102,11 @@ import {
 	compiledForSize,
 	shapedArraysForSize,
 	shapedForSize,
-	throwingOnly,
 	isChecker,
 	isCheckerIn,
 	isDirectChecker,
 	isDirectIn,
 	jsonVariantOf,
-	pushesNoPath,
 	refNameOf,
 	rootUnitsOf,
 	unitOf
@@ -128,7 +122,6 @@ import {
 	selfTreeFastPathOf,
 	writeDefaultFused
 } from "./fused.ts"
-import { writeFastApply } from "./fastApply.ts"
 import {
 	bindingsOf,
 	contentKeyOf,
@@ -1001,8 +994,7 @@ export class StandaloneArtifact {
 			3 * +this.baking.firstIssue +
 			6 * +this.baking.shortest
 		const compiled =
-			variant < 2 && !this.baking.readsCallErrors ? throwingOnly + variant
-			: variant !== 8 ? variant
+			variant !== 8 ? variant
 			: !this.baking.combines || this.baking.compiledInputs.has(root.hash) ?
 				// read only for allows, a validator writes no issues
 				this.readsOnlyAllows ?
@@ -1868,7 +1860,7 @@ return namespace`
 		// last failsKey is
 		const descriptions: string[] = []
 		const shared = body.replace(
-			/(ctx\._e\(\w+, "(?:[^"\\]|\\.)*", |ctx\._k\((?:\w+, ){2}"(?:[^"\\]|\\.)*", |runtime\.failsKey\(ctx, \w+(?:, "(?:[^"\\]|\\.)*"){2}, |runtime\.failsKeyRead\(ctx, \w+, "(?:[^"\\]|\\.)*", [\w$]+(?:\.[\w$]+|\["(?:[^"\\]|\\.)*"\])?, "(?:[^"\\]|\\.)*", )("(?:[^"\\]|\\.)*")\)/g,
+			/(ctx\._e\(\w+, "(?:[^"\\]|\\.)*", |ctx\._k\((?:\w+, ){2}"(?:[^"\\]|\\.)*", |runtime\.failsKey\(ctx, \w+(?:, "(?:[^"\\]|\\.)*"){2}, )("(?:[^"\\]|\\.)*")\)/g,
 			(_, call: string, description: string) => {
 				if (!descriptions.includes(description)) descriptions.push(description)
 				return `${call}d${descriptions.indexOf(description)})`
@@ -2032,13 +2024,6 @@ return namespace`
 		return unit.traversals[
 			unit.roots.findIndex(head => unit.names[head.id] === name)
 		]
-	}
-
-	pushesNoPath(root: BaseRoot): boolean {
-		const unit = this.headUnitOf(root)
-		const apply = this.traversalsOf(root, unit)?.[1]
-		const source = unit.members.find(([name]) => name === apply)?.[1]
-		return source !== undefined && pushesNoPath(source)
 	}
 
 	read(specifier: string, name: string, param = name, arg = param): string {
@@ -3225,118 +3210,25 @@ return namespace`
 			const elements =
 				asValidator && !tfs && !direct && this.elementTraversalsOf(root)
 			if (elements) {
-				const elNode =
-					root.is("intersection") ?
-						root.structure?.sequence?.variadic
-					:	undefined
-				const refinedPatEl = elNode ? isRefinedPattern(elNode) : false
 				const args = `[${traversals}[0], ${traversals}[${this.appliedIndexOf(root)}], ${elements}]`
-				if (unreads && !this.baking.shortest) {
-					const fast =
-						this.baking.readsCallErrors ?
-							writeFastApply(root, this.baking.firstIssue, "allowsElement")
-						:	undefined
-					if (fast?.startIdx) {
-						const rejectedLoop =
-							refinedPatEl ?
-								`for (let i = 0, len = data.length; i < len; i++) { const e = data[i]; if (!allowsElement(e)) { runtime.rejected(allowsElement, e); return i } }`
-							:	`for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i`
-						const isFirstCtx = passedCtx === ", runtime.FirstIssues"
-						const fastFn =
-							isFirstCtx ? "runtime.unreadFastFirst"
-							: passedCtx ? "runtime.unreadFastCallErrors"
-							: "runtime.unreadFastCall"
-						const fastCtx = isFirstCtx ? "" : passedCtx
-						return [
-							this.emitApplier({
-								readsAllows,
-								// monomorphic per-validator element loop + compiled static-path error walkers
-								params: `{ 2: allowsElement }, onFail, rejectedIn = data => {
-	${rejectedLoop}
-}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }`,
-								apply: `(data, ...args) => {
-	if (!Array.isArray(data)) return ${fastFn}(_fw, data, 0, args[0], args[1], onFail${fastCtx})
-	const i = rejectedIn(data)
-	return i === undefined ? data : ${fastFn}(_fw, data, i, args[0], args[1], onFail${fastCtx})
-}`,
-								args,
-								local
-							}),
-							args,
-							true
-						]
-					}
-					if (!refinedPatEl) {
-						const failsInLine = !passedCtx && !this.baking.defers
-						return [
-							this.emitApplier({
-								readsAllows,
-								// monomorphic per-validator element loop so TurboFan inlines
-								// allowsElement/applyElement. The element its errors start at
-								// is theirs (_j), so a failing call builds no closure over it
-								params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
-	for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i
-}, applyFrom = (data, ctx) => {
-	const i = ctx._j
-	const p = ctx._p ?? ctx.path
-	p.push(i)
-	const ok0 = applyElement(data[i], ctx)
-	p.pop()
-	if (!ok0) return false
-	for (let j = i + 1, len = data.length; j < len; j++) {
-		if (!allowsElement(data[j])) {
-			p.push(j)
-			const ok = applyElement(data[j], ctx)
-			p.pop()
-			if (!ok) return false
-		}
-	}
-	return true
-}${
-									failsInLine ?
-										", fail = runtime.unreadFailOf(apply, onFail), failFrom = runtime.unreadFailOf(applyFrom, onFail)"
-									:	""
-								}`,
-								apply:
-									!failsInLine ?
-										`(data, ...args) => {
-	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
-	const i = rejectedIn(data)
-	return i === undefined ? data : ${callErrors}(applyFrom, data, args[0], args[1], onFail, ${passedCtx ? passedCtx.slice(2) : "undefined"}, i)
-}`
-									:	`(data, ...args) => {
-	if (!Array.isArray(data)) return fail(undefined, data, ...args)
-	const i = rejectedIn(data)
-	return i === undefined ? data : failFrom(i, data, ...args)
-}`,
-								args,
-								local
-							}),
-							args,
-							true
-						]
-					}
-				}
-				if (!refinedPatEl) {
-					return [
-						this.emitApplier({
-							readsAllows,
-							// a minifier inlines a const read once, but not a default
-							params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
+				return [
+					this.emitApplier({
+						readsAllows,
+						// a minifier inlines a const read once, but not a default
+						params: `{ 1: apply, 2: allowsElement, 3: applyElement }, onFail, rejectedIn = data => {
 	for (let i = 0, len = data.length; i < len; i++) if (!allowsElement(data[i])) return i
 }`,
-							apply: `(data, ...args) => {
+						apply: `(data, ...args) => {
 	if (!Array.isArray(data)) return ${callErrors}(apply, data, args[0], args[1], onFail${passedCtx})
 	const i = rejectedIn(data)
 	return i === undefined ? data : ${elementErrors}(allowsElement, applyElement, i, data, args[0], args[1], onFail${passedCtx})
 }`,
-							args,
-							local
-						}),
 						args,
-						true
-					]
-				}
+						local
+					}),
+					args,
+					true
+				]
 			}
 			if (asValidator) {
 				if (direct) {
@@ -3444,109 +3336,11 @@ return namespace`
 						]
 					}
 				}
-				const isFirstCtx = passedCtx === ", runtime.FirstIssues"
-				const fast =
-					(
-						unreads &&
-						!this.baking.shortest &&
-						this.baking.readsCallErrors &&
-						!tfs
-					) ?
-						writeFastApply(
-							root,
-							this.baking.firstIssue,
-							undefined,
-							!this.baking.jsonInput,
-							isFirstCtx && valid === "data"
-						)
-					:	undefined
-				if (fast) {
-					const fastFn =
-						isFirstCtx ?
-							fast.usesUndeclared ?
-								"runtime.unreadFastFirstUndeclared"
-							:	"runtime.unreadFastFirst"
-						: passedCtx ? "runtime.unreadFastCallErrors"
-						: fast.usesUndeclared ? "runtime.unreadFastUndeclared"
-						: "runtime.unreadFastCall"
-					const fastCtx = isFirstCtx ? "" : passedCtx
-					const failTail =
-						unconfigured ? fastCtx && `, null${fastCtx}` : `, onFail${fastCtx}`
-					if (fast.directFirst) {
-						const { defs, apply } = fast.directFirst.build(unconfigured)
-						return [
-							this.emitApplier({
-								readsAllows,
-								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }${defs ? `, ${defs}` : ""}`,
-								apply,
-								args: parts,
-								local
-							}),
-							parts,
-							true
-						]
-					}
-					if (fast.stepCheck) {
-						return [
-							this.emitApplier({
-								readsAllows,
-								params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _ck = ${fast.stepCheck}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: ${fast.undeclaredPrefixes ?? "void 0"} }`,
-								apply: `(data, ...args) => { const _st = _ck(data); return _st === 0 ? ${valid} : ${fastFn}(_fw, data, _st, args[0], args[1]${failTail}) }`,
-								args: parts,
-								local
-							}),
-							parts,
-							true
-						]
-					}
-					return [
-						this.emitApplier({
-							readsAllows,
-							params: `${pattern}${unconfigured ? "" : ", onFail"}${fast.locals ? `, ${fast.locals}` : ""}, _fw = { c: ${fast.collect}, z: ${fast.summarize}, p: void 0 }`,
-							apply: `(data, ...args) => allows(data) ? ${valid} : ${fastFn}(_fw, data, 0, args[0], args[1]${failTail})`,
-							args: parts,
-							local
-						}),
-						parts,
-						true
-					]
-				}
-				if (
-					unreads &&
-					!this.baking.shortest &&
-					!passedCtx &&
-					!this.baking.defers
-				) {
-					const at =
-						apply === "apply" && this.pushesNoPath(root) ?
-							pathFree
-						:	"undefined"
-					return [
-						this.emitApplier({
-							readsAllows,
-							params: `${pattern}${unconfigured ? "" : ", onFail"}, fail = runtime.unreadFailOf(${apply}, ${unconfigured ? "null" : "onFail"})`,
-							apply: `(data, ...args) => allows(data) ? ${valid} : fail(${at}, data, ...args)`,
-							args: parts,
-							local
-						}),
-						parts,
-						true
-					]
-				}
 				return [
 					this.emitApplier({
 						readsAllows,
 						params: `${pattern}${unconfigured ? "" : ", onFail"}`,
-						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args[0], args[1]${
-							(
-								unreads &&
-								apply === "apply" &&
-								!this.baking.shortest &&
-								this.pushesNoPath(root)
-							) ?
-								`, ${unconfigured ? "null" : "onFail"}, ${passedCtx ? passedCtx.slice(2) : "undefined"}, ${pathFree}`
-							:	`${unconfigured ? passedCtx && ", null" : ", onFail"}${passedCtx}`
-						})`,
+						apply: `(data, ...args) => allows(data) ? ${valid} : ${callErrors}(${apply}, data, args[0], args[1]${unconfigured ? passedCtx && ", null" : ", onFail"}${passedCtx})`,
 						args: parts,
 						local
 					}),
@@ -3865,8 +3659,7 @@ return namespace`
 		if (!isVariadicArray(root)) return
 		const element = root.structure!.sequence!.variadic!
 		if (
-			(isRefinedPattern(element) &&
-				(this.baking.shortest || !this.baking.readsCallErrors)) ||
+			isRefinedPattern(element) ||
 			// its Allows runs again where it rejects, which a callback would see
 			declares(
 				element,

@@ -123,10 +123,7 @@ export {
 	exitResolution,
 	exitApplied,
 	failsInBranches,
-	failsAtIn,
 	failsKey,
-	failsKeyIn,
-	failsKeyRead,
 	failsKeySite,
 	failsSite,
 	failsVal,
@@ -241,7 +238,7 @@ export interface ValidatorAttributes {
 export type IntrospectionMember = (typeof introspectionMembers)[number]
 
 // each precompiled module imports it, so another version's runtime fails to link
-export const precompiledForArktype_3_0_8 = true
+export const precompiledForArktype_3_0_9 = true
 
 // captured at load so a program can't replace them; each alone to tree-shake
 export const assign = /* @__PURE__ */ (() => Object.assign)()
@@ -390,15 +387,6 @@ export const validatorPrototype: object = {
 		return holdsExpression && this.expression !== undefined ?
 				`Type<${this.expression}>`
 			:	"Type"
-	},
-
-	get assert(): Validator["assert"] {
-		return defineValue(
-			this,
-			"assert",
-			(data: unknown, pipedFromCtx?: Traversal) =>
-				this(data, pipedFromCtx, errors => errors.throw())
-		)
 	},
 
 	get "~standard"(): StandardSchemaV1.Props {
@@ -1424,20 +1412,6 @@ export const applyCallErrors = (
 
 const stopKey: unique symbol = /* @__PURE__ */ Symbol.for("ark.s") as never
 
-// An empty list for issues or a path. The Array constructor builds one with
-// room for a few elements, where a first push onto [] grows its backing
-// store, and its site, trained where errors are first built to hold anything,
-// builds it so, where one built for numbers changes its kind at its first key
-// or issue. Each is about 8ns, nearly half of finding Moltar's one issue
-const emptyList = <t>(): t[] => new Array<t>()
-
-// call 8+ times so V8 crosses lazy feedback allocation and transitions the
-// AllocationSite to PACKED_ELEMENTS before any validator runs
-const noPath = /* @__PURE__ */ (() => {
-	for (let i = 8; i--;) emptyList<unknown>().push("")
-	return emptyList<PropertyKey>()
-})()
-
 // Errors of a class no build wrote to find its issues once read, as an
 // unbundled runtime's or another build's: a class beside it that does, its
 // prototype the errors', built with what finds them as the class itself is
@@ -1453,39 +1427,29 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 		declare _a: CompactApply
 		declare _d: unknown
 		declare _f: ArkIssue[] | undefined
-		declare _p: PropertyKey[] | null | undefined
+		declare _p: PropertyKey[] | undefined
 		declare _1: WrittenIssue | undefined
 		declare _j: number | undefined
 		declare [stopKey]: number
 
-		// the path starts null rather than undefined: a speed build builds
-		// these where its validator fails (unreadFailOf), which V8 inlines
-		// into the loop calling it, and storing nothing but undefined there
-		// kept the undefined that loop compares data with in a register across
-		// it, swapping registers each pass (parse moltar strict +3 instructions
-		// a call). One null is enough, and the path's is read only with ?? or
-		// for truth: _f or _1 null cost firstIssue, comparing each with both,
-		// up to ~33 instructions of an invalid moltar's in a size build
 		constructor(data: unknown, at: number | undefined, apply: CompactApply) {
 			this._a = apply
 			this._d = data
 			this._f = undefined
-			this._p = null
+			this._p = undefined
 			this._1 = undefined
 			this._j = at
 			this[stopKey] = stopsFirst
 		}
 
-		// small enough that V8 inlines it where each failure adds its issue,
-		// rather than calling it (~2ns of each issue an Apply adds)
 		get _(): ArkIssue[] {
 			return this._f ?? this._r()
 		}
 
 		// finds its issues, as when they're first read
 		_r(): ArkIssue[] {
-			const found = (this._f = emptyList<ArkIssue>())
-			this._p = atPathFree(this._j) ? noPath : emptyList<PropertyKey>()
+			const found = (this._f = [])
+			this._p = []
 			this._a(this._d, this as never)
 			// data a write or a getter has made valid since fails as a whole
 			if (!found.length) this._e(this._d, "predicate", "valid", "is invalid")
@@ -1497,17 +1461,6 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 			return this[stopKey] ? true : undefined
 		}
 
-		// as every class's _e (issues.ts's and issuesLean.ts's alike), its
-		// path copied in a literal where it's short: slice is a call building
-		// its copy apart from the issue, ~5ns of each issue an error walk adds
-		// (issues moltar -5%, its strict -10%, first product -9%). Up to five
-		// keys, as product's lines are three to five deep (an image's url is
-		// [i, "images", j, "url"]): issues product -8%, errors product -9%,
-		// where copying only one or two left them a slice each. The larger
-		// body costs first product's one-key issue ~5%; a helper copying the
-		// longer paths out of line didn't win it back and lost most of
-		// product's gain. Written here, as only errors found once read are of
-		// this class, so no bundle carries it
 		_e(
 			data: unknown,
 			code: ArkErrorCode,
@@ -1515,17 +1468,9 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 			message?: string,
 			text?: SiteContext["text"]
 		): boolean {
-			const p = this._p!
-			const n = p.length
 			const issue: ArkIssue = {
 				code,
-				path:
-					n === 1 ? [p[0]]
-					: n === 2 ? [p[0], p[1]]
-					: n === 3 ? [p[0], p[1], p[2]]
-					: n === 4 ? [p[0], p[1], p[2], p[3]]
-					: n === 5 ? [p[0], p[1], p[2], p[3], p[4]]
-					: p.slice(),
+				path: this._p!.slice(),
 				data,
 				expected,
 				message
@@ -1539,29 +1484,6 @@ const unreadClassOf = (Ctx: IssuesClass): IssuesClass => {
 	setPrototypeOf(Unread.prototype, Ctx.prototype)
 	// keeps the prototype's own constructor, still not enumerable
 	Unread.prototype.constructor = Ctx
-	// prime mutable nullable fields on Unread and ArkIssue maps once so later
-	// writes never invalidate dependent TurboFan code mid-run
-	const seed = new Unread(0, 0, () => true)
-	// data and at, each a Smi or not: at is undefined where an Apply's errors
-	// start at no element, but a Smi where they start at an array's or pass
-	// no key (pathFree)
-	seed._d = seed._j = undefined
-	seed._f = emptyList()
-	seed._p = emptyList()
-	// firstIssue stops the errors it reads at their first issue, then writes
-	// that issue's message: each a field first written there otherwise, which
-	// deoptimizes every Apply and failure reading it at a program's first call
-	// to firstIssue (first product 27 -> 31-35ns where an Apply re-tiers)
-	seed[stopKey] = 1
-	const issue: ArkIssue = {
-		code: "domain",
-		path: [],
-		data: 0,
-		expected: "",
-		message: undefined
-	}
-	issue.data = issue.message = ""
-	seed._1 = issue as never
 	return Unread as never
 }
 
@@ -1584,9 +1506,7 @@ export const unreadOf = (Ctx: IssuesClass): IssuesClass => {
 // at is where a failing array's elements start failing: what finds their
 // issues reads it from the errors (as _j), so it's one function per validator
 // rather than a closure over it built at every failing call (~10ns of one).
-// Left undefined where it's not passed: a default costs every other failing
-// call ~0.5ns. pathFree where apply pushes no key onto the path, so the
-// errors needn't build one to find its issues.
+// Left undefined where it's not passed.
 // Ctx is left undefined by a validator reporting into the configured errors,
 // whose unread class is read where unreadOf keeps it: calling issuesClass()
 // for the default and again in unreadOf to compare was ~40 of the ~670
@@ -1617,573 +1537,12 @@ export const unreadCallErrors = (
 	return onFail ? onFail(errors) : errors
 }
 
-/**
- * @internal unreadCallErrors' `at` for an Apply pushing no key onto the
- * path, as a speed build's writing each nested object's inside it doesn't:
- * then errors finding its issues share one empty path (noPath), where
- * building one for each is ~8% of finding an invalid moltar's
- */
-export const pathFree = -1
-
-// whether errors' at (their _j) is pathFree, the only at below 0: an index
-// isn't, and at is undefined where it's neither. Compared with < rather than
-// ===, which V8 compiles to a call where at is both a Smi and undefined, as
-// it is once a program's errors are of more than one validator (~1.5ns of
-// each failing call whose errors are read: invalid moltar's)
-const atPathFree = (at: number | undefined): boolean => (at as number) < 0
-
-/**
- * @internal what a speed build's validator calls where its data fails, at
- * where its errors' issues start (as unreadCallErrors')
- */
-export type UnreadFail = (
-	at: number | undefined,
-	data: unknown,
-	pipedFromCtx?: Traversal,
-	callOnFail?: FailHandler | null
-) => unknown
-
-// as unreadCallErrors, which sets at where a build writes the errors' class,
-// whose lean form doesn't take it
-const withAt = (errors: ArkErrors, at: number | undefined): ArkErrors => {
-	if (at !== undefined) (errors as ArkErrors & UnreadFields)._j = at
-	return errors
-}
-
-// A speed build's validator's failure, made with the validator: it builds
-// the validator's errors itself, as unreadCallErrors would, where that is a
-// call from every failing call taking seven arguments and testing each
-// before it builds them (~120 of the ~260 instructions a failing call left
-// unread cost, and ~19% of issues moltar's). The validator passes what it
-// was called with after its data by spreading it, so V8, inlining the
-// validator where it's called with its data alone, passes this nothing and
-// drops the branch for the rest. Testing their count in the validator
-// instead left a call in that branch it never took, so with nothing
-// recorded for it V8 deoptimizes there, which keeps it from peeling the
-// loop around the validator (parse moltar +8%). What the build or the
-// configured onFail decides is decided here, once: testing either in the
-// failure V8 inlines cost each failing call ~2%. The validator passes at
-// first: a root array's validator passes the element its elements fail
-// from, any other the same at each call (pathFree where its apply pushes no
-// key onto the path, else undefined), which V8 folds where it inlines it.
-// One factory rather than one for each: a second export shifted esbuild's
-// renaming of a bundle enough to cost a size build, which builds none of
-// these, 2B gzip. Errors the configured onFail handles, or of a call
-// passing a traversal or a handler (a null one handles nothing, there as
-// here), take unreadCallErrors as before
-export const unreadFailOf = (
-	apply: CompactApply,
-	onFail: ArkErrors.Handler | null
-): UnreadFail => {
-	const callErrors: UnreadFail = (at, data, pipedFromCtx, callOnFail) =>
-		unreadCallErrors(
-			apply,
-			data,
-			pipedFromCtx,
-			callOnFail,
-			onFail,
-			undefined,
-			at
-		)
-	if (onFail) return callErrors
-	const Unread = findsOnRead ? issuesClass() : unreadOf(issuesClass())
-	return findsOnRead ?
-			(at, data, pipedFromCtx, callOnFail) =>
-				!pipedFromCtx && !callOnFail ?
-					withAt(new Unread(data, at, apply), at)
-				:	callErrors(at, data, pipedFromCtx, callOnFail)
-		:	(at, data, pipedFromCtx, callOnFail) =>
-				!pipedFromCtx && !callOnFail ?
-					new Unread(data, at, apply)
-				:	callErrors(at, data, pipedFromCtx, callOnFail)
-}
-
-type FastCollect = (
-	data: unknown,
-	list: ArkIssue[] | null | undefined,
-	startIdx: number,
-	key?: string,
-	owner?: Record<string, unknown>
-) => WrittenIssue | ArkIssue[] | undefined
-
-type FastSummarize = (
-	data: unknown,
-	stop: number,
-	startIdx: number,
-	key?: string
-) => string
-
-type FastUndeclaredPrefix = string | readonly string[] | undefined
-
-type FastWalkers = {
-	c: FastCollect
-	z: FastSummarize
-	p: readonly FastUndeclaredPrefix[] | undefined
-}
-
-type FastUnreadClass = new (
-	data: unknown,
-	walkers: FastWalkers,
-	startIdx: number,
-	key?: string,
-	owner?: Record<string, unknown>,
-	one?: WrittenIssue
-) => ArkErrors
-
-let fastKey: string | undefined
-let fastOwner: Record<string, unknown> | undefined
-
-export const setFastUndeclared = (
-	k: string,
-	owner?: Record<string, unknown>
-): void => {
-	fastKey = k
-	fastOwner = owner
-}
-
-const isFastIdent = (k: string): boolean => {
-	const len = k.length
-	if (!len) return false
-	let c = k.charCodeAt(0)
-	if (!((c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36))
-		return false
-	for (let i = 1; i < len; i++) {
-		c = k.charCodeAt(i)
-		if (!(
-			(c >= 97 && c <= 122) ||
-			(c >= 65 && c <= 90) ||
-			(c >= 48 && c <= 57) ||
-			c === 95 ||
-			c === 36
-		))
-			return false
-	}
-	return true
-}
-
-// 2-entry cache for dynamic undeclared key formatting (object keys are internalized)
-let uK0 = ""
-let uH0 = ""
-let uD0 = ""
-let uHR0 = ""
-let uDR0 = ""
-let uNR0 = ""
-let uK1 = ""
-let uH1 = ""
-let uD1 = ""
-let uHR1 = ""
-let uDR1 = ""
-let uNR1 = ""
-
-const cacheUKey = (k: string): void => {
-	uK1 = uK0
-	uH1 = uH0
-	uD1 = uD0
-	uHR1 = uHR0
-	uDR1 = uDR0
-	uNR1 = uNR0
-	uK0 = k
-	if (isFastIdent(k)) {
-		uH0 = k
-		uD0 = "." + k
-	} else uH0 = uD0 = `[${JSON.stringify(k)}]`
-	uHR0 = uH0 + " must be removed"
-	uDR0 = uD0 + " must be removed"
-	uNR0 = "\n" + uHR0
-}
-
-export const uHead = (k: string): string => {
-	if (k === uK0) return uH0
-	if (k === uK1) return uH1
-	cacheUKey(k)
-	return uH0
-}
-
-export const uDot = (k: string): string => {
-	if (k === uK0) return uD0
-	if (k === uK1) return uD1
-	cacheUKey(k)
-	return uD0
-}
-
-export const uHeadRem = (k: string): string => {
-	if (k === uK0) return uHR0
-	if (k === uK1) return uHR1
-	cacheUKey(k)
-	return uHR0
-}
-
-export const uDotRem = (k: string): string => {
-	if (k === uK0) return uDR0
-	if (k === uK1) return uDR1
-	cacheUKey(k)
-	return uDR0
-}
-
-export const uNlRem = (k: string): string => {
-	if (k === uK0) return uNR0
-	if (k === uK1) return uNR1
-	cacheUKey(k)
-	return uNR0
-}
-
-const fastIdxSegs: readonly string[] = /* @__PURE__ */ Array.from(
-	{ length: 64 },
-	(_, i) => `[${i}]`
-)
-
-export const iSeg = (i: number): string =>
-	i >= 0 && i < 64 ? fastIdxSegs[i] : `[${i}]`
-
-const invalidFallback = (data: unknown): WrittenIssue => ({
-	code: "predicate",
-	path: [],
-	data,
-	expected: "valid",
-	message: "is invalid"
-})
-
-const undeclaredPathSlow = (p: FastUndeclaredPrefix, k: string): string[] =>
-	p ? (p as readonly string[]).concat(k) : [k]
-
-const undeclaredIssueOf = (
-	o: Record<string, unknown>,
-	k: string,
-	prefixes: readonly FastUndeclaredPrefix[],
-	idx: number
-): WrittenIssue => {
-	const p = prefixes[idx < 0 ? -idx : idx]
-	return {
-		code: "undeclared",
-		path: typeof p === "string" ? [p, k] : undeclaredPathSlow(p, k),
-		data: o[k],
-		expected: "removed",
-		message: "must be removed"
-	}
-}
-
-const fastUnreadClassOf = (Ctx: IssuesClass): FastUnreadClass => {
-	const stop = stopsAtFirst || Ctx === firstIssuesClass() ? 1 : 0
-	let superSummary: (() => string) | undefined
-	for (
-		let proto: object | null = Ctx.prototype;
-		proto && !superSummary;
-		proto = prototypeOf(proto)
-	) {
-		superSummary = Reflect.getOwnPropertyDescriptor(proto, "summary")?.get as
-			| (() => string)
-			| undefined
-	}
-	class FastUnread {
-		declare _d: unknown
-		declare _w: FastWalkers
-		declare _i: number
-		declare _k: string | undefined
-		declare _o: Record<string, unknown> | undefined
-		declare _f: ArkIssue[] | undefined
-		declare _1: WrittenIssue | undefined
-		declare _s: string | undefined
-
-		constructor(
-			data: unknown,
-			walkers: FastWalkers,
-			startIdx: number,
-			key?: string,
-			owner?: Record<string, unknown>,
-			one?: WrittenIssue
-		) {
-			this._d = data
-			this._w = walkers
-			this._i = startIdx
-			this._k = key
-			this._o = owner
-			this._f = undefined
-			this._1 = one
-			this._s = undefined
-		}
-
-		get _(): ArkIssue[] {
-			if (!this._f) {
-				if (stop || this._i < 0) {
-					const one =
-						this._1 ??
-						(this._o !== undefined ?
-							undeclaredIssueOf(this._o, this._k!, this._w.p!, this._i)
-						:	(this._w.c(this._d, undefined, this._i, this._k) as
-								| WrittenIssue
-								| undefined))
-					this._f = [one ?? invalidFallback(this._d)]
-				} else if (this._o !== undefined) {
-					this._f = this._w.c(
-						this._d,
-						null,
-						this._i,
-						this._k,
-						this._o
-					) as ArkIssue[]
-				} else {
-					const list = emptyList<ArkIssue>()
-					this._w.c(this._d, list, this._i, this._k, this._o)
-					if (!list.length) list.push(invalidFallback(this._d))
-					this._f = list
-				}
-			}
-			return this._f
-		}
-
-		get count(): number {
-			return this._.length
-		}
-
-		get summary(): string {
-			if (this._s !== undefined) return this._s
-			if (this._f && superSummary) return (this._s = superSummary.call(this))
-			const s = this._w.z(this._d, stop, this._i, this._k)
-			return (this._s = s || "is invalid")
-		}
-
-		get failFast(): true | undefined {
-			return stop ? true : undefined
-		}
-	}
-	setPrototypeOf(FastUnread.prototype, Ctx.prototype)
-	FastUnread.prototype.constructor = Ctx
-	// prime mutable fields and feedback vectors so later mode writes never deopt
-	emptyList<unknown>().push("")
-	const noopWalkers: FastWalkers = {
-		c: () => undefined,
-		z: () => "",
-		p: undefined
-	}
-	const seedObj: Record<string, unknown> = {}
-	for (let i = 0; i < 16; i++) {
-		const seed = new FastUnread(
-			0,
-			noopWalkers,
-			0,
-			undefined,
-			undefined,
-			undefined
-		)
-		seed._k = ""
-		seed._o = seedObj
-		seed._f = emptyList<ArkIssue>()
-		seed._1 = invalidFallback(0)
-		seed._s = ""
-	}
-	return FastUnread as never
-}
-
-let fastUnreadArkErrors: FastUnreadClass | undefined
-let fastUnreadFirstIssues: FastUnreadClass | undefined
-const fastUnreadClasses = /* @__PURE__ */ new Map<
-	IssuesClass,
-	FastUnreadClass
->()
-
-const fastUnreadOf = (Ctx: IssuesClass): FastUnreadClass => {
-	if (Ctx === issuesClass())
-		return (fastUnreadArkErrors ??= fastUnreadClassOf(Ctx))
-	if (Ctx === firstIssuesClass())
-		return (fastUnreadFirstIssues ??= fastUnreadClassOf(Ctx))
-	let cls = fastUnreadClasses.get(Ctx)
-	if (!cls) fastUnreadClasses.set(Ctx, (cls = fastUnreadClassOf(Ctx)))
-	return cls
-}
-
-export const unreadFastErrors = (
-	collect: FastCollect,
-	summarize: FastSummarize,
-	data: unknown,
-	onFail: ArkErrors.Handler | null,
-	Ctx: IssuesClass = issuesClass()
-): unknown => {
-	const Cls =
-		Ctx === issuesClass() && fastUnreadArkErrors ?
-			fastUnreadArkErrors
-		:	fastUnreadOf(Ctx)
-	const errors = new Cls(data, { c: collect, z: summarize, p: undefined }, 0)
-	return onFail ? onFail(errors) : errors
-}
-
-const FastArkErrors: FastUnreadClass = /* @__PURE__ */ (() =>
-	fastUnreadOf(issuesClass()))()
-
-const FastFirstIssues: FastUnreadClass = /* @__PURE__ */ (() =>
-	fastUnreadOf(firstIssuesClass()))()
-
-const finishFastCall = (
-	errors: ArkErrors,
-	pipedFromCtx: Traversal | undefined,
-	callOnFail: FailHandler | null | undefined,
-	onFail: ArkErrors.Handler | null | undefined
-): unknown => {
-	if (pipedFromCtx) return pipedFromCtx.piped(errors as never)
-	if (callOnFail !== undefined) onFail = callOnFail as never
-	return onFail ? onFail(errors) : errors
-}
-
-export const unreadFastCall = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	pipedFromCtx?: Traversal | undefined,
-	callOnFail?: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null
-): unknown => {
-	const errors = new FastArkErrors(
-		data,
-		walkers,
-		startIdx,
-		undefined,
-		undefined,
-		undefined
-	)
-	return pipedFromCtx || callOnFail || onFail ?
-			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-		:	errors
-}
-
-export const unreadFastUndeclared = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	pipedFromCtx?: Traversal | undefined,
-	callOnFail?: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null
-): unknown => {
-	const errors = new FastArkErrors(
-		data,
-		walkers,
-		startIdx,
-		fastKey,
-		fastOwner,
-		undefined
-	)
-	fastKey = fastOwner = undefined
-	return pipedFromCtx || callOnFail || onFail ?
-			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-		:	errors
-}
-
-export const unreadFastFirst = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	pipedFromCtx?: Traversal | undefined,
-	callOnFail?: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null
-): unknown => {
-	const errors = new FastFirstIssues(
-		data,
-		walkers,
-		startIdx,
-		undefined,
-		undefined,
-		undefined
-	)
-	return pipedFromCtx || callOnFail || onFail ?
-			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-		:	errors
-}
-
-export const finishFast = (
-	errors: ArkErrors,
-	pipedFromCtx: Traversal | undefined,
-	callOnFail: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null
-): unknown =>
-	pipedFromCtx || callOnFail || onFail ?
-		finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-	:	errors
-
-export const unreadFastFirstAt = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number
-): ArkErrors =>
-	new FastFirstIssues(data, walkers, startIdx, undefined, undefined, undefined)
-
-export const unreadFastFirstUndeclaredAt = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	path: string[],
-	key: string,
-	owner: Record<string, unknown>
-): ArkErrors =>
-	new FastFirstIssues(data, walkers, startIdx, key, owner, {
-		code: "undeclared",
-		path,
-		data: owner[key],
-		expected: "removed",
-		message: "must be removed"
-	})
-
-export const unreadFastFirstUndeclared = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	pipedFromCtx?: Traversal | undefined,
-	callOnFail?: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null
-): unknown => {
-	const k = fastKey
-	const o = fastOwner
-	fastKey = fastOwner = undefined
-	let one: WrittenIssue | undefined
-	if (o !== undefined) {
-		const p = walkers.p![startIdx < 0 ? -startIdx : startIdx]
-		one = {
-			code: "undeclared",
-			path: typeof p === "string" ? [p, k!] : undeclaredPathSlow(p, k!),
-			data: o[k!],
-			expected: "removed",
-			message: "must be removed"
-		}
-	}
-	const errors = new FastFirstIssues(data, walkers, startIdx, k, o, one)
-	return pipedFromCtx || callOnFail || onFail ?
-			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-		:	errors
-}
-
-export const unreadFastCallErrors = (
-	walkers: FastWalkers,
-	data: unknown,
-	startIdx: number,
-	pipedFromCtx?: Traversal | undefined,
-	callOnFail?: FailHandler | null | undefined,
-	onFail?: ArkErrors.Handler | null,
-	Ctx?: IssuesClass
-): unknown => {
-	const errors =
-		Ctx === undefined || Ctx === issuesClass() ?
-			new FastArkErrors(data, walkers, startIdx, fastKey, fastOwner, undefined)
-		:	new (fastUnreadOf(Ctx))(
-				data,
-				walkers,
-				startIdx,
-				fastKey,
-				fastOwner,
-				undefined
-			)
-	fastKey = fastOwner = undefined
-	return pipedFromCtx || callOnFail || onFail ?
-			finishFastCall(errors, pipedFromCtx, callOnFail, onFail)
-		:	errors
-}
-
 export const emptyMeta: ArkEnv.meta = /* @__PURE__ */ freeze({})
 
 interface UnreadFields {
 	_a?: CompactApply
 	_d: unknown
 	_j?: number
-	_w?: FastWalkers
-	_i?: number
-	_k?: string | undefined
-	_o?: Record<string, unknown> | undefined
 	_f?: ArkIssue[] | undefined
 	_p?: PropertyKey[] | null
 	failFast?: true | undefined
@@ -2194,27 +1553,18 @@ interface UnreadFields {
 
 type WrittenIssue = ArkErrors["issues"][number]
 
-// the message firstIssue last wrote, by what its issue expected and its code:
-// the same site fails again, so it's read rather than concatenated again
-let firstExpected: string | undefined
-let firstCode = ""
-let firstMessage = ""
-
 const firstIssueUnread = (errors: ArkErrors): WrittenIssue => {
 	const unread = errors as ArkErrors & UnreadFields
-	const unreadFast = unread as { failFast?: true | undefined }
-	// compared with undefined rather than tested for truth, which on a field
-	// V8 hasn't typed tests each falsy value in turn
 	if (unread._1 !== undefined) return unread._1
 	if (unread._a === undefined || unread._f !== undefined)
 		return errors.issues[0]
 	// the errors find their first issue themselves, then forget it, so their
 	// issues are found whole if read, and what finds them sees one class
 	const stopsBefore = unread[stopKey]
-	unread._f = emptyList<ArkIssue>()
-	unread._p = atPathFree(unread._j) ? noPath : emptyList<PropertyKey>()
+	unread._f = []
+	unread._p = []
 	if (stopsBefore !== undefined) unread[stopKey] = 1
-	else unreadFast.failFast = true
+	else unread.failFast = true
 	unread._a(unread._d, unread as never)
 	const issue: ArkIssue = unread._f[0] ?? {
 		code: "predicate",
@@ -2225,27 +1575,9 @@ const firstIssueUnread = (errors: ArkErrors): WrittenIssue => {
 	}
 	unread._f = undefined
 	if (stopsBefore !== undefined) unread[stopKey] = stopsBefore
-	else unreadFast.failFast = undefined
-	if (issue.message === undefined) {
-		if (issue.expected !== firstExpected || issue.code !== firstCode) {
-			firstExpected = issue.expected
-			firstCode = issue.code
-			firstMessage = messageOf(issue)
-		}
-		issue.message = firstMessage
-	}
+	else unread.failFast = undefined
+	issue.message ??= messageOf(issue)
 	return (unread._1 = issue as WrittenIssue)
-}
-
-const firstIssueMiss = (errors: ArkErrors): WrittenIssue => {
-	const u = errors as ArkErrors & UnreadFields
-	if (!u._w) return firstIssueUnread(errors)
-	if (u._f) return u._f[0] as WrittenIssue
-	if (u._o !== undefined)
-		return (u._1 = undeclaredIssueOf(u._o, u._k!, u._w.p!, u._i!))
-	return (u._1 =
-		(u._w.c(u._d, undefined, u._i!, u._k) as WrittenIssue | undefined) ??
-		invalidFallback(u._d))
 }
 
 /**
@@ -2253,7 +1585,7 @@ const firstIssueMiss = (errors: ArkErrors): WrittenIssue => {
  * only it, walking their data until it fails.
  */
 export const firstIssue = (errors: ArkErrors): WrittenIssue =>
-	(errors as ArkErrors & UnreadFields)._1 ?? firstIssueMiss(errors)
+	(errors as ArkErrors & UnreadFields)._1 ?? firstIssueUnread(errors)
 
 // errors "none"'s failure, its one issue built once read
 export const InvalidErrors: new (data: unknown) => ArkErrors =

@@ -520,7 +520,7 @@ const readsKeyBefore = (fn: Node, data: string, end: number): boolean => {
 	return reads
 }
 
-const isObjectCheck = (node: Node, data: string): boolean =>
+const isObjectCallCheck = (node: Node, data: string): boolean =>
 	node.type === "BinaryExpression" &&
 	node.operator === "===" &&
 	node.left.type === "CallExpression" &&
@@ -531,6 +531,18 @@ const isObjectCheck = (node: Node, data: string): boolean =>
 	node.left.arguments[0].name === data &&
 	node.right.type === "Identifier" &&
 	node.right.name === data
+
+const isObjectCheck = (node: Node, data: string): boolean =>
+	(node.type === "LogicalExpression" &&
+		node.operator === "||" &&
+		node.left.type === "BinaryExpression" &&
+		node.left.operator === "instanceof" &&
+		node.left.left.type === "Identifier" &&
+		node.left.left.name === data &&
+		node.left.right.type === "Identifier" &&
+		node.left.right.name === "Object" &&
+		isObjectCallCheck(node.right, data)) ||
+	isObjectCallCheck(node, data)
 
 const returnsUnlessObjectBefore = (
 	fn: FunctionNode,
@@ -5288,15 +5300,6 @@ export const unwrapSingleValidatorPrototype = (
 
 	if (callCount !== 1) return
 
-	const firstArg = setProtoCall.arguments[0]
-	const isPiped =
-		firstArg.type !== "ArrowFunctionExpression" ||
-		(firstArg.params[1]?.type === "Identifier" &&
-			firstArg.params[1].name === "pipedFromCtx")
-	const assertion =
-		isPiped ?
-			"(data, pipedFromCtx) => validator(data, pipedFromCtx, errors => errors.throw())"
-		:	"data => validator(data, undefined, errors => errors.throw())"
 	const lineStart = targetCode.lastIndexOf("\n", lastStmt.start - 1) + 1
 	const indent = targetCode.slice(lineStart, lastStmt.start)
 	const edits = new MagicString(targetCode)
@@ -5311,8 +5314,7 @@ export const unwrapSingleValidatorPrototype = (
 	edits.overwrite(protoNode.start, protoNode.end, "runtime.validatorMethods")
 	edits.appendLeft(
 		lastStmt.start,
-		`validator.assert = ${assertion}\n` +
-			`${indent}validator["~standard"] = {\n` +
+		`validator["~standard"] = {\n` +
 			`${indent}\tvendor: "arktype",\n` +
 			`${indent}\tversion: 1,\n` +
 			`${indent}\tvalidate: ${validateCall}\n` +

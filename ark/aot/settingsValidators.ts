@@ -37,237 +37,33 @@ var readsContext = true
 var readsIssues = true
 var readsSummary = true
 var readsErrors = true
-var readsCallErrors = true
 var namesTraversalError = true
 var mayDefineTraversalError = true
 var findsOnRead = false
 var stopsAtFirst = false
 
 // ark/schema/shared/issues.ts
-var copyPath = p =>
-	readsCallErrors !== true ? p.slice()
-	: p.length === 0 ? []
-	: p.length === 1 ? [p[0]]
-	: p.length === 2 ? [p[0], p[1]]
-	: p.length === 3 ? [p[0], p[1], p[2]]
-	: p.slice()
-var emptyList = () => new Array()
-var noPath = /* @__PURE__ */ emptyList()
 var addIssue = (list, path, data, code, expected, message, text, stop) => {
 	const issue = { code, path, data, expected, message }
 	list.push(issue)
 	if (callsSiteText === true) text?.(issue)
 	return stopsAtFirst === true || (stop ? true : void 0)
 }
-var dotCache = /* @__PURE__ */ new Map()
-var indexSegs = []
-var segOf = (k, dot) => {
-	if (reportsIndices && typeof k === "number")
-		return k >= 0 && k < 64 ? (indexSegs[k] ??= `[${k}]`) : `[${k}]`
-	if (typeof k === "string") {
-		if (bracketsKeys) {
-			let s = dotCache.get(k)
-			if (s === void 0) {
-				s = identifierMatcher.test(k) ? "." + k : `[${JSON.stringify(k)}]`
-				if (dotCache.size < 256) dotCache.set(k, s)
-			}
-			return (
-				dot ? s
-				: s.charCodeAt(0) === 46 ? k
-				: s
-			)
-		}
-		return dot ? "." + k : k
-	}
-	return bracketsKeys ? `[${String(k)}]` : (dot ? "." : "") + String(k)
-}
-var tails = /* @__PURE__ */ new Map()
-var missingTails = /* @__PURE__ */ new Map()
-var tailOf = issue => {
-	const expected = issue.expected
-	if (expected === void 0) return " " + messageOf(issue)
-	const cache = issue.code === "required" ? missingTails : tails
-	let tail = cache.get(expected)
-	if (tail === void 0) {
-		tail = " " + messageOf(issue)
-		if (cache.size < 256) cache.set(expected, tail)
-	}
-	return tail
-}
-var pathNode = s => ({
-	s,
-	i: void 0,
-	k: void 0,
-	c: void 0,
-	e: void 0,
-	r: false,
-	l: "",
-	n: ""
-})
-var rootPath = /* @__PURE__ */ pathNode("")
-var pathNodes = 0
-var addPathNode = (node, k, top) => {
-	if (pathNodes >= 256) return
-	let child
-	if (typeof k === "string") {
-		if (node.k && node.k.length >= 32) return
-		child = pathNode(top ? segOf(k, false) : node.s + segOf(k, true))
-		if (node.k) {
-			node.k.push(k)
-			node.c.push(child)
-		} else {
-			node.k = [k]
-			node.c = [child]
-		}
-	} else if (typeof k === "number" && k >= 0 && k < 64 && k % 1 === 0) {
-		child = pathNode(top ? segOf(k, false) : node.s + segOf(k, true))
-		;(node.i ??= [])[k] = child
-	} else return
-	pathNodes++
-	return child
-}
-var pathNodeOf = p => {
-	let node = rootPath
-	for (let j = 0; j < p.length; j++) {
-		const k = p[j]
-		let child
-		if (typeof k === "string") {
-			const keys = node.k
-			if (keys !== void 0) {
-				const n = keys.length
-				let i = 0
-				while (i < n && keys[i] !== k) i++
-				if (i < n) child = node.c[i]
-			}
-		} else if (typeof k === "number" && node.i !== void 0 && k < node.i.length)
-			child = node.i[k]
-		if (!child && !(child = addPathNode(node, k, j === 0))) return
-		node = child
-	}
-	return node
-}
-var summaryLines = []
-var unkeptLine = {
-	k: [],
-	e: void 0,
-	c: "predicate",
-	m: void 0,
-	b: void 0,
-	t: ""
-}
-var linesOf =
-	!readsCallErrors ?
-		issues => issues.map(issueLineOf).join("\n")
-	:	issues => {
-			let out = ""
-			let prev
-			for (let idx = 0; idx < issues.length; idx++) {
-				const issue = issues[idx]
-				const p = issue.path
-				const last = summaryLines[idx]
-				if (
-					last !== void 0 &&
-					last.b === prev &&
-					last.e === issue.expected &&
-					last.c === issue.code &&
-					(last.m === void 0 ?
-						issue.message === void 0
-					:	last.m === issue.message) &&
-					last.k.length === p.length &&
-					(listsUnions !== true || issue._l === void 0) &&
-					(labelsValues !== true || issue._n === void 0)
-				) {
-					const k = last.k
-					let j = 0
-					for (; j < p.length; j++) {
-						const key = p[j]
-						if (typeof key === "number" ? key !== k[j] : k[j] !== key) break
-					}
-					if (j === p.length) {
-						out = last.t
-						prev = last
-						continue
-					}
-				}
-				if (
-					(listsUnions === true && issue._l !== void 0) ||
-					issue.message !== void 0
-				) {
-					if (idx) out += "\n"
-					out += issueLineOf(issue)
-				} else if (p.length) {
-					const node = pathNodeOf(p)
-					if (node) {
-						const missing = issue.code === "required"
-						if (
-							node.e === void 0 ||
-							node.e !== issue.expected ||
-							node.r !== missing
-						) {
-							node.e = issue.expected
-							node.r = missing
-							node.l = node.s + tailOf(issue)
-							node.n = "\n" + node.l
-						}
-						out += idx ? node.n : node.l
-					} else {
-						if (idx) out += "\n"
-						out += segOf(p[0], false)
-						for (let i = 1; i < p.length; i++) out += segOf(p[i], true)
-						out += tailOf(issue)
-					}
-				} else {
-					if (idx) out += "\n"
-					out += messageOf(issue)
-				}
-				if (
-					idx < 64 &&
-					prev !== unkeptLine &&
-					(listsUnions !== true || issue._l === void 0) &&
-					(labelsValues !== true || issue._n === void 0)
-				) {
-					summaryLines[idx] = prev = {
-						k: copyPath(p),
-						e: issue.expected,
-						c: issue.code,
-						m: issue.message,
-						b: prev,
-						t: out
-					}
-				} else prev = unkeptLine
-			}
-			return out
-		}
-var onlyLineOf = issue => {
-	const last = summaryLines[0]
-	if (
-		last === void 0 ||
-		last.e !== issue.expected ||
-		last.c !== issue.code ||
-		last.m !== void 0 ||
-		issue.message !== void 0 ||
-		(listsUnions === true && issue._l !== void 0) ||
-		(labelsValues === true && issue._n !== void 0)
-	)
-		return
-	const p = issue.path
-	const k = last.k
-	if (k.length !== p.length) return
-	for (let j = 0; j < p.length; j++) {
-		const key = p[j]
-		if (typeof key === "number" ? key !== k[j] : k[j] !== key) return
-	}
-	return last.t
-}
-var summaryOf = issues =>
-	(readsCallErrors === true && issues.length === 1 && onlyLineOf(issues[0])) ||
-	linesOf(issues)
+var segOf = (k, dot) =>
+	reportsIndices && typeof k === "number" ? `[${k}]`
+	: typeof k === "string" ?
+		bracketsKeys && !identifierMatcher.test(k) ? `[${JSON.stringify(k)}]`
+		: dot ? "." + k
+		: k
+	: bracketsKeys ? `[${String(k)}]`
+	: (dot ? "." : "") + String(k)
+var summaryOf = issues => issues.map(issueLineOf).join("\n")
 var stopKey = Symbol.for("ark.s")
 var ReadIssues = class {
 	// assigned, as a target lowering class fields defines each with a helper
 	constructor() {
-		this._ = emptyList()
-		this._p = emptyList()
+		this._ = []
+		this._p = []
 		this[stopKey] = 0
 	}
 	get failFast() {
@@ -294,7 +90,7 @@ var ReadIssues = class {
 	_e(data, code, expected, message, text) {
 		return addIssue(
 			this._,
-			copyPath(this._p),
+			this._p.slice(),
 			data,
 			code,
 			expected,
@@ -317,7 +113,7 @@ var ReadIssues = class {
 }
 var UnreadIssues = class {
 	constructor(data, at, apply) {
-		this._p = at < 0 ? noPath : emptyList()
+		this._p = []
 		this._a = apply
 		this._d = data
 		this._f = void 0
@@ -334,7 +130,7 @@ var UnreadIssues = class {
 	}
 	/** @internal finds its issues, as when they're first read */
 	_r() {
-		const found = (this._f = emptyList())
+		const found = (this._f = [])
 		if (this._a && (this._a(this._d, this), !found.length))
 			this._e(this._d, "predicate", "valid", "is invalid")
 		return found
@@ -350,8 +146,8 @@ var UnreadIssues = class {
 	}
 	_e(data, code, expected, message, text) {
 		return addIssue(
-			this._f ?? (this._f = emptyList()),
-			copyPath(this._p),
+			this._f ?? (this._f = []),
+			this._p.slice(),
 			data,
 			code,
 			expected,
@@ -371,32 +167,13 @@ var UnreadIssues = class {
 		return stops2
 	}
 }
-var seeded = Ctx => {
-	if (findsOnRead && readsCallErrors) {
-		const seed = new Ctx(0, 0, () => true)
-		seed._d = seed._j = void 0
-		seed._f = []
-		seed._p = []
-		seed[stopKey] = 1
-		const issue = {
-			code: "domain",
-			path: [],
-			data: 0,
-			expected: "",
-			message: void 0
-		}
-		issue.data = issue.message = ""
-		seed._1 = issue
-	}
-	return Ctx
-}
-var Issues = /* @__PURE__ */ seeded(
+var Issues =
 	readsErrors ?
 		findsOnRead ?
 			// named apart, as one bundle may hold both and a name is one class's
 			class UnreadArkIssues {
 				constructor(data, at, apply) {
-					this._p = at < 0 ? noPath : emptyList()
+					this._p = []
 					this._a = apply
 					this._d = data
 					this._f = void 0
@@ -407,7 +184,7 @@ var Issues = /* @__PURE__ */ seeded(
 					return this._f ?? this._r()
 				}
 				_r() {
-					const found = (this._f = emptyList())
+					const found = (this._f = [])
 					if (this._a && (this._a(this._d, this), !found.length))
 						this._e(this._d, "predicate", "valid", "is invalid")
 					return found
@@ -423,8 +200,8 @@ var Issues = /* @__PURE__ */ seeded(
 				}
 				_e(data, code, expected, message, text) {
 					return addIssue(
-						this._f ?? (this._f = emptyList()),
-						copyPath(this._p),
+						this._f ?? (this._f = []),
+						this._p.slice(),
 						data,
 						code,
 						expected,
@@ -476,8 +253,8 @@ var Issues = /* @__PURE__ */ seeded(
 			}
 		:	class ArkIssues {
 				constructor() {
-					this._ = emptyList()
-					this._p = emptyList()
+					this._ = []
+					this._p = []
 					this[stopKey] = 0
 				}
 				get failFast() {
@@ -492,7 +269,7 @@ var Issues = /* @__PURE__ */ seeded(
 				_e(data, code, expected, message, text) {
 					return addIssue(
 						this._,
-						copyPath(this._p),
+						this._p.slice(),
 						data,
 						code,
 						expected,
@@ -556,7 +333,6 @@ var Issues = /* @__PURE__ */ seeded(
 		}
 	: findsOnRead ? UnreadIssues
 	: ReadIssues
-)
 var jsonIssueOf = issue => ({
 	code: issue.code,
 	path:
@@ -584,8 +360,6 @@ var issuesClass = () => Issues
 var pathOf = issue => {
 	const p = issue.path
 	if (!p.length) return ""
-	const node = pathNodeOf(p)
-	if (node) return node.s
 	let path = segOf(p[0], false)
 	for (let i = 1; i < p.length; i++) path += segOf(p[i], true)
 	return path
@@ -1697,8 +1471,8 @@ var created2
 var get0 = () => {
 	return created0 === void 0 ?
 			(created0 = (() => {
-				const validator0 = interned("17o996p0zoq51e", () =>
-					create15r7lpw136bc2a(intersection1chfq8d0pvinwt, "1ysnopd1")
+				const validator0 = interned("ocgf3k1yorae3", () =>
+					create15r7lpw136bc2a(intersection1chfq8d0pvinwt, "1uads4s0")
 				)
 				return validator0
 			})())
@@ -1707,8 +1481,8 @@ var get0 = () => {
 var get1 = () => {
 	return created1 === void 0 ?
 			(created1 = (() => {
-				const validator0 = interned("m324u31jyarp5", () =>
-					create15r7lpw136bc2a(intersection1diz4sx1qz8n5g, "plecg413")
+				const validator0 = interned("18q02yg1y6j5s8", () =>
+					create15r7lpw136bc2a(intersection1diz4sx1qz8n5g, "16z6oeh1")
 				)
 				return validator0
 			})())
@@ -1717,8 +1491,8 @@ var get1 = () => {
 var get2 = () => {
 	return created2 === void 0 ?
 			(created2 = (() => {
-				const validator0 = interned("17vvnnm0eopvn6", () =>
-					create15r7lpw136bc2a(intersection167o7hi0utieig, "1rbqgzq1")
+				const validator0 = interned("1hcyz6l020l4u1", () =>
+					create15r7lpw136bc2a(intersection167o7hi0utieig, "udauru1a")
 				)
 				return validator0
 			})())
