@@ -527,7 +527,22 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		// a production build reads its modules once it has built them as they
 		// are, then writes those its validators need written, as only then can it
 		// know what a generated entry or a plugin's import reads. A child
-		// compilation's modules run apart from them, and are written whole
+		// compilation's modules run apart from them, and are written whole, as
+		// finishMake runs for its compiler with no read kept for it.
+		//
+		// It rebuilds them as make finishes rather than in finishModules, as
+		// Rspack 2.3.3 and later refuse a rebuild anywhere else: by finishModules
+		// they've recorded the graph its incremental builds start from. webpack
+		// builds them the same either way, as nothing reads them in between.
+		// Last, after what adds modules as make finishes, e.g. webpack's HTML
+		// entries and shared modules
+		bundler.hooks.finishMake?.tapPromise(
+			{ name: "arktype", stage: 1000 },
+			async compilation => {
+				const read = builtReads.get(compilation)
+				if (read) await answerBuilt(bundler, compilation, read)
+			}
+		)
 		bundler.hooks.thisCompilation.tap("arktype", compilation => {
 			if (!prunesIn(!!environment?.production)) return
 			const read: BuiltRead = {
@@ -536,11 +551,6 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				written: []
 			}
 			builtReads.set(compilation, read)
-			compilation.hooks.finishModules.tapPromise(
-				// ahead of what reads the modules as they end
-				{ name: "arktype", stage: -1000 } as never,
-				() => answerBuilt(bundler, compilation, read)
-			)
 			compilation.hooks.seal.tap("arktype", () => {
 				const unbuilt = unbuiltReadOf(compilation, read.written)
 				if (unbuilt) {
@@ -841,15 +851,29 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			askAgainOf(compilation, written)
 		}
 		await new Promise<void>((resolve, reject) => {
-			// Rspack answers modules rebuilt together at once and by position,
-			// leaving out each that fails, so a callback may never run. So there,
-			// any answer means every module's done, and one nothing changed for,
-			// which can't fail, means there is one
+			// Rspack answers modules rebuilt together at once, in one call after
+			// another. Before 2.3.3 it answers them by position, leaving out each
+			// that fails, so a callback may never run. Since, it answers one that
+			// left the graph, as its rebuilt importer no longer reaches it or
+			// failed to build, with an error. So there, the first answer means
+			// every module's done, and they failed only where each did, as
+			// Rspack fails a whole rebuild: what one module's build refused is
+			// the compilation's own error. One nothing changed for, which can't
+			// fail, means there is an answer
 			const answersAtOnce = meta.framework !== "webpack"
 			let pending = written.length
+			let failed: Error | undefined
+			let rebuilt = false
 			const answered = (error?: Error | null) => {
-				if (error) reject(error)
-				else if (answersAtOnce || !--pending) resolve()
+				if (!answersAtOnce) {
+					if (error) reject(error)
+					else if (!--pending) resolve()
+					return
+				}
+				if (!failed && !rebuilt)
+					queueMicrotask(() => (rebuilt ? resolve() : reject(failed)))
+				if (error) failed ??= error
+				else rebuilt = true
 			}
 			if (!pending) return resolve()
 			for (const module of written)
@@ -3063,6 +3087,12 @@ interface BundlerCompiler {
 		thisCompilation: Tap<BundlerCompilation>
 		// webpack 5's and Rspack's, which a stand-in compiler may lack
 		shutdown?: Tap<void>
+		finishMake?: {
+			tapPromise(
+				options: { name: string; stage: number },
+				fn: (compilation: BundlerCompilation) => Promise<void>
+			): void
+		}
 	}
 	resolverFactory: {
 		get(
@@ -3135,9 +3165,7 @@ interface RsbuildApi {
 
 interface BundlerCompilation {
 	hooks: {
-		finishModules: Tap<Iterable<unknown>> & {
-			tapPromise(options: never, fn: () => Promise<void>): void
-		}
+		finishModules: Tap<Iterable<unknown>>
 		seal: Tap<void>
 	}
 	moduleGraph: BundlerModuleGraph

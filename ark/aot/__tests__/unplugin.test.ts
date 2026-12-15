@@ -4639,6 +4639,78 @@ console.log(header({ describe: "read" }), String(User({ name: 1 })), Title("t"))
 		}
 	})
 
+	// a production build rebuilds the modules its validators are written into
+	// as make finishes, the only time Rspack 2.3.3 and later allow it, and once
+	// what other plugins add then is built
+	describe("a production build's modules, rebuilt as make finishes", () => {
+		const compilers = {
+			webpack: [webpack, precompile.webpack],
+			Rspack: [rspack, precompile.rspack]
+		} as const
+		for (const name of Object.keys(compilers) as (keyof typeof compilers)[]) {
+			it(`prunes a module a plugin adds as make finishes on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module" }`,
+						"types.js": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+`,
+						// what it reads of User is pruned unless the build reads it
+						"late.js": `import { User } from "./types.js"
+
+console.log("late", User.allows({ name: "b" }))
+`,
+						"main.js": `import { User } from "./types.js"
+
+console.log(String(User({ name: 1 })))
+`
+					},
+					tempPath("finishMake", name)
+				)
+				const [compile, plugin] = compilers[name]
+				// as webpack's HTML entries and shared modules are added
+				const late = {
+					apply: (compiler: webpack.Compiler) =>
+						compiler.hooks.finishMake.tapAsync("late", (compilation, done) =>
+							compilation.addEntry(
+								root,
+								compiler.webpack.EntryPlugin.createDependency("./late.js", {
+									name: "main"
+								}),
+								{ name: "main" },
+								error => done(error ?? undefined)
+							)
+						)
+				}
+				const compiler = (compile as typeof webpack)({
+					mode: "production",
+					context: root,
+					entry: "./main.js",
+					target: "node",
+					cache: false,
+					output: { path: join(root, "out"), filename: "main.cjs" },
+					plugins: [plugin({ cwd: root }) as never, late as never]
+				})
+				const stats = await new Promise<Stats | undefined>((resolve, reject) =>
+					compiler.run((error, stats) =>
+						compiler.close(() => (error ? reject(error) : resolve(stats)))
+					)
+				)
+				attest(stats?.toJson().errors?.map(({ message }) => message)).equals([])
+				const { stdout, stderr } = spawnSync(
+					process.execPath,
+					[join(root, "out", "main.cjs")],
+					{ encoding: "utf8" }
+				)
+				attest([stdout, stderr]).equals([
+					"name must be a string\nlate true\n",
+					""
+				])
+			})
+		}
+	})
+
 	// unplugin's loader takes each module outside node_modules, as the check of
 	// what another plugin writes matches every id, so one that read a module as
 	// text would write an asset's bytes as other bytes
