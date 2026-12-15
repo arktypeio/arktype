@@ -298,9 +298,8 @@ export abstract class NodeCompiler extends CompiledFunction<
 	// whether a build writes for size, so Allows returns where it fails
 	declare readonly shortest?: boolean
 	// whether it writes a check in its fewest bytes over the form a speed
-	// build or a checkers build reads, as a compiled size build does: the
-	// object domain as `Object(data) === data` in each traversal, reading no
-	// key of data first, and a key's failure as its literals
+	// build or a checkers build reads, as a compiled size build does: reading
+	// no key of data first, and a key's failure as its literals
 	declare readonly fewestBytes?: boolean
 	// V8 boxes a field first written a fraction, so a copy filling nulls holds
 	// data's numbers as they are

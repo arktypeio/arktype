@@ -2,7 +2,7 @@
 
 ## 3.0.9
 
-- Lockstep release with `@ark/aot@3.0.9`: reverted speed-mode (`fastest`) error-path codegen and `issues.ts` summary/path caches that inflated default bundle sizes by ~2x and slowed cold start, while retaining valid-path speedups and `preset: "smallest"` optimizations (-40% to -64% gzipped on default app bundles, -37% cold start).
+- Lockstep release with `@ark/aot@3.0.9`: reverted speed-mode (`fastest`) error-path codegen and `issues.ts` summary/path caches that inflated default bundle sizes by ~2x and slowed cold start (-40% to -64% gzipped on default app bundles, -37% cold start), and eliminated the 3.0.7–3.0.8 Moltar valid-path regressions across both default and `preset: "smallest"` builds.
 
 ## 3.0.8
 

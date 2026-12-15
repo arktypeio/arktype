@@ -377,7 +377,7 @@ const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 				`runtime.setPrototypeOf(${call}, ${frozen(baking, "runtime.validatorMethods")})`
 			:	call
 		}`,
-		!proto && members.has("assert") && isCalled ?
+		members.has("assert") && isCalled ?
 			`validator.assert = ${frozen(baking, form.assertion)}`
 		:	"",
 		!form.hasAttributes || !isCalled ? ""

@@ -32,7 +32,7 @@ import {
 } from "../shared/utils.ts"
 import { ambientResolver } from "../shared/registry.ts"
 import type { Structure } from "../structure/structure.ts"
-import { compilePropsAllows, type Prop } from "../structure/prop.ts"
+import { compilePropsAllows } from "../structure/prop.ts"
 import type { Domain } from "./domain.ts"
 import type { Morph } from "./morph.ts"
 import type { Proto } from "./proto.ts"
@@ -416,59 +416,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 				!(read.value.allowsCtx && read.value.checksCtx)
 			const onBreak = () => js.line("break")
 			const onReturnFail = () => js.return(rejection)
-			const inlineStrict =
-				this.children.length === 2 &&
-				struct.undeclared === "reject" &&
-				!struct.index &&
-				!struct.sequence &&
-				!struct.tfs &&
-				!(js.jsonInput && struct.countsKeys)
-			if (inlineStrict) {
-				const [preProps, postProps] = splitStrictProps(struct.allowsProps, read)
-				js.block("switch (data)", () => {
-					js.line("case null: case undefined: break").line("default:")
-					if (readBound) js.line(`var _r = data${js.prop(read.key)}`)
-					else js.line(`data${js.prop(read.key)}`)
-					const preConds = compilePropsAllows({
-						js,
-						props: preProps,
-						read: readBound ? read : undefined,
-						initialConds: [objectCondition],
-						onBreak,
-						onReturnFail
-					})
-					const emitPost = () => {
-						js.forIn("data", () => {
-							const keys = struct.props
-								.filter(p => typeof p.key === "string")
-								.map(p => `case ${js.serialize(p.key)}:`)
-							if (keys.length) {
-								js.block("switch (k)", () =>
-									js.line(`${keys.join(" ")} continue`)
-								)
-							}
-							return js.if(
-								"Object.prototype.hasOwnProperty.call(data, k)",
-								() => js.return(false)
-							)
-						})
-						if (!postProps.length) return js.return(true)
-						const postConds = compilePropsAllows({
-							js,
-							props: postProps,
-							onBreak,
-							onReturnFail
-						})
-						return postConds.length ?
-								js.if(postConds.join(" && "), () => js.return(true))
-							:	js.return(true)
-					}
-					if (preConds.length) js.if(preConds.join(" && "), emitPost)
-					else emitPost()
-					return js
-				}).return(rejection)
-				return
-			}
 			if (!struct.index && !struct.sequence && !struct.undeclared) {
 				js.block("switch (data)", () => {
 					js.line("case null: case undefined: break").line("default:")
@@ -631,26 +578,6 @@ export class IntersectionNode extends BaseRoot<Intersection.Declaration> {
 export type VariadicAllowsInfo = {
 	preConds: readonly BaseNode[]
 	variadic: BaseRoot
-}
-
-const isUserCode = (node: BaseNode) => node.userCode
-const isStructureNode = (node: BaseNode) => node.is("structure")
-
-// moves trailing nested structural props after the outer for..in check when no prop runs user code
-const splitStrictProps = (
-	props: readonly Prop.Node[],
-	read: Prop.Node
-): [preProps: Prop.Node[], postProps: Prop.Node[]] => {
-	if (props.some(p => p.value.selectReferences(isUserCode).length > 0))
-		return [[...props], []]
-	let split = props.length
-	while (
-		split > 1 &&
-		props[split - 1] !== read &&
-		props[split - 1].value.selectReferences(isStructureNode).length > 0
-	)
-		split--
-	return [props.slice(0, split), props.slice(split)]
 }
 
 export const Intersection = {

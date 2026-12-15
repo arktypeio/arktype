@@ -460,8 +460,8 @@ domain items.1.name: must be a string
 		attest(behaviorOf(checkers)).equals(expected)
 		// neither shape writes its own members or the function answering allows
 		attest(checkers.match(/ctxNode\({[^}]*}, [^)]*, shape\d+\)/g)).equals([
-			"ctxNode({ checksCtx: true, reportsPred: true }, traversals1[0], traversals1[1], void 0, shape0)",
-			"ctxNode({ checksCtx: true, reportsPred: true }, traversals2[0], traversals2[1], void 0, shape0)"
+			"ctxNode({ checksCtx: true, reportsPred: true }, traversals2[0], traversals2[1], void 0, shape0)",
+			"ctxNode({ checksCtx: true, reportsPred: true }, traversals1[0], traversals1[1], void 0, shape0)"
 		])
 		attest(checkers.includes("allowsUntracked(shape")).equals(false)
 	})

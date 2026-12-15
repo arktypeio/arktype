@@ -522,6 +522,7 @@ export class UnionNode extends BaseRoot<Union.Declaration> {
 
 	jsCond(js: NodeCompiler, data: string): string | undefined {
 		if (
+			(js.trav !== "Allows" || js.shortest) &&
 			this.isBoolean &&
 			this.branches[0].is("unit") &&
 			this.branches[1].is("unit")

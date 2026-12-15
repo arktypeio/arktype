@@ -389,15 +389,6 @@ export const validatorPrototype: object = {
 			:	"Type"
 	},
 
-	get assert(): Validator["assert"] {
-		return defineValue(
-			this,
-			"assert",
-			(data: unknown, pipedFromCtx?: Traversal) =>
-				this(data, pipedFromCtx, errors => errors.throw())
-		)
-	},
-
 	get "~standard"(): StandardSchemaV1.Props {
 		return defineValue(this, "~standard", {
 			vendor: "arktype",

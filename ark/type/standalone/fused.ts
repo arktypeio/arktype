@@ -689,10 +689,21 @@ const emitFusedDelStructure = (
 			}
 		}
 	}
-	const build =
-		!writes.length ?
-			`return { ${literal.join(", ")} };`
-		:	`const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r;`
+	let build: string
+	if (!writes.length && literal.length) {
+		// V8 boxes a field first written a double (e.g. Number.MAX_VALUE), so
+		// prefilling nulls keeps fields Tagged and copies existing HeapNumbers
+		const pairs = literal.map(entry => {
+			const colon = entry.indexOf(": ")
+			return [entry.slice(0, colon), entry.slice(colon + 2)] as const
+		})
+		build = `const r = { ${pairs.map(([k]) => `${k}: null`).join(", ")} }; ${pairs.map(([k, v]) => `r.${k} = ${v};`).join(" ")} return r;`
+	} else {
+		build =
+			!writes.length ?
+				`return { ${literal.join(", ")} };`
+			:	`const r = { ${literal.join(", ")} }; ${writes.join(" ")} return r;`
+	}
 	const body = `d => { ${stmts.join(" ")} ${build} }`
 	const name = `f${b.fns.length}`
 	b.fns.push(`const ${name} = ${body}`)

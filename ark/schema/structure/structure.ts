@@ -1048,7 +1048,6 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		return js.return(true)
 	}
 
-	/** writes a direct monomorphic Apply for speed builds, avoiding megamorphic ctx._k */
 	// not where it declares a key Object.prototype has, which `in` finds even unheld
 	get countsKeys(): boolean {
 		return (
@@ -1602,12 +1601,18 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		}
 
 		if (this.undeclared === "reject" && keyDomain === "string") {
-			// for...in also reaches inherited keys, which aren't undeclared
+			// for...in also reaches inherited keys, which aren't undeclared.
+			// In Allows, guarding the loop body lets V8's ForIn fast path elide
+			// hasOwnProperty; in Apply/compiled-for-size, skipping declared keys
+			// first avoids calling hasOwnProperty on every valid property.
 			const isOwn = "Object.prototype.hasOwnProperty.call(data, k)"
 			const skipsInherited = !this.index && !this.sequence
-			if (skipsInherited) js.line(`if (!${isOwn}) continue`)
 			const props = this.props.filter(prop => typeof prop.key === keyDomain)
+			if (skipsInherited && js.trav === "Allows")
+				js.line(`if (!${isOwn}) continue`)
 			if (props.length) compileDeclaredKeySwitch(js, props)
+			if (skipsInherited && js.trav !== "Allows")
+				js.line(`if (!${isOwn}) continue`)
 			const reject = () =>
 				js.trav === "Allows" ?
 					js.return(false)
