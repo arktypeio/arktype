@@ -52,13 +52,21 @@ contextualize(() => {
 		attestInternal(1337, {
 			cfg: { failOnMissingSnapshots: false }
 		}).snap.toFile("toFileNew")
+		attestInternal({} as { b: "b" | "a"; a: 1 }, {
+			cfg: { failOnMissingSnapshots: false }
+		}).type.toString.normalizedSnap.toFile("normalized")
 		const contents = readJson(defaultSnapPath)
 		attest(contents).equals({
 			[testFile]: {
 				...defaultSnapFileContents[testFile],
-				toFileNew: 1337
+				toFileNew: 1337,
+				normalized: '{ a: 1; b: "a" | "b" }'
 			}
 		})
+
+		attest({} as { a: 1; b: "a" | "b" }).type.toString.normalizedSnap.toFile(
+			"normalized"
+		)
 	})
 
 	it("create file", () => {
