@@ -4573,4 +4573,122 @@ console.log(header({ describe: "read" }), String(User({ name: 1 })), Title("t"))
 			})
 		}
 	})
+
+	// unplugin's loader takes each module outside node_modules, as the check of
+	// what another plugin writes matches every id, so one that read a module as
+	// text would write an asset's bytes as other bytes
+	describe("a module the bundler doesn't build as a script", () => {
+		const compilers = {
+			webpack: [webpack, precompile.webpack],
+			Rspack: [rspack, precompile.rspack]
+		} as const
+		const names = Object.keys(compilers) as (keyof typeof compilers)[]
+		// bytes that aren't UTF-8, then the word the check's code filter passes,
+		// then each byte there is
+		const photo = Buffer.concat([
+			Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80, 0xc3, 0x28]),
+			Buffer.from(" import "),
+			Buffer.from(Array.from({ length: 256 }, (_, byte) => byte))
+		])
+		const main = `import { type } from "arktype"
+import photo from "./photo.jpg"
+
+const User = type({ name: "string" })
+
+console.log(typeof photo, String(User({ name: 1 })))
+`
+		const build = async (
+			name: keyof typeof compilers,
+			root: string,
+			config: object = {}
+		) => {
+			const [compile, plugin] = compilers[name]
+			const compiler = (compile as typeof webpack)({
+				mode: "production",
+				context: root,
+				entry: "./main.js",
+				target: "node",
+				cache: false,
+				output: {
+					path: join(root, "out"),
+					filename: "main.cjs",
+					assetModuleFilename: "[name][ext]"
+				},
+				module: { rules: [{ test: /\.jpg$/, type: "asset/resource" }] },
+				plugins: [plugin({ cwd: root }) as never],
+				...config
+			})
+			return new Promise<Stats | undefined>((resolve, reject) =>
+				compiler.run((error, stats) =>
+					compiler.close(() => (error ? reject(error) : resolve(stats)))
+				)
+			)
+		}
+		const outputOf = (root: string) =>
+			spawnSync(process.execPath, [join(root, "out", "main.cjs")], {
+				encoding: "utf8"
+			}).stdout
+
+		for (const name of names) {
+			it(`emits an imported asset's bytes as they are on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"main.js": main
+					},
+					tempPath("asset", name)
+				)
+				writeFileSync(join(root, "photo.jpg"), photo)
+				const stats = await build(name, root)
+				attest(stats?.toJson().errors).equals([])
+				attest(
+					readFileSync(join(root, "out", "photo.jpg")).equals(photo)
+				).equals(true)
+				attest(outputOf(root)).equals("string name must be a string\n")
+			})
+
+			it(`maps a module it writes to its source on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"main.js": main
+					},
+					tempPath("mapped", name)
+				)
+				writeFileSync(join(root, "photo.jpg"), photo)
+				const stats = await build(name, root, { devtool: "source-map" })
+				attest(stats?.toJson().errors).equals([])
+				const map = JSON.parse(
+					readFileSync(join(root, "out", "main.cjs.map"), "utf8")
+				) as { sources: string[]; sourcesContent: string[] }
+				const source = map.sources.findIndex(source =>
+					source.endsWith("/main.js")
+				)
+				attest(map.sourcesContent[source]).equals(main)
+			})
+
+			// a bundler escapes a `#` in a module's path, which would otherwise
+			// start a fragment, so the path it gives of a module isn't its file's
+			it(`prunes a module whose path holds a # on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"c#/user.js": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+`,
+						"c#/main.js": `import { User } from "./user.js"
+
+console.log(String(User({ name: 1 })))
+`
+					},
+					tempPath("hashed", name)
+				)
+				const stats = await build(name, root, { entry: "./c#/main.js" })
+				attest(stats?.toJson().errors).equals([])
+				attest(stats?.toJson().warnings).equals([])
+				attest(outputOf(root)).equals("name must be a string\n")
+			})
+		}
+	})
 })

@@ -811,7 +811,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		const modules = [...(compilation.modules as Iterable<BuiltBundlerModule>)]
 		const written = modules.filter(({ resource }) => {
 			if (!resource) return false
-			const file = fileOf(resource)
+			const file = fileOfResource(resource)
 			return (
 				issueFeaturesFile.test(file) ||
 				// built again whatever it read, as a cache may hold each written
@@ -867,7 +867,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			unseen.id === undefined ?
 				undefined
 			:	modules.find(
-					({ resource }) => resource && fileOf(resource) === unseen.id
+					({ resource }) => resource && fileOfResource(resource) === unseen.id
 				)
 		const path = unseen.id && printablePathOf(realCwd(), unseen.id)
 		const loaders = module ? loadersAfterPluginOf(module, realCwd()) : []
@@ -2141,7 +2141,7 @@ interface BuiltDependency {
 const builtIdOf = (module: BuiltBundlerModule): string | undefined => {
 	const { resource } = module
 	if (!resource || !isAbsolute(resource) || !isScriptModule(module)) return
-	const file = fileOf(resource)
+	const file = fileOfResource(resource)
 	return isAsset(file) ? undefined : file
 }
 
@@ -2241,7 +2241,7 @@ const unbuiltReadOf = (
 		if (!unbuilt.length) continue
 		const asked = namesAskedOf(graph, module)
 		const read = unbuilt.find(name => asked === true || asked.has(name))
-		if (read) return [fileOf(module.resource!), read]
+		if (read) return [fileOfResource(module.resource!), read]
 	}
 }
 
@@ -3154,14 +3154,18 @@ const bundlerImportsOf = (
 ): Imports => {
 	const imports: Imports = { entries: [], modules: [], edges: [] }
 	for (const module of modules as { resource?: string }[]) {
-		const target = module.resource
-		if (target === undefined) continue
+		if (module.resource === undefined) continue
+		const target = unescapedResource(module.resource)
 		for (const { originModule } of graph.getIncomingConnections(
 			module as never
 		)) {
 			const importer = originModule as { resource?: string } | null
-			if (importer) imports.edges.push([importer.resource, target])
-			else imports.entries.push(target)
+			if (importer) {
+				imports.edges.push([
+					importer.resource && unescapedResource(importer.resource),
+					target
+				])
+			} else imports.entries.push(target)
 		}
 	}
 	return imports
@@ -3336,6 +3340,16 @@ const storeDirIn = (cache: unknown): string => {
 		: undefined
 	return dir ? join(dir, "arktype") : ""
 }
+
+// a bundler escapes each character of a module's path that would otherwise
+// start its query or fragment, webpack with a NUL and Rspack with a zero width
+// space, so a module of `/c#/main.ts` has the resource `/c\0#/main.ts`, which
+// names no file
+const unescapedResource = (resource: string): string =>
+	resource.replace(/[\0\u200B]([\s\S])/g, "$1")
+
+const fileOfResource = (resource: string): string =>
+	fileOf(unescapedResource(resource))
 
 // webpack's resource for a virtual module, e.g. `arktype:~arktype/<hash>`
 const moduleScheme = "arktype:"
