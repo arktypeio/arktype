@@ -242,6 +242,61 @@ export const firstOf = (cards: Cards) => cards.filter(card => card.id)[0]
 		])
 	})
 
+	it("reads a module binding no Type as one that holds none", () => {
+		// each reads members named like a Type's off values it can't follow,
+		// which are data where no import binds a Type
+		const root = writeFixture({
+			"schemas.ts": `import { type } from "arktype"
+export const Shape = type({ size: "number" })
+export type Shape = typeof Shape.infer
+export type ShapeSchema = typeof Shape
+export const SIZES = [1, 2] as const
+`,
+			"panel.ts": `import type { Shape } from "./schemas.ts"
+class Component<P> {
+	declare props: P
+}
+export class Panel extends Component<{ shape: Shape; label: string }> {
+	render() {
+		const { label } = this.props
+		return label + this.props.shape.size
+	}
+}
+`,
+			"sizes.ts": `import { SIZES, type Shape } from "./schemas.ts"
+export const labelsOf = (shapes: Shape[], each: (item: any) => string) =>
+	shapes.map(shape => each(shape) + SIZES.length)
+export const labelOf = (run: (read: (item: any) => string) => string) =>
+	run(item => item.label)
+`,
+			// one reading a Type it imports may hold it anywhere
+			"held.ts": `import { Shape } from "./schemas.ts"
+const held: any = { schema: Shape }
+export const nullable = () => held.schema.or("null")
+`,
+			// a value import queried by typeof or an exported Type alias is still checked
+			"queried.ts": `import { Shape } from "./schemas.ts"
+export function nullable(t: typeof Shape) {
+	let n = t.or("null")
+	return n
+}
+`,
+			"aliased.ts": `import type { ShapeSchema } from "./schemas.ts"
+export function nullable(t: ShapeSchema) {
+	let n = t.or("null")
+	return n
+}
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			'aliased.ts:3:10  t.or reads or, which a standalone validator lacks\n  `t` is a parameter of nullable, so it may be a Type, which the standalone runtime replaces with a validator\n  Make nullable a Generic, which the build precompiles where it\'s called: `const nullable = type("<t>", "t | null")`.',
+			"held.ts:3:31  accepted",
+			'queried.ts:3:10  t.or reads or, which a standalone validator lacks\n  `t` is a parameter of nullable, so it may be a Type, which the standalone runtime replaces with a validator\n  Make nullable a Generic, which the build precompiles where it\'s called: `const nullable = type("<t>", "t | null")`.',
+			"schemas.ts:2:22  accepted",
+			"2 sites in 6 files: 2 accepted (100.0%), 2 errors outside a site"
+		])
+	})
+
 	it("reports refusals while writing a site", () => {
 		attest(
 			check([], {

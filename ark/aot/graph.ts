@@ -2959,6 +2959,71 @@ export class ModuleGraph {
 		return result
 	}
 
+	// whether an exported type alias or interface of module names or holds a Type
+	isArkTypeExport(module: SourceModule, name: string): boolean {
+		const target = this.declarationsOf(module) ?? module
+		return this.isArkExportedType(
+			this.findExportedTypeIn(target, name, true, new Set())
+		)
+	}
+
+	// whether any exported type alias or interface of module names or holds a Type
+	exportsArkType(module: SourceModule, seen = new Set<string>()): boolean {
+		const target = this.declarationsOf(module) ?? module
+		if (seen.has(target.id)) return false
+		seen.add(target.id)
+		for (const statement of target.program.body) {
+			if (statement.type === "ExportNamedDeclaration") {
+				const declaration = statement.declaration
+				if (
+					(declaration?.type === "TSInterfaceDeclaration" ||
+						declaration?.type === "TSTypeAliasDeclaration") &&
+					this.isArkExportedType({
+						kind: "local",
+						declaration,
+						module: target
+					})
+				)
+					return true
+				for (const exported of statement.specifiers) {
+					if (this.isArkTypeExport(target, exportNameOf(exported.exported)))
+						return true
+				}
+			} else if (
+				statement.type === "ExportAllDeclaration" &&
+				!statement.exported
+			) {
+				const next = this.resolve(statement.source.value, target, () => false)
+				if (
+					next instanceof SourceModule ?
+						this.exportsArkType(next, seen)
+					:	next.kind === "arktypeNamespace"
+				)
+					return true
+			}
+		}
+		return false
+	}
+
+	private isArkExportedType(resolved: ExportedType): boolean {
+		const kind =
+			resolved.kind === "local" ?
+				this.declaredTypeKindOf(
+					resolved.declaration,
+					resolved.declaration,
+					resolved.module,
+					this.finalKindOfKey,
+					0,
+					undefined,
+					undefined,
+					undefined,
+					newTypeEvalState()
+				)
+			: resolved.kind === "kind" ? resolved.value
+			: undefined
+		return kind !== undefined && !!(kind & ~(kinds.data | opaqueValueBits))
+	}
+
 	private findExportedType(
 		specifier: string,
 		name: string,
@@ -2974,6 +3039,15 @@ export class ModuleGraph {
 				(this.declarationsOf(resolved) ?? resolved)
 			:	resolved
 		if (!(target instanceof SourceModule)) return { kind: "opaque" }
+		return this.findExportedTypeIn(target, name, localOnly, seen)
+	}
+
+	private findExportedTypeIn(
+		target: SourceModule,
+		name: string,
+		localOnly: boolean,
+		seen: Set<string>
+	): ExportedType {
 		if (seen.has(target.id)) return { kind: "missing" }
 		seen.add(target.id)
 		for (const statement of target.program.body) {
