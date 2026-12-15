@@ -1823,6 +1823,8 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 	color: var(--sky);
 	background: color-mix(in oklab, var(--sky) 8%, transparent);
 	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sky) 28%, transparent);
+	box-decoration-break: clone;
+	-webkit-box-decoration-break: clone;
 	transition:
 		color var(--t-micro),
 		background-color var(--t-micro),
@@ -2270,6 +2272,12 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 	border-color: color-mix(in oklab, var(--teal) 36%, transparent);
 	background: color-mix(in oklab, var(--teal) 7%, transparent);
 	color: var(--teal);
+}
+
+:root[data-theme="light"] .folio .cb-copy[data-state="copied"] {
+	border-color: color-mix(in oklab, var(--teal) 46%, transparent);
+	background: color-mix(in oklab, var(--teal) 10%, var(--surface));
+	color: color-mix(in oklab, var(--teal) 82%, var(--ink));
 }
 
 /* ----- tabs: labels on a rule, the chosen one underscored in brass ----- */
@@ -3008,13 +3016,94 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 	}
 }
 
+@keyframes folio-target-arrive {
+	0% {
+		background-color: color-mix(in oklab, var(--gold) 15%, transparent);
+		box-shadow: 0 0 0 6px color-mix(in oklab, var(--gold) 15%, transparent);
+	}
+	65% {
+		background-color: color-mix(in oklab, var(--gold) 9%, transparent);
+		box-shadow: 0 0 0 6px color-mix(in oklab, var(--gold) 9%, transparent);
+	}
+	100% {
+		background-color: transparent;
+		box-shadow: 0 0 0 6px transparent;
+	}
+}
+
+@keyframes folio-target-arrive-light {
+	0% {
+		background-color: color-mix(in oklab, var(--copper) 14%, transparent);
+		box-shadow: 0 0 0 6px color-mix(in oklab, var(--copper) 14%, transparent);
+	}
+	65% {
+		background-color: color-mix(in oklab, var(--copper) 8%, transparent);
+		box-shadow: 0 0 0 6px color-mix(in oklab, var(--copper) 8%, transparent);
+	}
+	100% {
+		background-color: transparent;
+		box-shadow: 0 0 0 6px transparent;
+	}
+}
+
+@keyframes folio-target-row-arrive {
+	0% {
+		background-color: color-mix(in oklab, var(--gold) 16%, transparent);
+	}
+	65% {
+		background-color: color-mix(in oklab, var(--gold) 9%, transparent);
+	}
+	100% {
+		background-color: transparent;
+	}
+}
+
+@keyframes folio-target-row-arrive-light {
+	0% {
+		background-color: color-mix(in oklab, var(--copper) 14%, transparent);
+	}
+	65% {
+		background-color: color-mix(in oklab, var(--copper) 8%, transparent);
+	}
+	100% {
+		background-color: transparent;
+	}
+}
+
+.folio .prose :is(h2, h3, h4):not(.api-title):target {
+	border-radius: 2px;
+	animation: folio-target-arrive 1.6s var(--ease-out) both;
+}
+
+:root[data-theme="light"] .folio .prose :is(h2, h3, h4):not(.api-title):target {
+	animation-name: folio-target-arrive-light;
+}
+
+.folio .api-row:has(:target) {
+	animation: folio-target-row-arrive 1.6s var(--ease-out) both;
+}
+
+:root[data-theme="light"] .folio .api-row:has(:target) {
+	animation-name: folio-target-row-arrive-light;
+}
+
 .folio .keyword-table tr:target td {
 	background: color-mix(in oklab, var(--gold) 9%, transparent);
+	animation: folio-target-row-arrive 1.6s var(--ease-out);
+}
+
+:root[data-theme="light"] .folio .keyword-table tr:target td {
+	background: color-mix(in oklab, var(--copper) 8%, transparent);
+	animation-name: folio-target-row-arrive-light;
 }
 
 .folio .keyword-table tr:target td:first-child {
 	box-shadow: inset 2px 0 0 var(--gold);
 	padding-left: 10px;
+}
+
+:root[data-theme="light"] .folio .keyword-table tr:target td:first-child {
+	box-shadow: inset 2px 0 0 var(--copper);
 }
 
 /* migration concordance: muted source column(s) on left, luminous ArkType on right */
@@ -3968,11 +4057,29 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 	color: var(--red-ink);
 }
 
+.folio .compile-file .compile-try {
+	min-width: 76px;
+	text-align: center;
+}
+
+.folio .compile .compile-try[data-copied] {
+	border-color: color-mix(in oklab, var(--teal) 44%, transparent);
+	background: color-mix(in oklab, var(--teal) 10%, transparent);
+	color: var(--teal);
+}
+
+:root[data-theme="light"] .folio .compile .compile-try[data-copied] {
+	border-color: color-mix(in oklab, var(--teal) 50%, transparent);
+	background: color-mix(in oklab, var(--teal) 10%, var(--surface));
+	color: color-mix(in oklab, var(--teal) 82%, var(--ink));
+}
+
 .folio .prose .compile details.compile-helpers > summary {
 	border-radius: 2px;
 	border: 1px solid transparent;
 	font-size: 12px;
 	transition:
+		color var(--t-micro),
 		background-color var(--t-micro),
 		border-color var(--t-micro);
 }
@@ -3980,6 +4087,36 @@ html[data-theme="light"]:has(.folio) .banner-pill {
 .folio .prose .compile details.compile-helpers > summary:hover {
 	border-color: color-mix(in oklab, var(--gold) 32%, transparent);
 	background: color-mix(in oklab, var(--gold) 7%, transparent);
+}
+
+:root[data-theme="light"]
+	.folio
+	.prose
+	.compile
+	details.compile-helpers
+	> summary {
+	color: var(--copper);
+}
+
+:root[data-theme="light"]
+	.folio
+	.prose
+	.compile
+	details.compile-helpers
+	> summary:hover {
+	border-color: color-mix(in oklab, var(--copper) 36%, transparent);
+	background: color-mix(in oklab, var(--copper) 8%, transparent);
+}
+
+.folio .prose .compile details.compile-helpers[open] {
+	border-top: 1px solid var(--hair);
+	padding-top: 10px;
+	background: color-mix(in oklab, var(--sunk) 34%, transparent);
+}
+
+.folio .prose .compile details.compile-helpers .compile-real + .compile-real {
+	border-top: 1px dashed var(--hair);
+	padding-top: 12px;
 }
 
 /* the benchmark's switches are labels on a rule, like tabs */
@@ -5489,7 +5626,10 @@ dialog.readers-key::backdrop {
 	.boat-ripple,
 	.boat-wake,
 	.running-boat .boat,
-	.folio .prose :is(h2, h3, h4, h5, h6)[data-copied]::after {
+	.folio .prose :is(h2, h3, h4, h5, h6)[data-copied]::after,
+	.folio .prose :is(h2, h3, h4):not(.api-title):target,
+	.folio .api-row:has(:target),
+	.folio .keyword-table tr:target td {
 		animation: none;
 	}
 
