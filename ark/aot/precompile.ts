@@ -828,7 +828,7 @@ export class Precompiler {
 	private exportsArkByModule = new WeakMap<SourceModule, boolean>()
 	private arkBindingsById: Record<
 		string,
-		[source: string, bound: Record<string, string[]> | undefined]
+		[source: string, bound: Record<string, ArkImportBinding[]> | undefined]
 	> = Object.create(null)
 	private analysesByModule = new WeakMap<SourceModule, ModuleAnalysis>()
 	// the sites of each module being analyzed
@@ -3016,18 +3016,22 @@ export class Precompiler {
 					return true
 			}
 		}
-		const bound = this.arkBindingSpecifiersOf(source, id)
+		let bound: Record<string, ArkImportBinding[]> | undefined | null = null
 		for (const [targetId, specifier] of this.followedImportsOf(source, id)) {
 			if (!this.namesArk(targetId)) continue
 			const target = this.graph.moduleOf(targetId)
 			if (!(target instanceof SourceModule) || !this.exportsArk(target))
 				continue
+			if (bound === null) bound = this.arkBindingSpecifiersOf(source, id)
 			// where the text doesn't parse, any import counts
 			if (!bound) return true
 			if (
-				bound[specifier]?.some(
-					name =>
-						name === "*" || this.isArkExport(this.graph.exportOf(target, name))
+				bound[specifier]?.some(({ name, typeOnly }) =>
+					typeOnly ?
+						name === "*" ?
+							this.graph.exportsArkType(target)
+						:	this.graph.isArkTypeExport(target, name)
+					:	name === "*" || this.isArkExport(this.graph.exportOf(target, name))
 				)
 			)
 				return true
@@ -3036,23 +3040,23 @@ export class Precompiler {
 	}
 
 	// for each specifier, the exports a module binds where a Type can reach its
-	// code: a value import it reads, a re-export, or a type import a `typeof`
-	// names, like `t: typeof User` for `import type { User }`. An import of a
-	// type alone, like `import type { Shape }` for `typeof Shape.infer`, binds
-	// data, whatever the module it's from exports. Undefined where the text
-	// doesn't parse
+	// code: a value import it reads, a re-export, a `typeof` query naming an
+	// import (type or value), or an imported type alias that itself names a Type.
+	// An import of a data type alone, like `import type { Shape }` for
+	// `typeof Shape.infer`, binds no Type. Undefined where the text doesn't parse
 	private arkBindingSpecifiersOf(
 		source: string,
 		id: string
-	): Record<string, string[]> | undefined {
+	): Record<string, ArkImportBinding[]> | undefined {
 		const cached = this.arkBindingsById[id]
 		if (cached?.[0] === source) return cached[1]
 		const module = new SourceModule(id, source, this.graph.pathOf(id))
-		let bound: Record<string, string[]> | undefined
+		let bound: Record<string, ArkImportBinding[]> | undefined
 		if (!module.parseErrors.length) {
-			const names: Record<string, string[]> = (bound = Object.create(null))
-			const add = (specifier: string, name: string) =>
-				(names[specifier] ??= []).push(name)
+			const names: Record<string, ArkImportBinding[]> = (bound =
+				Object.create(null))
+			const add = (specifier: string, binding: ArkImportBinding) =>
+				(names[specifier] ??= []).push(binding)
 			// read from the text, as a walk of values skips types. One in an
 			// expression counts too, which only checks more. `typeof User.infer`
 			// is data, whatever `User` is
@@ -3066,32 +3070,37 @@ export class Precompiler {
 							node.importKind === "type" ||
 							(specifier.type === "ImportSpecifier" &&
 								specifier.importKind === "type")
-						if (
-							isType ?
-								!queried.has(specifier.local.name)
-							:	!module.scopes.bindingsById.get(specifier.local)?.references
-									.length
-						)
-							continue
-						add(
-							node.source.value,
+						const isValueRead =
+							!isType &&
+							!!module.scopes.bindingsById.get(specifier.local)?.references
+								.length
+						const name =
 							specifier.type === "ImportSpecifier" ?
 								exportNameOf(specifier.imported)
 							: specifier.type === "ImportDefaultSpecifier" ? "default"
 							: "*"
-						)
+						add(node.source.value, {
+							name,
+							typeOnly: !(isValueRead || queried.has(specifier.local.name))
+						})
 					}
 				} else if (node.type === "ExportNamedDeclaration" && node.source) {
 					for (const specifier of node.specifiers) {
-						if (node.exportKind !== "type" && specifier.exportKind !== "type")
-							add(node.source.value, exportNameOf(specifier.local))
+						if (node.exportKind !== "type" && specifier.exportKind !== "type") {
+							add(node.source.value, {
+								name: exportNameOf(specifier.local),
+								typeOnly: false
+							})
+						}
 					}
 				} else if (node.type === "ExportAllDeclaration") {
-					if (node.exportKind !== "type") add(node.source.value, "*")
+					if (node.exportKind !== "type")
+						add(node.source.value, { name: "*", typeOnly: false })
 				} else {
 					// e.g. `import("./schemas.ts")` or `require("./schemas.ts")`
 					const loaded = loadedSpecifierOf(node)
-					if (typeof loaded === "string") add(loaded, "*")
+					if (typeof loaded === "string")
+						add(loaded, { name: "*", typeOnly: false })
 				}
 				return true
 			})
@@ -9187,6 +9196,11 @@ const arktypeSpecifier =
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g
+type ArkImportBinding = {
+	name: string
+	typeOnly: boolean
+}
+
 // a `typeof` query's operand, but not one of a Type's own inferred types,
 // like `typeof User.infer`, which is data
 const typeofQuery =

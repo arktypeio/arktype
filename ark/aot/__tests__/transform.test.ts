@@ -1385,7 +1385,12 @@ export const T = type("string[]")`,
 			"/schemas.ts": `import { type } from "arktype"
 export const User = type({ name: "string" })
 export type User = typeof User.infer
-export const ROLES = ["admin", "member"] as const`
+export type Box<t> = { value: t }
+export const ROLES = ["admin", "member"] as const`,
+			"/schemaTypes.ts": `import { type } from "arktype"
+export const User = type({ name: "string" })
+export type User = typeof User.infer
+export type UserSchema = typeof User`
 		}
 		const precompiler = new Precompiler(memoryHost(files))
 		const importsArk = (source: string) =>
@@ -1396,16 +1401,31 @@ export const ROLES = ["admin", "member"] as const`
 export const nameOf = (user: User) => user.name`),
 			importsArk(`import { type User } from "./schemas.ts"
 export const nameOf = (user: User) => user.name`),
+			importsArk(`import { User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			importsArk(`import type { Box, User } from "./schemas.ts"
+export const valueOf = (box: Box<User>) => box.value.name`),
+			importsArk(`import type * as schemas from "./schemas.ts"
+export const nameOf = (user: schemas.User) => user.name`),
 			// as is a value that's no Type
 			importsArk(`import { ROLES } from "./schemas.ts"
 export const count = ROLES.length`),
 			// and an import nothing reads
 			importsArk(`import { User } from "./schemas.ts"`)
-		]).equals([false, false, false, false])
+		]).equals([false, false, false, false, false, false, false])
 		attest([
-			// a typeof query names the Type itself
+			// a typeof query names the Type itself, whether imported as a type or value
 			importsArk(`import type { User } from "./schemas.ts"
 export const nullable = (t: typeof User) => t.or("null")`),
+			importsArk(`import { User } from "./schemas.ts"
+export const nullable = (t: typeof User) => t.or("null")`),
+			// a type alias naming a Type itself still exposes a Type to its importers
+			importsArk(`import type { UserSchema } from "./schemaTypes.ts"
+export const nullable = (t: UserSchema) => t.or("null")`),
+			importsArk(`import { UserSchema } from "./schemaTypes.ts"
+export const nullable = (t: UserSchema) => t.or("null")`),
+			importsArk(`import type * as schemas from "./schemaTypes.ts"
+export const nullable = (t: schemas.UserSchema) => t.or("null")`),
 			importsArk(`import { User, ROLES } from "./schemas.ts"
 export const isUser = (data: unknown) => User.allows(data) && ROLES.length`),
 			importsArk(`import * as schemas from "./schemas.ts"
@@ -1413,7 +1433,7 @@ export const isUser = (data: unknown) => schemas.User.allows(data)`),
 			importsArk(`export { User } from "./schemas.ts"`),
 			importsArk(`export * from "./schemas.ts"`),
 			importsArk(`export const load = () => import("./schemas.ts")`)
-		]).equals([true, true, true, true, true, true])
+		]).equals([true, true, true, true, true, true, true, true, true, true])
 	})
 
 	it("keeps sites apart by scope config", () => {
