@@ -1633,7 +1633,7 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 		content: counter(section, upper-roman) / "";
 		position: absolute;
 		right: calc(100% + 18px);
-		bottom: 8px;
+		top: 0.62em;
 		font: 500 13px / 1 var(--serif);
 		letter-spacing: 0.08em;
 		color: var(--copper);
@@ -1721,6 +1721,57 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 	box-shadow: inset 0 0 0 1px
 		color-mix(in oklab, var(--copper) 16%, transparent);
 	color: var(--ink);
+}
+
+/* non-orphaning external link arrow: stays joined to the final word while gliding on hover */
+.folio .prose a[data-external]::after {
+	content: "\202f↗" / "";
+	display: inline;
+	position: relative;
+	top: 0;
+	left: 0;
+	margin-left: 0;
+	font-size: 0.8em;
+	transition:
+		top var(--t-micro) var(--ease-out),
+		left var(--t-micro) var(--ease-out);
+}
+
+.folio .prose a[data-external]:hover::after {
+	top: -1px;
+	left: 1px;
+	translate: none;
+}
+
+/* linked inline code chips: replace colliding double underline with a crisp sky hairline */
+.folio .prose a:has(> code:only-child) {
+	text-decoration: none;
+}
+
+.folio .prose a:has(> code:only-child) > code {
+	color: var(--sky);
+	background: color-mix(in oklab, var(--sky) 8%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sky) 28%, transparent);
+	transition:
+		color var(--t-micro),
+		background-color var(--t-micro),
+		box-shadow var(--t-micro);
+}
+
+.folio .prose a:has(> code:only-child):hover > code {
+	background: color-mix(in oklab, var(--sky) 14%, transparent);
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sky) 56%, transparent);
+}
+
+:root[data-theme="light"] .folio .prose a:has(> code:only-child) > code {
+	color: var(--sky);
+	background: color-mix(in oklab, var(--sky) 7%, var(--surface));
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sky) 24%, transparent);
+}
+
+:root[data-theme="light"] .folio .prose a:has(> code:only-child):hover > code {
+	background: color-mix(in oklab, var(--sky) 13%, var(--surface));
+	box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--sky) 50%, transparent);
 }
 
 /* refined thin copper scrollbars on wide code plates and reference tables */
@@ -2021,6 +2072,11 @@ html[data-theme="light"]:has(.folio) .skip:focus-visible {
 
 .folio .cb-plate .cb-head {
 	height: 32px;
+}
+
+/* back-to-back code/install plates sit as a cohesive pair */
+.folio .prose > .cb + .cb {
+	margin-top: 0.9rem;
 }
 
 /* a plate's caption, in ArkDark's cursive */
@@ -5167,5 +5223,10 @@ dialog.readers-key::backdrop {
 	.running-play:hover .running-play-arrow,
 	.folio .cb-try:hover .cb-try-arrow {
 		translate: none;
+	}
+
+	.folio .prose a[data-external]:hover::after {
+		top: 0;
+		left: 0;
 	}
 }
