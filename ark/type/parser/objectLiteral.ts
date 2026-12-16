@@ -22,6 +22,7 @@ import {
 	printable,
 	throwParseError,
 	type anyOrNever,
+	type array,
 	type Dict,
 	type ErrorMessage,
 	type ErrorType,
@@ -40,6 +41,10 @@ import {
 	type OptionalPropertyString,
 	type validateProperty
 } from "./property.ts"
+import {
+	maybeParseTupleExpression,
+	type TupleExpression
+} from "./tupleExpressions.ts"
 
 type MutableStructureSchema = mutable<NodeInput<"structure">, 2>
 
@@ -63,19 +68,16 @@ export const parseObjectLiteral = (
 		if (parsedKey.kind === "spread") {
 			if (!isEmptyObject(structure))
 				return throwParseError(nonLeadingSpreadError)
-			const operand = ctx.$.parseOwn(v, ctx)
-			// treat object domain as empty for spreading (useful for generic constraints)
-			if (operand.equals(intrinsic.object)) continue
-			if (
-				!operand.is("intersection") ||
-				// still error on attempts to spread proto nodes like ...Date
-				!operand.basis?.equals(intrinsic.object)
-			) {
-				return throwParseError(
-					writeInvalidSpreadTypeMessage(operand.expression)
-				)
-			}
-			spread = operand.structure
+			if (isArray(v)) {
+				const expression = maybeParseTupleExpression(v, ctx)
+				if (expression) spread = parseSpreadOperand(expression)
+				else {
+					for (const item of v) {
+						const next = parseSpreadOperand(ctx.$.parseOwn(item, ctx))
+						if (next) spread = spread ? spread.merge(next) : next
+					}
+				}
+			} else spread = parseSpreadOperand(ctx.$.parseOwn(v, ctx))
 			continue
 		}
 
@@ -183,6 +185,18 @@ export const parseObjectLiteral = (
 	return meta === undefined ? node : node.configure(meta)
 }
 
+const parseSpreadOperand = (operand: BaseRoot): Structure.Node | undefined => {
+	// treat object domain as empty for spreading (useful for generic constraints)
+	if (operand.equals(intrinsic.object)) return
+	if (
+		!operand.is("intersection") ||
+		// still error on attempts to spread proto nodes like ...Date
+		!operand.basis?.equals(intrinsic.object)
+	)
+		return throwParseError(writeInvalidSpreadTypeMessage(operand.expression))
+	return operand.structure
+}
+
 const objectDomains = new WeakMap<BaseScope, Domain.Node>()
 
 const objectDomainOf = ($: BaseScope): Domain.Node => {
@@ -214,7 +228,7 @@ export type inferObjectLiteral<def extends object, $, args> =
 		show<
 			objectIfEmpty<
 				merge<
-					inferDefinition<def["..."], $, args>,
+					inferSpread<def["..."], $, args>,
 					inferKeyedObjectLiteral<def, $, args>
 				>
 			>
@@ -224,6 +238,19 @@ export type inferObjectLiteral<def extends object, $, args> =
 	: // keyed only by "+" or "@", it's an object with no props, which {} isn't
 	[Exclude<keyof def, MetaKey>] extends [never] ? object
 	: show<inferKeyedObjectLiteral<def, $, args>>
+
+type inferSpread<def, $, args> =
+	[def] extends [anyOrNever] ? inferDefinition<def, $, args>
+	: def extends array ?
+		def extends TupleExpression ?
+			inferDefinition<def, $, args>
+		:	inferSpreadTuple<def, $, args>
+	:	inferDefinition<def, $, args>
+
+type inferSpreadTuple<defs extends array, $, args, acc = {}> =
+	defs extends readonly [infer head, ...infer tail] ?
+		inferSpreadTuple<tail, $, args, merge<acc, inferDefinition<head, $, args>>>
+	:	acc
 
 // a spread that leaves no props, like that of object or {}, is an object,
 // which {} isn't to TypeScript
