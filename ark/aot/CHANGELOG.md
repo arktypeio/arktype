@@ -1,8 +1,8 @@
 # @ark/aot
 
-## Unreleased
+## 3.0.11
 
-- Fixed `optimize: "size"` (`preset: "smallest"`) builds throwing `Cannot read properties of undefined (reading 'description')` on a discriminated union whose branch has a required key labeled or described (e.g. `type("number >= 0").label("X")`), a regression since 3.0.3.
+- Fixed `optimize: "size"` (`preset: "smallest"`) builds throwing `Cannot read properties of undefined (reading 'description')` on a discriminated union whose branch has a required key labeled or described (e.g. `type("number >= 0").label("X")`), a regression since 3.0.3 (#1851).
 
 ## 3.0.10
 
