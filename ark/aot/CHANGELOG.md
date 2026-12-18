@@ -1,5 +1,9 @@
 # @ark/aot
 
+## Unreleased
+
+- Fixed `optimize: "size"` (`preset: "smallest"`) builds throwing `Cannot read properties of undefined (reading 'description')` on a discriminated union whose branch has a required key labeled or described (e.g. `type("number >= 0").label("X")`), a regression since 3.0.3.
+
 ## 3.0.10
 
 - Fixed non-ECMA assets (e.g. images) imported in Rspack/Rsbuild builds being mutated by the precompiler plugin (#1841, #1832).

@@ -195,6 +195,13 @@ const behaviors: Record<string, string> = {
 		console.log(index, type("Date|RegExp")(1).issues[0].expected)
 		console.log(index, type({ o: "Date|RegExp" })({ o: 1 }).issues[0].expected)
 	`,
+	"checks a discriminated case's labeled required key": `
+		const Labeled = type({ type: "'a'", x: type("number >= 0").label("X") }, "|", { type: "'b'", y: "string" })
+		show(Labeled, { type: "a", x: 1 }, { type: "b", y: "" }, { type: "a", x: -1 }, { type: "a" }, { type: "b" }, { type: "c" })
+		show(type({ type: "'a'", x: type("number >= 0").label("X") }), { type: "a", x: -1 }, { type: "a" })
+		const Described = type({ type: "'a'", x: type("number >= 0").describe("an x") }).or({ type: "'b'", y: "string", z: "string | undefined", w: type.enumerated("m", "y") })
+		show(Described, { type: "a", x: 0 }, { type: "a", x: -1 }, { type: "a" }, { type: "b", y: "", z: undefined, w: "m" }, { type: "b", y: "", w: "q" })
+	`,
 	"holds each branch's first issue": `
 		const listing = (t: any, input: unknown) =>
 			console.log(index, JSON.stringify(t(input).issues.map((issue: any) => [issue.code, issue.path, issue.expected, issue.message, issue.errors.map((e: any) => [e.code, e.path, e.expected, e.message])])))
