@@ -1214,13 +1214,16 @@ const writeNonPlainSpec = (
 // a discriminated case's prop checks alone, which dObjK calls only on an
 // object, so the case needn't check it is one again. Its own function also
 // keeps its checks' feedback apart from other reads of its node, e.g. where
-// it is a union's branch too (parse discriminated 4.2 -> 2.8ns)
+// it is a union's branch too (parse discriminated 4.2 -> 2.8ns). A direct union
+// can hold a branch that is not direct, e.g. one with a required key labeled or
+// described so props must report it missing, which readDirectInit compiles
 const leanCaseOf = (
 	js: DirectCompiler,
 	branch: BaseRoot
 ): string | undefined => {
 	if (
 		!branch.is("intersection") ||
+		!isDirect(branch) ||
 		branch.tfs ||
 		saidByNode.has(branch) ||
 		(branch.inner.domain && branch.inner.domain.domain !== "object") ||
