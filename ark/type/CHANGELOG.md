@@ -1,5 +1,9 @@
 # arktype
 
+## 3.0.11
+
+- Lockstep release with `@ark/aot@3.0.11`, fixing `optimize: "size"` (`preset: "smallest"`) builds that threw on a discriminated union whose branch has a labeled or described required key (#1851).
+
 ## 3.0.10
 
 - Lockstep release with `@ark/aot@3.0.10`, shipping all eight Rspack/Rsbuild and `ark check` fixes from #1832 (#1841, #1842, #1848).
