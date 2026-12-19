@@ -204,7 +204,9 @@ const getCompletions = (
 		const entries =
 			TsgoServer.instance.project.languageService.getCompletionsAtPosition(
 				file.fileName,
-				position
+				position,
+				// Use the same checker that inferred the call's argument types.
+				{ includeSymbol: true }
 			)?.entries ?? []
 
 		completions[prefix] = entries
