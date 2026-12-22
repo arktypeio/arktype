@@ -534,7 +534,8 @@ const readingMembersByGlobal: Record<string, string[]> = Object.setPrototypeOf(
 			"isExtensible",
 			"getOwnPropertyNames"
 		],
-		Array: ["isArray"]
+		Array: ["isArray"],
+		Error: ["isError"]
 	},
 	null
 )
@@ -6893,6 +6894,14 @@ const isNullishLiteral = (node: Node, module: SourceModule): boolean => {
 	)
 }
 
+const nonFunctionTypeGuards: Record<string, string> = Object.setPrototypeOf(
+	{
+		Array: "isArray",
+		Error: "isError"
+	},
+	null
+)
+
 const testProvesNotFunction = (
 	node: Node,
 	expectTruthy: boolean,
@@ -6964,14 +6973,12 @@ const testProvesNotFunction = (
 		test.arguments.length >= 1
 	) {
 		const callee = unwrapChain(test.callee)
-		if (
-			callee.type === "MemberExpression" &&
-			memberNameOf(callee) === "isArray"
-		) {
+		if (callee.type === "MemberExpression") {
 			const obj = unwrapChain(callee.object)
 			if (
 				obj.type === "Identifier" &&
-				obj.name === "Array" &&
+				obj.name in nonFunctionTypeGuards &&
+				memberNameOf(callee) === nonFunctionTypeGuards[obj.name] &&
 				!module.scopes.byId.get(obj)?.binding &&
 				isBoundId(test.arguments[0], binding, module)
 			)
