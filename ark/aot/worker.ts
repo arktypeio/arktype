@@ -180,7 +180,10 @@ export const createSyncPrecompiler = (
 		}
 		const { port, state } = worker
 		port.postMessage(request)
-		Atomics.wait(state, 0, waiting)
+		// a wake-up is only a hint: the driver stores its answer and notifies in
+		// two steps, so a notify late from the previous request can wake this
+		// wait before this request's answer. Wait until the state changes.
+		while (Atomics.load(state, 0) === waiting) Atomics.wait(state, 0, waiting)
 		const answer = receiveMessageOnPort(port)?.message as
 			| PrecompileAnswer
 			| undefined
