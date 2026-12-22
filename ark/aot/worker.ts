@@ -243,6 +243,12 @@ const resolvingChannelOf = (
 	return { resolver: port2, resolved, close: () => port1.close() }
 }
 
+interface AsyncWorker {
+	worker: Worker
+	pending: PendingRequest[]
+	sent: number
+}
+
 export const createAsyncPrecompiler = (
 	data: Omit<
 		PrecompilerWorkerData,
@@ -253,19 +259,17 @@ export const createAsyncPrecompiler = (
 	resolve?: BundlerResolve
 ) => Promise<unknown>) => {
 	checkArktypeVersion()
-	const pending: PendingRequest[] = []
-	let worker: Worker | undefined
-	let sent = 0
+	let current: AsyncWorker | undefined
 	return (request, resolve) => {
-		if (!worker) {
+		if (!current) {
 			// one that never started stored nothing
 			if (request[0] === "close" || request[0] === "ended")
 				return Promise.resolve()
-			sent = 0
+			const pending: PendingRequest[] = []
 			const channel = resolvingChannelOf(pending)
-			let started: Worker
+			let worker: Worker
 			try {
-				started = new Worker(driverUrl, {
+				worker = new Worker(driverUrl, {
 					workerData: {
 						...data,
 						...(channel && {
@@ -281,32 +285,36 @@ export const createAsyncPrecompiler = (
 				channel?.close()
 				throw e
 			}
+			const active: AsyncWorker = { worker, pending, sent: 0 }
 			// it keeps the host's process alive only while a request is pending
-			started.on("message", (answer: PrecompileAnswer) => {
+			worker.on("message", (answer: PrecompileAnswer) => {
 				pending.shift()!.settle(answer)
-				if (!pending.length) started.unref()
+				if (!pending.length) worker.unref()
 			})
 			// a stopped worker fails what it was asked, and the next request restarts it
 			let error: unknown
-			started.on(
+			worker.on(
 				"error",
 				e => (error = outOfMemoryErrorOf(e, precompilerHeapLimitMb()))
 			)
-			started.on("exit", code => {
+			worker.on("exit", code => {
 				channel?.close()
-				if (worker === started) worker = undefined
+				if (current === active) current = undefined
 				error ??= new Error(
 					writeStoppedMessage(`exited with code ${code}`, "exits")
 				)
 				for (const { settle } of pending.splice(0)) settle({ error })
 			})
-			worker = started
+			current = active
 		}
-		worker.ref()
-		worker.postMessage(request)
+		const active = current
+		// detach before posting close so any request sent before exit starts a fresh worker
+		if (request[0] === "close") current = undefined
+		active.worker.ref()
+		active.worker.postMessage(request)
 		return new Promise((settled, failed) =>
-			pending.push({
-				index: sent++,
+			active.pending.push({
+				index: active.sent++,
 				settle: answer =>
 					"error" in answer ? failed(answer.error) : settled(answer.result),
 				resolve

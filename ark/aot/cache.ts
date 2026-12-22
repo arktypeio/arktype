@@ -33,8 +33,9 @@ export interface Snapshot {
 	asked: [importer: string, specifier: string, target: string | null][]
 	// the tsconfig whose paths each importer resolves through
 	tsconfigs: [importer: string, tsconfig: string | null][]
-	// each module a plugin ahead gave unlike its file, by what it gave, which
-	// its importers read in its place
+	// each module a plugin ahead gave unlike its file, or unlike what it gave
+	// before, by what it gave, which its importers read in its place. A module
+	// given again before the snapshot was written is read as given last
 	given: [id: string, given: string][]
 }
 
@@ -299,7 +300,13 @@ export const createSnapshotCheck = (
 					return false
 			}
 			asked.push(...snapshot.asked)
-			for (const [module, text] of snapshot.given) given[module] ??= text
+			// walked newest to oldest across parent links, so walk each snapshot in
+			// reverse too: a module given more than once before a snapshot flushes
+			// was read by later modules as its last given text
+			for (let i = snapshot.given.length - 1; i >= 0; i--) {
+				const [module, text] = snapshot.given[i]
+				given[module] ??= text
+			}
 			next = snapshot.parent
 		}
 		// last, as each question waits on the bundler's thread

@@ -330,6 +330,9 @@ const answerRequests = (
 			if (
 				kept?.source === source &&
 				kept.mappings === mappings &&
+				// else what it was given since, as one with a diagnostic is never
+				// kept, is what its importers read until it's precompiled again
+				(previous ?? given) === given &&
 				kept.viewKey === tracked.viewKey &&
 				kept.mtimes.every(([file, mtime]) => mtimeOf(file) === mtime) &&
 				precompiler.readCopiesOf(kept.packages, id)
@@ -351,10 +354,12 @@ const answerRequests = (
 				return cached.transformed
 			tracked.analyzed = true
 			// a plugin ahead may give it unlike its file, as one transpiling it as
-			// it loads does, which its importers then read
+			// it loads does, or unlike what it gave before, which its importers
+			// then read
 			if (
 				precompiles(precompiler, source, id) &&
-				(mappings !== undefined ||
+				((previous !== undefined && previous !== given) ||
+					mappings !== undefined ||
 					precompiler.graph.host.readFile(id) !== source)
 			)
 				tracked.unsnapshotted.given.push([id, given])
