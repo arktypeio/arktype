@@ -961,7 +961,7 @@ export const db = {} as Db`
 			).equals([])
 		})
 
-		it("narrows out Types where typeof or Array.isArray proves a value isn't a function", () => {
+		it("narrows out Types where typeof, Array.isArray or Error.isError proves a value isn't a function", () => {
 			attest(
 				unhinted(`import { type } from "arktype"
 export const T = type("string")
@@ -1008,11 +1008,24 @@ export const reassigned = (raw: unknown) => {
 		x = T
 		return x.label
 	}
+}
+export const isErrorMessage = (raw: unknown) =>
+	Error.isError(raw) ? raw.message : String(raw)
+export const earlyIsError = (raw: unknown) => {
+	if (!Error.isError(raw)) return ""
+	return raw.message
+}
+export const shadowedIsError = (raw: unknown) => {
+	const Error = { isError: (_: unknown) => true }
+	let out
+	if (Error.isError(raw)) out = raw.message
+	return out
 }`)
 			).snap([
 				"/main.ts:32:39  raw.label reads label, which a standalone validator lacks\n  `raw` is a parameter of stillFn, so it may be a Type, which the standalone runtime replaces with a validator",
 				"/main.ts:37:37  raw.label reads label, which a standalone validator lacks\n  `raw` is a parameter of notString, so it may be a Type, which the standalone runtime replaces with a validator",
-				"/main.ts:44:10  x.label reads label, which a standalone validator lacks\n  the build can't tell where `x` comes from, so it may be a Type, which the standalone runtime replaces with a validator"
+				"/main.ts:44:10  x.label reads label, which a standalone validator lacks\n  the build can't tell where `x` comes from, so it may be a Type, which the standalone runtime replaces with a validator",
+				"/main.ts:56:32  raw.message reads message, which a standalone validator lacks\n  `raw` is a parameter of shadowedIsError, so it may be a Type, which the standalone runtime replaces with a validator"
 			])
 		})
 
