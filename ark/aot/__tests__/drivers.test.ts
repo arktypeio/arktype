@@ -1553,6 +1553,31 @@ console.log(Value, note, load, await import("#shared/lazy"))
 			await send(["close"])
 		})
 
+		it("restarts the async worker when a request arrives after close before exit", async () => {
+			const dir = writeFixture({
+				"main.ts":
+					'import { type } from "arktype"\n\nexport const T = type("string")\n'
+			})
+			const main = join(dir, "main.ts")
+			const source = readFileSync(main, "utf8")
+			const send = createAsyncPrecompiler({
+				precompilerOptions: { cwd: dir, conditions }
+			})
+			const first = send(["transform", source, main])
+			const closed = send(["close"])
+			const secondClose = send(["close"])
+			const afterClose = send(["transform", source, main])
+			const [a, , , b] = (await Promise.all([
+				first,
+				closed,
+				secondClose,
+				afterClose
+			])) as [TransformedModule, unknown, unknown, TransformedModule]
+			attest(a.code).equals(b.code)
+			attest(b.code).satisfies(/^import/)
+			await send(["close"])
+		})
+
 		// what a worker answers for main.ts as a watch build asks, after each change
 		const watched = async (dir: string, changes: (() => void)[]) => {
 			const send = createAsyncPrecompiler({

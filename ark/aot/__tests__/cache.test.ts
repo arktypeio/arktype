@@ -233,6 +233,13 @@ const transpiledOf = (file: string, source: string): Given => {
 	]
 }
 
+// typed.ts as a plugin ahead gives it with a site the precompiler can't
+// write, whose answer is neither stored nor kept
+const typedWithDiagnostic = transpiledOf(
+	"typed.ts",
+	`${typed("string")}declare const dyn: string\nexport const Bad = type(dyn as any)\n`
+)
+
 const versionOf = (dir: string): string =>
 	JSON.parse(readFileSync(fromHere("..", "..", dir, "package.json"), "utf8"))
 		.version
@@ -625,6 +632,54 @@ contextualize(function (this: Mocha.Suite) {
 			const requests = [givenAs("string"), givenAs("number"), "main.ts"]
 			const answers = json(await transformedIn(dir, requests))
 			attest(answers).equals(json(await uncachedIn(dir, requests)))
+		})
+
+		it("misses once a module the build gave twice is given as it was first", async () => {
+			// a file unlike either, so each is recorded as given
+			const dir = writeFixture({
+				"main.ts": typedReader,
+				"typed.ts": typed("boolean")
+			})
+			const asNumber = await transformedIn(dir, [
+				typedWithDiagnostic,
+				transpiledOf("typed.ts", typed("number")),
+				"main.ts"
+			])
+			const requests = [typedWithDiagnostic, "main.ts"]
+			const asString = await transformedIn(dir, requests)
+			attest(json(asString[1]) === json(asNumber[2])).equals(false)
+			attest(json(asString)).equals(json(await uncachedIn(dir, requests)))
+		})
+
+		it("misses once a module the build gave back as its file is given as it was before", async () => {
+			const dir = writeFixture({
+				"main.ts": typedReader,
+				"typed.ts": typed("number")
+			})
+			const asFile = await transformedIn(dir, [
+				typedWithDiagnostic,
+				"typed.ts",
+				"main.ts"
+			])
+			const requests = [typedWithDiagnostic, "main.ts"]
+			const asString = await transformedIn(dir, requests)
+			attest(json(asString[1]) === json(asFile[2])).equals(false)
+			attest(json(asString)).equals(json(await uncachedIn(dir, requests)))
+		})
+
+		it("reads a module given back as its file after a diagnostic", async () => {
+			const dir = writeFixture({
+				"main.ts": typedReader,
+				"typed.ts": typed("number")
+			})
+			const [, , , main] = await uncachedIn(dir, [
+				"typed.ts",
+				typedWithDiagnostic,
+				"typed.ts",
+				"main.ts"
+			])
+			const [, direct] = await uncachedIn(dir, ["typed.ts", "main.ts"])
+			attest(json(main)).equals(json(direct))
 		})
 
 		it("stores no answer with a diagnostic", async () => {
