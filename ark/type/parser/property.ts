@@ -7,6 +7,7 @@ import type {
 import {
 	isArray,
 	type anyOrNever,
+	type array,
 	type ErrorMessage,
 	type ErrorType,
 	type typeToString
@@ -23,7 +24,7 @@ import type {
 } from "./objectLiteral.ts"
 import type { ParsedDefaultableProperty } from "./shift/operator/default.ts"
 import type { parseString } from "./string.ts"
-import { assertTupleArity } from "./tupleExpressions.ts"
+import { assertTupleArity, type TupleExpression } from "./tupleExpressions.ts"
 
 export type ParsedPropertyKind = "plain" | "optional" | "defaultable"
 
@@ -70,19 +71,7 @@ export type validateProperty<def, keyKind extends ParsedKeyKind, $, args> =
 		 * ```
 		 */
 		def
-	: keyKind extends "spread" ?
-		def extends validateInnerDefinition<def, $, args> ?
-			inferDefinition<def, $, args> extends infer operand ?
-				isSpreadOperand<operand> extends true ?
-					def
-				:	ErrorType<
-						writeInvalidSpreadTypeMessage<
-							// runtime has unknown where TypeScript has any
-							typeToString<unknown extends operand ? unknown : operand>
-						>
-					>
-			:	never
-		:	validateInnerDefinition<def, $, args>
+	: keyKind extends "spread" ? validateSpread<def, $, args>
 	: keyKind extends "undeclared" ? UndeclaredKeyBehavior
 	: keyKind extends "meta" ? TypeMeta.Collapsible
 	: // check to ensure we don't have an optional or defaultable value on
@@ -93,6 +82,31 @@ export type validateProperty<def, keyKind extends ParsedKeyKind, $, args> =
 		ErrorMessage<invalidDefaultableKeyKindMessage>
 	:	validateInnerDefinition<def, $, args>
 
+type validateSpread<def, $, args> =
+	def extends array ?
+		def extends TupleExpression ?
+			validateSpreadOperand<def, $, args>
+		:	{
+				[k in keyof def]: validateSpreadOperand<def[k], $, args>
+			}
+	:	validateSpreadOperand<def, $, args>
+
+type validateSpreadOperand<def, $, args> =
+	[def] extends [anyOrNever] ? def
+	: def extends validateInnerDefinition<def, $, args> ?
+		inferDefinition<def, $, args> extends infer operand ?
+			isSpreadOperand<operand> extends true ? def
+			: writeInvalidSpreadTypeMessage<
+				// runtime has unknown where TypeScript has any
+				typeToString<unknown extends operand ? unknown : operand>
+			> extends infer msg extends string ?
+				def extends array ?
+					readonly [ErrorMessage<msg>]
+				:	ErrorType<msg>
+			:	never
+		:	never
+	:	validateInnerDefinition<def, $, args>
+
 /**
  * One object type, as at runtime, where any is unknown, and where a union of
  * objects isn't spread, nor is a morph, which TypeScript would take for a
@@ -100,6 +114,7 @@ export type validateProperty<def, keyKind extends ParsedKeyKind, $, args> =
  */
 type isSpreadOperand<t> =
 	[t] extends [anyOrNever] ? false
+	: [t] extends [array] ? false
 	: [t] extends [object] ?
 		[Extract<t, InferredMorph>] extends [never] ?
 			isUnionOfDistinct<t> extends true ?
