@@ -110,7 +110,7 @@ Strings use TypeScript's operators. Write string literals in single quotes insid
 
 A regex with flags, like `/^a$/i`, must be a RegExp. Bounds bind tighter than `|`, so `"string <= 500 | null"` is a string of at most 500 characters, or null.
 
-Common keywords: `string.email`, `string.uuid`, `string.url`, `string.url.http`, `string.ip`, `string.semver`, `string.date.iso`, `string.date.iso.date`, `string.boolean`, `string.nonblank`, `string.alphanumeric`, `number.integer`, `number.safe`, `number.epoch`, and `object.json` for JSON data. The full list is at https://arktype.io/docs/keywords.md.
+Common keywords: `string.email`, `string.uuid`, `string.url`, `string.url.http`, `string.ip`, `string.semver`, `string.date.iso`, `string.date.iso.date`, `string.boolean`, `string.nonblank`, `string.alphanumeric`, `number.integer`, `number.safe`, `number.epoch`, and `json` for JSON data (`object.json` for only objects and arrays). The full list is at https://arktype.io/docs/keywords.md.
 
 ## From Zod
 
@@ -355,7 +355,7 @@ const types = scope({
 const post = types.Post({ title: "Hello", author: { name: "Ada" } })
 ```
 
-Don't wrap definitions inside a scope with `type()`. They're resolved within the scope, and `type()` would resolve them globally, so an alias there is `unresolvable`. For a `.narrow()` or a `.pipe()` inside a scope, write a tuple: `["Tag[]", ":", (tags, ctx) => ...]` or `["string", "=>", s => s.trim()]`. For JSON data, use the built-in `"string | number | boolean | null | object.json"` rather than a recursive type of your own. Define recursive Types once at module scope so they aren't recreated on each call. To infer every exported alias of a `Module` or `Scope` at once, use `Module.infer<typeof types>` / `Module.infer.In<typeof types>` or `Scope.infer<typeof $>` / `Scope.infer.In<typeof $>`. To restrict a scope's ambient keywords or opt out of ArkType's defaults for a DSL, pass `{ ambient: {} }`, a `Module` like `ark.export("string", "number")`, or a record of `Type`s/`Generic`s/`Module`s as the second argument to `scope()` or `type.module()`.
+Don't wrap definitions inside a scope with `type()`. They're resolved within the scope, and `type()` would resolve them globally, so an alias there is `unresolvable`. For a `.narrow()` or a `.pipe()` inside a scope, write a tuple: `["Tag[]", ":", (tags, ctx) => ...]` or `["string", "=>", s => s.trim()]`. For JSON data, use the built-in `json` rather than a recursive type of your own. Define recursive Types once at module scope so they aren't recreated on each call. To infer every exported alias of a `Module` or `Scope` at once, use `Module.infer<typeof types>` / `Module.infer.In<typeof types>` or `Scope.infer<typeof $>` / `Scope.infer.In<typeof $>`. To restrict a scope's ambient keywords or opt out of ArkType's defaults for a DSL, pass `{ ambient: {} }`, a `Module` like `ark.export("string", "number")`, or a record of `Type`s/`Generic`s/`Module`s as the second argument to `scope()` or `type.module()`.
 
 TypeScript can't write an inferred cycle in a `.d.ts`: `tsc` declares it as `any`, or fails with `TS5088`. In a package or project whose declarations are emitted, write them with `npx arktype declare` instead, which names each cycle for its alias and changes nothing at runtime. See https://arktype.io/docs/precompile/advanced.md.
 

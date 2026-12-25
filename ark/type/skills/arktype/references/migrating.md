@@ -198,7 +198,7 @@ Zod Mini spells most methods as functions, so `z.optional(z.string())` maps like
 | `z.enum(["a", "b"])`, `z.literal(["a", "b"])`                         | `"'a' \| 'b'"` or `type.enumerated("a", "b")`               |
 | `z.enum(values)`, `values` an `as const` array                        | `type.enumerated(...values)`                                |
 | `z.nativeEnum(E)`, `z.enum(E)`                                        | `type.valueOf(E)`                                           |
-| `z.json()`                                                            | `"string \| number \| boolean \| null \| object.json"`      |
+| `z.json()`                                                            | `"json"`                                                    |
 
 ### Strings
 
@@ -784,7 +784,7 @@ const types = scope({
 
 Inside a scope, `type()` can't see the scope's names, so write a refinement or a transform there as a tuple: `["Post[]", ":", (posts, ctx) => ...]` for a `.narrow()`, `["string", "=>", s => s.trim()]` for a `.pipe()`.
 
-Delete the hand-written TypeScript type that `z.lazy` needed; `typeof Category.infer` and `typeof types.Post.infer` replace it. Where the module's declarations are emitted, as for a published package or a TypeScript project reference, `tsc` can't write the cycle in a `.d.ts`, so emit them with [`ark declare`](https://arktype.io/docs/precompile/advanced#cyclic-types), or keep the type and [declare the Type with it](https://arktype.io/docs/scopes#cyclic-types), `type.declare<Category>().type({ ... })`. For JSON data, use the `object.json` keyword rather than a recursive type of your own: `z.json()` is `"string | number | boolean | null | object.json"`. Define recursive Types once at module scope so they aren't recreated on each call.
+Delete the hand-written TypeScript type that `z.lazy` needed; `typeof Category.infer` and `typeof types.Post.infer` replace it. Where the module's declarations are emitted, as for a published package or a TypeScript project reference, `tsc` can't write the cycle in a `.d.ts`, so emit them with [`ark declare`](https://arktype.io/docs/precompile/advanced#cyclic-types), or keep the type and [declare the Type with it](https://arktype.io/docs/scopes#cyclic-types), `type.declare<Category>().type({ ... })`. For JSON data, use the `json` keyword rather than a recursive type of your own, or `object.json` for only objects and arrays. Define recursive Types once at module scope so they aren't recreated on each call.
 
 ### Composing objects
 

@@ -1360,7 +1360,36 @@ try { configure({ numberAllowsNaN: true }) } catch (e) { console.log(e.message) 
 		])
 	})
 
-	it("object.json has no NaN or Infinity whatever number is configured to allow", async function () {
+	it("json and object.json are configured separately", async function () {
+		this?.timeout?.(30_000)
+		const { stdout } = await execFileAsync(
+			process.execPath,
+			[
+				"--conditions",
+				"ark-ts",
+				"--input-type=module",
+				"-e",
+				`import { configure } from "arktype/config"
+configure({ keywords: { json: "any JSON", "json.stringify": "writable" } })
+const { type } = await import("arktype")
+console.log(JSON.stringify([
+	type("json")(undefined).summary,
+	type("json.stringify")(undefined).summary,
+	type("object.json")(undefined).summary,
+	type("object.json.stringify")(undefined).summary
+]))`
+			],
+			{ cwd: fromHere(".."), encoding: "utf8" }
+		)
+		attest(JSON.parse(stdout)).snap([
+			"must be any JSON",
+			"must be writable",
+			"must be an object",
+			"must be an object"
+		])
+	})
+
+	it("json and object.json have no NaN or Infinity whatever number is configured to allow", async function () {
 		this?.timeout?.(30_000)
 		const { stdout } = await execFileAsync(
 			process.execPath,
@@ -1381,7 +1410,8 @@ console.log(JSON.stringify([
 	summaryOf(type("object.json"), { a: NaN }),
 	summaryOf(type("object.json"), [[-Infinity]]),
 	summaryOf(type("object.json"), { a: 1.5 }),
-	summaryOf(type("object.json.stringify"), { a: Infinity })
+	summaryOf(type("object.json.stringify"), { a: Infinity }),
+	summaryOf(type("json"), NaN)
 ]))`
 			],
 			{ cwd: fromHere(".."), encoding: "utf8" }
@@ -1391,7 +1421,8 @@ console.log(JSON.stringify([
 			"a must be a number",
 			"[0][0] must be a number",
 			"allowed",
-			"a must be a number"
+			"a must be a number",
+			"must be a number"
 		])
 	})
 
