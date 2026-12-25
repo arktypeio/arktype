@@ -49,7 +49,6 @@ export const foreignAliases = {
 	ipv6: "string.ip.v6",
 	"string.ipv4": "string.ip.v4",
 	"string.ipv6": "string.ip.v6",
-	json: "string.json",
 	base64: "string.base64",
 	hex: "string.hex",
 	regex: "RegExp",

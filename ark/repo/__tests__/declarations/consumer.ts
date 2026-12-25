@@ -170,6 +170,7 @@ export const kwStringUpper = keywords.string.upper
 export const kwNumber = keywords.number
 export const kwObject = keywords.object
 export const kwObjectJson = keywords.object.json
+export const kwJson = keywords.json
 export const kwUnknown = keywords.unknown
 export const kwArray = keywords.Array
 export const kwArrayIndex = type.arrayIndex

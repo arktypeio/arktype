@@ -754,4 +754,11 @@ pair[1] must be a Date`)
 		const date = Iso.assert(raw)
 		attest(Iso.encode(date)).equals(raw)
 	})
+
+	it("encodes json.stringify by parsing, primitives included", () => {
+		const T = type("json.stringify")
+		for (const data of ["5", 5, null, [1, { a: false }]])
+			attest(T.encode(T.assert(data))).equals(data)
+		attest(T.encode("{")?.toString()).snap("must be a JSON string")
+	})
 })

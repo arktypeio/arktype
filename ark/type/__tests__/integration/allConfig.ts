@@ -131,6 +131,9 @@ configure({
 		"object.json.stringify": {
 			description: "configured"
 		},
+		"json.stringify": {
+			description: "configured"
+		},
 		"string.alpha": {
 			description: "configured"
 		},

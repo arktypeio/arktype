@@ -11,6 +11,7 @@ import {
 	cached,
 	Hkt,
 	throwParseError,
+	type Json,
 	type JsonStructure,
 	type Key,
 	type omit,
@@ -112,6 +113,31 @@ export declare namespace json {
 	export type submodule = Submodule<json$>
 
 	export type $ = json$
+}
+
+export const jsonData: Module<jsonData.$> = keywordModule(
+	{
+		root: () => intrinsic.jsonData,
+		stringify: () =>
+			node("morph", {
+				morphs: [intrinsic.jsonData, stringifyJson],
+				declaredOut: intrinsic.string
+			})
+	},
+	{
+		name: "json"
+	}
+) as never
+
+type jsonData$ = {
+	root: Json
+	stringify: (In: Json) => To<string>
+}
+
+export declare namespace jsonData {
+	export type submodule = Submodule<jsonData$>
+
+	export type $ = jsonData$
 }
 
 export const object: Module<object.$> = keywordModule(

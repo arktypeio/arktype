@@ -344,6 +344,7 @@ export const keywords = [
 	"string.normalize.NFC",
 	"unknown.any",
 	"object.json",
+	"json",
 	"Array.readonly",
 	"Array.index",
 	"FormData.value",

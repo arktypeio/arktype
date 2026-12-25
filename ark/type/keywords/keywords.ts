@@ -40,6 +40,7 @@ import { number } from "./number.ts"
 import { deferDefinition, deferredRecord } from "../deferred.ts"
 import { string } from "./string.ts"
 import {
+	jsonData,
 	object,
 	tsGenericDefinitions,
 	tsKeywordDefinitions,
@@ -64,6 +65,7 @@ export declare namespace Ark {
 		string: string.submodule
 		number: number.submodule
 		object: object.submodule
+		json: jsonData.submodule
 		unknown: unknown.submodule
 	}
 
@@ -92,6 +94,7 @@ export const ark: Scope<Ark> = new InternalScope(
 		string,
 		number,
 		object,
+		json: jsonData,
 		unknown
 	},
 	{ prereducedAliases: true, name: "ark" },
