@@ -1,16 +1,20 @@
 import {
 	$ark,
+	ArkErrors,
 	asLabeled,
 	asTemplated,
+	BaseNode,
 	BaseRoot,
 	constraintInputOf,
 	hasArkKind,
 	foreignTypesByMorph,
 	inProgress,
 	isCustomIssue,
+	isNodeKind,
 	writeForeignArkMessage,
 	type ArkError,
 	type BaseParseContext,
+	type NodeKind,
 	type Traversal,
 	type BaseScope,
 	type StandardSchemaV1
@@ -139,7 +143,7 @@ export const parseObject = (def: object, ctx: BaseParseContext): BaseRoot => {
 						ctx.$.node("pattern", constraintInputOf("pattern", def as RegExp))
 					]
 				},
-				$ark.patterns ? undefined : { reduced: true }
+				{ reduced: true }
 			)
 		case "Function": {
 			if (hasArkKind(def, "root")) {
@@ -187,9 +191,190 @@ const isThenable = (result: unknown): result is PromiseLike<unknown> =>
 	typeof result.then === "function"
 
 const parseForeignRoot = (def: object, ctx: BaseParseContext): BaseRoot =>
-	isStandardSchema(def) ?
+	composeForeignRoot(def, ctx) ??
+	(isStandardSchema(def) ?
 		parseStandardSchema(def as never, ctx, true)
-	:	throwParseError(writeForeignArkMessage("This Type"))
+	:	throwParseError(writeForeignArkMessage("This Type")))
+
+// a Type from another copy of arktype 3, like a duplicate install of the
+// same version, is rebuilt as a node of this copy from its kind, inner and
+// meta, so its meta, expression and .extends() survive composition instead
+// of being lost to a morph that only validates. Its ~standard._c, which
+// only a 3 Type answers, tells it from a 2.x Type, whose nodes this copy
+// can't read and which still validates through its Standard Schema below.
+// Anything that can't be rebuilt faithfully, like a cyclic Type holding an
+// alias into its own scope, falls back to that morph too: the rebuilt node
+// is only kept where its expression and json match the foreign Type's
+interface ForeignNode {
+	kind: unknown
+	inner: unknown
+	meta: unknown
+}
+
+interface ForeignRoot extends ForeignNode {
+	expression: unknown
+	json: unknown
+	"~standard"?: { vendor?: unknown; _c?: unknown }
+}
+
+const composeForeignRoot = (
+	def: object,
+	ctx: BaseParseContext
+): BaseRoot | undefined => {
+	try {
+		const foreign = def as ForeignRoot
+		const standard = foreign["~standard"]
+		if (
+			standard?.vendor !== "arktype" ||
+			typeof standard._c !== "function" ||
+			typeof foreign.expression !== "string" ||
+			!/^(domain|proto|unit|union|morph|intersection)$/.test(
+				foreign.kind as string
+			)
+		)
+			return
+		const candidate = convertForeignNode(foreign, ctx.$, new Map(), new Set())
+		if (
+			candidate.expression === foreign.expression &&
+			isForeignJsonEqual(candidate.json, foreign.json)
+		)
+			return candidate as BaseRoot
+	} catch {
+		// a foreign node this copy can't rebuild validates as a morph instead
+	}
+}
+
+const isForeignRecord = (value: unknown): value is Dict =>
+	typeof value === "object" && value !== null && !isArray(value)
+
+const isForeignNode = (value: unknown): value is ForeignNode =>
+	(typeof value === "object" || typeof value === "function") &&
+	value !== null &&
+	(hasArkKind(value, "root") || hasArkKind(value, "constraint"))
+
+const convertForeignNode = (
+	node: ForeignNode,
+	$: BaseScope,
+	memo: Map<object, BaseNode>,
+	visiting: Set<object>
+): BaseNode => {
+	if (isInstanceOf(node as object, BaseNode)) return node as BaseNode
+	const converted = memo.get(node as object)
+	if (converted) return converted
+	if (
+		visiting.has(node as object) ||
+		!isNodeKind(node.kind) ||
+		node.kind === "alias" ||
+		!isForeignRecord(node.inner) ||
+		(node.meta !== undefined && !isForeignRecord(node.meta))
+	)
+		throwError("a foreign node that can't be composed")
+	visiting.add(node as object)
+	const inner: Record<string, unknown> = {}
+	for (const [k, v] of Object.entries(node.inner))
+		inner[k] = convertForeignValue(k, v, $, memo, visiting)
+	visiting.delete(node as object)
+	if (isForeignRecord(node.meta) && Object.keys(node.meta).length)
+		inner.meta = { ...node.meta }
+	const result = $.node(node.kind as NodeKind, inner as never)
+	memo.set(node as object, result)
+	return result
+}
+
+// a morph function from another copy can fail by returning that copy's
+// ArkErrors, like one piping to a Type of its own, which this copy's
+// instanceof checks can't tell from a value. Wrapping it forwards those
+// errors onto this copy's traversal instead, as its Standard Schema would
+const wrapForeignMorph = (morph: Fn): Fn => {
+	const wrapped = (In: unknown, ctx: Traversal, says?: unknown): unknown => {
+		const result = morph(In, ctx, says)
+		if (
+			!ctx ||
+			result instanceof ArkErrors ||
+			!hasArkKind(result, "errors") ||
+			!isArray((result as { issues?: unknown }).issues)
+		)
+			return result
+		const issues = (result as { issues: readonly unknown[] })
+			.issues as (ArkWrittenIssue & { message?: unknown; path?: unknown })[]
+		if (issues.some(issue => typeof issue.message !== "string")) return result
+		if (!issues.length)
+			return ctx.error({ expected: "valid", message: "is invalid" })
+		let firstError: ArkError | undefined
+		for (const issue of issues) {
+			const relativePath =
+				isArray(issue.path) ?
+					issue.path.map(k =>
+						typeof k === "object" && k !== null ?
+							(k as { key: PropertyKey }).key
+						:	(k as PropertyKey)
+					)
+				:	[]
+			const error = ctx.error({
+				message: issue.message as string,
+				relativePath
+			})
+			firstError ??= error
+			if (typeof issue._n === "string") asLabeled(error, issue._n)
+			else if (issue._c === undefined && !isCustomIssue(issue as never)) {
+				asTemplated(
+					error,
+					issue._m ? issue._m.call(issue, ctx.path)._l
+					: ctx.path.length === 0 ? issue._l
+					: undefined
+				)
+			}
+		}
+		return firstError
+	}
+	// its name is what its json references it by, so the rebuilt node's
+	// json still matches the foreign Type's
+	Object.defineProperty(wrapped, "name", { value: morph.name })
+	return wrapped
+}
+
+const convertForeignValue = (
+	k: string,
+	v: unknown,
+	$: BaseScope,
+	memo: Map<object, BaseNode>,
+	visiting: Set<object>
+): unknown =>
+	isForeignNode(v) ? convertForeignNode(v, $, memo, visiting)
+	: k === "inverse" && typeof v === "function" ? wrapForeignMorph(v as Fn)
+	: !isArray(v) ? v
+	: v.map(e =>
+			// a defaultable element pairs its node with its default value
+			k === "defaultables" && isArray(e) ?
+				[
+					isForeignNode(e[0]) ?
+						convertForeignNode(e[0], $, memo, visiting)
+					:	e[0],
+					e[1]
+				]
+			: isForeignNode(e) ? convertForeignNode(e, $, memo, visiting)
+			: k === "morphs" && typeof e === "function" ? wrapForeignMorph(e as Fn)
+			: e
+		)
+
+// a reference in a foreign Type's json names its own copy's registry, like
+// "$ark2.fn", where this copy's is "$ark.fn$1" for the same function, so
+// references compare by the name they were given, without either copy's
+// registry or count
+const foreignJsonRef = (value: string): string =>
+	value.startsWith("$ark") ?
+		value.replace(/^\$ark\d*\./, "$ark.").replace(/\$\d+$/, "")
+	:	value
+
+const isForeignJsonEqual = (l: unknown, r: unknown): boolean =>
+	typeof l === "string" && typeof r === "string" ?
+		foreignJsonRef(l) === foreignJsonRef(r)
+	: isArray(l) && isArray(r) ?
+		l.length === r.length && l.every((v, i) => isForeignJsonEqual(v, r[i]))
+	: isForeignRecord(l) && isForeignRecord(r) ?
+		Object.keys(l).length === Object.keys(r).length &&
+		Object.keys(l).every(k => hasOwn(r, k) && isForeignJsonEqual(l[k], r[k]))
+	:	l === r
 
 type StandardMorph = (v: unknown, ctx: Traversal) => unknown
 
