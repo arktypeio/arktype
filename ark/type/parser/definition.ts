@@ -1,5 +1,6 @@
 import {
 	$ark,
+	ArkErrors,
 	asLabeled,
 	asTemplated,
 	BaseNode,
@@ -142,7 +143,7 @@ export const parseObject = (def: object, ctx: BaseParseContext): BaseRoot => {
 						ctx.$.node("pattern", constraintInputOf("pattern", def as RegExp))
 					]
 				},
-				$ark.patterns ? undefined : { reduced: true }
+				{ reduced: true }
 			)
 		case "Function": {
 			if (hasArkKind(def, "root")) {
@@ -280,6 +281,58 @@ const convertForeignNode = (
 	return result
 }
 
+// a morph function from another copy can fail by returning that copy's
+// ArkErrors, like one piping to a Type of its own, which this copy's
+// instanceof checks can't tell from a value. Wrapping it forwards those
+// errors onto this copy's traversal instead, as its Standard Schema would
+const wrapForeignMorph = (morph: Fn): Fn => {
+	const wrapped = (In: unknown, ctx: Traversal, says?: unknown): unknown => {
+		const result = morph(In, ctx, says)
+		if (
+			!ctx ||
+			result instanceof ArkErrors ||
+			!hasArkKind(result, "errors") ||
+			!isArray((result as { issues?: unknown }).issues)
+		)
+			return result
+		const issues = (result as { issues: readonly unknown[] })
+			.issues as (ArkWrittenIssue & { message?: unknown; path?: unknown })[]
+		if (issues.some(issue => typeof issue.message !== "string")) return result
+		if (!issues.length)
+			return ctx.error({ expected: "valid", message: "is invalid" })
+		let firstError: ArkError | undefined
+		for (const issue of issues) {
+			const relativePath =
+				isArray(issue.path) ?
+					issue.path.map(k =>
+						typeof k === "object" && k !== null ?
+							(k as { key: PropertyKey }).key
+						:	(k as PropertyKey)
+					)
+				:	[]
+			const error = ctx.error({
+				message: issue.message as string,
+				relativePath
+			})
+			firstError ??= error
+			if (typeof issue._n === "string") asLabeled(error, issue._n)
+			else if (issue._c === undefined && !isCustomIssue(issue as never)) {
+				asTemplated(
+					error,
+					issue._m ? issue._m.call(issue, ctx.path)._l
+					: ctx.path.length === 0 ? issue._l
+					: undefined
+				)
+			}
+		}
+		return firstError
+	}
+	// its name is what its json references it by, so the rebuilt node's
+	// json still matches the foreign Type's
+	Object.defineProperty(wrapped, "name", { value: morph.name })
+	return wrapped
+}
+
 const convertForeignValue = (
 	k: string,
 	v: unknown,
@@ -288,6 +341,7 @@ const convertForeignValue = (
 	visiting: Set<object>
 ): unknown =>
 	isForeignNode(v) ? convertForeignNode(v, $, memo, visiting)
+	: k === "inverse" && typeof v === "function" ? wrapForeignMorph(v as Fn)
 	: !isArray(v) ? v
 	: v.map(e =>
 			// a defaultable element pairs its node with its default value
@@ -299,6 +353,7 @@ const convertForeignValue = (
 					e[1]
 				]
 			: isForeignNode(e) ? convertForeignNode(e, $, memo, visiting)
+			: k === "morphs" && typeof e === "function" ? wrapForeignMorph(e as Fn)
 			: e
 		)
 
