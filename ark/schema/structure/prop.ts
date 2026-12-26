@@ -1,16 +1,13 @@
 import { printable, type Key } from "@ark/util"
 import { BaseConstraint } from "../constraint.ts"
 import type { nodeOfKind } from "../kinds.ts"
-import {
-	flatRefsAt,
-	type BaseNode,
-	type DeepNodeTransformation,
-	type DeepNodeTransformContext
-} from "../node.ts"
+import { flatRefsAt, type KeyOrKeyNode } from "../node.ts"
+import type { VariadicAllowsInfo } from "../roots/intersection.ts"
 import type { BaseRoot } from "../roots/root.ts"
 import {
 	compileSerializedValue,
 	isDecidedByAllows,
+	isSingleReadCond,
 	type NodeCompiler
 } from "../shared/compile.ts"
 import type { RootKind } from "../shared/implement.ts"
@@ -22,6 +19,7 @@ import {
 } from "../shared/traversal.ts"
 import type { Optional } from "./optional.ts"
 import type { Required } from "./required.ts"
+import { compileVariadicAllowsLoop } from "./sequence.ts"
 
 export declare namespace Prop {
 	export type Kind = "required" | "optional"
@@ -74,14 +72,8 @@ export abstract class BaseProp<
 		this.c.flatMorphs = []
 	}
 
-	protected override _tf(
-		mapper: DeepNodeTransformation,
-		ctx: DeepNodeTransformContext
-	): BaseNode | null {
-		ctx.path.push(this.key)
-		const result = super._tf(mapper, ctx)
-		ctx.path.pop()
-		return result
+	protected override get foldPathKey(): KeyOrKeyNode {
+		return this.key
 	}
 
 	override sameInner(r: BaseProp): boolean | undefined {
@@ -157,13 +149,10 @@ export abstract class BaseProp<
 		js.return(true)
 	}
 
-	jsExpression(js: NodeCompiler): string | undefined {
-		const key = js.serialize(this.key)
-		const value = `data${js.prop(this.key)}`
-		// a value no branch of which allows undefined fails a missing key too
-		if (
+	/** whether a required property's value rejects undefined in Allows without an explicit `key in data` check */
+	get allowsWithoutKeyIn(): boolean {
+		return (
 			this.is("required") &&
-			(js.trav === "Allows" || (!this.value.tfs && !this.value.entersAlias)) &&
 			this.value.branches.every(branch => {
 				// Allows checks a morph's input
 				const input = branch.is("morph") ? branch.head : branch
@@ -172,18 +161,40 @@ export abstract class BaseProp<
 					!!basis?.isBasis() && !(basis.is("unit") && basis.unit === undefined)
 				)
 			})
+		)
+	}
+
+	jsExpression(js: NodeCompiler): string | undefined {
+		const key = js.serialize(this.key)
+		const value = `data${js.prop(this.key)}`
+		// a value no branch of which allows undefined fails a missing key too
+		if (
+			this.allowsWithoutKeyIn &&
+			(js.trav === "Allows" || (!this.value.tfs && !this.value.entersAlias))
 		) {
 			if (js.trav === "Apply") {
+				const enumHolds = js.requiredEnumHolds?.(this, key)
+				if (enumHolds !== undefined) return enumHolds
 				// a value a condition decides is checked by it before it's applied,
 				// a union by its branches
 				const condition =
 					isDecidedByAllows(this.value) && this.value.jsCond?.(js, value)
 				const site = condition && js.failingSiteOf?.(this)
 				const fails =
-					this.value.isBasis() ? `!${js.error(this, key)}`
-					: site ? `!${js.failsSite(site, "data", key)}`
-					: `!${js.failsIn(`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`)}`
-				return condition ? `${condition} || ${fails}` : fails
+					this.value.isBasis() ? `!${js.error(this, key, "data", value)}`
+					: site ? `!${js.failsSite(site, "data", key, value)}`
+					: js.passesIn(
+							`${(condition && js.failingApplyOf?.(this.value)) || js.traversal(this.value, "Apply")}, data, ${js.applied(key, value, js.site(this))}`,
+							{
+								checked: !!condition,
+								allows:
+									condition || this.value.allowsCtx ?
+										undefined
+									:	js.allows(this.value, value)
+							}
+						)
+				if (condition) return `${condition} || ${fails}`
+				return fails
 			}
 			// a value whose predicates read ctx is checked at its key's path
 			if (this.value.allowsCtx && this.value.checksCtx) return
@@ -194,12 +205,212 @@ export abstract class BaseProp<
 		const fails = js.keyFails(key, value, this.value)
 		if (fails === undefined) return
 		return (
-			this.is("optional") ? `!(${key} in data) || !(${fails})`
+			this.is("optional") ? js.optionalKeyHolds(key, fails)
 			: js.trav === "Apply" ?
-				`${key} in data ? !(${fails}) : !${js.error(this, key)}`
+				js.requiredKeyHolds(key, fails, js.error(this, key))
 			:	`${key} in data && !(${fails})`
 		)
 	}
+}
+
+export type PropsAllowsSpec = {
+	js: NodeCompiler
+	props: readonly Prop.Node[]
+	read?: Prop.Node | undefined
+	initialConds?: readonly string[] | undefined
+	onBreak: () => unknown
+	onReturnFail: () => unknown
+}
+
+const argSlot = "\0@ark_v@\0"
+
+const bindArgRead = (
+	cond: string,
+	varName: string,
+	rawExpr: string
+): string => {
+	const idx = cond.indexOf(argSlot)
+	if (idx === -1) return cond
+	const after = cond
+		.slice(idx + argSlot.length)
+		.split(argSlot)
+		.join(varName)
+	return `${cond.slice(0, idx)}(${varName} = ${rawExpr})${after}`
+}
+
+type PropAllowsStep = {
+	prop: Prop.Node
+	isRead: boolean
+	rawExpr: string
+	variadicSpec?: VariadicAllowsInfo | undefined
+	singleCond?: string | undefined
+	inlineCond?: string | undefined
+}
+
+/**
+ * emits optimized Allows checks for props in speed builds, returning any trailing
+ * un-flushed conjunction expressions to combine with subsequent checks or `return true`
+ */
+export const compilePropsAllows = ({
+	js,
+	props,
+	read,
+	initialConds = [],
+	onBreak,
+	onReturnFail
+}: PropsAllowsSpec): string[] => {
+	const inlineCondOf = (val: BaseRoot, arg: string): string | undefined =>
+		val.jsAllowsCond?.(js, arg) ?? val.jsCond?.(js, arg)
+	let needsV = false
+	let needsA = false
+	const steps: PropAllowsStep[] = props.map(prop => {
+		const isRead = prop === read
+		const rawExpr = isRead ? "_r" : `data${js.prop(prop.key)}`
+		const val = prop.value
+		const variadicSpec =
+			val.is("intersection") ? val.inlinableVariadicAllows : undefined
+		if (variadicSpec) {
+			if (!isRead) needsA = true
+			return { prop, isRead, rawExpr, variadicSpec }
+		}
+		if (val.allowsCtx && val.checksCtx) return { prop, isRead, rawExpr }
+		if (isRead) {
+			return {
+				prop,
+				isRead,
+				rawExpr,
+				inlineCond: inlineCondOf(val, "_r")
+			}
+		}
+		if (
+			val.jsCond &&
+			isSingleReadCond(val) &&
+			!val.jsAllowsCond?.(js, argSlot)
+		) {
+			return {
+				prop,
+				isRead,
+				rawExpr,
+				singleCond: val.jsCond(js, rawExpr)
+			}
+		}
+		const inlineCond = inlineCondOf(val, argSlot)
+		if (inlineCond !== undefined && inlineCond.includes(argSlot)) needsV = true
+		return { prop, isRead, rawExpr, inlineCond }
+	})
+	const decls = [...(needsV ? ["_v"] : []), ...(needsA ? ["_a"] : [])]
+	if (decls.length) js.line(`var ${decls.join(", ")}`)
+
+	const conds = [...initialConds]
+	const flushConds = () => {
+		if (!conds.length) return
+		js.if(`!(${conds.join(" && ")})`, () => (onBreak(), js))
+		conds.length = 0
+	}
+	const emitStatementsFor = ({
+		prop,
+		isRead,
+		rawExpr,
+		variadicSpec,
+		singleCond,
+		inlineCond
+	}: PropAllowsStep) => {
+		const val = prop.value
+		if (variadicSpec) {
+			const arrExpr = isRead ? rawExpr : "_a"
+			if (!isRead) js.set("_a", rawExpr)
+			compileVariadicAllowsLoop({
+				js,
+				arrExpr,
+				preConds: variadicSpec.preConds,
+				variadic: variadicSpec.variadic,
+				onArrFail: onBreak,
+				onElemFail: onReturnFail
+			})
+			return
+		}
+		if (val.allowsCtx && val.checksCtx) {
+			js.if(`!${js.inv(prop)}`, () => (onBreak(), js))
+			return
+		}
+		if (singleCond !== undefined) {
+			js.if(`!(${singleCond})`, () => (onBreak(), js))
+			return
+		}
+		if (inlineCond !== undefined) {
+			const bound = isRead ? inlineCond : bindArgRead(inlineCond, "_v", rawExpr)
+			js.if(`!(${bound})`, () => (onBreak(), js))
+			return
+		}
+		js.if(
+			`!${js.inv(val, { arg: rawExpr, kind: "Allows" })}`,
+			() => (onBreak(), js)
+		)
+	}
+	for (const step of steps) {
+		const { prop, isRead, rawExpr, variadicSpec, singleCond, inlineCond } = step
+		const val = prop.value
+		if (prop.allowsWithoutKeyIn) {
+			if (variadicSpec) {
+				if (!isRead && !variadicSpec.preConds.length) {
+					conds.push(`Array.isArray(_a = ${rawExpr})`)
+					flushConds()
+					compileVariadicAllowsLoop({
+						js,
+						arrExpr: "_a",
+						preConds: variadicSpec.preConds,
+						variadic: variadicSpec.variadic,
+						onArrFail: onBreak,
+						onElemFail: onReturnFail,
+						skipIsArray: true
+					})
+				} else {
+					flushConds()
+					emitStatementsFor(step)
+				}
+				continue
+			}
+			if (val.allowsCtx && val.checksCtx) {
+				conds.push(`(${js.inv(prop)})`)
+				continue
+			}
+			if (isRead) {
+				conds.push(
+					`(${inlineCond ?? js.inv(val, { arg: "_r", kind: "Allows" })})`
+				)
+				continue
+			}
+			if (singleCond !== undefined) {
+				conds.push(`(${singleCond})`)
+				continue
+			}
+			if (inlineCond !== undefined) {
+				conds.push(`(${bindArgRead(inlineCond, "_v", rawExpr)})`)
+				continue
+			}
+			conds.push(`(${js.inv(val, { arg: rawExpr, kind: "Allows" })})`)
+			continue
+		}
+		if (!isRead && val.allowsCtx && val.checksCtx) {
+			conds.push(`(${js.inv(prop)})`)
+			continue
+		}
+		if (!isRead && prop.is("optional") && singleCond !== undefined) {
+			const key = js.serialize(prop.key)
+			conds.push(`(!(${key} in data) || (${singleCond}))`)
+			continue
+		}
+		flushConds()
+		const key = js.serialize(prop.key)
+		if (prop.is("required")) {
+			js.if(`!(${key} in data)`, () => (onBreak(), js))
+			emitStatementsFor(step)
+		} else {
+			const present = () => (emitStatementsFor(step), js)
+			js.if(`${key} in data`, present)
+		}
+	}
+	return conds
 }
 
 const formatPropKey = (key: string): string =>

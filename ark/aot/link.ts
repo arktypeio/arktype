@@ -1,8 +1,17 @@
+import { cellPrefix } from "arktype/internal/standalone.ts"
 import { hashOf } from "arktype/util"
 import MagicString, { type SourceMap } from "magic-string"
-import type { MemberExpression, Node, Span } from "oxc-parser"
+import type {
+	ArrowFunctionExpression,
+	CallExpression,
+	Function,
+	MemberExpression,
+	Node,
+	Span
+} from "oxc-parser"
+import { mapToSource } from "./host.ts"
 import { SourceModule } from "./module.ts"
-import { writeImportsAhead } from "./output.ts"
+import { typeDeclarationsNamed, writeImportsAhead } from "./output.ts"
 import {
 	exportNameOf,
 	isWriteTarget,
@@ -83,7 +92,23 @@ export const linkBundle = (
 		declaresEach: isOneChunk && !sharesChecks
 	})
 	codes = linker.codes()
-	const one = isOneChunk ? oneModuleOf(codes, linker.siteTexts()) : undefined
+	// Each cell stays its own module, as a flat bundle's does: a module another
+	// plugin rewrote is written apart from the link, so it sets the cell it
+	// imports, which must be the one the module of units reads
+	const cells = Object.fromEntries(
+		Object.entries(codes).filter(([specifier]) =>
+			specifier.startsWith(cellPrefix)
+		)
+	)
+	const one =
+		isOneChunk ?
+			oneModuleOf(
+				Object.fromEntries(
+					Object.entries(codes).filter(([specifier]) => !(specifier in cells))
+				),
+				linker.siteTexts()
+			)
+		:	undefined
 	const shared =
 		sharesUnits && !one ? sharedModulesOf(codes, linker.siteTexts()) : undefined
 	if (shared) codes = shared.codes
@@ -116,7 +141,7 @@ export const linkBundle = (
 		modules: {},
 		unexposed: linker.unexposed
 	}
-	if (one) codes = { [one.specifier]: one.code }
+	if (one) codes = { ...cells, [one.specifier]: one.code }
 	for (const specifier in codes) {
 		linked.modules[renamed[specifier] ?? specifier] = withRenamed(
 			codes[specifier],
@@ -124,6 +149,7 @@ export const linkBundle = (
 		)
 	}
 	for (const [id, site] of linker.sites(renamed)) linked.sites[id] = site
+	if (one) optimizeOneFailsIn(one.specifier, linked)
 	return linked
 }
 
@@ -160,25 +186,18 @@ const oneModuleOf = (
 	const declarations = declarationsOf(codes, true)
 	if (!declarations) return
 	const { declared, imported, statements } = declarations
-	const order: string[] = []
-	const states = new Map<string, "visiting" | "done">()
-	// each declaration after what it reads eagerly
-	const visit = (name: string): "done" | "cycle" | undefined => {
-		const declaration = declared.get(name)
-		if (!declaration) return imported.has(name) ? "done" : undefined
-		const state = states.get(name)
-		if (state) return state === "done" ? "done" : "cycle"
-		states.set(name, "visiting")
-		for (const [read, isEager] of declaration.reads) {
-			const visited = visit(read)
-			if (!visited || (visited === "cycle" && isEager)) return
-		}
-		states.set(name, "done")
-		order.push(name)
-		return "done"
+	const reachable = new Set<string>()
+	const queue: string[] = []
+	const reach = (name: string): boolean => {
+		if (reachable.has(name)) return true
+		if (!declared.has(name)) return imported.has(name)
+		reachable.add(name)
+		queue.push(name)
+		return true
 	}
 	const renamed: Record<string, string> = {}
 	const exported: string[] = []
+	const exportedSet = new Set<string>()
 	for (const text of siteTexts) {
 		for (const match of text.matchAll(siteImport)) {
 			const [, names, specifier] = match
@@ -186,29 +205,1566 @@ const oneModuleOf = (
 			renamed[specifier] = ""
 			for (const name of names.split(",")) {
 				const [read] = name.trim().split(/\s+as\s+/)
-				if (!declared.has(read) || visit(read) !== "done") return
-				if (!exported.includes(read)) exported.push(read)
+				if (!declared.has(read) || !reach(read)) return
+				if (!exportedSet.has(read)) {
+					exportedSet.add(read)
+					exported.push(read)
+				}
 			}
 		}
 	}
+	for (let i = 0; i < queue.length; i++)
+		for (const [read] of declared.get(queue[i])!.reads) if (!reach(read)) return
 	// a site reading a unit other than by a named import would read nothing
 	for (const text of siteTexts) {
 		for (const [, specifier] of text.matchAll(virtualSource))
 			if (specifier in codes && !(specifier in renamed)) return
 	}
-	const code = stripUnusedProbes(
-		[
-			...imported.values(),
-			...statements,
-			...order.map(name => declared.get(name)!.text),
-			`export { ${exported.join(", ")} }`
-		].join("\n"),
-		true,
-		externalProbeUsageOf(siteTexts, codes)
+	// collapse trivial `const A = B` aliases (e.g. from withOneCreator) before clustering
+	// so aliased creators merge into one block and drop redundant identifiers
+	const aliases = new Map<string, string>()
+	for (const name of reachable) {
+		const m = /^const ([\w$]+) = ([\w$]+)$/.exec(declared.get(name)!.text)
+		if (m && m[1] === name && m[2] !== name && reachable.has(m[2]))
+			aliases.set(name, m[2])
+	}
+	const resolveAlias = (name: string): string => {
+		let cur = name
+		const seen = new Set<string>()
+		while (aliases.has(cur) && !seen.has(cur)) {
+			seen.add(cur)
+			cur = aliases.get(cur)!
+		}
+		return cur
+	}
+	if (aliases.size) {
+		const aliasRe = new RegExp(
+			`"(?:[^"\\\\]|\\\\.)*"|'(?:[^'\\\\]|\\\\.)*'|(?<!\\.)\\b(${[...aliases.keys()].join("|")})\\b(?!\\s*:)`,
+			"g"
+		)
+		for (const alias of aliases.keys()) reachable.delete(alias)
+		for (const name of reachable) {
+			const entry = declared.get(name)!
+			if (!entry.reads.some(([read]) => aliases.has(read))) continue
+			declared.set(name, {
+				text: entry.text.replace(aliasRe, (match, id?: string) =>
+					id ? resolveAlias(id) : match
+				),
+				reads: entry.reads.map(([read, isEager]) => [
+					resolveAlias(read),
+					isEager
+				])
+			})
+		}
+	}
+	const order = clusteredOrderOf(declared, reachable)
+	if (!order) return
+	const exportList = exported.map(name => {
+		const target = resolveAlias(name)
+		return target === name ? name : `${target} as ${name}`
+	})
+	const code = dedupOneModule(
+		stripUnusedProbes(
+			[
+				...imported.values(),
+				...statements,
+				...order.map(name => declared.get(name)!.text),
+				`export { ${exportList.join(", ")} }`
+			].join("\n"),
+			true,
+			externalProbeUsageOf(siteTexts, codes)
+		)
 	)
 	const specifier = `~arktype/${hashOf(code)}`
 	for (const imported in renamed) renamed[imported] = specifier
 	return { specifier, code, renamed }
+}
+
+const directPredicateArg: Record<string, number> = {
+	dNa: 2,
+	dNaK: 3,
+	dOptNa: 3,
+	dNaFR: 1,
+	dNaP: 2,
+	dOptNaP: 3,
+	dNaFP: 1,
+	dPred: 0,
+	dPredRej: 0
+}
+
+// deduplicates repeated pure runtime calls, stateless RegExp literals, and
+// closed anonymous narrow predicates across RootUnits inside oneModuleOf
+const maxInlineFailsInCalls = 3
+
+interface FailsInCall {
+	call: CallExpression
+	ctxName: string
+	fnCode: string
+	fnCallTarget: string
+	dataCode: string
+	keyNode: Node
+	argsFromData: string
+	argsFromFn: string
+	inLoop: boolean
+	parentNegated: boolean
+	replaceStart: number
+	replaceEnd: number
+	resolvedOneFn: string | undefined
+}
+
+const isValidIdentifierKey = (name: string): boolean =>
+	/^[$_A-Za-z][\w$]*$/.test(name)
+
+const isCalleeAtom = (node: Node): boolean =>
+	node.type === "Identifier" ||
+	node.type === "MemberExpression" ||
+	node.type === "CallExpression" ||
+	node.type === "ThisExpression"
+
+const propReadCodeOf = (
+	source: string,
+	dataCode: string,
+	keyNode: Node
+): string =>
+	(
+		keyNode.type === "Literal" &&
+		typeof keyNode.value === "string" &&
+		isValidIdentifierKey(keyNode.value)
+	) ?
+		`${dataCode}.${keyNode.value}`
+	:	`${dataCode}[${source.slice(keyNode.start, keyNode.end)}]`
+
+const isInsideLoop = (node: Node): boolean => {
+	for (let p = node.parent; p; p = p.parent) {
+		if (
+			p.type === "FunctionDeclaration" ||
+			p.type === "FunctionExpression" ||
+			p.type === "ArrowFunctionExpression" ||
+			p.type === "Program"
+		)
+			return false
+		if (
+			p.type === "ForStatement" ||
+			p.type === "WhileStatement" ||
+			p.type === "DoWhileStatement" ||
+			p.type === "ForInStatement" ||
+			p.type === "ForOfStatement"
+		)
+			return true
+	}
+	return false
+}
+
+const isStaticOneBinding = (
+	binding: Binding | undefined,
+	oneMod: SourceModule
+): boolean => {
+	if (
+		!binding ||
+		binding.scope !== oneMod.scopes.root ||
+		binding.writes.length ||
+		(binding.kind !== "const" && binding.kind !== "function")
+	)
+		return false
+	if (
+		binding.declaration.type === "VariableDeclarator" &&
+		binding.declaration.init?.type === "Identifier"
+	) {
+		const target = oneMod.scopes.byId.get(binding.declaration.init)?.binding
+		if (
+			target?.kind === "import" &&
+			importSourceOf(target) !== "arktype/runtime"
+		)
+			return false
+	}
+	return true
+}
+
+const resolveFnInOne = (
+	fnNode: Node,
+	mod: SourceModule,
+	oneMod: SourceModule,
+	oneSpec: string | undefined
+): string | undefined => {
+	const isMember =
+		fnNode.type === "MemberExpression" &&
+		!fnNode.computed &&
+		fnNode.property.type === "Identifier"
+	const id =
+		fnNode.type === "Identifier" ? fnNode
+		: isMember && fnNode.object.type === "Identifier" ? fnNode.object
+		: undefined
+	if (!id) return
+	const binding = mod.scopes.byId.get(id)?.binding
+	if (!binding) return
+	if (oneSpec === undefined) {
+		return isStaticOneBinding(binding, oneMod) ?
+				mod.source.slice(fnNode.start, fnNode.end)
+			:	undefined
+	}
+	if (importSourceOf(binding) !== oneSpec || isNamespaceImport(binding)) return
+	const exported = oneMod.scopes.exportsByName[importedNameOf(binding)]
+	if (
+		exported?.kind !== "binding" ||
+		!isStaticOneBinding(exported.binding, oneMod)
+	)
+		return
+	return isMember ?
+			`${exported.binding.name}.${(fnNode as MemberExpression & { property: { name: string } }).property.name}`
+		:	exported.binding.name
+}
+
+const collectFailsInCalls = (
+	mod: SourceModule,
+	oneMod: SourceModule,
+	oneSpec: string | undefined
+): FailsInCall[] => {
+	const { scopes, source } = mod
+	const runtimeNs = new Set<string>()
+	const failsInLocals = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (importSourceOf(binding) !== "arktype/runtime") continue
+		if (isNamespaceImport(binding)) runtimeNs.add(binding.name)
+		else if (importedNameOf(binding) === "failsIn")
+			failsInLocals.add(binding.name)
+	}
+	if (!runtimeNs.size && !failsInLocals.size) return []
+	const calls: FailsInCall[] = []
+	walk(mod.program, node => {
+		if (node.type !== "CallExpression" || node.arguments.length < 4) return true
+		const { callee } = node
+		const isNsCall =
+			callee.type === "MemberExpression" &&
+			!callee.computed &&
+			callee.object.type === "Identifier" &&
+			runtimeNs.has(callee.object.name) &&
+			callee.property.type === "Identifier" &&
+			callee.property.name === "failsIn" &&
+			scopes.byId.get(callee.object)?.binding?.scope === scopes.root
+		const isDirectCall =
+			callee.type === "Identifier" &&
+			failsInLocals.has(callee.name) &&
+			scopes.byId.get(callee)?.binding?.scope === scopes.root
+		if (!isNsCall && !isDirectCall) return true
+		const [ctxNode, fnNode, dataNode, keyNode] = node.arguments
+		if (ctxNode.type !== "Identifier") return true
+		const parent = node.parent
+		const parentNegated =
+			parent?.type === "UnaryExpression" &&
+			parent.operator === "!" &&
+			parent.argument === node
+		const lastArg = node.arguments[node.arguments.length - 1]
+		const fnCode = source.slice(fnNode.start, fnNode.end)
+		const rawDataCode = source.slice(dataNode.start, dataNode.end)
+		calls.push({
+			call: node,
+			ctxName: ctxNode.name,
+			fnCode,
+			fnCallTarget: isCalleeAtom(fnNode) ? fnCode : `(${fnCode})`,
+			dataCode: isCalleeAtom(dataNode) ? rawDataCode : `(${rawDataCode})`,
+			keyNode,
+			argsFromData: source.slice(dataNode.start, lastArg.end),
+			argsFromFn: source.slice(fnNode.start, lastArg.end),
+			inLoop: isInsideLoop(node),
+			parentNegated,
+			replaceStart: parentNegated ? parent!.start : node.start,
+			replaceEnd: parentNegated ? parent!.end : node.end,
+			resolvedOneFn: resolveFnInOne(fnNode, mod, oneMod, oneSpec)
+		})
+		return false
+	})
+	return calls
+}
+
+const inlineFailsInCall = (
+	edits: MagicString,
+	source: string,
+	call: FailsInCall
+): void => {
+	const propRead = propReadCodeOf(source, call.dataCode, call.keyNode)
+	edits.overwrite(
+		call.replaceStart,
+		call.replaceEnd,
+		call.parentNegated ?
+			`(${call.ctxName}?._e ? !${call.ctxName}._k(${call.argsFromFn}) : ${call.fnCallTarget}(${propRead}))`
+		:	`(${call.ctxName}?._e ? ${call.ctxName}._k(${call.argsFromFn}) : !${call.fnCallTarget}(${propRead}))`
+	)
+}
+
+type FunctionNode = ArrowFunctionExpression | Function
+
+const isFunctionNode = (node: Node): node is FunctionNode =>
+	node.type === "ArrowFunctionExpression" ||
+	node.type === "FunctionExpression" ||
+	node.type === "FunctionDeclaration"
+
+const enclosingFunctionOf = (node: Node): FunctionNode | undefined => {
+	for (let p = node.parent; p; p = p.parent) if (isFunctionNode(p)) return p
+}
+
+const readsKeyBefore = (fn: Node, data: string, end: number): boolean => {
+	let reads = false
+	walk(fn, node => {
+		if (reads || node.start >= end || (node !== fn && isFunctionNode(node)))
+			return false
+		reads =
+			(node.type === "MemberExpression" &&
+				node.object.type === "Identifier" &&
+				node.object.name === data) ||
+			(node.type === "BinaryExpression" &&
+				node.operator === "in" &&
+				node.right.type === "Identifier" &&
+				node.right.name === data)
+		return !reads
+	})
+	return reads
+}
+
+const isObjectCallCheck = (node: Node, data: string): boolean =>
+	node.type === "BinaryExpression" &&
+	node.operator === "===" &&
+	node.left.type === "CallExpression" &&
+	node.left.callee.type === "Identifier" &&
+	node.left.callee.name === "Object" &&
+	node.left.arguments.length === 1 &&
+	node.left.arguments[0].type === "Identifier" &&
+	node.left.arguments[0].name === data &&
+	node.right.type === "Identifier" &&
+	node.right.name === data
+
+const isObjectCheck = (node: Node, data: string): boolean =>
+	(node.type === "LogicalExpression" &&
+		node.operator === "||" &&
+		node.left.type === "BinaryExpression" &&
+		node.left.operator === "instanceof" &&
+		node.left.left.type === "Identifier" &&
+		node.left.left.name === data &&
+		node.left.right.type === "Identifier" &&
+		node.left.right.name === "Object" &&
+		isObjectCallCheck(node.right, data)) ||
+	isObjectCallCheck(node, data)
+
+const returnsUnlessObjectBefore = (
+	fn: FunctionNode,
+	data: string,
+	end: number
+): boolean =>
+	fn.body?.type === "BlockStatement" &&
+	fn.body.body.some(
+		statement =>
+			statement.end <= end &&
+			statement.type === "IfStatement" &&
+			!statement.alternate &&
+			statement.test.type === "UnaryExpression" &&
+			statement.test.operator === "!" &&
+			isObjectCheck(statement.test.argument, data) &&
+			(statement.consequent.type === "ReturnStatement" ||
+				(statement.consequent.type === "BlockStatement" &&
+					statement.consequent.body[statement.consequent.body.length - 1]
+						?.type === "ReturnStatement"))
+	)
+
+const minPrimedCalls = 2
+
+const primedCallsOf = (dispatched: FailsInCall[]): Set<FailsInCall> => {
+	const callsByData = new Map<FunctionNode, Map<string, FailsInCall[]>>()
+	for (const call of dispatched) {
+		const data = call.call.arguments[2]
+		const fn = enclosingFunctionOf(call.call)
+		if (data.type !== "Identifier" || !fn) continue
+		const byData = callsByData.get(fn) ?? new Map<string, FailsInCall[]>()
+		callsByData.set(fn, byData)
+		byData.set(data.name, [...(byData.get(data.name) ?? []), call])
+	}
+	const primed = new Set<FailsInCall>()
+	for (const [fn, byData] of callsByData) {
+		for (const [data, calls] of byData) {
+			const [first] = calls
+			if (
+				calls.length >= minPrimedCalls &&
+				first.keyNode.type === "Literal" &&
+				returnsUnlessObjectBefore(fn, data, first.replaceStart) &&
+				!readsKeyBefore(fn, data, first.replaceStart)
+			)
+				primed.add(first)
+		}
+	}
+	return primed
+}
+
+const optimizeOneFailsIn = (oneSpec: string, linked: LinkedBundle): void => {
+	const oneCode = linked.modules[oneSpec]
+	if (!oneCode) return
+	const oneMod = new SourceModule("one.js", oneCode, "one.js")
+	if (oneMod.parseErrors.length) return
+	const oneCalls = collectFailsInCalls(oneMod, oneMod, undefined)
+	const siteMods = new Map<
+		string,
+		{ mod: SourceModule; calls: FailsInCall[] }
+	>()
+	let totalCalls = oneCalls.length
+	for (const [id, site] of Object.entries(linked.sites)) {
+		if (!site.code.includes("failsIn")) continue
+		const mod = new SourceModule(id, site.code, id)
+		if (mod.parseErrors.length) continue
+		const calls = collectFailsInCalls(mod, oneMod, oneSpec)
+		if (calls.length) {
+			siteMods.set(id, { mod, calls })
+			totalCalls += calls.length
+		}
+	}
+	if (!totalCalls) return
+
+	const inlineOnly = totalCalls <= maxInlineFailsInCalls
+	const callGroups = [
+		oneCalls,
+		...[...siteMods.values()].map(entry => entry.calls)
+	]
+	const dispatches = (
+		call: FailsInCall
+	): call is FailsInCall & {
+		resolvedOneFn: string
+	} => !inlineOnly && !call.inLoop && call.resolvedOneFn !== undefined
+	const primed = primedCallsOf(callGroups.flat().filter(dispatches))
+
+	const fnCounts = new Map<string, number>()
+	if (!inlineOnly) {
+		for (const calls of callGroups) {
+			for (const call of calls) {
+				if (dispatches(call)) {
+					fnCounts.set(
+						call.resolvedOneFn,
+						(fnCounts.get(call.resolvedOneFn) ?? 0) + 1
+					)
+				}
+			}
+		}
+	}
+	const uniqueFns = [...fnCounts.keys()].sort(
+		(a, b) => fnCounts.get(b)! - fnCounts.get(a)!
+	)
+	const fnIndex = new Map(uniqueFns.map((fn, idx) => [fn, idx]))
+
+	const freeIdent = (base: string, text: string): string => {
+		let candidate = base
+		for (
+			let i = 0;
+			new RegExp(
+				`(?<![\\w$])${candidate.replace(/\$/g, "\\$")}(?![\\w$])`
+			).test(text);
+			i++
+		)
+			candidate = `${base}${i}`
+		return candidate
+	}
+	const fkName = freeIdent("_$fk", oneCode)
+
+	const rewriteCalls = (
+		calls: FailsInCall[],
+		edits: MagicString,
+		source: string,
+		calleeName: string
+	): void => {
+		for (const call of calls) {
+			if (!dispatches(call)) {
+				inlineFailsInCall(edits, source, call)
+				continue
+			}
+			const idx = fnIndex.get(call.resolvedOneFn)!
+			const dispatched = `${call.parentNegated ? "" : "!"}${calleeName}[${idx}](${call.ctxName}, ${call.argsFromData})`
+			edits.overwrite(
+				call.replaceStart,
+				call.replaceEnd,
+				primed.has(call) ?
+					`(${source.slice(call.keyNode.start, call.keyNode.end)} in ${call.dataCode}, ${dispatched})`
+				:	dispatched
+			)
+		}
+	}
+
+	const oneEdits = new MagicString(oneCode)
+	rewriteCalls(oneCalls, oneEdits, oneCode, fkName)
+
+	const siteUpdates = new Map<
+		string,
+		{
+			mod: SourceModule
+			edits: MagicString
+			localFk: string | undefined
+		}
+	>()
+	let usedInSites = false
+	for (const [id, { mod, calls }] of siteMods) {
+		const edits = new MagicString(mod.source)
+		const localFk =
+			calls.some(dispatches) ? freeIdent(fkName, mod.source) : undefined
+		if (localFk) usedInSites = true
+		rewriteCalls(calls, edits, mod.source, localFk ?? fkName)
+		siteUpdates.set(id, { mod, edits, localFk })
+	}
+
+	if (uniqueFns.length) {
+		const helperDecl = `const ${fkName} = [${uniqueFns.join(", ")}].map(fn => (ctx, data, key, ...missing) => ctx?._e ? !ctx._k(fn, data, key, ...missing) : fn(data[key]))\n`
+		const lastStmt = oneMod.program.body[oneMod.program.body.length - 1]
+		if (lastStmt?.type === "ExportNamedDeclaration" && !lastStmt.source) {
+			oneEdits.prependLeft(lastStmt.start, helperDecl)
+			if (usedInSites) {
+				const lastSpec = lastStmt.specifiers[lastStmt.specifiers.length - 1]
+				if (lastSpec) oneEdits.appendRight(lastSpec.end, `, ${fkName}`)
+				else {
+					oneEdits.overwrite(
+						lastStmt.start,
+						lastStmt.end,
+						`export { ${fkName} }`
+					)
+				}
+			}
+		} else {
+			oneEdits.append(
+				`\n${helperDecl}${usedInSites ? `export { ${fkName} }\n` : ""}`
+			)
+		}
+	}
+
+	if (!oneEdits.hasChanged() && !siteUpdates.size) return
+	const nextOneCode = oneEdits.hasChanged() ? oneEdits.toString() : oneCode
+	const nextSpec =
+		nextOneCode === oneCode ? oneSpec : `~arktype/${hashOf(nextOneCode)}`
+	if (nextSpec !== oneSpec) {
+		delete linked.modules[oneSpec]
+		linked.modules[nextSpec] = nextOneCode
+	} else if (nextOneCode !== oneCode) linked.modules[oneSpec] = nextOneCode
+
+	for (const [id, site] of Object.entries(linked.sites)) {
+		const update = siteUpdates.get(id)
+		const needsSpecRename = nextSpec !== oneSpec && site.code.includes(oneSpec)
+		if (!update && !needsSpecRename) continue
+		const mod = update?.mod ?? new SourceModule(id, site.code, id)
+		const edits = update?.edits ?? new MagicString(site.code)
+		if (needsSpecRename) {
+			for (const stmt of mod.program.body) {
+				if (
+					stmt.type === "ImportDeclaration" &&
+					stmt.source.value === oneSpec
+				) {
+					edits.overwrite(
+						stmt.source.start,
+						stmt.source.end,
+						JSON.stringify(nextSpec)
+					)
+				}
+			}
+		}
+		if (update?.localFk) {
+			const hasImports = mod.program.body.some(
+				stmt => stmt.type === "ImportDeclaration"
+			)
+			const importText =
+				update.localFk === fkName ?
+					`import { ${fkName} } from ${JSON.stringify(nextSpec)}`
+				:	`import { ${fkName} as ${update.localFk} } from ${JSON.stringify(nextSpec)}`
+			writeImportsAhead(
+				edits,
+				mod.program,
+				hasImports ? `\n${importText}` : importText
+			)
+		}
+		if (!edits.hasChanged()) continue
+		const nextMap = edits.generateMap({ hires: "boundary" })
+		linked.sites[id] = {
+			code: edits.toString(),
+			map:
+				site.map ?
+					({
+						...nextMap,
+						mappings: mapToSource(nextMap, site.map, "").mappings
+					} as SourceMap)
+				:	nextMap
+		}
+	}
+}
+
+const withoutAliases = (module: SourceModule, edits: MagicString): boolean => {
+	const { root } = module.scopes
+	const targets = new Map<string, string>()
+	const statements = new Map<string, Node>()
+	for (const statement of module.program.body) {
+		if (
+			statement.type !== "VariableDeclaration" ||
+			statement.kind !== "const" ||
+			statement.declarations.length !== 1
+		)
+			continue
+		const [{ id, init }] = statement.declarations
+		if (id.type !== "Identifier" || init?.type !== "Identifier") continue
+		const alias = root.bindings[id.name]
+		if (
+			!alias ||
+			alias.writes.length ||
+			root.bindings[init.name] === undefined ||
+			module.scopes.bindingIn(init, init.name) !== root.bindings[init.name]
+		)
+			continue
+		targets.set(id.name, init.name)
+		statements.set(id.name, statement)
+	}
+	const targetOf = (name: string): string => {
+		const seen = new Set<string>()
+		while (targets.has(name) && !seen.has(name)) {
+			seen.add(name)
+			name = targets.get(name)!
+		}
+		return name
+	}
+	const removed: string[] = []
+	for (const name of targets.keys()) {
+		const target = targetOf(name)
+		if (target === name || targets.has(target)) continue
+		const references = root.bindings[name].references
+		if (
+			references.some(
+				({ id, isWrite }) =>
+					isWrite ||
+					module.scopes.bindingIn(id, target) !== root.bindings[target]
+			)
+		)
+			continue
+		removed.push(name)
+	}
+	if (!removed.length) return false
+	const removedStatements = removed.map(name => statements.get(name)!)
+	for (const name of removed) {
+		const target = targetOf(name)
+		for (const { id } of root.bindings[name].references) {
+			if (removedStatements.some(s => s.start <= id.start && id.end <= s.end))
+				continue
+			const parent = id.parent
+			if (parent?.type === "ExportSpecifier") {
+				edits.overwrite(
+					parent.start,
+					parent.end,
+					`${target} as ${exportNameOf(parent.exported)}`
+				)
+			} else {
+				edits.overwrite(
+					id.start,
+					id.end,
+					parent?.type === "Property" && parent.shorthand ?
+						`${name}: ${target}`
+					:	target
+				)
+			}
+		}
+	}
+	for (const statement of removedStatements)
+		edits.remove(statement.start, statement.end)
+	return true
+}
+
+const dedupOneModule = (code: string): string => {
+	code = withCallsOnce(code, minOneModuleCall)
+	const module = new SourceModule("dedup.js", code, "dedup.js")
+	if (module.parseErrors.length) return code
+	const { scopes } = module
+	const runtimeNames = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (
+			importSourceOf(binding) === "arktype/runtime" &&
+			isNamespaceImport(binding)
+		)
+			runtimeNames.add(binding.name)
+	}
+	const sortedRefs = [...scopes.references].sort(
+		(l, r) => l.id.start - r.id.start
+	)
+	const lowerBound = (pos: number): number => {
+		let lo = 0
+		let hi = sortedRefs.length
+		while (lo < hi) {
+			const mid = (lo + hi) >> 1
+			if (sortedRefs[mid].id.start < pos) lo = mid + 1
+			else hi = mid
+		}
+		return lo
+	}
+	const isClosedArrow = (fn: Node): boolean => {
+		if (fn.type !== "ArrowFunctionExpression" || fn.async) return false
+		for (let i = lowerBound(fn.start); i < sortedRefs.length; i++) {
+			const { id, binding } = sortedRefs[i]
+			if (id.start >= fn.end) break
+			if (binding && (binding.id.start < fn.start || binding.id.end > fn.end))
+				return false
+		}
+		let hasSpecial = false
+		walk(fn, node => {
+			if (
+				node.type === "ThisExpression" ||
+				(node.type === "Identifier" && node.name === "arguments")
+			)
+				hasSpecial = true
+			return !hasSpecial
+		})
+		return !hasSpecial
+	}
+	// first non-import, non-effect-statement position for hoisting zero-dep helpers
+	let hoistAt = -1
+	const regexes = new Map<
+		string,
+		{ existingName?: string; decl?: Node; nodes: Node[] }
+	>()
+	const arrows = new Map<string, Node[]>()
+	for (const statement of module.program.body) {
+		if (
+			statement.type === "ImportDeclaration" ||
+			(statement.type === "ExpressionStatement" &&
+				statement.expression.type === "ArrowFunctionExpression")
+		)
+			continue
+		if (hoistAt === -1) hoistAt = statement.start
+		// check for top-level `const re = /.../`
+		if (
+			statement.type === "VariableDeclaration" &&
+			statement.kind === "const" &&
+			statement.declarations.length === 1 &&
+			statement.declarations[0].id.type === "Identifier" &&
+			statement.declarations[0].init?.type === "Literal" &&
+			"regex" in statement.declarations[0].init &&
+			statement.declarations[0].init.regex
+		) {
+			const lit = statement.declarations[0].init
+			const flags = lit.regex.flags
+			if (!flags.includes("g") && !flags.includes("y")) {
+				const raw = code.slice(lit.start, lit.end)
+				const entry = regexes.get(raw)
+				if (entry) {
+					if (!entry.existingName && !entry.nodes.length) {
+						entry.existingName = statement.declarations[0].id.name
+						entry.decl = statement
+					} else entry.nodes.push(lit)
+				} else {
+					regexes.set(raw, {
+						existingName: statement.declarations[0].id.name,
+						decl: statement,
+						nodes: []
+					})
+				}
+			}
+			continue
+		}
+		walk(statement, node => {
+			if (node.type === "Literal" && "regex" in node && node.regex) {
+				const flags = node.regex.flags
+				if (!flags.includes("g") && !flags.includes("y")) {
+					const raw = code.slice(node.start, node.end)
+					let entry = regexes.get(raw)
+					if (!entry) regexes.set(raw, (entry = { nodes: [] }))
+					entry.nodes.push(node)
+				}
+				return false
+			}
+			if (
+				node.type === "CallExpression" &&
+				node.callee.type === "MemberExpression" &&
+				!node.callee.computed &&
+				node.callee.object.type === "Identifier" &&
+				runtimeNames.has(node.callee.object.name) &&
+				node.callee.property.type === "Identifier"
+			) {
+				const idx = directPredicateArg[node.callee.property.name]
+				if (idx !== undefined && idx < node.arguments.length) {
+					const arg = node.arguments[idx]
+					if (isClosedArrow(arg)) {
+						const raw = code.slice(arg.start, arg.end)
+						let list = arrows.get(raw)
+						if (!list) arrows.set(raw, (list = []))
+						list.push(arg)
+					}
+				}
+			}
+			return true
+		})
+	}
+	if (hoistAt === -1) return code
+	const edits = new MagicString(code)
+	const hoisted: [key: string, decl: string][] = []
+	let changed = false
+	for (const [raw, { existingName, decl, nodes }] of regexes) {
+		const total = nodes.length + (existingName ? 1 : 0)
+		if (total === 1 && existingName && decl) {
+			const binding = scopes.root.bindings[existingName]
+			if (
+				binding &&
+				!binding.exportNames.length &&
+				binding.references.length === 1
+			) {
+				const ref = binding.references[0].id
+				if (!isDeferred(ref, statementOf(ref))) {
+					const end = code[decl.end] === "\n" ? decl.end + 1 : decl.end
+					edits.remove(decl.start, end)
+					edits.overwrite(ref.start, ref.end, raw)
+					changed = true
+				}
+			}
+			continue
+		}
+		if (total < 2) continue
+		if (existingName) {
+			for (const node of nodes) {
+				edits.overwrite(node.start, node.end, existingName)
+				changed = true
+			}
+		} else {
+			const name = `re${hashOf(raw)}`
+			if (name in scopes.root.bindings) continue
+			hoisted.push([`0\0${raw}`, `const ${name} = ${raw}\n`])
+			for (const node of nodes) {
+				edits.overwrite(node.start, node.end, name)
+				changed = true
+			}
+		}
+	}
+	for (const [raw, nodes] of arrows) {
+		if (nodes.length < 5 || (nodes.length - 1) * (raw.length - 4) < 64) continue
+		const name = `fn${hashOf(raw)}`
+		if (name in scopes.root.bindings) continue
+		hoisted.push([`1\0${raw}`, `const ${name} = ${raw}\n`])
+		for (const node of nodes) {
+			edits.overwrite(node.start, node.end, name)
+			changed = true
+		}
+	}
+	if (withoutAliases(module, edits)) changed = true
+	if (changed) {
+		if (hoisted.length) {
+			hoisted.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: 0
+			)
+			edits.prependLeft(hoistAt, hoisted.map(h => h[1]).join(""))
+		}
+		code = edits.toString()
+	}
+	return cacheHotAllows(factorMessages(code))
+}
+
+type IdentNode = Extract<Node, { type: "Identifier" }>
+type LiteralNode = Extract<Node, { type: "Literal" }>
+
+type NaFactorSite = {
+	call: CallExpression
+	rtName: string
+	callee: string
+	pred: IdentNode
+	msgNode: LiteralNode
+	msg: string
+	hasExtra: boolean
+}
+
+type MsgLitSite = {
+	node: LiteralNode
+	value: string
+}
+
+type ChosenAffix = {
+	kind: "pre" | "suf"
+	str: string
+	name: string
+}
+
+type NuFactorSite = {
+	call: CallExpression
+	rtName: string
+	arg0: Node
+	kindLit: string
+}
+
+// factors repeated narrow (callee, pred, message suffix) wrappers, repeated
+// dNu(x, <kind>) wrappers, and common message prefix/suffix constants in
+// linked size-optimized modules
+const factorMessages = (code: string): string => {
+	if (
+		!code.includes(".dNaK(") &&
+		!code.includes(".dOptNa(") &&
+		!code.includes(".dSay(") &&
+		!code.includes(".dOpt(") &&
+		!code.includes(".dDef(") &&
+		!code.includes(".dNu(")
+	)
+		return code
+	const module = new SourceModule("msg.js", code, "msg.js")
+	if (module.parseErrors.length) return code
+	const { program, scopes } = module
+	let hoistAt = -1
+	for (const stmt of program.body) {
+		if (
+			stmt.type !== "ImportDeclaration" &&
+			stmt.type !== "ExpressionStatement"
+		) {
+			hoistAt = stmt.start
+			break
+		}
+	}
+	if (hoistAt === -1) return code
+	const runtimeNames = new Set<string>()
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (
+			importSourceOf(binding) === "arktype/runtime" &&
+			isNamespaceImport(binding)
+		)
+			runtimeNames.add(binding.name)
+	}
+	if (!runtimeNames.size) return code
+
+	const rtMember = (
+		node: Node | null | undefined
+	): [rtName: string, name: string] | undefined =>
+		(
+			node?.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			runtimeNames.has(node.object.name) &&
+			node.property.type === "Identifier"
+		) ?
+			[node.object.name, node.property.name]
+		:	undefined
+
+	const isStringLit = (node: Node | null | undefined): node is LiteralNode =>
+		node?.type === "Literal" && typeof node.value === "string"
+
+	const naSites: NaFactorSite[] = []
+	const nuSites: NuFactorSite[] = []
+	const msgSites: MsgLitSite[] = []
+	const pushMsg = (node: Node | null | undefined): void => {
+		if (!isStringLit(node)) return
+		const value = node.value as string
+		if (value.length >= 16 && value.includes(" "))
+			msgSites.push({ node, value })
+	}
+
+	walk(program, node => {
+		if (node.type !== "CallExpression") return true
+		const args = node.arguments
+		const rt = rtMember(node.callee)
+		if (rt) {
+			const [rtName, name] = rt
+			if ((name === "dNaK" || name === "dOptNa") && args.length >= 5) {
+				const pred = args[3]
+				const msgNode = args[4]
+				if (
+					pred.type === "Identifier" &&
+					pred.name !== "d" &&
+					pred.name !== "_$r" &&
+					pred.name in scopes.root.bindings &&
+					isStringLit(msgNode)
+				) {
+					naSites.push({
+						call: node,
+						rtName,
+						callee: name,
+						pred,
+						msgNode,
+						msg: msgNode.value as string,
+						hasExtra: args.length > 5
+					})
+				} else pushMsg(msgNode)
+				if (args.length > 5) pushMsg(args[5])
+			} else if (name === "dNu" && args.length === 2 && isStringLit(args[1])) {
+				nuSites.push({
+					call: node,
+					rtName,
+					arg0: args[0],
+					kindLit: JSON.stringify(args[1].value)
+				})
+			} else if (name === "dSay" && args.length === 2) pushMsg(args[1])
+			else if (name === "dOpt" && args.length === 4) pushMsg(args[3])
+			else if (name === "dDef" && args.length === 5) pushMsg(args[4])
+			else if (name === "dNa" && args.length >= 3) pushMsg(args[2])
+			return true
+		}
+		if (
+			node.callee.type === "Identifier" &&
+			args.length === 2 &&
+			node.callee.name in scopes.root.bindings &&
+			!runtimeNames.has(node.callee.name) &&
+			!node.callee.name.startsWith("create") &&
+			isStringLit(args[1])
+		) {
+			const a0 = args[0]
+			const isPropRead =
+				(a0.type === "MemberExpression" &&
+					!a0.computed &&
+					a0.object.type === "Identifier" &&
+					a0.object.name === "d") ||
+				(a0.type === "Identifier" && a0.name === "_$r")
+			if (isPropRead) pushMsg(args[1])
+		}
+		return true
+	})
+
+	const edits = new MagicString(code)
+	const decls: string[] = []
+	let changed = false
+	const usedNames = new Set(Object.keys(scopes.root.bindings))
+	const freshName = (prefix: string): string => {
+		let i = 0
+		while (usedNames.has(`${prefix}${i}`)) i++
+		const name = `${prefix}${i}`
+		usedNames.add(name)
+		return name
+	}
+
+	// Pass A0: factor repeated runtime.dNu(x, "<kind>") wrappers
+	if (nuSites.length >= 8) {
+		const byKind = new Map<string, NuFactorSite[]>()
+		for (const site of nuSites) {
+			const gk = `${site.rtName}\0${site.kindLit}`
+			let list = byKind.get(gk)
+			if (!list) byKind.set(gk, (list = []))
+			list.push(site)
+		}
+		for (const sites of byKind.values()) {
+			if (sites.length < 8) continue
+			const wName = freshName("_nu")
+			const { rtName, kindLit } = sites[0]
+			decls.push(`const ${wName} = _x => ${rtName}.dNu(_x, ${kindLit})\n`)
+			for (const s of sites) {
+				edits.overwrite(s.call.callee.start, s.call.callee.end, wName)
+				edits.remove(s.arg0.end, s.call.end - 1)
+			}
+			changed = true
+		}
+	}
+
+	// Pass A: factor repeated (rt, dNaK|dOptNa, pred, message suffix) wrappers
+	if (naSites.length >= 4) {
+		const byPred = new Map<string, NaFactorSite[]>()
+		for (const site of naSites) {
+			const gk = `${site.rtName}\0${site.callee}\0${site.pred.name}`
+			let list = byPred.get(gk)
+			if (!list) byPred.set(gk, (list = []))
+			list.push(site)
+		}
+		const naDecls: [key: string, decl: string][] = []
+		for (const sites of byPred.values()) {
+			if (sites.length < 4) {
+				for (const s of sites) pushMsg(s.msgNode)
+				continue
+			}
+			const predBinding = scopes.root.bindings[sites[0].pred.name]
+			const predDeclEnd = statementOf(predBinding.declaration).end
+			let rem = sites
+			for (;;) {
+				const sufCounts = new Map<string, number>()
+				for (const s of rem) {
+					const m = s.msg
+					for (let i = 0; i <= m.length - 8; i++) {
+						if (m[i] === " ") {
+							const suf = m.slice(i)
+							sufCounts.set(suf, (sufCounts.get(suf) ?? 0) + 1)
+						}
+					}
+				}
+				let bestSuf = ""
+				let bestCount = 0
+				let bestScore = 0
+				for (const [suf, count] of sufCounts) {
+					if (count < 4) continue
+					const score = (count - 1) * (suf.length - 2)
+					if (score > bestScore) {
+						bestScore = score
+						bestSuf = suf
+						bestCount = count
+					}
+				}
+				if (!bestSuf) break
+				const matched = rem.filter(s => s.msg.endsWith(bestSuf))
+				const minStart = Math.min(...matched.map(s => s.call.start))
+				if (
+					predDeclEnd >= minStart ||
+					(bestCount - 1) * (sites[0].pred.name.length + bestSuf.length - 4) <
+						48
+				) {
+					rem = rem.filter(s => !s.msg.endsWith(bestSuf))
+					for (const s of matched) pushMsg(s.msgNode)
+					continue
+				}
+				const hasExtra = matched.some(s => s.hasExtra)
+				const wName = freshName("_na")
+				const { rtName, callee, pred } = matched[0]
+				const params = hasExtra ? "(_d, _k, _b, _p, _x)" : "(_d, _k, _b, _p)"
+				const extraArg = hasExtra ? ", _x" : ""
+				naDecls.push([
+					`${callee}\0${bestSuf}\0${pred.name}`,
+					`const ${wName} = ${params} => ${rtName}.${callee}(_d, _k, _b, ${pred.name}, _p + ${JSON.stringify(bestSuf)}${extraArg})\n`
+				])
+				for (const s of matched) {
+					const pre = s.msg.slice(0, -bestSuf.length)
+					edits.overwrite(s.call.callee.start, s.call.callee.end, wName)
+					edits.remove(s.call.arguments[2].end, s.call.arguments[3].end)
+					edits.overwrite(s.msgNode.start, s.msgNode.end, JSON.stringify(pre))
+				}
+				changed = true
+				rem = rem.filter(s => !s.msg.endsWith(bestSuf))
+			}
+			for (const s of rem) pushMsg(s.msgNode)
+		}
+		if (naDecls.length) {
+			naDecls.sort((l, r) =>
+				l[0] < r[0] ? -1
+				: l[0] > r[0] ? 1
+				: 0
+			)
+			for (const [, d] of naDecls) decls.push(d)
+		}
+	} else for (const s of naSites) pushMsg(s.msgNode)
+
+	// Pass B: factor common space-aligned message prefixes/suffixes into constants
+	if (msgSites.length >= 8) {
+		let rem = msgSites
+		const chosen: ChosenAffix[] = []
+		for (let round = 0; round < 32; round++) {
+			const sufCounts = new Map<string, number>()
+			const preCounts = new Map<string, number>()
+			for (const { value } of rem) {
+				for (let i = 0; i <= value.length - 10; i++) {
+					if (value[i] === " ") {
+						const suf = value.slice(i)
+						sufCounts.set(suf, (sufCounts.get(suf) ?? 0) + 1)
+					}
+				}
+				for (let i = 12; i < value.length; i++) {
+					if (value[i - 1] === " ") {
+						const pre = value.slice(0, i)
+						preCounts.set(pre, (preCounts.get(pre) ?? 0) + 1)
+					}
+				}
+			}
+			let bestKind: "pre" | "suf" | undefined
+			let bestStr = ""
+			let bestScore = 0
+			for (const [str, count] of sufCounts) {
+				if (count < 8) continue
+				const score = (count - 1) * (str.length - 4)
+				if (score > bestScore) {
+					bestScore = score
+					bestKind = "suf"
+					bestStr = str
+				}
+			}
+			for (const [str, count] of preCounts) {
+				if (count < 8) continue
+				const score = (count - 1) * (str.length - 4)
+				if (score > bestScore) {
+					bestScore = score
+					bestKind = "pre"
+					bestStr = str
+				}
+			}
+			if (!bestKind || bestScore < 120) break
+			const name = freshName("_ms")
+			chosen.push({ kind: bestKind, str: bestStr, name })
+			rem = rem.filter(({ value }) =>
+				bestKind === "suf" ?
+					!value.endsWith(bestStr)
+				:	!value.startsWith(bestStr)
+			)
+		}
+		if (chosen.length) {
+			const msgDecls = chosen
+				.slice()
+				.sort((l, r) =>
+					l.str < r.str ? -1
+					: l.str > r.str ? 1
+					: 0
+				)
+				.map(a => `const ${a.name} = ${JSON.stringify(a.str)}\n`)
+			decls.unshift(...msgDecls)
+			for (const { node, value } of msgSites) {
+				for (const a of chosen) {
+					if (a.kind === "suf" && value.endsWith(a.str)) {
+						const pre = value.slice(0, -a.str.length)
+						edits.overwrite(
+							node.start,
+							node.end,
+							pre ? `${JSON.stringify(pre)} + ${a.name}` : a.name
+						)
+						changed = true
+						break
+					}
+					if (a.kind === "pre" && value.startsWith(a.str)) {
+						const suf = value.slice(a.str.length)
+						edits.overwrite(
+							node.start,
+							node.end,
+							suf ? `${a.name} + ${JSON.stringify(suf)}` : a.name
+						)
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if (changed) {
+		edits.prependLeft(hoistAt, decls.join(""))
+		return edits.toString()
+	}
+	return code
+}
+
+// caches frequently read `.allows` on top-level validators (e.g. Id.allows read 8+ times)
+const cacheHotAllows = (code: string): string => {
+	if (!code.includes(".allows")) return code
+	const module = new SourceModule("allows.js", code, "allows.js")
+	if (module.parseErrors.length) return code
+	const { scopes } = module
+	const creatorAllowsIsIdentity = (
+		name: string,
+		passedArgs = 1,
+		seen = new Set<string>()
+	): boolean => {
+		if (seen.has(name)) return false
+		seen.add(name)
+		const b = scopes.root.bindings[name]
+		if (!b || b.declaration.type !== "VariableDeclarator") return false
+		const fn = b.declaration.init
+		if (!fn) return false
+		if (fn.type === "Identifier")
+			return creatorAllowsIsIdentity(fn.name, passedArgs, seen)
+		if (fn.type !== "ArrowFunctionExpression") return false
+		if (
+			fn.body.type === "CallExpression" &&
+			fn.params.length === 1 &&
+			fn.params[0].type === "Identifier" &&
+			fn.body.callee.type === "Identifier" &&
+			fn.body.arguments[0]?.type === "Identifier" &&
+			fn.body.arguments[0].name === fn.params[0].name
+		) {
+			return creatorAllowsIsIdentity(
+				fn.body.callee.name,
+				fn.body.arguments.length,
+				seen
+			)
+		}
+		if (
+			fn.params.length < 1 ||
+			fn.params[0].type !== "Identifier" ||
+			fn.params[0].name !== "allows"
+		)
+			return false
+		const src = code.slice(fn.start, fn.end)
+		if (
+			/(?:validator\.allows\s*=\s*|allows:\s*)allows\b/.test(src) &&
+			!src.includes("dSub(allows)")
+		)
+			return true
+		const lastParam = fn.params[fn.params.length - 1]
+		return (
+			passedArgs < fn.params.length &&
+			lastParam.type === "Identifier" &&
+			lastParam.name === "_o" &&
+			src.includes("validator.allows = _o ?") &&
+			src.includes(": allows")
+		)
+	}
+	const edits = new MagicString(code)
+	let changed = false
+	for (const binding of Object.values(scopes.root.bindings)) {
+		if (binding.kind !== "const") continue
+		const stmt = statementOf(binding.declaration)
+		const allowsReads: Node[] = []
+		for (const { id } of binding.references) {
+			const p = id.parent
+			if (
+				p?.type === "MemberExpression" &&
+				!p.computed &&
+				p.object === id &&
+				p.property.type === "Identifier" &&
+				p.property.name === "allows" &&
+				!isWriteTarget(p) &&
+				(p.start > stmt.end || isDeferred(p, statementOf(p)))
+			)
+				allowsReads.push(p)
+		}
+		const init =
+			binding.declaration.type === "VariableDeclarator" ?
+				binding.declaration.init
+			:	undefined
+		const canHoistInner =
+			init?.type === "CallExpression" &&
+			init.callee.type === "Identifier" &&
+			init.callee.name.startsWith("create") &&
+			init.arguments.length === 1 &&
+			init.arguments[0].type === "CallExpression" &&
+			creatorAllowsIsIdentity(init.callee.name)
+		if (allowsReads.length < (canHoistInner ? 2 : 3)) continue
+		const alias = `${binding.name}_a`
+		if (alias in scopes.root.bindings) continue
+		if (canHoistInner) {
+			const arg = init.arguments[0]
+			edits.prependLeft(
+				stmt.start,
+				`const ${alias} = /* @__PURE__ */ ${code.slice(arg.start, arg.end)}\n`
+			)
+			edits.overwrite(arg.start, arg.end, alias)
+		} else
+			edits.appendRight(stmt.end, `\nconst ${alias} = ${binding.name}.allows`)
+		for (const node of allowsReads) edits.overwrite(node.start, node.end, alias)
+		changed = true
+	}
+	return changed ? edits.toString() : code
+}
+
+const minOneModuleCall = 32
+
+const containerRuntimeCallees = new Set([
+	"dArr",
+	"dArrU",
+	"dArrT",
+	"dArrF",
+	"dArrL",
+	"dArrLT",
+	"dArrLF",
+	"dEls",
+	"dElsT",
+	"dElsF",
+	"dRec",
+	"dIdx",
+	"dUnion",
+	"dDom",
+	"dObjK",
+	"dObjKOr",
+	"dClosed",
+	"dT",
+	"dTF",
+	"dDel",
+	"dDelFail",
+	"dBridge"
+])
+
+const pureCommentRe = /\/\* @__PURE__ \*\/ /g
+
+const openProbeHeaderRe =
+	/^function _\$d\(d\) { return [\w$.]*dNO\(d\) \? [\w$.]*(?:dCF\[0\]|dF)\(d, _\$d\) : ([\S\s]+) }$/
+
+const hoistProbeHeaderRe =
+	/^function _\$d\(d\) { let _\$r; return d != null && \(_\$r = d\.([\w$]+), d instanceof Object \|\| (?:![\w$.]*dNO\(d\)|Object\(d\) === d)\) \? ([\S\s]+) : [\w$.]*(?:dCF\[0\]|dF)\(d, _\$d\) }$/
+
+const openArrowHeaderRe = /^d => ![\w$.]*dNO\(d\) && ([\S\s]+)$/
+
+const declTokenRe = /"(?:[^"\\]|\\.)*"|(?<!\.)\b[\w$]+\b/g
+
+const normalizeDeclText = (
+	src: string,
+	declared: ReadonlyMap<string, Declared>
+): string => {
+	let s = src.replace(pureCommentRe, "")
+	const hoistProbe = hoistProbeHeaderRe.exec(s)
+	if (hoistProbe)
+		s = `d => ${hoistProbe[2].replace("_$r", `d.${hoistProbe[1]}`)}`
+	else {
+		const openProbe = openProbeHeaderRe.exec(s)
+		if (openProbe) s = `d => ${openProbe[1]}`
+		else {
+			const openArrow = openArrowHeaderRe.exec(s)
+			if (openArrow) s = `d => ${openArrow[1]}`
+		}
+	}
+	return s.replace(declTokenRe, token => {
+		if (token[0] === '"' || !declared.has(token) || token.startsWith("create"))
+			return token
+		const text = declared.get(token)!.text
+		const eq = text.indexOf(" = ")
+		if (eq !== -1) {
+			let rhs = text.slice(eq + 3)
+			if (rhs.startsWith(pureMarker)) rhs = rhs.slice(pureMarker.length)
+			if (rhs.startsWith("runtime.") && rhs.length < 128) return rhs
+		}
+		return "_"
+	})
+}
+
+const clusterKeyOf = (
+	name: string,
+	text: string,
+	declared: ReadonlyMap<string, Declared>
+): [group: number, rest: string] => {
+	if (text.startsWith("function "))
+		return [0, normalizeDeclText(text, declared)]
+	const eq = text.indexOf(" = ")
+	if (eq === -1) return [6, name]
+	let rhs = text.slice(eq + 3)
+	if (rhs.startsWith(pureMarker)) rhs = rhs.slice(pureMarker.length)
+	if (name.startsWith("create"))
+		return [0, `${name}\0${normalizeDeclText(rhs, declared)}`]
+	if (
+		rhs[0] === "/" ||
+		rhs[0] === '"' ||
+		rhs[0] === "[" ||
+		rhs[0] === "{" ||
+		/^(?:\d|true\b|false\b|null\b|void 0\b)/.test(rhs)
+	)
+		return [1, rhs]
+	const rtCall = /^runtime\.([\w$]+)\(/.exec(rhs)
+	if (rtCall) {
+		const callee = rtCall[1]
+		const normalized = normalizeDeclText(rhs, declared)
+		if (containerRuntimeCallees.has(callee))
+			return [3, `${callee}\0${normalized}`]
+		return [2, `${callee}\0${[...normalized].reverse().join("")}`]
+	}
+	if (
+		rhs.startsWith("function ") ||
+		rhs.startsWith("d =>") ||
+		rhs.startsWith("(")
+	)
+		return [4, normalizeDeclText(rhs, declared)]
+	const createCall = /^(create[\w$]*)\(([\S\s]*)\)$/.exec(rhs)
+	if (createCall) {
+		const [, callee, rawInner] = createCall
+		const inner =
+			rawInner.startsWith(pureMarker) ?
+				rawInner.slice(pureMarker.length)
+			:	rawInner
+		const innerKind =
+			/^[\w$]+$/.test(inner) ? "0"
+			: /^runtime\.dT\(/.test(inner) ? "4"
+			: /^runtime\./.test(inner) ? "1"
+			: (
+				openProbeHeaderRe.test(inner) ||
+				openArrowHeaderRe.test(inner) ||
+				inner.startsWith("function _$d(")
+			) ?
+				"2"
+			:	"5"
+		const norm = normalizeDeclText(inner, declared)
+		const naMatch =
+			/runtime\.d(?:Opt)?Na\w*\((?:[^()"']|\([^)]*\)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')*?, ((?:[^,"']|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')+?), ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/.exec(
+				norm
+			)
+		const sufOf = (msg: string): string => {
+			const mi = msg.indexOf("must ")
+			return mi >= 0 ? msg.slice(mi) : msg.slice(-32)
+		}
+		const invOf = (s: string): string => {
+			let out = ""
+			for (let i = 0; i < s.length; i++)
+				out += String.fromCharCode(0xffff - s.charCodeAt(i))
+			return out
+		}
+		if (innerKind === "1") {
+			if (naMatch) {
+				return [
+					6,
+					`\0${callee}\0${invOf(sufOf(naMatch[2]))}\0${naMatch[1]}\0${norm}`
+				]
+			}
+			return [6, `\x01${callee}\0${norm}`]
+		}
+		if (naMatch) {
+			return [
+				5,
+				`${callee}\x01${sufOf(naMatch[2])}\0${naMatch[1]}\0${innerKind}\0${norm}`
+			]
+		}
+		return [5, `${callee}\0${innerKind}\0${norm}`]
+	}
+	return [7, normalizeDeclText(rhs, declared)]
+}
+
+// Kahn's topological sort over eager dependencies only, breaking ties by LZ77
+// cluster key so similar declarations stay adjacent within gzip's 32 KB window
+const clusteredOrderOf = (
+	declared: ReadonlyMap<string, Declared>,
+	reachable: ReadonlySet<string>
+): string[] | undefined => {
+	const inDegree = new Map<string, number>()
+	const dependents = new Map<string, string[]>()
+	const baseGroups = new Map<string, number>()
+	const restKeys = new Map<string, string>()
+	const effGroup = new Map<string, number>()
+	for (const name of reachable) {
+		const decl = declared.get(name)!
+		const [group, rest] = clusterKeyOf(name, decl.text, declared)
+		baseGroups.set(name, group)
+		restKeys.set(name, rest)
+		effGroup.set(name, group)
+		const seen = new Set<string>()
+		for (const [read, isEager] of decl.reads) {
+			if (!isEager || !reachable.has(read) || seen.has(read)) continue
+			seen.add(read)
+			let list = dependents.get(read)
+			if (!list) dependents.set(read, (list = []))
+			list.push(name)
+		}
+		inDegree.set(name, seen.size)
+	}
+	const heap: string[] = []
+	const less = (l: string, r: string): boolean => {
+		const lg = effGroup.get(l)!
+		const rg = effGroup.get(r)!
+		if (lg !== rg) return lg < rg
+		const lk = restKeys.get(l)!
+		const rk = restKeys.get(r)!
+		return lk < rk || (lk === rk && l < r)
+	}
+	const push = (name: string): void => {
+		let i = heap.length
+		heap.push(name)
+		while (i > 0) {
+			const parent = (i - 1) >> 1
+			if (!less(heap[i], heap[parent])) break
+			const tmp = heap[parent]
+			heap[parent] = heap[i]
+			heap[i] = tmp
+			i = parent
+		}
+	}
+	const pop = (): string => {
+		const top = heap[0]
+		const last = heap.pop()!
+		if (heap.length) {
+			heap[0] = last
+			let i = 0
+			for (;;) {
+				const left = (i << 1) + 1
+				const right = left + 1
+				let smallest = i
+				if (left < heap.length && less(heap[left], heap[smallest]))
+					smallest = left
+				if (right < heap.length && less(heap[right], heap[smallest]))
+					smallest = right
+				if (smallest === i) break
+				const tmp = heap[smallest]
+				heap[smallest] = heap[i]
+				heap[i] = tmp
+				i = smallest
+			}
+		}
+		return top
+	}
+	for (const [name, deg] of inDegree) if (deg === 0) push(name)
+	const order: string[] = []
+	while (heap.length) {
+		const name = pop()
+		const emittedGroup = effGroup.get(name)!
+		order.push(name)
+		const deps = dependents.get(name)
+		if (!deps) continue
+		for (const dep of deps) {
+			// keep lower-group wrappers of higher-group declarations (e.g. dNu(validator))
+			// in a clean block after the group they depend on instead of interleaving
+			const depBase = baseGroups.get(dep)!
+			const minGroup = depBase < emittedGroup ? emittedGroup + 1 : depBase
+			if (minGroup > effGroup.get(dep)!) effGroup.set(dep, minGroup)
+			const next = inDegree.get(dep)! - 1
+			inDegree.set(dep, next)
+			if (next === 0) push(dep)
+		}
+	}
+	return order.length === reachable.size ? order : undefined
 }
 
 const transparentProbeWrappers = new Set([
@@ -235,6 +1791,31 @@ interface CreateObjSite {
 	selfExpr: string | undefined
 	dNOExpr: string
 	dFExpr: string | undefined
+	hoistKey?: string | undefined
+}
+
+interface CreateDiscSite {
+	call: Node
+	casesNode: Node
+	calleeName: string
+	baseName: string
+	finder: string | undefined
+	hasFound: boolean
+	rtName: string
+	keyRaw: string
+	declEnd: number
+}
+
+interface SubObjSite {
+	fnNode: Node
+	dtCall: Node | undefined
+	bodyStart: number
+	bodyEnd: number
+	rtName: string
+	hoistKey?: string | undefined
+	selfExpr?: string | undefined
+	dNOExpr?: string | undefined
+	dFExpr?: string | undefined
 }
 
 interface BaseCreatorInfo {
@@ -247,15 +1828,16 @@ interface BaseCreatorInfo {
 	rtName: string
 }
 
+// helpers whose check argument is unwrapped by un(); hot-loop helpers (dAr, dOpt) keep
+// a separate unwrapping wrapper (dArV, dOptV) so TurboFan still inlines DirectCheck callees
 const directUnwrapArg: Record<string, number> = {
 	dOpt: 2,
+	dOptA: 2,
+	dArK: 2,
 	dDef: 2,
 	dDefF: 2,
-	dHas: 2,
-	dReq: 1,
-	dAr: 1,
-	dOptA: 2,
 	dArr: 0,
+	dArrU: 0,
 	dArrT: 0,
 	dArrF: 0,
 	dArrL: 1,
@@ -267,19 +1849,18 @@ const directUnwrapArg: Record<string, number> = {
 	dRec: 0,
 	dNu: 0,
 	dSay: 0,
-	dNa: 1,
-	dOptNa: 2,
 	dNaFR: 0,
-	dNaP: 1,
-	dOptNaP: 2,
-	dNaBy: 1,
-	dOptNaBy: 2,
 	dNaFP: 0,
 	dNaF: 0,
-	dNaRej: 1,
-	dOptNaRej: 2,
 	dNaRejF: 0,
 	dObjKOr: 0
+}
+
+const directUnwrapWrapper: Record<
+	string,
+	readonly [argIdx: number, wrapper: string]
+> = {
+	dAr: [1, "dArV"]
 }
 
 interface ExternalProbeUsage {
@@ -567,7 +2148,7 @@ const stripUnusedProbes = (
 		}
 		if (p.type === "ArrayExpression" && p.parent?.type === "CallExpression") {
 			const fn = rtMember(p.parent.callee)
-			return fn === "dUnion" && p.parent.arguments[0] === p
+			return (fn === "dUnion" || fn === "dAlike") && p.parent.arguments[0] === p
 		}
 		return false
 	}
@@ -698,6 +2279,56 @@ const stripUnusedProbes = (
 	const edits = new MagicString(code)
 	let changed = false
 	const createObjSites: CreateObjSite[] = []
+	const createDiscSites: CreateDiscSite[] = []
+	const subObjSites: SubObjSite[] = []
+	const unwrapWrapperSites = new Map<
+		string,
+		{ prop: Node; arg: Node; target: string }[]
+	>()
+	const keyFormSites = new Map<
+		string,
+		{
+			prop: Node
+			arg0: Node
+			keyLit: string
+			unwrapArg?: Node | undefined
+			unwrapTarget?: string | undefined
+		}[]
+	>()
+	const replacedR = new Set<number>()
+
+	const keyOfPropArg = (arg: Node | undefined): string | undefined => {
+		if (!arg) return undefined
+		if (
+			arg.type === "MemberExpression" &&
+			arg.object.type === "Identifier" &&
+			arg.object.name === "d"
+		) {
+			if (!arg.computed && arg.property.type === "Identifier")
+				return JSON.stringify(arg.property.name)
+			if (
+				arg.computed &&
+				arg.property.type === "Literal" &&
+				typeof arg.property.value === "string"
+			)
+				return JSON.stringify(arg.property.value)
+		}
+		if (arg.type === "Identifier" && arg.name === "_$r") {
+			for (
+				let cur: Node | null | undefined = arg.parent;
+				cur;
+				cur = cur.parent
+			) {
+				if (cur.type === "FunctionExpression" && cur.id?.name === "_$d") {
+					const m = /\(_\$r = d\.([\w$]+),/.exec(
+						code.slice(cur.start, cur.start + 120)
+					)
+					return m ? JSON.stringify(m[1]) : undefined
+				}
+			}
+		}
+		return undefined
+	}
 
 	const tryRecordCreateObj = (
 		fnNode: Node,
@@ -707,7 +2338,8 @@ const stripUnusedProbes = (
 		needs: boolean,
 		selfExpr: string | undefined,
 		dNOExpr: string,
-		dFExpr: string | undefined
+		dFExpr: string | undefined,
+		hoistKey?: string
 	): boolean => {
 		if (
 			!isComplete ||
@@ -764,22 +2396,109 @@ const stripUnusedProbes = (
 			needs,
 			selfExpr,
 			dNOExpr,
-			dFExpr
+			dFExpr,
+			hoistKey
 		})
 		return true
 	}
 
 	walk(module.program, node => {
 		if (
+			isComplete &&
+			node.type === "CallExpression" &&
+			node.callee.type === "Identifier" &&
+			node.callee.name.startsWith("create") &&
+			node.arguments.length === 1 &&
+			node.arguments[0].type === "CallExpression" &&
+			rtMember(node.arguments[0].callee) === "dObjK" &&
+			node.arguments[0].arguments.length === 2 &&
+			node.arguments[0].arguments[0].type === "Literal" &&
+			typeof node.arguments[0].arguments[0].value === "string"
+		) {
+			const calleeBinding = scopes.root.bindings[node.callee.name]
+			if (calleeBinding) {
+				const discCall = node.arguments[0]
+				const rtObj = (discCall.callee as MemberExpression).object
+				if (rtObj.type === "Identifier") {
+					const resolved = resolveCreator(node.callee.name)
+					createDiscSites.push({
+						call: node,
+						casesNode: discCall.arguments[1],
+						calleeName: node.callee.name,
+						baseName: resolved?.base.name ?? node.callee.name,
+						finder: resolved?.finder,
+						hasFound: resolved?.base.hasFound ?? false,
+						rtName: rtObj.name,
+						keyRaw: code.slice(
+							discCall.arguments[0].start,
+							discCall.arguments[0].end
+						),
+						declEnd:
+							resolved?.base.declEnd ??
+							statementOf(calleeBinding.declaration).end
+					})
+				}
+			}
+			return true
+		}
+		if (isComplete && node.type === "CallExpression") {
+			const fn = rtMember(node.callee)
+			if (fn === "dNa" || fn === "dAr" || fn === "dArB") {
+				const keyLit = keyOfPropArg(node.arguments[0])
+				if (keyLit) {
+					const wrapper = fn === "dNa" ? "dNaK" : "dArK"
+					const arg1 = fn !== "dNa" ? node.arguments[1] : undefined
+					const unwrapArg =
+						(
+							arg1?.type === "MemberExpression" &&
+							!arg1.computed &&
+							arg1.object.type === "Identifier" &&
+							arg1.property.type === "Identifier" &&
+							(arg1.property.name === "_" || arg1.property.name === "allows")
+						) ?
+							arg1
+						:	undefined
+					let list = keyFormSites.get(wrapper)
+					if (!list) keyFormSites.set(wrapper, (list = []))
+					list.push({
+						prop: (node.callee as MemberExpression).property,
+						arg0: node.arguments[0],
+						keyLit,
+						unwrapArg,
+						unwrapTarget:
+							unwrapArg ?
+								(unwrapArg.object as { name: string }).name
+							:	undefined
+					})
+				}
+			}
+		}
+		if (
 			node.type === "MemberExpression" &&
 			!node.computed &&
 			node.object.type === "Identifier" &&
 			node.property.type === "Identifier" &&
-			(node.property.name === "_" || node.property.name === "allows") &&
-			isDirectUnwrapPosition(node)
+			(node.property.name === "_" || node.property.name === "allows")
 		) {
-			edits.overwrite(node.start, node.end, node.object.name)
-			changed = true
+			if (isDirectUnwrapPosition(node)) {
+				edits.overwrite(node.start, node.end, node.object.name)
+				changed = true
+				return true
+			}
+			const p = node.parent
+			if (p?.type === "CallExpression" && p.callee !== node) {
+				const fn = rtMember(p.callee)
+				const wrap = fn ? directUnwrapWrapper[fn] : undefined
+				if (wrap && p.arguments[wrap[0]] === node) {
+					let list = unwrapWrapperSites.get(wrap[1])
+					if (!list) unwrapWrapperSites.set(wrap[1], (list = []))
+					list.push({
+						prop: (p.callee as MemberExpression).property,
+						arg: node,
+						target: node.object.name
+					})
+				}
+			}
 			return true
 		}
 		if (
@@ -868,8 +2587,62 @@ const stripUnusedProbes = (
 			needs = true
 
 		const src = code.slice(node.start, node.end)
+		const hoistOpenMatch =
+			/^(function _\$d\(d\) { let _\$r; return d != null && \(_\$r = d\.([\w$]+), d instanceof Object \|\| (?:!([\w$.]*dNO)\(d\)|Object\(d\) === d)\) \? )([\S\s]+)( : ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) })$/.exec(
+				src
+			)
+		if (hoistOpenMatch) {
+			const [, prefix, hoistKey, dNOExpr, , suffix, dFExpr] = hoistOpenMatch
+			const bodyStart = node.start + prefix.length
+			const bodyEnd = node.end - suffix.length
+			if (
+				tryRecordCreateObj(
+					node,
+					bodyStart,
+					bodyEnd,
+					isOnlyDT,
+					needs,
+					selfExpr,
+					dNOExpr ?? `${defaultRt}.dNO`,
+					dFExpr,
+					hoistKey
+				)
+			)
+				return true
+			if (!needs && isObjKCaseValue(cur)) {
+				const rIdx = code.indexOf("_$r", bodyStart)
+				if (rIdx >= 0 && rIdx < bodyEnd)
+					edits.overwrite(rIdx, rIdx + 3, `d.${hoistKey}`)
+				edits.overwrite(node.start, bodyStart, "d => ")
+				edits.remove(bodyEnd, node.end)
+				changed = true
+			} else if (
+				isComplete &&
+				defaultRt &&
+				!wrappedByCreate &&
+				isOnlyDT &&
+				!isObjKCaseValue(cur)
+			) {
+				subObjSites.push({
+					fnNode: node,
+					dtCall:
+						(
+							node.parent?.type === "CallExpression" &&
+							node.parent.arguments[0] === node &&
+							rtMember(node.parent.callee) === "dT"
+						) ?
+							node.parent
+						:	undefined,
+					bodyStart,
+					bodyEnd,
+					rtName: defaultRt,
+					hoistKey
+				})
+			}
+			return true
+		}
 		const openMatch =
-			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*dF)\(d, _\$d\) : )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { return ([\w$.]*dNO)\(d\) \? ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\) : )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (openMatch) {
@@ -889,6 +2662,34 @@ const stripUnusedProbes = (
 				)
 			)
 				return true
+			if (
+				isComplete &&
+				defaultRt &&
+				!wrappedByCreate &&
+				isOnlyDT &&
+				needs &&
+				body !== "true" &&
+				!isObjKCaseValue(cur)
+			) {
+				subObjSites.push({
+					fnNode: node,
+					dtCall:
+						(
+							node.parent?.type === "CallExpression" &&
+							node.parent.arguments[0] === node &&
+							rtMember(node.parent.callee) === "dT"
+						) ?
+							node.parent
+						:	undefined,
+					bodyStart,
+					bodyEnd,
+					rtName: defaultRt,
+					selfExpr,
+					dNOExpr,
+					dFExpr
+				})
+				return true
+			}
 			if (needs && !selfExpr) return true
 			if (!needs && body === "true")
 				edits.overwrite(node.start, node.end, `d => !${dNOExpr}(d)`)
@@ -907,7 +2708,7 @@ const stripUnusedProbes = (
 		}
 		if (needs && !selfExpr) return true
 		const closedMatch =
-			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(([\w$.]*dNO)\(d\)\) return ([\w$.]*(?:dCF\[0\]|dF))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (closedMatch) {
@@ -924,7 +2725,7 @@ const stripUnusedProbes = (
 			return true
 		}
 		const arrMatch =
-			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*dF)\(d, _\$d\); )([\S\s]+)( })$/.exec(
+			/^(function _\$d\(d\) { if \(!Array\.isArray\(d\)\) return ([\w$.]*d(?:F|CF\[0\]))\(d, _\$d\); )([\S\s]+)( })$/.exec(
 				src
 			)
 		if (arrMatch) {
@@ -938,9 +2739,9 @@ const stripUnusedProbes = (
 			) {
 				const arrMember = rtMember(arrCall.callee)
 				if (
-					arrMember === "dArrL" ||
-					arrMember === "dArrLT" ||
-					arrMember === "dArrLF"
+					(arrMember === "dArrL" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLT" && arrCall.arguments.length === 2) ||
+					(arrMember === "dArrLF" && arrCall.arguments.length <= 3)
 				) {
 					edits.overwrite(
 						arrCall.callee.property.start,
@@ -969,6 +2770,38 @@ const stripUnusedProbes = (
 		return true
 	})
 
+	const keyEditedProps = new Set<number>()
+	for (const [wrapper, sites] of keyFormSites) {
+		const hasOpt =
+			wrapper === "dArK" ? code.includes(".dOptA(") : code.includes(".dOptNa(")
+		const minSites =
+			hasOpt ? 1
+			: wrapper === "dArK" && code.includes(".dArB(") ? 2
+			: 16
+		if (sites.length < minSites) continue
+		for (const { prop, arg0, keyLit, unwrapArg, unwrapTarget } of sites) {
+			edits.overwrite(prop.start, prop.end, wrapper)
+			edits.overwrite(arg0.start, arg0.end, `d, ${keyLit}`)
+			if (unwrapArg && unwrapTarget)
+				edits.overwrite(unwrapArg.start, unwrapArg.end, unwrapTarget)
+			keyEditedProps.add(prop.start)
+			if (arg0.type === "Identifier" && arg0.name === "_$r")
+				replacedR.add(arg0.start)
+		}
+		changed = true
+	}
+
+	for (const [wrapper, sites] of unwrapWrapperSites) {
+		const remaining = sites.filter(s => !keyEditedProps.has(s.prop.start))
+		if (remaining.length < 16) continue
+		for (const { prop, arg, target } of remaining) {
+			edits.overwrite(prop.start, prop.end, wrapper)
+			edits.overwrite(arg.start, arg.end, target)
+		}
+		changed = true
+	}
+
+	let usedDSub = false
 	if (createObjSites.length) {
 		const byBase = new Map<string, CreateObjSite[]>()
 		for (const site of createObjSites) {
@@ -981,7 +2814,7 @@ const stripUnusedProbes = (
 			if (sites.length < 4) {
 				// fallback: strip deferred FunctionExpression sites normally
 				for (const site of sites) {
-					if (site.fnNode.type === "FunctionExpression") {
+					if (site.fnNode.type === "FunctionExpression" && !site.hoistKey) {
 						if (site.needs && !site.selfExpr) continue
 						edits.overwrite(
 							site.fnNode.start,
@@ -1002,6 +2835,7 @@ const stripUnusedProbes = (
 				`(!_o || !${base.rtName}.dNO(data)) && `
 			)
 			if (base.subAllowsStart !== undefined) {
+				usedDSub = true
 				edits.overwrite(
 					base.subAllowsStart,
 					base.subAllowsStart + 6,
@@ -1021,6 +2855,23 @@ const stripUnusedProbes = (
 			const dtVariants = new Map<string, string>()
 			let variantIdx = 0
 			const variantDecls: string[] = []
+			// count repeated leading required property checks `<head>(d.<prop>) && ` per variant
+			const leadPattern = /^([\w$]+)\((_\$r|d\.([\w$]+))\) && /
+			const sitePlan: {
+				site: CreateObjSite
+				foldDt: boolean
+				vName: string
+				lead:
+					| {
+							head: string
+							prop: string
+							len: number
+							rIdx: number | undefined
+					  }
+					| undefined
+			}[] = []
+			const leadCounts = new Map<string, number>()
+			const leadMinStart = new Map<string, number>()
 			for (const site of sites) {
 				const foldDt =
 					!!site.dtCall && (dtCounts.get(site.variantKey) ?? 0) >= 4
@@ -1038,9 +2889,6 @@ const stripUnusedProbes = (
 							`\nconst ${vName} = allows => ${baseName}(${base.rtName}.dT(allows)${secondArg}, 1)`
 						)
 					}
-					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.dtCall!.start, site.bodyStart, "d => ")
-					edits.remove(site.bodyEnd, site.dtCall!.end)
 				} else {
 					vName = variants.get(site.variantKey) ?? ""
 					if (!vName) {
@@ -1054,13 +2902,156 @@ const stripUnusedProbes = (
 							`\nconst ${vName} = allows => ${baseName}(allows${secondArg}, 1)`
 						)
 					}
-					edits.overwrite(site.callee.start, site.callee.end, vName)
-					edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+				}
+				const bodyText = code.slice(site.bodyStart, site.bodyEnd)
+				let lead:
+					| {
+							head: string
+							prop: string
+							len: number
+							rIdx: number | undefined
+					  }
+					| undefined
+				const lm = leadPattern.exec(bodyText)
+				if (lm) {
+					const head = lm[1]
+					const isR = lm[2] === "_$r"
+					const prop = isR ? site.hoistKey : lm[3]
+					const headBinding = scopes.root.bindings[head]
+					if (
+						prop &&
+						headBinding &&
+						!head.startsWith("create") &&
+						!runtimeNames.has(head)
+					) {
+						const lk = `${vName}\0${head}\0${prop}`
+						leadCounts.set(lk, (leadCounts.get(lk) ?? 0) + 1)
+						const prevMin = leadMinStart.get(lk)
+						if (prevMin === undefined || site.fnNode.start < prevMin)
+							leadMinStart.set(lk, site.fnNode.start)
+						lead = {
+							head,
+							prop,
+							len: lm[0].length,
+							rIdx: isR ? site.bodyStart + lm[1].length + 1 : undefined
+						}
+					}
+				}
+				sitePlan.push({ site, foldDt, vName, lead })
+			}
+			const preVariants = new Map<string, string>()
+			let preIdx = 0
+			for (const { site, foldDt, vName, lead } of sitePlan) {
+				let targetCallee = vName
+				let trimLead = 0
+				if (lead) {
+					const lk = `${vName}\0${lead.head}\0${lead.prop}`
+					const headBinding = scopes.root.bindings[lead.head]!
+					const headEnd = statementOf(headBinding.declaration).end
+					if (
+						(leadCounts.get(lk) ?? 0) >= 16 &&
+						headEnd < (leadMinStart.get(lk) ?? 0)
+					) {
+						let pName = preVariants.get(lk)
+						if (!pName) {
+							pName = `${vName}_p${preIdx++}`
+							preVariants.set(lk, pName)
+							variantDecls.push(
+								`\nconst ${pName} = rest => ${vName}(${base.rtName}.dPre(${JSON.stringify(lead.prop)}, ${lead.head}, rest))`
+							)
+						}
+						targetCallee = pName
+						trimLead = lead.len
+					}
+				}
+				if (site.hoistKey) {
+					const rIdx = code.indexOf("_$r", site.bodyStart)
+					if (
+						rIdx >= 0 &&
+						rIdx < site.bodyEnd &&
+						!replacedR.has(rIdx) &&
+						!(trimLead && lead?.rIdx === rIdx)
+					)
+						edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
+				}
+				edits.overwrite(site.callee.start, site.callee.end, targetCallee)
+				if (foldDt) {
+					edits.overwrite(
+						site.dtCall!.start,
+						site.bodyStart + trimLead,
+						"d => "
+					)
+					edits.remove(site.bodyEnd, site.dtCall!.end)
+				} else {
+					edits.overwrite(site.fnNode.start, site.bodyStart + trimLead, "d => ")
 					if (site.bodyEnd < site.fnNode.end)
 						edits.remove(site.bodyEnd, site.fnNode.end)
 				}
 			}
 			edits.appendRight(base.declEnd, variantDecls.join(""))
+			changed = true
+		}
+	}
+	if (subObjSites.length) {
+		for (const site of subObjSites) {
+			if (!usedDSub) {
+				if (!site.hoistKey && site.selfExpr && site.dNOExpr && site.dFExpr) {
+					edits.overwrite(
+						site.fnNode.start,
+						site.bodyStart,
+						`d => ${site.dNOExpr}(d) ? ${site.dFExpr}(d, ${site.selfExpr}) : `
+					)
+					edits.remove(site.bodyEnd, site.fnNode.end)
+					changed = true
+				}
+				continue
+			}
+			if (site.hoistKey) {
+				const rIdx = code.indexOf("_$r", site.bodyStart)
+				if (rIdx >= 0 && rIdx < site.bodyEnd && !replacedR.has(rIdx))
+					edits.overwrite(rIdx, rIdx + 3, `d.${site.hoistKey}`)
+			}
+			if (site.dtCall) {
+				edits.prependLeft(
+					site.dtCall.start,
+					`/* @__PURE__ */ ${site.rtName}.dSub(`
+				)
+				edits.overwrite(site.fnNode.start, site.bodyStart, "d => ")
+				edits.remove(site.bodyEnd, site.fnNode.end)
+				edits.appendRight(site.dtCall.end, ")")
+			} else {
+				edits.overwrite(
+					site.fnNode.start,
+					site.bodyStart,
+					`/* @__PURE__ */ ${site.rtName}.dSub(d => `
+				)
+				edits.overwrite(site.bodyEnd, site.fnNode.end, ")")
+			}
+			changed = true
+		}
+	}
+	if (createDiscSites.length) {
+		const byGroup = new Map<string, CreateDiscSite[]>()
+		for (const site of createDiscSites) {
+			const k = `${site.baseName}\0${site.finder ?? ""}\0${site.rtName}\0${site.keyRaw}`
+			let list = byGroup.get(k)
+			if (!list) byGroup.set(k, (list = []))
+			list.push(site)
+		}
+		let discIdx = 0
+		for (const sites of byGroup.values()) {
+			if (sites.length < 4) continue
+			const { baseName, finder, rtName, keyRaw, declEnd } = sites[0]
+			const vName = `${baseName}_k${discIdx++}`
+			const secondArg = finder !== undefined ? `, ${finder}` : ""
+			edits.appendRight(
+				declEnd,
+				`\nconst ${vName} = cases => ${baseName}(${rtName}.dObjK(${keyRaw}, cases)${secondArg})`
+			)
+			for (const site of sites) {
+				edits.overwrite(site.call.start, site.casesNode.start, `${vName}(`)
+				edits.overwrite(site.casesNode.end, site.call.end, ")")
+			}
 			changed = true
 		}
 	}
@@ -1323,20 +3314,35 @@ const minOnceCall = 64
 // what the module declares or imports, or what the call itself binds, and one
 // in a function not called as its statement runs must hold data alone: what
 // else it names may not be set until the function's called
-const withCallsOnce = (code: string): string => {
+const withCallsOnce = (code: string, minLen = minOnceCall): string => {
 	for (let pass = 0; pass < maxPasses; pass++) {
 		const module = new SourceModule("once.js", code, "once.js")
 		if (module.parseErrors.length) return code
 		const { scopes } = module
-		const readsOnlyModule = (start: number, end: number) =>
-			scopes.references.every(
-				({ id, binding }) =>
-					id.start < start ||
-					id.end > end ||
-					!binding ||
-					binding.scope === scopes.root ||
-					(start <= binding.id.start && binding.id.end <= end)
-			)
+		const sortedRefs = [...scopes.references].sort(
+			(l, r) => l.id.start - r.id.start
+		)
+		const readsOnlyModule = (start: number, end: number) => {
+			let lo = 0
+			let hi = sortedRefs.length
+			while (lo < hi) {
+				const mid = (lo + hi) >> 1
+				if (sortedRefs[mid].id.start < start) lo = mid + 1
+				else hi = mid
+			}
+			for (let i = lo; i < sortedRefs.length; i++) {
+				const { id, binding } = sortedRefs[i]
+				if (id.start >= end) break
+				if (
+					id.end <= end &&
+					binding &&
+					binding.scope !== scopes.root &&
+					(binding.id.start < start || binding.id.end > end)
+				)
+					return false
+			}
+			return true
+		}
 		const found = new Map<string, [start: number, end: number, at: number][]>()
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") continue
@@ -1345,7 +3351,7 @@ const withCallsOnce = (code: string): string => {
 				if (
 					node.type === "CallExpression" &&
 					code.startsWith(pureRuntimeCall, start) &&
-					node.end - node.start >= minOnceCall
+					node.end - node.start >= minLen
 				) {
 					const call = code.slice(start, node.end)
 					if (
@@ -1426,6 +3432,16 @@ const declarationsOf = (
 		const module = new SourceModule(`${key}.js`, codes[key], key)
 		if (module.parseErrors.length) return
 		const { source, scopes } = module
+		// pre-bucket root-scope references by top-level statement so each
+		// declaration scans only its own references instead of the whole module
+		const refsByStmt = new Map<Node, Reference[]>()
+		for (const ref of scopes.references) {
+			if (ref.binding?.scope !== scopes.root) continue
+			const stmt = statementOf(ref.id)
+			let list = refsByStmt.get(stmt)
+			if (!list) refsByStmt.set(stmt, (list = []))
+			list.push(ref)
+		}
 		for (const statement of module.program.body) {
 			if (statement.type === "ImportDeclaration") {
 				const from = statement.source.value
@@ -1452,11 +3468,16 @@ const declarationsOf = (
 			) {
 				if (statement.source) return
 				for (const specifier of statement.specifiers) {
-					if (
-						exportNameOf(specifier.exported) !== exportNameOf(specifier.local)
-					)
-						return
-					exported.add(exportNameOf(specifier.local))
+					const local = exportNameOf(specifier.local)
+					const name = exportNameOf(specifier.exported)
+					if (name !== local) {
+						if (declared.has(name)) return
+						declared.set(name, {
+							text: `const ${name} = ${local}`,
+							reads: [[local, true]]
+						})
+					}
+					exported.add(name)
 				}
 			} else if (
 				statement.type === "VariableDeclaration" ||
@@ -1470,14 +3491,13 @@ const declarationsOf = (
 				if (allowFunctions && declaration?.type === "FunctionDeclaration") {
 					if (!declaration.id || declared.has(declaration.id.name)) return
 					const reads: Declared["reads"] = []
-					for (const { id, binding } of scopes.references) {
+					for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 						if (
-							binding?.scope === scopes.root &&
 							declaration.start <= id.start &&
 							id.end <= declaration.end &&
-							binding.name !== declaration.id.name
+							binding!.name !== declaration.id.name
 						)
-							reads.push([binding.name, false])
+							reads.push([binding!.name, false])
 					}
 					if (statement.type === "ExportNamedDeclaration")
 						exported.add(declaration.id.name)
@@ -1496,14 +3516,13 @@ const declarationsOf = (
 				)
 					return
 				const reads: Declared["reads"] = []
-				for (const { id, binding } of scopes.references) {
+				for (const { id, binding } of refsByStmt.get(statement) ?? []) {
 					if (
-						binding?.scope === scopes.root &&
 						declaration.start <= id.start &&
 						id.end <= declaration.end &&
-						binding.name !== declarator.id.name
+						binding!.name !== declarator.id.name
 					)
-						reads.push([binding.name, !isDeferred(id, declaration)])
+						reads.push([binding!.name, !isDeferred(id, declaration)])
 				}
 				if (statement.type === "ExportNamedDeclaration")
 					exported.add(declarator.id.name)
@@ -1528,12 +3547,21 @@ const declarationsOf = (
 const siteImport = /^import {([^}]*)} from "(~arktype\/[^"]+)"/gm
 
 // a reference within a function the statement doesn't call as it runs
+const isEagerCallback = (node: Node): boolean =>
+	node.parent?.type === "CallExpression" &&
+	(node.parent.callee === node ||
+		(node.parent.callee.type === "MemberExpression" &&
+			!node.parent.callee.computed &&
+			node.parent.callee.property.type === "Identifier" &&
+			(node.parent.callee.property.name === "interned" ||
+				node.parent.callee.property.name === "intern")))
+
 const isDeferred = (id: Node, statement: Node): boolean => {
 	for (let node = id.parent; node && node !== statement; node = node.parent) {
 		if (
 			(node.type === "ArrowFunctionExpression" ||
 				node.type === "FunctionExpression") &&
-			!(node.parent?.type === "CallExpression" && node.parent.callee === node)
+			!isEagerCallback(node)
 		)
 			return true
 	}
@@ -1621,7 +3649,7 @@ const failArgument = String.raw`(\((?:[^()]|\([^()]*\))*\)|[\w.]+)`
 
 // each way a creator's validator finds the issues of data its Allows rejected
 const foundCall = new RegExp(
-	String.raw`\bruntime\.(foundErrors|applyIssues|dErrors|dApply)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\((runtime\.dAsChecker\()?allows\)?, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
+	String.raw`\bruntime\.(foundErrors|unreadErrors|applyIssues|dErrors|dApply)\(allows, data, ${failArgument}\)|\bruntime\.applyErrors\((runtime\.dAsChecker\()?allows\)?, data, runtime\.runtimeConfig, ${failArgument}, runtime\.Traversal\)`,
 	"g"
 )
 
@@ -1633,32 +3661,23 @@ const applyingDirectErrors =
 
 // the module of a creator taking its root's Allows, itself or in an array
 const creatorModule =
-	/^import \* as runtime from "arktype\/runtime"\n\nconst (create\w+) = \((\[allows]|allows)((?:, \w+(?: = [\w.]+)?)*)\) => {\n([\S\s]*)\n}\n\nexport { \1 }\n$/
+	/^import \* as runtime from "arktype\/runtime"\n\nconst (create\w+) = \((\[allows(?:, , transform)?]|allows(?:, transform)?)((?:, \w+(?: = (?:\[\]|[\w.]+))?)*)\) => {\n([\S\s]*)\n}\n\nexport { \1 }\n$/
 
 interface Creator {
 	specifier: string
 	name: string
-	// how it takes its root's Allows: `allows` or `[allows]`
 	takes: string
-	// its other params, as written after that one
 	rest: string
-	// its body, calling `found` where it finds a root's issues
 	body: string
-	// what it found them with
 	finder: string
-	// whether a Direct creator's valid branch transforms (`allows.t(data)` vs `data`)
-	directValid?: "data" | "t" | undefined
+	directValid?: "data" | "t" | "transform" | undefined
 }
 
-const directValidPattern =
-	/\ballows\(data\) \? (allows\.t\(data\)|data) : (found\(allows, data, [^)]+\))/g
+const directValidPattern = new RegExp(
+	String.raw`\ballows\(data\) \? (allows\.t\(data\)|transform\(data\)|data) : (found\(allows, data, (?:${failArgument.slice(1, -1)})\))`,
+	"g"
+)
 
-// A program's validators are created by a few functions alike but for what
-// finds a root's issues, which depends on whether it runs a narrow and whether
-// one reads its ctx, and for taking its Allows in an array. Each is a dozen
-// lines no minifier shares, so those of one body are written once: the first
-// takes what finds the issues, by default its own, and each other passes it
-// its own. A program with one of them is written as it was
 const withOneCreator = (
 	modules: Record<string, string>
 ): Record<string, string> => {
@@ -1693,7 +3712,10 @@ const withOneCreator = (
 				validMatches.length &&
 				validMatches.every(m => m[1] === validMatches[0][1])
 			) {
-				directValid = validMatches[0][1] === "data" ? "data" : "t"
+				directValid =
+					validMatches[0][1] === "data" ? "data"
+					: validMatches[0][1] === "transform(data)" ? "transform"
+					: "t"
 				body = body.replace(directValidPattern, "allows(data) ? __VALID__ : $2")
 			}
 		}
@@ -1715,28 +3737,36 @@ const withOneCreator = (
 	const runtime = `import * as runtime from "arktype/runtime"\n\n`
 	for (const creators of alike.values()) {
 		if (creators.length < 2) continue
-		// one taking the Allows itself is passed no array made for the call
+		const validModes = new Set(creators.map(c => c.directValid))
+		if (validModes.has("t") && validModes.has("transform")) continue
 		const first =
 			creators.find(creator => creator.takes === "allows") ?? creators[0]
+		const needsTransform =
+			validModes.has("transform") &&
+			validModes.size > 1 &&
+			first.takes === "allows"
 		const others = creators.filter(creator => creator !== first)
-		const validModes = new Set(creators.map(c => c.directValid))
 		const mergedBody =
 			first.directValid === undefined ? first.body
+			: needsTransform ?
+				first.body.replace(/__VALID__/g, "(transform ? transform(data) : data)")
 			: validModes.size > 1 ?
 				`\tconst t = allows.t\n${first.body.replace(/__VALID__/g, "t ? t(data) : data")}`
 			:	first.body.replace(
 					/__VALID__/g,
-					first.directValid === "data" ? "data" : "allows.t(data)"
+					first.directValid === "data" ? "data"
+					: first.directValid === "transform" ? "transform(data)"
+					: "allows.t(data)"
 				)
 		const needsFinder = others.some(other => other.finder !== first.finder)
 		codes[first.specifier] =
-			`${runtime}const ${first.name} = (${first.takes}${first.rest}${needsFinder ? `, found = ${first.finder}` : ""}) => {\n${needsFinder ? mergedBody : mergedBody.replace(/\bfound\(/g, `${first.finder}(`)}\n}\n\nexport { ${first.name} }\n`
-		const passed = `${first.takes}${first.rest.replace(/ = [\w.]+/g, "")}`
+			`${runtime}const ${first.name} = (${first.takes}${first.rest}${needsFinder ? `, found = ${first.finder}` : ""}${needsTransform ? ", transform" : ""}) => {\n${needsFinder ? mergedBody : mergedBody.replace(/\bfound\(/g, `${first.finder}(`)}\n}\n\nexport { ${first.name} }\n`
+		const passed = `${first.takes}${first.rest.replace(/ = (?:\[\]|[\w.]+)/g, "")}`
 		const byVariant = new Map<string, Creator>([
 			[`${first.takes}\n${first.finder}`, first]
 		])
 		for (const other of others) {
-			const { specifier, name, takes, rest, finder } = other
+			const { specifier, name, takes, rest, finder, directValid } = other
 			const variantKey = `${takes}\n${finder}`
 			const prior = byVariant.get(variantKey)
 			if (prior) {
@@ -1744,8 +3774,12 @@ const withOneCreator = (
 					`import { ${prior.name} } from ${JSON.stringify(prior.specifier)}\nconst ${name} = ${prior.name}\n\nexport { ${name} }\n`
 			} else {
 				byVariant.set(variantKey, other)
+				const forwardingRest =
+					needsTransform ? rest.replace(/ = (?:\[\]|[\w.]+)/g, "") : rest
+				const transformArg =
+					needsTransform && directValid === "transform" ? ", transform" : ""
 				codes[specifier] =
-					`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${rest}) => ${first.name}(${passed}${needsFinder ? `, ${finder}` : ""})\n\nexport { ${name} }\n`
+					`import { ${first.name} } from ${JSON.stringify(first.specifier)}\n${runtime}const ${name} = (${takes}${forwardingRest}) => ${first.name}(${passed}${needsFinder ? `, ${finder}` : ""}${transformArg})\n\nexport { ${name} }\n`
 			}
 		}
 	}
@@ -1855,6 +3889,23 @@ interface Unit {
 	importsByLocal: Map<string, string>
 	// each import of a unit a link wrote every read of into it, now removed
 	unread: Node[]
+	sortedRefs?: Reference[] | undefined
+}
+
+const sortedRefsOf = (unit: Unit): Reference[] =>
+	(unit.sortedRefs ??= [...unit.module.scopes.references].sort(
+		(l, r) => l.id.start - r.id.start
+	))
+
+const lowerBoundRef = (refs: readonly Reference[], pos: number): number => {
+	let lo = 0
+	let hi = refs.length
+	while (lo < hi) {
+		const mid = (lo + hi) >> 1
+		if (refs[mid].id.start < pos) lo = mid + 1
+		else hi = mid
+	}
+	return lo
 }
 
 interface Read {
@@ -2126,60 +4177,93 @@ class Linker {
 	// returned directly as `fn` when every binding calling that creator is
 	// private and read only as `.assert`
 	private readAssertAsCreated(): void {
-		const creatorPattern =
-			/\bconst (create\w+) = \([^)]*\) => {\s*const validator = { assert: ([^\n]+) }\s*return validator\s*}/g
 		for (const unit of this.units) {
 			if (unit.isSite) continue
-			for (const match of unit.module.source.matchAll(creatorPattern)) {
-				const binding = unit.module.scopes.root.bindings[match[1]]
-				if (!binding) continue
-				const reads = this.readsByBinding.get(binding)
-				if (!reads?.length) continue
-				const memberReads: [Unit, MemberExpression][] = []
-				let canUnwrap = true
-				for (const { unit: site, reference } of reads) {
-					if (!site.isSite) {
-						canUnwrap = false
-						break
-					}
-					const call = reference.id.parent
-					const declarator =
-						call?.type === "CallExpression" && call.callee === reference.id ?
-							call.parent
-						:	undefined
-					const target =
-						(
-							declarator?.type === "VariableDeclarator" &&
-							declarator.init === call &&
-							declarator.id.type === "Identifier"
-						) ?
-							site.module.scopes.bindingsById.get(declarator.id)
-						:	undefined
+			for (const statement of unit.module.program.body) {
+				if (statement.type !== "VariableDeclaration") continue
+				for (const declarator of statement.declarations) {
 					if (
-						!target?.references.length ||
-						target.exportNames.length ||
-						target.writes.length
-					) {
-						canUnwrap = false
-						break
-					}
-					for (const { id } of target.references) {
-						const parent = id.parent
-						if (!readsAssert(parent) || parent.object !== id) {
+						declarator.id.type !== "Identifier" ||
+						!declarator.id.name.startsWith("create") ||
+						declarator.init?.type !== "ArrowFunctionExpression" ||
+						declarator.init.body.type !== "BlockStatement" ||
+						declarator.init.body.body.length !== 2
+					)
+						continue
+					const [decl, ret] = declarator.init.body.body
+					if (
+						decl.type !== "VariableDeclaration" ||
+						decl.declarations.length !== 1 ||
+						ret.type !== "ReturnStatement" ||
+						ret.argument?.type !== "Identifier" ||
+						ret.argument.name !== "validator"
+					)
+						continue
+					const validatorDecl = decl.declarations[0]
+					if (
+						validatorDecl.id.type !== "Identifier" ||
+						validatorDecl.id.name !== "validator" ||
+						validatorDecl.init?.type !== "ObjectExpression" ||
+						validatorDecl.init.properties.length !== 1
+					)
+						continue
+					const prop = validatorDecl.init.properties[0]
+					if (
+						prop.type !== "Property" ||
+						prop.computed ||
+						prop.shorthand ||
+						prop.key.type !== "Identifier" ||
+						prop.key.name !== "assert"
+					)
+						continue
+					const binding = unit.module.scopes.root.bindings[declarator.id.name]
+					if (!binding) continue
+					const reads = this.readsByBinding.get(binding)
+					if (!reads?.length) continue
+					const memberReads: [Unit, MemberExpression][] = []
+					let canUnwrap = true
+					for (const { unit: site, reference } of reads) {
+						if (!site.isSite) {
 							canUnwrap = false
 							break
 						}
-						memberReads.push([site, parent])
+						const call = reference.id.parent
+						const siteDeclarator =
+							call?.type === "CallExpression" && call.callee === reference.id ?
+								call.parent
+							:	undefined
+						const target =
+							(
+								siteDeclarator?.type === "VariableDeclarator" &&
+								siteDeclarator.init === call &&
+								siteDeclarator.id.type === "Identifier"
+							) ?
+								site.module.scopes.bindingsById.get(siteDeclarator.id)
+							:	undefined
+						if (
+							!target?.references.length ||
+							target.exportNames.length ||
+							target.writes.length
+						) {
+							canUnwrap = false
+							break
+						}
+						for (const { id } of target.references) {
+							const parent = id.parent
+							if (!readsAssert(parent) || parent.object !== id) {
+								canUnwrap = false
+								break
+							}
+							memberReads.push([site, parent])
+						}
+						if (!canUnwrap) break
 					}
-					if (!canUnwrap) break
+					if (!canUnwrap) continue
+					unit.edits.remove(validatorDecl.init.start, prop.value.start)
+					unit.edits.remove(prop.value.end, validatorDecl.init.end)
+					for (const [site, read] of memberReads)
+						site.edits.remove(read.object.end, read.end)
 				}
-				if (!canUnwrap) continue
-				const open = unit.module.source.indexOf("{ assert: ", match.index)
-				const close = open + "{ assert: ".length + match[2].length
-				unit.edits.remove(open, open + "{ assert: ".length)
-				unit.edits.remove(close, close + " }".length)
-				for (const [site, read] of memberReads)
-					site.edits.remove(read.object.end, read.end)
 			}
 		}
 	}
@@ -2330,11 +4414,28 @@ class Linker {
 		addImports(owner, imports)
 		// the unit is the validator now, under the name the site imports it by
 		const validator = checker.id.name
+		// and imported again under the const's own, so a read a plugin after
+		// arktype's adds to the module, as a call of the validator, still binds
+		const specifier = checker.binding && importSourceOf(checker.binding)
+		if (specifier !== undefined) {
+			const imported = importedNameOf(checker.binding!)
+			addImports(
+				site,
+				new Map([
+					[
+						name,
+						`\nimport { ${imported === name ? name : `${imported} as ${name}`} } from ${JSON.stringify(specifier)}`
+					]
+				])
+			)
+		}
 		if (statement.type === "ExportNamedDeclaration") {
 			site.edits.overwrite(
 				statement.start,
 				statement.end,
-				`export { ${validator} as ${name} }`
+				specifier === undefined ?
+					`export { ${validator} as ${name} }`
+				:	`export { ${name} }`
 			)
 		} else site.edits.remove(statement.start, statement.end)
 		// which each read by the site's own code reads, as no const is left to
@@ -2356,6 +4457,12 @@ class Linker {
 				)
 			}
 		}
+		// and a type of its name, which would merge with no import
+		for (const { start, end } of typeDeclarationsNamed(
+			site.module.program,
+			name
+		))
+			site.edits.remove(start, end)
 		return true
 	}
 
@@ -2377,12 +4484,11 @@ class Linker {
 		this.ownerByBinding.set(declaration, owner)
 		// what a declaration reads is live once it is
 		const { declaration: node } = declaration
-		for (const inner of owner.module.scopes.references) {
-			if (
-				inner.id !== declaration.id &&
-				node.start <= inner.id.start &&
-				inner.id.end <= node.end
-			)
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, node.start); i < refs.length; i++) {
+			const inner = refs[i]
+			if (inner.id.start >= node.end) break
+			if (inner.id !== declaration.id && inner.id.end <= node.end)
 				this.read(owner, inner)
 		}
 	}
@@ -2419,9 +4525,12 @@ class Linker {
 		deferred = false
 	): string | undefined {
 		const text = new MagicString(owner.module.source)
-		for (const reference of owner.module.scopes.references) {
+		const refs = sortedRefsOf(owner)
+		for (let i = lowerBoundRef(refs, span.start); i < refs.length; i++) {
+			const reference = refs[i]
 			const { id } = reference
-			if (id.start < span.start || span.end < id.end) continue
+			if (id.start >= span.end) break
+			if (span.end < id.end) continue
 			const outer = reference.binding
 			// a global, which a binding of the reader's may shadow
 			if (!outer) {
@@ -2564,17 +4673,19 @@ class Linker {
 				)
 				return commit()
 			}
-			if (
-				(helper === "dDef" || helper === "dDefF") &&
-				(parent.arguments.length === 4 || parent.arguments.length === 5)
-			) {
-				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
-				read.unit.edits.appendLeft(
-					parent.arguments[parent.arguments.length - 1].end,
-					parent.arguments.length === 4 ?
-						`, void 0, ${copiedMsg}`
-					:	`, ${copiedMsg}`
+			// msg is dDef's fifth argument, before the rarer defaultsUndefined
+			if (helper === "dDef" || helper === "dDefF") {
+				const [, , , def, msg] = parent.arguments
+				if (
+					!def ||
+					(msg &&
+						(msg.type !== "UnaryExpression" || msg.operator !== "void")) ||
+					parent.arguments.length > 6
 				)
+					return false
+				read.unit.edits.overwrite(id.start, id.end, copiedPlain)
+				if (msg) read.unit.edits.overwrite(msg.start, msg.end, copiedMsg)
+				else read.unit.edits.appendLeft(def.end, `, ${copiedMsg}`)
 				return commit()
 			}
 		}
@@ -2663,6 +4774,7 @@ const directMsgFactories = new Set([
 	"dNR",
 	"dNRX",
 	"dSPt",
+	"dRep",
 	"dSPtP",
 	"dPt",
 	"dCheck",
@@ -2681,8 +4793,10 @@ const directMsgFactories = new Set([
 	"dObjK",
 	"dObjKOr",
 	"dUnion",
+	"dAlike",
 	"dInt",
 	"dArr",
+	"dArrU",
 	"dArrT",
 	"dArrF",
 	"dEls",
@@ -2700,8 +4814,7 @@ const directMsgFactories = new Set([
 	"dNaRejF",
 	"dNaFP",
 	"dNaFR",
-	"dMorph",
-	"dMorphP"
+	"dMorph"
 ])
 
 const runtimeMemberOf = (unit: Unit, node: Node): string | undefined => {
@@ -3031,4 +5144,191 @@ export const prefixOf = (source: string, id: string): string => {
 	let prefix = /\.svelte\.\w+$/.test(id) ? "ark$" : "$ark"
 	while (source.includes(prefix)) prefix += "$"
 	return prefix
+}
+
+type WrittenPrototypeTarget = {
+	code: string
+	modules: Record<string, string>
+}
+
+export const unwrapSingleValidatorPrototype = (
+	written: Record<string, WrittenPrototypeTarget>
+): void => {
+	let targetSpec: string | undefined
+	let targetCode: string | undefined
+	const seenModules = new Map<string, string>()
+	const hasProto = (s: string) =>
+		s.includes("runtime.contextualValidatorPrototype") ||
+		s.includes("runtime.validatorPrototype")
+	for (const { code, modules } of Object.values(written)) {
+		if (hasProto(code)) return
+		for (const [specifier, modCode] of Object.entries(modules)) {
+			seenModules.set(specifier, modCode)
+			if (!hasProto(modCode)) continue
+			if (targetSpec && targetSpec !== specifier) return
+			targetSpec = specifier
+			targetCode = modCode
+		}
+	}
+	if (!targetSpec || !targetCode) return
+	const protoRef =
+		targetCode.includes("runtime.contextualValidatorPrototype") ?
+			"runtime.contextualValidatorPrototype"
+		:	"runtime.validatorPrototype"
+	const protoPropName = protoRef.slice("runtime.".length)
+	const parts = targetCode.split(protoRef)
+	if (parts.length !== 2) return
+
+	const mod = new SourceModule(targetSpec, targetCode, targetSpec)
+	if (mod.parseErrors.length) return
+
+	let protoNode: MemberExpression | undefined
+	walk(mod.program, node => {
+		if (
+			node.type === "MemberExpression" &&
+			!node.computed &&
+			node.object.type === "Identifier" &&
+			node.object.name === "runtime" &&
+			node.property.type === "Identifier" &&
+			node.property.name === protoPropName
+		) {
+			protoNode = node
+			return false
+		}
+		return true
+	})
+	if (!protoNode) return
+
+	let creatorId: Node | undefined
+	let creatorFn: ArrowFunctionExpression | undefined
+	for (
+		let cur: Node | null | undefined = protoNode.parent;
+		cur;
+		cur = cur.parent
+	) {
+		if (
+			cur.type === "VariableDeclarator" &&
+			cur.parent?.type === "VariableDeclaration" &&
+			cur.parent.parent?.type === "Program" &&
+			cur.id.type === "Identifier" &&
+			cur.init?.type === "ArrowFunctionExpression" &&
+			cur.init.body.type === "BlockStatement"
+		) {
+			creatorId = cur.id
+			creatorFn = cur.init
+			break
+		}
+	}
+	if (!creatorId || !creatorFn || creatorId.type !== "Identifier") return
+	const creatorBinding = mod.scopes.bindingsById.get(creatorId)
+	if (!creatorBinding || creatorBinding.writes.length) return
+
+	const setProtoCall = protoNode.parent
+	if (
+		setProtoCall?.type !== "CallExpression" ||
+		setProtoCall.arguments.length !== 2 ||
+		setProtoCall.arguments[1] !== protoNode
+	)
+		return
+	const valDeclarator = setProtoCall.parent
+	if (
+		valDeclarator?.type !== "VariableDeclarator" ||
+		valDeclarator.id.type !== "Identifier" ||
+		valDeclarator.id.name !== "validator"
+	)
+		return
+	const body = creatorFn.body as { body: Node[] }
+	const lastStmt = body.body[body.body.length - 1]
+	if (lastStmt?.type !== "ReturnStatement") return
+
+	let callCount = 0
+	const exportedNames: string[] = []
+	const countTopLevelCall = (refId: Node): boolean => {
+		const call = refId.parent
+		if (
+			call?.type !== "CallExpression" ||
+			call.callee !== refId ||
+			!isAtTopLevel(call) ||
+			isInsideLoop(call)
+		)
+			return false
+		callCount++
+		return callCount <= 1
+	}
+
+	for (const { id } of creatorBinding.references) {
+		if (id.parent?.type === "ExportSpecifier") {
+			exportedNames.push(exportNameOf(id.parent.exported))
+			continue
+		}
+		if (!countTopLevelCall(id)) return
+	}
+
+	if (exportedNames.length) {
+		const exportedSet = new Set(exportedNames)
+		const inspectConsumers = (
+			sourceName: string,
+			sourceCode: string
+		): boolean => {
+			if (!sourceCode.includes(targetSpec!)) return true
+			const consumer = new SourceModule(sourceName, sourceCode, sourceName)
+			if (consumer.parseErrors.length) return false
+			for (const stmt of consumer.program.body) {
+				if (
+					(stmt.type === "ExportNamedDeclaration" ||
+						stmt.type === "ExportAllDeclaration") &&
+					stmt.source?.value === targetSpec
+				)
+					return false
+				if (
+					stmt.type !== "ImportDeclaration" ||
+					stmt.source.value !== targetSpec
+				)
+					continue
+				for (const spec of stmt.specifiers) {
+					if (spec.type !== "ImportSpecifier") return false
+					if (!exportedSet.has(exportNameOf(spec.imported))) continue
+					const binding = consumer.scopes.bindingsById.get(spec.local)
+					if (!binding || binding.writes.length) return false
+					for (const { id } of binding.references)
+						if (!countTopLevelCall(id)) return false
+				}
+			}
+			return true
+		}
+		for (const [specifier, modCode] of seenModules) {
+			if (specifier !== targetSpec && !inspectConsumers(specifier, modCode))
+				return
+		}
+		for (const [id, site] of Object.entries(written))
+			if (!inspectConsumers(id, site.code)) return
+	}
+
+	if (callCount !== 1) return
+
+	const lineStart = targetCode.lastIndexOf("\n", lastStmt.start - 1) + 1
+	const indent = targetCode.slice(lineStart, lastStmt.start)
+	const edits = new MagicString(targetCode)
+	const validateCall =
+		protoRef === "runtime.contextualValidatorPrototype" ?
+			"(input, options) => runtime.standardValidated(validator, input, options)"
+		:	"input => runtime.standardResultOf(validator(input, undefined, null))"
+	const withContextCall =
+		protoRef === "runtime.contextualValidatorPrototype" ?
+			"context => runtime.withContextOf(validator, context)"
+		:	"() => validator"
+	edits.overwrite(protoNode.start, protoNode.end, "runtime.validatorMethods")
+	edits.appendLeft(
+		lastStmt.start,
+		`validator["~standard"] = {\n` +
+			`${indent}\tvendor: "arktype",\n` +
+			`${indent}\tversion: 1,\n` +
+			`${indent}\tvalidate: ${validateCall}\n` +
+			`${indent}}\n` +
+			`${indent}validator.withContext = ${withContextCall}\n` +
+			indent
+	)
+	const updated = edits.toString()
+	for (const { modules } of Object.values(written))
+		if (targetSpec in modules) modules[targetSpec] = updated
 }

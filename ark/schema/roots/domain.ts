@@ -116,7 +116,7 @@ export class DomainNode extends InternalBasis<Domain.Declaration> {
 		return (
 			this.domain === "object" ?
 				// the check an object's Allows writes, so a bundle holding both compresses it away
-				js.trav === "Apply" ?
+				js.fewestBytes || js.trav === "Apply" ?
 					`(${data} instanceof Object || Object(${data}) === ${data})`
 				:	`${data} !== null && (typeof ${data} === "object" || typeof ${data} === "function")`
 			: this.checksNaN && this.checksInf ? `Number.isFinite(${data})`

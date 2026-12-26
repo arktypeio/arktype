@@ -1,6 +1,6 @@
 import { throwError } from "arktype/util"
 import { existsSync, globSync, readFileSync, statSync } from "node:fs"
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 import type {
 	CheckedModule,
 	PrecompilePluginOptions,
@@ -69,18 +69,45 @@ export const writeNoSourcesMessage = (
 
 // each of patterns holds scripts, but only in directories it skips
 export const writeSkippedSourcesMessage = (patterns: string[]): string =>
-	`ark check was given ${patterns.join(", ")}, which ${patterns.length === 1 ? "holds" : "hold"} scripts only in directories it skips (node_modules, out, dist and build) or as declaration files. ${nameASource}`
+	`ark check was given ${patterns.join(", ")}, which ${patterns.length === 1 ? "holds" : "hold"} scripts only in directories it skips (node_modules, and the out, dist and build of a project) or as declaration files. ${nameASource}`
 
 export const writeMissingTsconfigMessage = (tsconfig: string): string =>
 	`The tsconfig ${tsconfig} can't be read. Name the tsconfig your build uses as --tsconfig, or remove it to check without one.`
 
 const defaultSources = ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"]
 
-// globSync tests a directory by its name and its path, and a file by its name
-const ignoredDirs = /(^|[/\\])(node_modules|out|dist|build)([/\\]|$)/
+const isInNodeModules = (path: string) =>
+	/(^|[/\\])node_modules([/\\]|$)/.test(path)
 
+// globSync tests a directory by its name and its path, and a file by its name
 const isExcluded = (path: string) =>
-	ignoredDirs.test(path) || path.endsWith(".d.ts")
+	isInNodeModules(path) || path.endsWith(".d.ts")
+
+const buildOutputNames = new Set(["out", "dist", "build"])
+
+// out, dist and build are a project's build output where they sit beside its
+// package.json or tsconfig.json, or at the root checked from. Anywhere else,
+// like src/build/schema.ts, they're source the bundler transforms too, so a
+// glob can't skip them by name alone and is filtered by where each is
+const isProjectRoot = (dir: string, root: string) =>
+	dir === root ||
+	existsSync(join(dir, "package.json")) ||
+	existsSync(join(dir, "tsconfig.json"))
+
+const isBuildOutput = (match: string, base: string, root: string): boolean => {
+	let dir = base
+	for (const segment of match.split(/[/\\]/)) {
+		if (buildOutputNames.has(segment) && isProjectRoot(dir, root)) return true
+		dir = join(dir, segment)
+	}
+	return false
+}
+
+// the matches of globSync(patterns, { cwd: base }) outside a project's build output
+const matchesIn = (patterns: string[], base: string, root: string): string[] =>
+	globSync(patterns, { cwd: base, exclude: isExcluded }).filter(
+		match => !isBuildOutput(match, base, root)
+	)
 
 const scriptFile = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
@@ -89,7 +116,7 @@ const sourcesOf = (patterns: string[], cwd: string): string[] => {
 	const files = new Set<string>()
 	const dirs: string[] = []
 	// a directory sorts before what it holds
-	const matches = globSync(patterns, { cwd, exclude: isExcluded })
+	const matches = matchesIn(patterns, cwd, cwd)
 		.map(match => realPathOf(resolve(cwd, match)))
 		.sort()
 	for (const path of matches) {
@@ -100,17 +127,14 @@ const sourcesOf = (patterns: string[], cwd: string): string[] => {
 		} else if (!dirs.some(dir => path.startsWith(dir + sep))) dirs.push(path)
 	}
 	for (const dir of dirs) {
-		for (const file of globSync(defaultSources, {
-			cwd: dir,
-			exclude: isExcluded
-		}))
-			files.add(realPathOf(resolve(dir, file)))
+		for (const match of matchesIn(defaultSources, dir, cwd)) {
+			const file = realPathOf(resolve(dir, match))
+			// a directory may be named like a script, as src/Download.tsx/
+			if (statSync(file, { throwIfNoEntry: false })?.isFile()) files.add(file)
+		}
 	}
 	return [...files].sort()
 }
-
-const isInNodeModules = (path: string) =>
-	/(^|[/\\])node_modules([/\\]|$)/.test(path)
 
 // whether a pattern matches scripts only where sourcesOf skips them, which
 // isn't a typo
@@ -156,7 +180,7 @@ const requiredSourcesOf = (patterns: string[], cwd: string): string[] => {
 
 // a component may read a validator as only its framework's compiled code shows
 const componentsOf = (cwd: string): string[] =>
-	globSync("**/*.{svelte,vue,astro,mdx}", { cwd, exclude: isExcluded })
+	matchesIn(["**/*.{svelte,vue,astro,mdx}"], cwd, cwd)
 		.map(match => resolve(cwd, match))
 		.filter(file => /\bimport\b/.test(readFileSync(file, "utf8")))
 		.sort()

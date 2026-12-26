@@ -1218,7 +1218,16 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 
 	/** writes the copy of a plain object missing every default, its only changes, once */
 	private jsCopyOnce(js: NodeCompiler): NodeCompiler {
-		if (this.hasMorph || this.undeclared === "delete" || js.inPlace) return js
+		// a build for size writes each default once: the general path below
+		// writes the same copy, testing each key again, where this one wrote
+		// every default twice (saas's five, 961 B minified, 153 gzipped)
+		if (
+			this.hasMorph ||
+			this.undeclared === "delete" ||
+			js.inPlace ||
+			js.shortest
+		)
+			return js
 		const keys = this.defaultable.map(prop => prop.key)
 		return js.if(
 			`${keys.map(k => `!(${js.serialize(k)} in data) && `).join("")}${this.jsShapeCheck(js)}Object.getPrototypeOf(data) === Object.prototype`,
@@ -1261,6 +1270,11 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 					"data",
 					"out"
 				)
+			: js.shortest ?
+				// a build for size calls copyOf, which spreads a plain object
+				// as the test below does, after an isArray: written at each
+				// copy, the test cost shop 561 B minified, 21 gzipped
+				js.set("out", `${js.ref(copyOf)}(data)`)
 			:	js.set(
 					"out",
 					`${this.jsShapeCheck(js)}Object.getPrototypeOf(data) === Object.prototype ? { ...data } : ${js.ref(copyOf)}(data)`
@@ -1279,11 +1293,14 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 	jsDeclaredCopy(js: NodeCompiler, written?: Key[]): NodeCompiler {
 		if (this.sequence || this.writesInto(js)) return js
 		const copyKeys = () => {
+			const ownKeys: string[] = []
 			for (const prop of this.inOrder) {
 				if (written?.includes(prop.key) || prop.key in Object.prototype)
 					continue
-				js.line(`${js.ref(keepOwn)}(out, data, ${js.serialize(prop.key)})`)
+				ownKeys.push(js.serialize(prop.key))
 			}
+			if (ownKeys.length)
+				js.line(`${js.ref(keepOwn)}(out, data, ${ownKeys.join(", ")})`)
 			// out inherits these, so only an own one is missing
 			for (const prop of this.protoProps) {
 				js.if(
@@ -1584,13 +1601,18 @@ export class StructureNode extends BaseConstraint<Structure.Declaration> {
 		}
 
 		if (this.undeclared === "reject" && keyDomain === "string") {
-			// for...in also reaches inherited keys, which aren't undeclared
+			// for...in also reaches inherited keys, which aren't undeclared.
+			// In Allows, guarding the loop body lets V8's ForIn fast path elide
+			// hasOwnProperty; in Apply/compiled-for-size, skipping declared keys
+			// first avoids calling hasOwnProperty on every valid property.
 			const isOwn = "Object.prototype.hasOwnProperty.call(data, k)"
-			const skipsInherited =
-				!this.index && !this.sequence && js.trav === "Allows"
-			if (skipsInherited) js.line(`if (!${isOwn}) continue`)
+			const skipsInherited = !this.index && !this.sequence
 			const props = this.props.filter(prop => typeof prop.key === keyDomain)
+			if (skipsInherited && js.trav === "Allows")
+				js.line(`if (!${isOwn}) continue`)
 			if (props.length) compileDeclaredKeySwitch(js, props)
+			if (skipsInherited && js.trav !== "Allows")
+				js.line(`if (!${isOwn}) continue`)
 			const reject = () =>
 				js.trav === "Allows" ?
 					js.return(false)
@@ -1811,7 +1833,11 @@ const jsSetOwnProp = (
 	: key in Object.prototype ?
 		`${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
 	: isPlain ? `${target}${js.prop(key)} = ${value}`
-	: `Object.getPrototypeOf(${target}) === Object.prototype ? (${target}${js.prop(key)} = ${value}) : ${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
+		// setOwnValue assigns a key Object.prototype lacks, as the check
+		// before it does where it's known plain, which a build for size skips
+	: js.shortest ?
+		`${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
+	:	`Object.getPrototypeOf(${target}) === Object.prototype ? (${target}${js.prop(key)} = ${value}) : ${js.ref(setOwnValue)}(${target}, ${js.serialize(key)}, ${value})`
 
 export const compileDefault = (
 	js: NodeCompiler,

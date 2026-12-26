@@ -15,32 +15,24 @@ export const RestoreDefault = ({
 	if (variant === "icon") {
 		return (
 			<button
-				className={cx(
-					"absolute top-4 right-16 p-2 rounded-lg cursor-pointer",
-					"editor-icon-btn bg-blue-900/50 hover:bg-blue-900 transition-colors",
-					"text-white/70 hover:text-white",
-					"backdrop-blur-sm",
-					className
-				)}
+				type="button"
+				className={cx("pg-icon-btn", className)}
 				onClick={onClick}
 				title="Restore Default Code"
+				aria-label="Restore Default Code"
 			>
-				<RotateCcwIcon size={16} />
+				<RotateCcwIcon size={15} />
 			</button>
 		)
 	}
 
 	return (
 		<button
-			className={cx(
-				"mt-4 px-4 py-2 bg-blue-900 text-white rounded cursor-pointer",
-				"hover:bg-blue-950 transition-colors",
-				"flex items-center gap-2",
-				className
-			)}
+			type="button"
+			className={cx("pg-restore-btn", className)}
 			onClick={onClick}
 		>
-			<RotateCcwIcon size={16} />
+			<RotateCcwIcon size={15} />
 			Restore Default Code
 		</button>
 	)

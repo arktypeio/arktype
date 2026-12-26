@@ -48,6 +48,12 @@ type TextTableViewProps = {
 	table: TextTable
 }
 
+const arkRowKind = (cells: readonly string[]) => {
+	const name = cells.find((cell, i) => i <= 1 && /^ArkType\b/.test(cell))
+	if (!name) return undefined
+	return name.includes("dynamic") ? "secondary" : "primary"
+}
+
 const TextTableView = ({ table: { header, rows } }: TextTableViewProps) => (
 	<Table>
 		<thead>
@@ -59,7 +65,7 @@ const TextTableView = ({ table: { header, rows } }: TextTableViewProps) => (
 		</thead>
 		<tbody>
 			{rows.map(cells => (
-				<tr key={cells.slice(0, 2).join(" ")}>
+				<tr key={cells.slice(0, 2).join(" ")} data-ours={arkRowKind(cells)}>
 					{cells.map((cell, i) => (
 						<td key={i}>{cell}</td>
 					))}

@@ -9,6 +9,7 @@ import {
 	type BaseNode,
 	type BaseRoot,
 	encodeWithoutCodecsMessage,
+	projectWithoutGraphMessage,
 	type CacheReach
 } from "arktype/schema"
 import {
@@ -24,6 +25,7 @@ import {
 import { configure } from "arktype"
 import { InternalTypedFn } from "arktype/internal/fn.ts"
 import { InternalChainedMatchParser } from "arktype/internal/match.ts"
+import { patternAlgebra } from "arktype/internal/patternAlgebra.ts"
 import {
 	holeNamePattern,
 	keyOf,
@@ -486,20 +488,28 @@ export class Interpreter {
 	private defaultCtx: Context | undefined
 
 	private registerSites: ((module: SourceModule) => unknown) | undefined
-	// whether arktype/codecs has installed encoding where a module runs, as
-	// the build's own import of it installs it for every program
+	// whether arktype/codecs or arktype/graph has installed encoding where a module runs,
+	// as the build's own import of it installs it for every program
 	private importsCodecs: ((module: SourceModule) => boolean) | undefined
+	// whether arktype/graph has installed projection where a module runs
+	private importsGraph: ((module: SourceModule) => boolean) | undefined
+	// whether arktype/patterns has installed pattern reduction where a module runs
+	private importsPatterns: ((module: SourceModule) => boolean) | undefined
 
 	constructor(
 		graph: ModuleGraph,
 		opts: InterpreterOptions = {},
 		registerSites?: (module: SourceModule) => unknown,
-		importsCodecs?: (module: SourceModule) => boolean
+		importsCodecs?: (module: SourceModule) => boolean,
+		importsGraph?: (module: SourceModule) => boolean,
+		importsPatterns?: (module: SourceModule) => boolean
 	) {
 		this.graph = graph
 		this.opts = opts
 		this.registerSites = registerSites
 		this.importsCodecs = importsCodecs
+		this.importsGraph = importsGraph
+		this.importsPatterns = importsPatterns
 	}
 
 	holesIn(
@@ -1956,6 +1966,8 @@ export class Interpreter {
 			read =
 				key === "encode" && !this.encodes(object, ctx) ?
 					throwParseError(encodeWithoutCodecsMessage)
+				: key === "project" && !this.projects(object, ctx) ?
+					throwParseError(projectWithoutGraphMessage)
 				:	Reflect.get(object, key)
 		} catch (e) {
 			this.claimParseError(e, ctx)
@@ -1971,6 +1983,12 @@ export class Interpreter {
 			hasDomain(value, "object")
 		)
 			this.validators.add(value)
+		if (
+			key === "vertices" &&
+			hasDomain(value, "object") &&
+			hasArkKind(object, "root")
+		)
+			this.arkObjects.add(value)
 		const opaque = this.opaqueStandInsByValue.get(object)
 		if (opaque && isArkValue(value))
 			this.opaqueStandInsByValue.set(value, opaque)
@@ -2351,13 +2369,21 @@ export class Interpreter {
 			return conversionProblem
 	}
 
-	// a Type's .encode, read where arktype/codecs has run: in the module
-	// reading it or the site's, or what either imports, which runs first
+	// a Type's .encode, read where arktype/codecs or arktype/graph has run
 	private encodes(object: object, ctx: Context): boolean {
 		if (!this.importsCodecs || !hasArkKind(object, "root")) return true
 		return (
 			this.importsCodecs(ctx.module) ||
 			(!!ctx.site && this.importsCodecs(ctx.site.module))
+		)
+	}
+
+	// a Type's .project, read where arktype/graph has run
+	private projects(object: object, ctx: Context): boolean {
+		if (!this.importsGraph || !hasArkKind(object, "root")) return true
+		return (
+			this.importsGraph(ctx.module) ||
+			(!!ctx.site && this.importsGraph(ctx.site.module))
 		)
 	}
 
@@ -2374,6 +2400,14 @@ export class Interpreter {
 		return e instanceof DynamicValue || e instanceof ParseError ?
 				e
 			:	this.reject(node, ctx, `throws ${String(e)} at build`)
+	}
+
+	private reducesPatterns(ctx: Context): boolean {
+		if (!this.importsPatterns) return false
+		return (
+			this.importsPatterns(ctx.module) ||
+			(!!ctx.site && this.importsPatterns(ctx.site.module))
+		)
 	}
 
 	private callArktype(
@@ -2398,9 +2432,11 @@ export class Interpreter {
 		const previous = this.activeCall
 		const previousDefer = $ark.deferDefaultCheck
 		const previousReached = $ark.reached
+		const previousPatterns = $ark.patterns
 		this.activeCall = { ctx, isArktype: true, isDefining: true }
 		$ark.deferDefaultCheck = this.deferDefaultCheck
 		$ark.reached = this.reached
+		$ark.patterns = this.reducesPatterns(ctx) ? patternAlgebra : undefined
 		try {
 			const result = this.admit(
 				Reflect.apply(fn, receiver, converted),
@@ -2460,6 +2496,7 @@ export class Interpreter {
 			this.activeCall = previous
 			$ark.deferDefaultCheck = previousDefer
 			$ark.reached = previousReached
+			$ark.patterns = previousPatterns
 		}
 	}
 

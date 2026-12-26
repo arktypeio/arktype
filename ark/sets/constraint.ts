@@ -53,6 +53,8 @@ export const intersectConstraints = <kind extends ConstraintGroupKind>(
 ): nodeOfKind<RootKind | Extract<kind, "structure">> | Disjoint => {
 	const head = s.r.shift()
 	if (!head) {
+		if (s.kind === "intersection" && $ark.patterns && s.l.length >= 2)
+			$ark.patterns.pruneRedundantPatterns(s.l)
 		// a structure with no constraints still checks its undeclared keys
 		let result: BaseNode | Disjoint =
 			(

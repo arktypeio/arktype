@@ -308,9 +308,11 @@ let index = 0
 ${Object.values(rows)
 	.map(row => `{\n${row}\nindex++\n}`)
 	.join("\n")}
-// a build chooses compiled code for a program too small to repay checkers
+// a build chooses compiled code for a program too small to repay checkers,
+// as thirty of these (122 modules) now are, so seventy pass the 256 modules a
+// build weighs compiled code below
 ${Array.from(
-	{ length: 30 },
+	{ length: 70 },
 	(_, i) =>
 		`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}", c${i}: "string < ${i + 9}" })`
 ).join("\n")}
@@ -430,6 +432,46 @@ console.log(JSON.stringify({
 					'import "arktype/i18n" to write errors in locales other than en'
 			})
 		}
+	})
+
+	it("joins a summary's lines as arktype does where each key is an identifier and each message its own", async () => {
+		const root = writeFixture(
+			{
+				"package.json": `{"type":"module"}`,
+				"main.ts": `import { type } from "arktype"
+const T = type({ name: "string", inner: { deep: { n: "number" }, s: "string" } })
+// read by summary alone, as a build can tell, rather than through type.errors
+const summaryOf = (data: unknown) => (T(data) as { summary?: string }).summary
+// read after its issues, which write each message
+const read = T({ name: 1, inner: { deep: 5, s: "s" } }) as { issues?: unknown; summary?: string }
+console.log(JSON.stringify([
+	summaryOf({}),
+	summaryOf({ name: 1, inner: { deep: { n: "x" }, s: 2 } }),
+	summaryOf({ name: "a", inner: { deep: {} } }),
+	summaryOf(5),
+	(read.issues, read.summary)
+]))
+`
+			},
+			tempPath("messageText", "plainSummary")
+		)
+		const expected = runPlain(root)
+		attest(JSON.parse(expected)).snap([
+			"name must be a string (was missing)\ninner must be an object (was missing)",
+			"name must be a string\ninner.deep.n must be a number\ninner.s must be a string",
+			"inner.deep.n must be a number (was missing)\ninner.s must be a string (was missing)",
+			"must be an object",
+			"name must be a string\ninner.deep must be an object"
+		])
+		// lean errors as published, whose bundle neither indexes, brackets nor
+		// writes text: its summary concatenates each line
+		attest(
+			run(
+				await bundle(root, { optimize: "size", optimizeErrors: "size" }, [
+					"production"
+				])
+			)
+		).equals(expected)
 	})
 
 	itWritesAsArktype("a message told by its text", told, {

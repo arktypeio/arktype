@@ -5,7 +5,7 @@ const flag = "boolean"
 const optimization = "'speed' | 'size'"
 
 const settings = {
-	"preset?": "'smallest' | 'introspectable'",
+	"preset?": "'fastest' | 'smallest' | 'introspectable'",
 	"runtime?": "'arktype'",
 	"config?": type("string > 0 | false").describe("a module path or false"),
 	"members?": type({
@@ -60,6 +60,8 @@ export const PrecompileOptions = type({
 	"declare?": flag,
 	// what a host sets, or a test past the size deciding it
 	"defers?": "boolean | 'large'",
+	// what a host sets where it bundles to an ES module
+	"esm?": flag,
 	"+": "reject"
 })
 
@@ -80,7 +82,7 @@ export const ArkJsonSchema = type({
 	),
 	"precompile?": type({
 		"preset?": type(settings["preset?"]).describe(
-			"Named preset of defaults: 'smallest' minimizes bundle size, 'introspectable' keeps all introspection members"
+			"Named preset of defaults: 'fastest' is the default, compiles each validator for speed; 'smallest' minimizes bundle size for frontend apps; 'introspectable' keeps all introspection members"
 		),
 		"runtime?": type(settings["runtime?"]).describe(
 			"Set to 'arktype' to ship arktype's runtime parser alongside precompiled validators"

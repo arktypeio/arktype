@@ -134,19 +134,102 @@ export const name = (data: unknown) => {
 		])
 	})
 
-	it("skips what a build wrote, at any depth", () => {
+	it("reads a module whose only arktype import is arktype/graph", () => {
+		const root = writeFixture({
+			"main.ts": `import { graph } from "arktype/graph"\nconst Ts = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })\n\t.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })\n\t.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })\nexport const IsoToMs = Ts.project("iso", "ms")\n`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"main.ts:2:12  accepted",
+			"main.ts:5:24  accepted",
+			"2 sites in 1 file: 2 accepted (100.0%)"
+		])
+	})
+
+	it("skips the output of a project, not a source directory named like it", () => {
 		const site = `import { type } from "arktype"\nexport const A = type("string")\n`
 		const root = writeFixture({
+			"package.json": "{}",
 			"main.ts": site,
 			"dist/main.js": site,
 			"out/main.js": site,
 			"build/nested/main.js": site,
-			"src/build/main.ts": site
+			// a workspace package's output, beside its own manifest
+			"packages/lib/package.json": "{}",
+			"packages/lib/dist/main.js": site,
+			// source, which the bundler transforms too
+			"src/build/schema.ts": site,
+			"src/out/schema.ts": site,
+			"src/dist/schema.ts": site
 		})
 		attest(check([], { cwd: root }).lines).snap([
 			"main.ts:2:18  accepted",
+			"src/build/schema.ts:2:18  accepted",
+			"src/dist/schema.ts:2:18  accepted",
+			"src/out/schema.ts:2:18  accepted",
+			"4 sites in 4 files: 4 accepted (100.0%)"
+		])
+		// named, as a directory or by a file in it, as a glob finds it
+		attest(check(["src/build"], { cwd: root }).files).equals(1)
+		attest(check(["src/build/schema.ts"], { cwd: root }).files).equals(1)
+		attest(() => check(["dist"], { cwd: root })).throws(
+			writeSkippedSourcesMessage(["dist"])
+		)
+		attest(() => check(["packages/lib"], { cwd: root })).throws(
+			writeSkippedSourcesMessage(["packages/lib"])
+		)
+	})
+
+	it("skips a directory only where a tsconfig.json sits beside it", () => {
+		const site = `import { type } from "arktype"\nexport const A = type("string")\n`
+		const root = writeFixture({
+			"app/tsconfig.json": "{}",
+			"app/build/main.ts": site,
+			"scripts/build/main.ts": site
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			"scripts/build/main.ts:2:18  accepted",
 			"1 site in 1 file: 1 accepted (100.0%)"
 		])
+	})
+
+	it("reads the scripts in a directory named like a script", () => {
+		const site = `import { type } from "arktype"\nexport const A = type("string")\n`
+		const root = writeFixture({
+			"package.json": "{}",
+			"src/schema.ts": site,
+			"src/widgets/Download.tsx/index.tsx": site
+		})
+		const expected = [
+			"src/schema.ts:2:18  accepted",
+			"src/widgets/Download.tsx/index.tsx:2:18  accepted",
+			"2 sites in 2 files: 2 accepted (100.0%)"
+		]
+		attest(check(["src"], { cwd: root }).lines).equals(expected)
+		attest(check(["src/**"], { cwd: root }).lines).equals(expected)
+		attest(check([], { cwd: root }).lines).equals(expected)
+	})
+
+	it("writes a report larger than a pipe's buffer whole", () => {
+		const definitions = Array.from(
+			{ length: 20 },
+			(_, i) => `export const T${i} = type({ name: "strin" })`
+		)
+		const files: Record<string, string> = { "package.json": "{}" }
+		for (let i = 0; i < 20; i++) {
+			files[`src/f${i}.ts`] =
+				`import { type } from "arktype"\n${definitions.join("\n")}\n`
+		}
+		const root = writeFixture(files)
+		// spawnSync reads stdout through a pipe
+		const json = runCli(root, "--check", "src", "--json")
+		attest(json.status).equals(1)
+		attest(json.stdout.length > 131072).equals(true)
+		attest(JSON.parse(json.stdout).errors).equals(400)
+		const text = runCli(root, "--check", "src")
+		attest(text.status).equals(1)
+		attest(text.stdout.trimEnd().split("\n").pop()).equals(
+			"400 sites in 20 files: 0 accepted (0.0%)"
+		)
 	})
 
 	it("resolves past a tsconfig it cannot load", () => {
@@ -228,6 +311,61 @@ export const firstOf = (cards: Cards) => cards.filter(card => card.id)[0]
 		attest(check([], { cwd: root }).lines).snap([
 			"main.ts:2:22  accepted",
 			"1 site in 1 file: 1 accepted (100.0%)"
+		])
+	})
+
+	it("reads a module binding no Type as one that holds none", () => {
+		// each reads members named like a Type's off values it can't follow,
+		// which are data where no import binds a Type
+		const root = writeFixture({
+			"schemas.ts": `import { type } from "arktype"
+export const Shape = type({ size: "number" })
+export type Shape = typeof Shape.infer
+export type ShapeSchema = typeof Shape
+export const SIZES = [1, 2] as const
+`,
+			"panel.ts": `import type { Shape } from "./schemas.ts"
+class Component<P> {
+	declare props: P
+}
+export class Panel extends Component<{ shape: Shape; label: string }> {
+	render() {
+		const { label } = this.props
+		return label + this.props.shape.size
+	}
+}
+`,
+			"sizes.ts": `import { SIZES, type Shape } from "./schemas.ts"
+export const labelsOf = (shapes: Shape[], each: (item: any) => string) =>
+	shapes.map(shape => each(shape) + SIZES.length)
+export const labelOf = (run: (read: (item: any) => string) => string) =>
+	run(item => item.label)
+`,
+			// one reading a Type it imports may hold it anywhere
+			"held.ts": `import { Shape } from "./schemas.ts"
+const held: any = { schema: Shape }
+export const nullable = () => held.schema.or("null")
+`,
+			// a value import queried by typeof or an exported Type alias is still checked
+			"queried.ts": `import { Shape } from "./schemas.ts"
+export function nullable(t: typeof Shape) {
+	let n = t.or("null")
+	return n
+}
+`,
+			"aliased.ts": `import type { ShapeSchema } from "./schemas.ts"
+export function nullable(t: ShapeSchema) {
+	let n = t.or("null")
+	return n
+}
+`
+		})
+		attest(check([], { cwd: root }).lines).snap([
+			'aliased.ts:3:10  t.or reads or, which a standalone validator lacks\n  `t` is a parameter of nullable, so it may be a Type, which the standalone runtime replaces with a validator\n  Make nullable a Generic, which the build precompiles where it\'s called: `const nullable = type("<t>", "t | null")`.',
+			"held.ts:3:31  accepted",
+			'queried.ts:3:10  t.or reads or, which a standalone validator lacks\n  `t` is a parameter of nullable, so it may be a Type, which the standalone runtime replaces with a validator\n  Make nullable a Generic, which the build precompiles where it\'s called: `const nullable = type("<t>", "t | null")`.',
+			"schemas.ts:2:22  accepted",
+			"2 sites in 6 files: 2 accepted (100.0%), 2 errors outside a site"
 		])
 	})
 
@@ -536,6 +674,7 @@ forms.ts:17:16  type(\`string <= \${limit}\`) cannot be precompiled
 		const root = writeFixture({
 			"package.json": "{}",
 			"src/main.ts": `import { type } from "arktype"\n\nexport const User = type({ name: "string" })\n`,
+			"scripts/package.json": "{}",
 			"scripts/build/make.ts": "export {}\n",
 			"scripts/out/emit.ts": "export {}\n",
 			"types/index.d.ts": "export {}\n",

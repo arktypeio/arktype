@@ -1,4 +1,11 @@
-import { defineValue, hasDomain, hasOwn, isArray, type Key } from "@ark/util"
+import {
+	defineValue,
+	hasDomain,
+	hasOwn,
+	isArray,
+	setPrototypeOf,
+	type Key
+} from "@ark/util"
 import type { BaseNode, RootApply } from "../node.ts"
 import type { BaseRoot } from "../roots/root.ts"
 import { joinsKept } from "./issueFeatures.ts"
@@ -27,7 +34,7 @@ export class TransformErrors {
 
 	// a function, so a check can rule out other values by typeof
 	constructor(result: ArkErrors, data: unknown) {
-		const errors = Object.setPrototypeOf(() => {}, TransformErrors.prototype)
+		const errors = setPrototypeOf(() => {}, TransformErrors.prototype)
 		errors.entries = [{ reversedPath: [], result, data }]
 		return errors
 	}
@@ -104,7 +111,7 @@ export const copyOf = (data: object): object => {
 	// has its own toString tag, as does a host object, where a class instance
 	// is tagged Object
 	if (Object.prototype.toString.call(data) === "[object Object]")
-		return Object.setPrototypeOf({ ...data }, prototype)
+		return setPrototypeOf({ ...data }, prototype)
 	if (joinsKept && copiedInPlace) {
 		// each branch of a union joining what they keep writes a copy of the keys
 		// it could delete, which the union writes from once it has joined them.
@@ -115,6 +122,20 @@ export const copyOf = (data: object): object => {
 		return copy
 	}
 	return data
+}
+
+// declared beside copyOf, which a build writing data keeps with it, so esbuild
+// merges their declarations into one var
+export const setOwnValue = (
+	out: object,
+	k: PropertyKey,
+	value: unknown
+): void => {
+	"use strict"
+	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
+	// or a non-writable data property on a frozen prototype, so define an own value
+	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
+	else out[k as never] = value as never
 }
 
 /**
@@ -224,23 +245,17 @@ const joinKept = (data: any, l: any, r: any): unknown => {
 	return l
 }
 
-export const setOwnValue = (
-	out: object,
-	k: PropertyKey,
-	value: unknown
-): void => {
-	"use strict"
-	// an inherited key can be an accessor (like __proto__ or a class getter/setter)
-	// or a non-writable data property on a frozen prototype, so define an own value
-	if (k in out && !hasOwn(out, k)) defineValue(out, k, value)
-	else out[k as never] = value as never
-}
-
 // keeps data's own key on its copy where the spread skipped it, as a
 // restores a declared key data holds as a non-enumerable own prop after a copy
 // (including one that shadows a prototype property)
-export const keepOwn = (out: object, data: object, k: Key): void => {
-	if (!hasOwn(out, k) && hasOwn(data, k)) setOwnValue(out, k, data[k as never])
+export function keepOwn(out: object, data: object, ...keys: Key[]): void
+export function keepOwn(out: object, data: object): void {
+	for (let i = 2; i < arguments.length; i++) {
+		// oxlint-disable-next-line prefer-rest-params -- avoids allocating a rest array per copy
+		const k = arguments[i] as Key
+		if (!hasOwn(out, k) && hasOwn(data, k))
+			setOwnValue(out, k, data[k as never])
+	}
 }
 
 /**

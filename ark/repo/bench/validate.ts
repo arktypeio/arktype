@@ -702,10 +702,20 @@ const warm = (c: Case, arm: Arm) => {
 		timeBatch(c, arm)
 }
 
-// the smallest batch lasting batchMs
+// The smallest batch lasting batchMs, each size timed as the fastest of three
+// tries. A try can span a pause no call made: a collection, which
+// --single-threaded-gc runs on the main thread, or the pinned core given to
+// another thread. Ending at a size of a few calls because of one leaves every
+// round timing the timer: a 2ms pause at a batch of 1 read errors moltar at
+// ~600ns-2us a call where it costs ~33ns
 const calibrate = (c: Case, arm: Arm) => {
 	arm.batchSize = c.inputs.length
-	while (timeBatch(c, arm) * arm.batchSize < batchMs * 1e6) arm.batchSize *= 2
+	while (
+		Math.min(timeBatch(c, arm), timeBatch(c, arm), timeBatch(c, arm)) *
+			arm.batchSize <
+		batchMs * 1e6
+	)
+		arm.batchSize *= 2
 }
 
 // a pass forks a fresh process per library and times every arm in each of

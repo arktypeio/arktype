@@ -192,6 +192,25 @@ export const out = Thing({ at: 1000 })
 		attest((res.traversed as { at: Date }).at.getTime()).equals(1000)
 	})
 
+	it("executes playground snippets importing arktype/graph", async () => {
+		const { executeCode } = await import("../execute.ts")
+		const res = executeCode(
+			`import { type } from "arktype"
+import { graph } from "arktype/graph"
+const Timestamp = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+	.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+const Thing = type({ at: Timestamp }).project("iso", "ms")
+export const out = Thing({ at: "1970-01-01T00:00:00.005Z" })
+`
+		)
+		attest(res.traversed).equals({ at: 5 })
+	})
+
 	it("isolates code from import declarations over several lines, and from no other line", async () => {
 		const { executeCode, isolate } = await import("../execute.ts")
 		attest(

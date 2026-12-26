@@ -293,6 +293,7 @@ const readOptions: Record<string, unknown> = Object.fromEntries(
 			name !== "inline" &&
 			name !== "declare" &&
 			name !== "defers" &&
+			name !== "esm" &&
 			name !== "cwd"
 	)
 )

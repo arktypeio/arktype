@@ -99,10 +99,14 @@ const excludeFromBound = (
 }
 
 export const pattern: setImplementationOf<Pattern.Declaration> = {
+	reduce: (inner, $) => $ark.patterns?.reducePattern(inner, $),
 	intersections: {
-		// for now, non-equal regex are naively intersected:
-		// https://github.com/arktypeio/arktype/issues/853
-		pattern: () => null
+		// without arktype/patterns, non-equal regex are naively stacked
+		pattern: (l, r, ctx) => $ark.patterns?.intersectPatterns(l, r, ctx) ?? null,
+		exactLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		maxLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		minLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null,
+		notEqualLength: (l, r) => $ark.patterns?.intersectLength(l, r) ?? null
 	}
 }
 

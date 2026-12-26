@@ -258,7 +258,6 @@ Definitions are checked by TypeScript, so a mistake is an error in your editor, 
 ```ts
 const User = type({
 	name: "strng"
-	// TypeScript: 'strng' is unresolvable
 })
 ```
 
@@ -3077,7 +3076,6 @@ A key like `"[k]?"` was the literal key `"[k]"`, made optional. It now throws a 
 ```ts
 // throws ParseError: Index signature [k] can't be optional. Escape its '[' with a backslash for an optional key named '[k]'
 type({ "[k]?": "string" })
-// TypeScript: Index signature [k] can't be optional. Escape its '[' with a backslash for an optional key named '[k]'
 
 // Type<{ "[k]"?: string }>
 type({ "\\[k]?": "string" })
@@ -3153,7 +3151,6 @@ An alias that resolves to itself without passing through an object, array or mor
 ```ts
 // throws ParseError: Alias 'a' has a shallow resolution cycle: a->a
 scope({ a: "a" }).export()
-// TypeScript: Alias 'a' has a shallow resolution cycle: a->a
 ```
 
 ## Configuration
@@ -5669,7 +5666,6 @@ len([1, 2]) // 2
 
 // TraversalError: [0] must be a string or an array
 len(true)
-// TypeScript: Argument of type 'boolean' is not assignable to parameter of type 'string | unknown[]'.
 ```
 
 The result is a `TypedFn`, which is introspectable:
@@ -5880,7 +5876,6 @@ if (out instanceof type.errors) {
 } else {
 	// narrowed inference to arbitrary depth
 	console.log(out.box?.box?.label)
-	// (property) label: string | undefined
 }
 ```
 
@@ -5987,7 +5982,6 @@ const half = match.in("number | string").match({
 half(4) // 2
 // ArkErrors: must be a number or a string
 half(true)
-// TypeScript: Argument of type 'boolean' is not assignable to parameter of type 'string | number'.
 ```
 
 ## Properties with `at`
@@ -6012,7 +6006,6 @@ describe({ id: 1, count: 3 }) // "3 items"
 describe({ id: 2, label: "two" }) // "two"
 // TraversalError: id must be 1 or 2
 describe({ count: 3 })
-// TypeScript: Property 'id' is missing in type '{ count: number; }' but required in type '{ id: 1; count: number; }'.
 ```
 
 `match.at(key, cases)` does the same in one call.
@@ -6060,7 +6053,7 @@ describe("42") // "user 42"
 
 > Pair a morph with its inverse to encode output back into input.
 
-A Type with morphs decodes input into output. A codec is a morph with an inverse, so its output can also be encoded back into input.
+A Type with morphs decodes input into output. A codec is a morph with an inverse, so its output can also be encoded back into input—implemented as a 2-vertex (`in` ↔ `out`) special case of a [representation graph](https://arktype.io/docs/graphs).
 
 ## Defining a codec
 
@@ -6173,6 +6166,156 @@ const Length = type({ length: type("string").pipe(s => s.length) })
 // ParseError: A morph must have an inverse to be encoded: (In: string) => Out<unknown>
 Length.encode
 ```
+
+# Representation graphs
+
+> Define N named representations of an entity with directed morph edges, structural lifting, and shortest-path projection.
+
+A [codec](https://arktype.io/docs/codecs) is a 2-vertex special case of a representation graph (`in` ↔ `out`). When an entity has three or more representations—like an ISO string, an epoch timestamp, a `Date`, a JSON payload, and a database row—`graph` from `arktype/graph` models the full directed graph of representations and transforms between them.
+
+## Defining a graph
+
+`graph` takes a map of named vertex definitions. Add directed transitions with `.edge(from, to, morph)` (one-way) or `.edge(from, to, { to, from })` (bidirectional). Importing `arktype/graph` installs both `.project()` and `.encode`:
+
+```ts
+import { graph } from "arktype/graph"
+
+const Timestamp = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+
+// Direct 1-hop projection: Type<(In: string) => To<Date>>
+const isoToDate = Timestamp.project("iso", "date")
+
+// Multi-hop shortest path (iso -> date -> ms): Type<(In: string) => To<number>>
+const isoToMs = Timestamp.project("iso", "ms")
+
+// 1
+const ms = isoToMs("1970-01-01T00:00:00.001Z")
+
+// Plain vertex Type with no morphs: Type<Date>
+const DateType = Timestamp.at("date")
+```
+
+Every edge validates its input against the source vertex and its output against the target vertex. Edges do not have to be bidirectional: one-way edges work forward and throw a `ParseError` if projected in reverse.
+
+When every hop along a projected path has a reverse edge, the projected `Type` automatically supports `.encode`:
+
+```ts
+const isoToMs = Timestamp.project("iso", "ms")
+
+// "1970-01-01T00:00:00.001Z"
+const iso = isoToMs.encode(1)
+```
+
+## Shortest paths and ambiguity
+
+`.project(from, to)` resolves the unique shortest directed path via breadth-first search:
+
+- A direct edge (length 1) always overrides a longer multi-hop path.
+- If no directed path exists from `from` to `to`, `.project(from, to)` throws a `ParseError`.
+- If two distinct shortest paths tie at the same minimum length (a diamond), `.project(from, to)` throws a `ParseError` naming both paths so you can add a direct edge to disambiguate.
+
+## Structural lifting
+
+Embed a `Graph` directly inside `type(...)` definitions—objects, optionals, arrays, tuples, unions, defaults, and cyclic scopes—and call `.project(from, to)` on the composite `Type` to lift the transformation across the entire structure:
+
+```ts
+const Event = type({
+	name: "string",
+	at: Timestamp,
+	"reminders?": Timestamp.array()
+})
+
+// Type<{ name: string; at: (In: string) => To<number>; reminders?: ((In: string) => To<number>)[] }>
+const isoToMs = Event.project("iso", "ms")
+
+// { name: "launch", at: 1, reminders: [2] }
+const out = isoToMs({
+	name: "launch",
+	at: "1970-01-01T00:00:00.001Z",
+	reminders: ["1970-01-01T00:00:00.002Z"]
+})
+
+// Single-vertex projection returns a plain Type with no morphs
+const DateEvent = Event.project("date")
+```
+
+Independent graphs with disjoint vertex names compose by chaining `.project(...)` calls. A partial mismatch (where an embedded graph defines `from` without `to`, or vice versa) throws a `ParseError`.
+
+## Entity-level lifting with `graph.lift`
+
+When an entity also has whole-object representations—like a JSON wire string or a database row with an extra `id` field—lift a composite definition with `graph.lift(...)` and attach entity-level vertices and edges via `.vertex()` and `.edge()`:
+
+```ts
+const EventGraph = graph
+	.lift({
+		name: "string",
+		at: Timestamp
+	})
+	.vertex("json", "string.json")
+	.edge("json", "iso", {
+		to: (s, ctx) => {
+			try {
+				return JSON.parse(s)
+			} catch {
+				return ctx.error("valid JSON")
+			}
+		},
+		from: obj => JSON.stringify(obj)
+	})
+	.vertex("db", g => g.at("ms").and({ id: "string" }))
+	.edge("db", "ms", ({ id: _, ...rest }) => rest)
+
+// Composes json -> iso -> date (fusing the structural pass)
+const fromJson = EventGraph.project("json", "date")
+
+// Composes db -> ms -> date -> iso -> json in one pipeline
+const dbToJson = EventGraph.project("db", "json")
+```
+
+Contiguous lifted hops collapse into a single structural pass so objects are not cloned once per hop. `graph.lift` also lifts `Type`s built with [codecs](https://arktype.io/docs/codecs) or `.parse` keywords over their `"in"` and `"out"` vertices.
+
+## Precompiling
+
+[Precompiled](https://arktype.io/docs/precompile) Types support `graph`, `graph.lift`, and `.project()`. Each projected `Type` compiles to a standalone validator/transformer and `arktype/graph` is pruned from the bundle:
+
+```ts
+import { type } from "arktype"
+import { graph } from "arktype/graph"
+
+const Timestamp = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+
+const Event = type({ name: "string", at: Timestamp })
+
+// Precompiled to standalone validators; arktype/graph is pruned
+export const isoToMs = Event.project("iso", "ms")
+export const msToIso = isoToMs.encode
+```
+
+A standalone build fails where `.project()` is read in a module that doesn't import `arktype/graph`, itself or through a module it imports, with the same `ParseError` ArkType throws at runtime.
 
 # Scopes
 
@@ -6421,7 +6564,6 @@ const $ = scope({
 	User: type({
 		name: "string",
 		id: "Id"
-		// TypeScript: 'Id' is unresolvable
 	})
 })
 ```
@@ -6486,7 +6628,6 @@ const $ = scope(
 )
 
 const Bad = $.type("string")
-// TypeScript: 'string' is unresolvable
 ```
 
 To allow a subset of built-in keywords or your own fallback vocabulary, pass a `Module` (such as `ark.export(...)` or another scope's `.export()`), or a plain record of `Type`s, `Generic`s and `Module`s:
@@ -6599,7 +6740,6 @@ const NonEmptyNumbers = NonEmpty("number[]")
 
 // ParseError: arr must be assignable to Array (was string)
 NonEmpty("string")
-// TypeScript: ["Invalid argument for arr", expected: unknown[]]
 ```
 
 With `type.generic`, pass a `[name, constraint]` tuple: `type.generic(["arr", "unknown[]"])("arr > 0")`.
@@ -6705,7 +6845,6 @@ const Bad = type.declare<User>().type({
 	name: "string",
 	// narrower than number
 	"age?": "18"
-	// TypeScript: declared: number; inferred: 18;
 })
 ```
 
@@ -6744,7 +6883,6 @@ type Query = { page: number; limit?: number }
 
 const Bad = type.declare<Query>().type({
 	page: "string.numeric.parse",
-	// TypeScript: declared: number; inferred: (In: string) => To<number>;
 	"limit?": "number"
 })
 
@@ -6770,16 +6908,10 @@ const ContactForm = type.declare<Contact, { assignable: true }>().type({
 })
 
 type ContactForm = typeof ContactForm.infer
-// type ContactForm = {
-//     name: string;
-//     email: string;
-//     kind: "person" | "company";
-// }
 
 const Bad = type.declare<Contact, { assignable: true }>().type({
 	// wider than string
 	name: "string | number",
-	// TypeScript: declared: string; inferred: string | number;
 	kind: "string"
 })
 ```
@@ -8157,7 +8289,6 @@ declare module "arktype" {
 const Name = type("string")
 
 const Bad = type("Date")
-// TypeScript: 'Date' is unresolvable
 ```
 
 `ArkEnv.$` is type-level only — it changes what TypeScript accepts and autocompletes in string definitions, not what exists in ArkType's runtime default scope:
@@ -9851,6 +9982,20 @@ const Event = type({ name: "string", at: EpochMs })
 const encoded = Event.encode({ name: "launch", at: new Date(0) })
 ```
 
+### `project`
+
+project embedded representation graphs from one vertex to another
+
+```ts
+import { graph } from "arktype/graph"
+
+const Timestamp = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })
+    .edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+    .edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+const Event = type({ name: "string", at: Timestamp })
+const isoToMs = Event.project("iso", "ms")
+```
+
 ### pipe.try
 
 Like `pipe`, but a morph that throws adds an error instead of throwing:
@@ -10300,6 +10445,7 @@ Editor integrations for VS Code (and its forks), JetBrains IDEs, Zed, Neovim and
 | - | - |
 | `arktype` | everything you use day to day (below) |
 | `arktype/codecs` | `codec`, and the `.encode` every Type has once it's imported ([Codecs](https://arktype.io/docs/codecs)) |
+| `arktype/graph` | `graph`, `graph.lift`, `project`, and the `.project()` every Type has once it's imported ([Representation graphs](https://arktype.io/docs/graphs)) |
 | `arktype/errors` | installs `errors: "first"` and `"none"` ([errors](https://arktype.io/docs/configuration#errors)) |
 | `arktype/mutatesInput` | installs `mutatesInput: true` and `"always"` ([mutatesInput](https://arktype.io/docs/configuration#mutatesinput)) |
 | `arktype/regex` | `regex` and the `Regex` type ([ArkRegex](https://arktype.io/docs/regex)) |

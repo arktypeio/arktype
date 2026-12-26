@@ -318,42 +318,33 @@ commit.
 
 ## The smallest preset's speed
 
-`results/smallest-3f6c3c32b.json` holds B2, the `"smallest"` preset, on
-moltar's four cases at 3f6c3c32b, beside B1 and moltar's own Valibot and Zod
-cases (`cases/valibot.ts` and `cases/zod.ts` at 499f3fb), on Valibot 1.5.0
-and Zod 4.6.7. It was counted on 2026-11-06 from 14:08 to 14:11 UTC, at
-1-minute loads of 18 to 20, by `count.ts` over 3 reps on Node 24.14.1,
-pinned to cores 10-15, of the arms `moltar/smallest.ts` writes. Each runs
-`moltar/cjs/child.ts`'s call shape on moltar's data, without a clone of
-moltar's. On B1 it counts 217, 337, 69 and 332 instructions where moltar's
-harness counted 184.6, 339, 66 and 332 at 20710020e, whose B1 counts the
-same as 3f6c3c32b's here, so its rows can differ from that harness's by up
-to 18%. Medians, in instructions per call:
+`results/smallest-5c18dcb3b.json` holds `"smallest"` (`{ optimize: "size", lazy: false, optimizeErrors: "size" }`) after #1828 and #1829 rewrote it to direct JS predicates with lazy error probing, measured on 2026-12-09 at 5c18dcb3b (`arktype@3.0.6`) on Node 26 across all 32 scenarios of `ark/repo/bench/validate.ts` (5 passes of 3 rounds each, paired against `zod@4.6.7` classic, `z.compile()`, `zod/mini` and `valibot@1.5.0`, plus the default build on the same 32 cases):
 
-| case         | B1 (default) | B2 (`"smallest"`) | Valibot | Zod 4 |
-| ------------ | -----------: | ----------------: | ------: | ----: |
-| parseSafe    |          217 |              8605 |    8299 |  1086 |
-| parseStrict  |          337 |              4451 |    9533 |  2171 |
-| assertLoose  |           69 |              3179 |    8218 |  2087 |
-| assertStrict |          332 |              4402 |    9450 |  2101 |
+| comparison (vs `"smallest"`) |    all 32 (geomean) |  valid 17 (geomean) | `"smallest"` faster |
+| ---------------------------- | ------------------: | ------------------: | ------------------: |
+| default build                | 0.47x (2.1x faster) | 0.54x (1.9x faster) |                0/32 |
+| Zod 4 `z.compile()`          |               3.36x |               1.63x |               25/32 |
+| Valibot 1.5.0                |               7.62x |              15.80x |               31/32 |
+| Zod 4.6.7                    |               7.80x |               8.80x |               32/32 |
+| Zod Mini 4.6.7               |              17.36x |              26.52x |               32/32 |
 
-B2 takes 4% more instructions than Valibot on parseSafe and 2.1-2.6x fewer
-on the other three, while Zod 4 takes 1.5-7.9x fewer than B2 and B1 13-46x
-fewer. Zod's counts vary by up to 9% between reps, every other arm's by
-under 1%. From the repo root, after `pnpm build`:
+To rerun:
 
 ```sh
-node ark/repo/bench/external/moltar/build.ts
-NODE24=<node 24.14.1> node ark/repo/bench/external/moltar/smallest.ts
-COUNT_ARMS=ark/repo/bench/external/out/smallestArms.json \
-	node ark/repo/bench/external/count.ts <out.json> 3 2
+BENCH_LIBRARIES=standalone,zod,zodCompiled,zodMini,valibot \
+BENCH_PASSES=5 BENCH_ROUNDS=3 \
+BENCH_STANDALONE_OPTIONS='{"optimize":"size","lazy":false,"optimizeErrors":"size"}' \
+	pnpm benchValidate
 ```
 
-These replace B2's rows in `counts.json` (c42ee008c) and
-`counts-a306152ce.json`, which predate ca800dff2. From it, a checker can
-delete or reject a key it doesn't declare, so B2 writes `tSafe` and
-`tStrict` as checkers too, where it had compiled them, as it had compiled
-every Type at c42ee008c.
+Previously, `results/smallest-3f6c3c32b.json` held the pre-#1828 descriptor-interpreting `"smallest"` build on moltar's four cases at 3f6c3c32b (counted on 2026-11-06 by `count.ts` on Node 24.14.1), where Zod 4 took 1.5-7.9x fewer instructions and B1 13-46x fewer:
+
+| case         | B1 (default) | B2 (pre-#1828) | Valibot | Zod 4 |
+| ------------ | -----------: | -------------: | ------: | ----: |
+| parseSafe    |          217 |           8605 |    8299 |  1086 |
+| parseStrict  |          337 |           4451 |    9533 |  2171 |
+| assertLoose  |           69 |           3179 |    8218 |  2087 |
+| assertStrict |          332 |           4402 |    9450 |  2101 |
 
 ## The homepage's apps
 

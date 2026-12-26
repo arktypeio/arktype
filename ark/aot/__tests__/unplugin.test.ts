@@ -531,6 +531,60 @@ console.log(JSON.stringify(encoded), refused instanceof type.errors && refused.s
 		attest(run(await bundlers.esbuild({ cwd: root }, root))).equals(plain)
 	})
 
+	it("esbuild projects and encodes graphs and prunes arktype/graph", async () => {
+		const root = writeFixture(
+			{
+				"graphs.ts": `import { graph } from "arktype/graph"
+export const Ts = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+`,
+				"main.ts": `import { type } from "arktype"
+import { graph } from "arktype/graph"
+import { Ts } from "./graphs.ts"
+
+const Event = type({ name: "string", at: Ts })
+const EventGraph = graph
+	.lift(Event)
+	.vertex("json", "string.json")
+	.edge("json", "iso", {
+		to: s => JSON.parse(s),
+		from: v => JSON.stringify(v)
+	})
+
+const isoToMs = Event.project("iso", "ms")
+const msToIso = isoToMs.encode
+const fromJson = EventGraph.project("json", "date")
+const toJson = fromJson.encode
+const iso = Ts.vertices.iso("1970-01-01T00:00:00.001Z")
+const ms = isoToMs({ name: "launch", at: iso })
+const back = msToIso(ms)
+const parsed = fromJson('{"name":"launch","at":"1970-01-01T00:00:00.005Z"}')
+const wire = toJson(parsed)
+console.log(JSON.stringify([ms, back, parsed.at.getTime(), wire]))
+`
+			},
+			tempPath("graphImported")
+		)
+		const plain = runPlain(root)
+		attest(plain)
+			.snap(`[{"name":"launch","at":1},{"name":"launch","at":"1970-01-01T00:00:00.001Z"},5,"{\\"name\\":\\"launch\\",\\"at\\":\\"1970-01-01T00:00:00.005Z\\"}"]
+`)
+		const bundled = await bundlers.esbuild({ cwd: root }, root)
+		attest(bundled.includes("arktype/graph")).equals(false)
+		attest(run(bundled)).equals(plain)
+	})
+
 	it("esbuild writes no NUL into its output", async () => {
 		const standalone = await bundlers.esbuild({}, app, false)
 		attest(standalone.includes("~arktype/")).equals(true)
@@ -4164,6 +4218,71 @@ try {
 		})
 	})
 
+	it("builds a program whole where its scan runs out of memory, naming the heap limit", () => {
+		// 40 modules of 200 kB, which the scan holds at about 50 times their
+		// size, twice the limit, where a module at a time is well within it
+		const functionOf = (m: number, f: number) =>
+			`export function f${m}_${f}(a, b) {\n\tconst s = { t: a + ${f}, items: [b, a, "${m}-${f}"] }\n\treturn s.t > ${m} ? s.items.map((x, i) => ({ x, i })) : [s]\n}\n`
+		const files: Record<string, string> = {
+			"types.js": `import { type } from "arktype"\nexport const User = type({ name: "string" })\n`,
+			// read for its side effects, so no module importing arktype reads its imports
+			"widgets.js": "",
+			"main.js": `import "./widgets.js"\nimport { User } from "./types.js"\nconsole.log(User({ name: 5 }).toString())\n`,
+			"build.ts": `import { precompile } from "@ark/aot/unplugin"
+import { rspack } from "@rspack/core"
+import { join } from "node:path"
+
+const compiler = rspack({
+	mode: "production",
+	context: import.meta.dirname,
+	entry: "./main.js",
+	target: "node",
+	cache: false,
+	output: { path: join(import.meta.dirname, "out") },
+	plugins: [precompile.rspack({ cwd: import.meta.dirname })]
+})
+compiler.run((error, stats) =>
+	compiler.close(() => {
+		if (error) throw error
+		const { warnings, errors } = stats.toJson({ all: false, warnings: true, errors: true })
+		console.log(JSON.stringify([warnings, errors].map(all => all.map(({ message }) => message))))
+	})
+)
+`
+		}
+		for (let m = 0; m < 40; m++) {
+			files[`w${m}.js`] = Array.from({ length: 1200 }, (_, f) =>
+				functionOf(m, f)
+			).join("")
+			files["widgets.js"] +=
+				`import { f${m}_0 } from "./w${m}.js"\nf${m}_0(1, 2)\n`
+		}
+		const root = writeFixture(files, tempPath("outOfMemory"))
+		const { stdout, stderr } = spawnSync(
+			process.execPath,
+			["--conditions", "ark-ts", "build.ts"],
+			{
+				cwd: root,
+				encoding: "utf8",
+				env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=256" }
+			}
+		)
+		const [warnings, errors] = JSON.parse(stdout || stderr) as string[][]
+		attest(errors).equals([])
+		attest(
+			warnings.map(warning =>
+				stripVTControlCharacters(warning).trim().replace(/^⚠ /, "")
+			)
+		).equals([
+			"prune: off, because @ark/aot's precompiler ran out of memory reading the bundle's modules, at its heap limit of 256 MB, so the build keeps every member of its validators. To prune, give it more with NODE_OPTIONS=--max-old-space-size=512, or set prune: false to build them whole without this warning."
+		])
+		attest(
+			spawnSync(process.execPath, [join(root, "out", "main.js")], {
+				encoding: "utf8"
+			}).stdout
+		).equals("name must be a string\n")
+	})
+
 	// TypeScript compiling to CommonJS requires each import where it stands,
 	// where a bundler reading ES modules would have hoisted it
 	describe("a loader compiling TypeScript to CommonJS", () => {
@@ -4516,6 +4635,196 @@ console.log(header({ describe: "read" }), String(User({ name: 1 })), Title("t"))
 					{ encoding: "utf8" }
 				)
 				attest(stdout).equals("read name must be a string t\n")
+			})
+		}
+	})
+
+	// a production build rebuilds the modules its validators are written into
+	// as make finishes, the only time Rspack 2.3.3 and later allow it, and once
+	// what other plugins add then is built
+	describe("a production build's modules, rebuilt as make finishes", () => {
+		const compilers = {
+			webpack: [webpack, precompile.webpack],
+			Rspack: [rspack, precompile.rspack]
+		} as const
+		for (const name of Object.keys(compilers) as (keyof typeof compilers)[]) {
+			it(`prunes a module a plugin adds as make finishes on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module" }`,
+						"types.js": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+`,
+						// what it reads of User is pruned unless the build reads it
+						"late.js": `import { User } from "./types.js"
+
+console.log("late", User.allows({ name: "b" }))
+`,
+						"main.js": `import { User } from "./types.js"
+
+console.log(String(User({ name: 1 })))
+`
+					},
+					tempPath("finishMake", name)
+				)
+				const [compile, plugin] = compilers[name]
+				// as webpack's HTML entries and shared modules are added
+				const late = {
+					apply: (compiler: webpack.Compiler) =>
+						compiler.hooks.finishMake.tapAsync("late", (compilation, done) =>
+							compilation.addEntry(
+								root,
+								compiler.webpack.EntryPlugin.createDependency("./late.js", {
+									name: "main"
+								}),
+								{ name: "main" },
+								error => done(error ?? undefined)
+							)
+						)
+				}
+				const compiler = (compile as typeof webpack)({
+					mode: "production",
+					context: root,
+					entry: "./main.js",
+					target: "node",
+					cache: false,
+					output: { path: join(root, "out"), filename: "main.cjs" },
+					plugins: [plugin({ cwd: root }) as never, late as never]
+				})
+				const stats = await new Promise<Stats | undefined>((resolve, reject) =>
+					compiler.run((error, stats) =>
+						compiler.close(() => (error ? reject(error) : resolve(stats)))
+					)
+				)
+				attest(stats?.toJson().errors?.map(({ message }) => message)).equals([])
+				const { stdout, stderr } = spawnSync(
+					process.execPath,
+					[join(root, "out", "main.cjs")],
+					{ encoding: "utf8" }
+				)
+				attest([stdout, stderr]).equals([
+					"name must be a string\nlate true\n",
+					""
+				])
+			})
+		}
+	})
+
+	// unplugin's loader takes each module outside node_modules, as the check of
+	// what another plugin writes matches every id, so one that read a module as
+	// text would write an asset's bytes as other bytes
+	describe("a module the bundler doesn't build as a script", () => {
+		const compilers = {
+			webpack: [webpack, precompile.webpack],
+			Rspack: [rspack, precompile.rspack]
+		} as const
+		const names = Object.keys(compilers) as (keyof typeof compilers)[]
+		// bytes that aren't UTF-8, then the word the check's code filter passes,
+		// then each byte there is
+		const photo = Buffer.concat([
+			Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x80, 0xc3, 0x28]),
+			Buffer.from(" import "),
+			Buffer.from(Array.from({ length: 256 }, (_, byte) => byte))
+		])
+		const main = `import { type } from "arktype"
+import photo from "./photo.jpg"
+
+const User = type({ name: "string" })
+
+console.log(typeof photo, String(User({ name: 1 })))
+`
+		const build = async (
+			name: keyof typeof compilers,
+			root: string,
+			config: object = {}
+		) => {
+			const [compile, plugin] = compilers[name]
+			const compiler = (compile as typeof webpack)({
+				mode: "production",
+				context: root,
+				entry: "./main.js",
+				target: "node",
+				cache: false,
+				output: {
+					path: join(root, "out"),
+					filename: "main.cjs",
+					assetModuleFilename: "[name][ext]"
+				},
+				module: { rules: [{ test: /\.jpg$/, type: "asset/resource" }] },
+				plugins: [plugin({ cwd: root }) as never],
+				...config
+			})
+			return new Promise<Stats | undefined>((resolve, reject) =>
+				compiler.run((error, stats) =>
+					compiler.close(() => (error ? reject(error) : resolve(stats)))
+				)
+			)
+		}
+		const outputOf = (root: string) =>
+			spawnSync(process.execPath, [join(root, "out", "main.cjs")], {
+				encoding: "utf8"
+			}).stdout
+
+		for (const name of names) {
+			it(`emits an imported asset's bytes as they are on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"main.js": main
+					},
+					tempPath("asset", name)
+				)
+				writeFileSync(join(root, "photo.jpg"), photo)
+				const stats = await build(name, root)
+				attest(stats?.toJson().errors).equals([])
+				attest(
+					readFileSync(join(root, "out", "photo.jpg")).equals(photo)
+				).equals(true)
+				attest(outputOf(root)).equals("string name must be a string\n")
+			})
+
+			it(`maps a module it writes to its source on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"main.js": main
+					},
+					tempPath("mapped", name)
+				)
+				writeFileSync(join(root, "photo.jpg"), photo)
+				const stats = await build(name, root, { devtool: "source-map" })
+				attest(stats?.toJson().errors).equals([])
+				const map = JSON.parse(
+					readFileSync(join(root, "out", "main.cjs.map"), "utf8")
+				) as { sources: string[]; sourcesContent: string[] }
+				const source = map.sources.findIndex(source =>
+					source.endsWith("/main.js")
+				)
+				attest(map.sourcesContent[source]).equals(main)
+			})
+
+			// a bundler escapes a `#` in a module's path, which would otherwise
+			// start a fragment, so the path it gives of a module isn't its file's
+			it(`prunes a module whose path holds a # on ${name}`, async () => {
+				const root = writeFixture(
+					{
+						"package.json": `{ "type": "module", "sideEffects": false }`,
+						"c#/user.js": `import { type } from "arktype"
+
+export const User = type({ name: "string" })
+`,
+						"c#/main.js": `import { User } from "./user.js"
+
+console.log(String(User({ name: 1 })))
+`
+					},
+					tempPath("hashed", name)
+				)
+				const stats = await build(name, root, { entry: "./c#/main.js" })
+				attest(stats?.toJson().errors).equals([])
+				attest(stats?.toJson().warnings).equals([])
+				attest(outputOf(root)).equals("name must be a string\n")
 			})
 		}
 	})

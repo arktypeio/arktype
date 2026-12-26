@@ -3,7 +3,9 @@ import {
 	isNumericString,
 	isWellFormedNumber,
 	nearestFloat,
-	numericStringMatcher
+	numericStringMatcher,
+	tryParseNumeric,
+	tryParseNumericOrUndef
 } from "@ark/util"
 
 contextualize(() => {
@@ -143,6 +145,74 @@ contextualize(() => {
 		it("numericStringMatcher requires an integer or decimal portion", () => {
 			attest(isNumericString("")).equals(false)
 			attest(isNumericString("-")).equals(false)
+		})
+	})
+
+	describe("tryParseNumeric", () => {
+		it("matches Number() bit-for-bit across fast paths and boundaries", () => {
+			const valid = [
+				"0",
+				"1",
+				"12",
+				"123",
+				"1234",
+				"12345",
+				"999999999999999",
+				"-1",
+				"-42",
+				"-999999999999999",
+				"0.0",
+				".0",
+				".5",
+				"-.5",
+				"0.5",
+				"-0.5",
+				"12.34",
+				"-12.34",
+				"19.99",
+				"1.005",
+				"0.12345678901234",
+				"-0.12345678901234",
+				"9999999999999.99",
+				"-9999999999999.99",
+				"1.2300000000000",
+				"9007199254740993",
+				"5.7e-10"
+			]
+			for (const s of valid) {
+				attest(Object.is(tryParseNumeric(s), Number(s))).equals(true)
+				attest(Object.is(tryParseNumericOrUndef(s), Number(s))).equals(true)
+			}
+
+			const invalid: unknown[] = [
+				"",
+				"-",
+				".",
+				"-.",
+				"-0",
+				"-0.0",
+				"-0.00",
+				"-.0",
+				"-00",
+				"00.5",
+				"-00.5",
+				"01",
+				"-01",
+				"1.",
+				"-1.",
+				"1e400",
+				" 12",
+				"12 ",
+				"NaN",
+				"Infinity",
+				123,
+				null,
+				undefined
+			]
+			for (const s of invalid) {
+				attest(Number.isNaN(tryParseNumeric(s))).equals(true)
+				attest(tryParseNumericOrUndef(s)).equals(undefined)
+			}
 		})
 	})
 })

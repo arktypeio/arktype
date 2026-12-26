@@ -275,11 +275,10 @@ contextualize(() => {
 				{ T: type({ name: "1 <= string <= 100", "tags?": "string[]" }) },
 				{ optimize: "size" }
 			)
-			attest(code.match(/(?:runtime\.|_)(dSR|dNO|dF|dOptA)\(/g)).equals([
+			attest(code.match(/(?:runtime\.|_)(dSR|dF|dOptA)\(/g)).equals([
 				"runtime.dSR(",
-				"_dNO(",
-				"_dF(",
-				"_dOptA("
+				"_dOptA(",
+				"_dF("
 			])
 		})
 
@@ -359,16 +358,15 @@ c must be a number`)
 				},
 				{ optimize: "size" }
 			)
-			// a case is written without the key, even beside its branch's own
-			// checker, as gzip shrinks what they share
-			const unionBlock =
-				code.match(/const union\w+ = [\S\s]*?runtime\.dObjK\([^\n]+/)?.[0] ?? ""
+			// a case is written as its prop checks alone, without the key, even
+			// beside its branch's own checker
+			const cases = code.match(/runtime\.dObjK\([^\n]+/)?.[0] ?? ""
+			// a size build tests a UUID by the runtime's isUuidCompact, read once
 			attest([
-				unionBlock
-					.match(/function _\$d\(d\) {[^}]*}/g)
-					?.some(fn => fn.includes("d.type")),
-				code.match(/\/\^\(\?:\[\\dA-Fa-f]/g)?.length
-			]).equals([false, 1])
+				cases.includes("d.last4"),
+				cases.includes("d.type"),
+				code.match(/runtime\.isUuidCompact\b/g)?.length
+			]).equals([true, false, 1])
 		})
 
 		it("write common intersections as shapes where asked", async () => {
@@ -384,8 +382,8 @@ c must be a number`)
 			)
 			// each written as a shape, not an intersection or a domains call
 			attest(
-				code.match(/(?:runtime\.|_)(dSR|dNR|dAr|dNu|dInt|dDom)\(/g)
-			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dAr("])
+				code.match(/(?:runtime\.|_)(dSR|dNR|dArB?|dNu|dInt|dDom)\(/g)
+			).equals(["runtime.dSR(", "runtime.dNR(", "runtime.dNu(", "_dArB("])
 			const { T: Shaped } = await load(
 				{ T },
 				{ optimize: "size", shapes: true }
@@ -572,10 +570,11 @@ custom must be more than 5 seconds`)
 
 	it("literals reading as the code around them", async () => {
 		const Gated = type({ b: "string > 3" })
-		// a leaf's Apply is named for its content, so a key can name it
-		const apply = /\._k\((\w+Apply), data, "b"/.exec(
-			precompileStandalone({ Gated }).code
-		)![1]
+		// a leaf's Apply is named for its content, so a key can name it. Its
+		// unit is written first, and a speed build writes its checks inside the
+		// Apply of the object holding it, which names it only where it reads
+		// the key's check
+		const apply = `${/tApply: (\w+)\[1\]/.exec(precompileStandalone({ Gated }).code)![1]}Apply`
 		const gate = `, xR1)!ctx._k(${apply}, data, `
 		const types = {
 			Keyed: type({
@@ -720,6 +719,37 @@ custom must be more than 5 seconds`)
 		attest(validators.deleted(named)).equals(["a"])
 	})
 
+	it("strips extra keys from child arrays inside copying objects across speed and size builds", async () => {
+		class Tags extends Array {}
+		const T = type({
+			tags: "string[]",
+			nested: type({ x: "number" }).array()
+		}).onDeepUndeclaredKey("delete")
+		for (const optimize of ["speed", "size"] as const) {
+			const { T: v } = await load({ T }, { optimize, mutatesInput: false })
+			const tags = Object.assign(["a", "b"], {
+				extra: 1,
+				slice: "bad",
+				[Symbol("s")]: 2
+			})
+			const sub = Object.assign(Tags.from(["c", "d"]), { extra: 1 })
+			const empty = Object.assign([], { extra: 1 })
+			const out = v({
+				tags,
+				nested: [{ x: 1, drop: true }],
+				dropRoot: true
+			})
+			attest(Reflect.ownKeys(out.tags)).equals(["0", "1", "length"])
+			attest(out.nested).equals([{ x: 1 }])
+			const outSub = v({ tags: sub, nested: [] })
+			attest(outSub.tags instanceof Tags).equals(true)
+			attest(Reflect.ownKeys(outSub.tags)).equals(["0", "1", "length"])
+			attest(Reflect.ownKeys(v({ tags: empty, nested: [] }).tags)).equals([
+				"length"
+			])
+		}
+	})
+
 	it("issues", async () => {
 		const { T, U, runtime } = await load(
 			{ T: type({ a: "string", b: { c: "number > 0" } }), U: type("string") },
@@ -856,18 +886,20 @@ custom must be more than 5 seconds`)
 		attest({
 			// found once read, then kept
 			lazy: readAfterWrites(Lazy, [{ a: "a", b: "b" }, { b: 0 }]),
-			// found as it validates, where a build says so, for size or where it
-			// calls a narrow
+			// found as it validates, where a build says so or where it calls a
+			// narrow
 			eager: readAfterWrites(Eager, [{ a: "a" }]),
-			sized: readAfterWrites(Sized, [{ a: "a" }]),
 			narrowed: readAfterWrites(Narrowed, [{ a: "a" }]),
+			// a size build's direct checks call no user code, so they're found
+			// once read too: here, of data a write made valid
+			sized: readAfterWrites(Sized, [{ a: "a" }]),
 			// data made valid before its issues are read
 			valid: readAfterWrites(Valid, [{ a: "a" }])
 		}).snap({
 			lazy: ["b must be a number", "b must be a number"],
 			eager: ["a must be a string"],
-			sized: ["a must be a string"],
 			narrowed: ["a must be a string"],
+			sized: ["is invalid"],
 			valid: ["is invalid"]
 		})
 	})
@@ -926,7 +958,7 @@ custom must be more than 5 seconds`)
 				readsOf(() => items.summary)
 			],
 			firstItem: runtime.firstIssue(items).message
-		}).snap({ reads: [0, 2], itemReads: [2, 8], firstItem: "must be a string" })
+		}).snap({ reads: [0, 2], itemReads: [0, 6], firstItem: "must be a string" })
 		const first = runtime.firstIssue(errors)
 		attest(first).snap({
 			code: "domain",

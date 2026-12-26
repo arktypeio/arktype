@@ -29,7 +29,7 @@ import {
 	isMutuallySimulated,
 	referencesWithoutCases,
 	type DeepNodeTransformContext,
-	type DeepNodeTransformation,
+	type DeepNodeTransformMapper,
 	type GettableKeyOrNode,
 	type KeyOrKeyNode,
 	type NodeSelector
@@ -83,12 +83,8 @@ import {
 	type ContextualTarget
 } from "../shared/traversal.ts"
 import { hasArkKind, isNode, isResolutionFinal } from "../shared/utils.ts"
-import {
-	assertDefaultValueAssignability,
-	type Optional
-} from "../structure/optional.ts"
+import { assertDefaultValueAssignability } from "../structure/optional.ts"
 import type { Prop } from "../structure/prop.ts"
-import type { Sequence } from "../structure/sequence.ts"
 import type {
 	PropFlatMapper,
 	Structure,
@@ -100,6 +96,10 @@ import type { Union } from "./union.ts"
 // arktype/codecs installs encoding, so an app that doesn't encode doesn't ship it
 export const encodeWithoutCodecsMessage =
 	'.encode requires import "arktype/codecs"'
+
+// arktype/graph installs graph projection, so an app that doesn't project doesn't ship it
+export const projectWithoutGraphMessage =
+	'.project requires import "arktype/graph"'
 
 export interface InternalRootDeclaration extends BaseNodeDeclaration {
 	kind: RootKind
@@ -457,7 +457,7 @@ export abstract class BaseRoot<
 
 	/** transforms this root inside an enclosing transform, sharing its cycle state */
 	transformWithin(
-		mapper: DeepNodeTransformation,
+		mapper: DeepNodeTransformMapper,
 		ctx: DeepNodeTransformContext
 	): BaseRoot | null {
 		return this._tf(mapper, {
@@ -557,6 +557,14 @@ export abstract class BaseRoot<
 
 	get encode(): BaseRoot {
 		return ($ark.encode ?? throwParseError(encodeWithoutCodecsMessage))(this)
+	}
+
+	project(from: string, to?: string): BaseRoot {
+		return ($ark.project ?? throwParseError(projectWithoutGraphMessage))(
+			this,
+			from,
+			to
+		)
 	}
 
 	rawPipeOnce(morph: Morph): BaseRoot {
@@ -712,8 +720,7 @@ export abstract class BaseRoot<
 		const deep = typeof cfg === "string" ? false : cfg.deep
 		return this.$.fin(
 			this.transform(
-				(kind, inner) =>
-					kind === "structure" ? { ...inner, undeclared: rule } : inner,
+				{ structure: inner => ({ ...inner, undeclared: rule }) },
 				deep ?
 					{ throughMorphs: true }
 				:	{ shouldTf: node => !includes(structuralKinds, node.kind) }
@@ -945,20 +952,20 @@ const withoutDefaults = (node: BaseRoot): BaseRoot => {
 	const result =
 		reachesDefault(node) ?
 			(node.transform(
-				(kind, inner) => {
-					if (kind === "optional" && "default" in inner)
-						return omit(inner as Optional.Inner, { default: 1 })
-					if (kind === "sequence" && (inner as Sequence.Inner).defaultables) {
-						const { defaultables, optionals, ...rest } = inner as Sequence.Inner
+				{
+					optional: inner =>
+						"default" in inner ? omit(inner, { default: 1 }) : inner,
+					sequence: inner => {
+						if (!inner.defaultables) return inner
+						const { defaultables, optionals, ...rest } = inner
 						return {
 							...rest,
 							optionals: [
-								...defaultables!.map(([element]) => element),
+								...defaultables.map(([element]) => element),
 								...(optionals ?? [])
 							]
 						}
 					}
-					return inner
 				},
 				{
 					shouldTf: n =>

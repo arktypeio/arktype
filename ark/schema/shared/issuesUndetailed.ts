@@ -24,6 +24,21 @@ export const failsKey = (
 ): boolean | undefined =>
 	ctx._k((value, ctx) => !ctx._e(value, code, expected), data, key, missing)
 
+export const failsVal = (
+	ctx: FailureContext,
+	data: unknown,
+	key: PropertyKey,
+	code: ArkErrorCode,
+	expected?: string,
+	message?: string,
+	text?: SiteContext["text"]
+): boolean | undefined =>
+	ctx._k(
+		(value, ctx) => !ctx._e(value, code, expected, message, text),
+		data,
+		key
+	)
+
 export const failsSite = (
 	ctx: FailureContext,
 	context: SiteContext,

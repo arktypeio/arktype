@@ -194,7 +194,7 @@ contextualize(() => {
 		})
 		attest(
 			code.includes(
-				`data.flag === false || data.flag === true || !runtime.failsKey(ctx, data, "flag", "discriminant", "boolean")`
+				`typeof data.flag === "boolean" || !runtime.failsKey(ctx, data, "flag", "discriminant", "boolean")`
 			)
 		).equals(true)
 		attest(
@@ -202,8 +202,8 @@ contextualize(() => {
 				`!runtime.failsKey(ctx, data, "kind", "discriminant", "\\"a\\" or \\"b\\"")`
 			)
 		).equals(true)
-		// an optional key's is still applied
-		attest(code.match(/ctx\._k\(/g)?.length).equals(1)
+		// an optional key's is applied through its own Apply
+		attest(code.includes(`runtime.optKey(ctx,`)).equals(true)
 	})
 
 	it("transforms an array whose items alone transform as its items", () => {

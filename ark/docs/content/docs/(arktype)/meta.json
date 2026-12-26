@@ -21,6 +21,7 @@
 		"expressions",
 		"match",
 		"codecs",
+		"graphs",
 		"scopes",
 		"generics",
 		"declare",

@@ -275,40 +275,44 @@ const PlaygroundEditor = React.memo(
 
 		return (
 			// add z-index to ensure hovers are displayed above navbar
-			<div className="relative z-50">
-				<Editor
-					width="100%"
-					defaultLanguage="typescript"
-					defaultValue={defaultValue}
-					path={editorFileUri}
-					theme={theme === "light" ? "arklight" : "arkdark"}
-					options={{
-						minimap: { enabled: false },
-						scrollBeyondLastLine: false,
-						quickSuggestions: { strings: "on" },
-						quickSuggestionsDelay: 0,
-						smoothScrolling: true,
-						automaticLayout: true,
-						cursorBlinking: "smooth",
-						cursorSmoothCaretAnimation: "on",
-						// next/font hashes the family name, so read it from the page
-						fontFamily: `${getComputedStyle(document.documentElement).getPropertyValue("--font-cascadia")}, monospace`,
-						padding: {
-							top: 16
-						}
-					}}
-					onMount={handleMount}
-					onChange={handleChange}
-				/>
-				{
-					// only include these buttons in expanded mode
-					withResults ?
-						<div className="absolute top-2 right-2 flex gap-2">
-							<ShareLink onShare={shareCode} />
+			<div className="pg-editor-wrap">
+				{withResults && (
+					<div className="pg-panel-head pg-editor-head">
+						<span className="pg-editor-file">main.ts</span>
+						<div className="pg-editor-actions">
 							<RestoreDefault variant="icon" onClick={restoreDefault} />
+							<ShareLink onShare={shareCode} />
 						</div>
-					:	null
-				}
+					</div>
+				)}
+				<div className="pg-editor-body">
+					<Editor
+						width="100%"
+						defaultLanguage="typescript"
+						defaultValue={defaultValue}
+						path={editorFileUri}
+						theme={theme === "light" ? "arklight" : "arkdark"}
+						options={{
+							minimap: { enabled: false },
+							scrollBeyondLastLine: false,
+							overviewRulerBorder: false,
+							hideCursorInOverviewRuler: true,
+							quickSuggestions: { strings: "on" },
+							quickSuggestionsDelay: 0,
+							smoothScrolling: true,
+							automaticLayout: true,
+							cursorBlinking: "smooth",
+							cursorSmoothCaretAnimation: "on",
+							// next/font hashes the family name, so read it from the page
+							fontFamily: `${getComputedStyle(document.documentElement).getPropertyValue("--font-cascadia")}, monospace`,
+							padding: {
+								top: 16
+							}
+						}}
+						onMount={handleMount}
+						onChange={handleChange}
+					/>
+				</div>
 			</div>
 		)
 	}
@@ -319,9 +323,9 @@ interface PlaygroundResultsProps extends ExecutionResult {
 }
 
 const PlaygroundLoader = () => (
-	<div className="flex items-center justify-center h-full gap-4">
-		<div className="animate-spin rounded-full h-16 w-16 border-t-2 border-b-2 border-blue-500"></div>
-		<p className="ml-4 text-lg text-gray-600">Loading playground...</p>
+	<div className="pg-loading">
+		<div className="pg-spinner" aria-hidden="true" />
+		<p>Loading playground...</p>
 	</div>
 )
 

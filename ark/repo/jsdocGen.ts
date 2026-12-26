@@ -65,7 +65,7 @@ const typeApiGroups = {
 		"label"
 	],
 	Composition: ["and", "or", "intersect", "array", "optional", "default"],
-	Morphs: ["narrow", "filter", "pipe", "to", "in", "out", "encode"],
+	Morphs: ["narrow", "filter", "pipe", "to", "in", "out", "encode", "project"],
 	Comparison: [
 		"equals",
 		"ifEquals",

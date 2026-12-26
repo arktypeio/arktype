@@ -89,6 +89,7 @@ type distilledSidesOf<t> =
 		: t extends InferredMorph ? distill.Side
 		: never
 	: t extends Default ? distill.Side
+	: t extends Representation ? distill.Side
 	: t extends array ?
 		// an index signature rather than an array defers recursive arrays like JSON
 		keyof t extends ArrayKey ?
@@ -155,6 +156,8 @@ type _distill<t, side extends DistillSide> =
 		: t extends InferredMorph<infer i, infer o> ? distillIo<i, o, side>
 		: t
 	: t extends Default<infer constraint> ? _distill<constraint, side>
+	: t extends Representation<infer vertices> ?
+		_distill<vertices[keyof vertices], side>
 	: t extends array ? distillArray<t, side>
 	: // a type with no keys, like object, has nothing to distill, where mapping
 	// it would widen it to {}
@@ -407,6 +410,250 @@ export type InferredMorph<i = never, o extends Out = Out> = (In: i) => o
 const defaultsToKey = noSuggest("defaultsTo")
 
 export type Default<t = unknown, v = unknown> = { [defaultsToKey]: [t, v] }
+
+export const graphKey = noSuggest("graph")
+
+export type GraphVertexMap = Record<string, unknown>
+
+export type Representation<vertices extends GraphVertexMap = GraphVertexMap> = {
+	readonly [graphKey]: vertices
+}
+
+export type projectKeyOf<t> =
+	[representationKeyOf<t>] extends [never] ? string : representationKeyOf<t>
+
+export type validateProjectKey<t, k extends string> =
+	string extends k ? string
+	: k extends projectKeyOf<t> ? k
+	: projectKeyOf<t>
+
+export type representationKeyOf<t, depth extends 1[] = []> = Extract<
+	_representationKeyOf<t, depth>,
+	string
+>
+
+type _representationKeyOf<t, depth extends 1[] = []> =
+	depth["length"] extends 6 ? never
+	: t extends undefined ? never
+	: [t] extends [anyOrNever] ? never
+	: unknown extends t ? never
+	: t extends Representation<infer vertices> ? keyof vertices & string
+	: t extends { readonly [brand]: infer b } ?
+		b extends [infer base, unknown] ?
+			_representationKeyOf<base, [...depth, 1]>
+		:	never
+	: t extends TerminallyInferredObject | Primitive ? never
+	: t extends Function ?
+		t extends (...args: never) => anyOrNever ? never
+		: t extends InferredMorph<infer i, infer o> ?
+			| "in"
+			| "out"
+			| _representationKeyOf<i, [...depth, 1]>
+			| _representationKeyOf<o["t"], [...depth, 1]>
+		:	never
+	: t extends Default<infer base> ? _representationKeyOf<base, [...depth, 1]>
+	: t extends array ?
+		keyof t extends ArrayKey ?
+			unknown extends t[number] ?
+				elementRepresentationKeysOf<t, [...depth, 1]>
+			:	_representationKeyOf<t[number], [...depth, 1]>
+		:	_representationKeyOf<t[number | Exclude<keyof t, ArrayKey>], [...depth, 1]>
+	: [keyof t] extends [never] ? never
+	: isSafelyMappable<t> extends true ?
+		string extends keyof t ?
+			_representationKeyOf<t[keyof t & string], [...depth, 1]>
+		: symbol extends keyof t ?
+			_representationKeyOf<t[keyof t & symbol], [...depth, 1]>
+		:	{
+				[k in keyof t]-?: _representationKeyOf<t[k], [...depth, 1]>
+			}[keyof t]
+	:	never
+
+type elementRepresentationKeysOf<t extends array, depth extends 1[]> =
+	t extends readonly [infer head, ...infer tail] ?
+		_representationKeyOf<head, depth> | elementRepresentationKeysOf<tail, depth>
+	: t extends readonly [...infer init, infer last] ?
+		_representationKeyOf<last, depth> | elementRepresentationKeysOf<init, depth>
+	: t[number][] extends t ? _representationKeyOf<t[number], depth>
+	: t extends readonly [(infer head)?, ...infer tail] ?
+		_representationKeyOf<head, depth> | elementRepresentationKeysOf<tail, depth>
+	:	_representationKeyOf<t[number], depth>
+
+export type liftedRepresentationKeyOf<t> = Extract<
+	[graphVertexSetsOf<t>] extends [never] ? _representationKeyOf<t>
+	: graphVertexSetsOf<t> extends (k: infer k extends string) => void ? k
+	: never,
+	string
+>
+
+type graphVertexSetsOf<t, depth extends 1[] = []> =
+	depth["length"] extends 6 ? never
+	: t extends undefined ? never
+	: [t] extends [anyOrNever] ? never
+	: unknown extends t ? never
+	: t extends Representation<infer vertices> ?
+		(k: keyof vertices & string) => void
+	: t extends { readonly [brand]: infer b } ?
+		b extends [infer base, unknown] ?
+			graphVertexSetsOf<base, [...depth, 1]>
+		:	never
+	: t extends TerminallyInferredObject | Primitive ? never
+	: t extends Function ?
+		t extends (...args: never) => anyOrNever ? never
+		: t extends InferredMorph ? (k: "in" | "out") => void
+		: never
+	: t extends Default<infer base> ? graphVertexSetsOf<base, [...depth, 1]>
+	: t extends array ?
+		keyof t extends ArrayKey ?
+			unknown extends t[number] ?
+				elementGraphVertexSetsOf<t, [...depth, 1]>
+			:	graphVertexSetsOf<t[number], [...depth, 1]>
+		:	graphVertexSetsOf<t[number | Exclude<keyof t, ArrayKey>], [...depth, 1]>
+	: [keyof t] extends [never] ? never
+	: isSafelyMappable<t> extends true ?
+		string extends keyof t ?
+			graphVertexSetsOf<t[keyof t & string], [...depth, 1]>
+		: symbol extends keyof t ?
+			graphVertexSetsOf<t[keyof t & symbol], [...depth, 1]>
+		:	{ [k in keyof t]-?: graphVertexSetsOf<t[k], [...depth, 1]> }[keyof t]
+	:	never
+
+type elementGraphVertexSetsOf<t extends array, depth extends 1[]> =
+	t extends readonly [infer head, ...infer tail] ?
+		graphVertexSetsOf<head, depth> | elementGraphVertexSetsOf<tail, depth>
+	: t extends readonly [...infer init, infer last] ?
+		graphVertexSetsOf<last, depth> | elementGraphVertexSetsOf<init, depth>
+	: t[number][] extends t ? graphVertexSetsOf<t[number], depth>
+	: t extends readonly [(infer head)?, ...infer tail] ?
+		graphVertexSetsOf<head, depth> | elementGraphVertexSetsOf<tail, depth>
+	:	graphVertexSetsOf<t[number], depth>
+
+export type inferProjection<t, from extends string, to extends string = from> =
+	string extends from ? t : _project<t, from, to>
+
+type _project<t, from extends string, to extends string> =
+	t extends undefined ? t
+	: [t] extends [anyOrNever] ? t
+	: unknown extends t ? unknown
+	: t extends Representation<infer vertices> ?
+		[from] extends [keyof vertices] ?
+			[to] extends [keyof vertices] ?
+				[from, to] extends [to, from] ?
+					vertices[from]
+				:	(In: distill.In<vertices[from]>) => To<distill.Out<vertices[to]>>
+			:	t
+		:	t
+	: t extends { readonly [brand]: infer b } ?
+		[b] extends [never] ? t
+		: b extends [infer base, infer id] ?
+			[from, to] extends ["out", "in"] ?
+				(In: distill.Out<t>) => To<distillEncoded<t>>
+			: [from, to] extends ["in", "in"] ? _project<base, from, to>
+			: Brand<_project<base, from, to>, id>
+		:	t
+	: t extends TerminallyInferredObject | Primitive ? t
+	: t extends Function ?
+		t extends (...args: never) => anyOrNever ? t
+		: t extends InferredMorph<infer i, infer o> ?
+			[from, to] extends ["out", "in"] ?
+				(In: distill.Out<t>) => To<distillEncoded<t>>
+			: [from, to] extends ["in", "in"] ? distill.In<t>
+			: [from, to] extends ["out", "out"] ? distill.Out<t>
+			: [from, to] extends ["in", "out"] ? t
+			: o extends To<infer validatedOut> ?
+				(In: _project<i, from, to>) => To<_project<validatedOut, from, to>>
+			:	(In: _project<i, from, to>) => o
+		:	t
+	: t extends Default<infer base, infer v> ?
+		[from, to] extends ["out", "in"] | ["out", "out"] | ["in", "in"] ?
+			_project<base, from, to>
+		: _project<base, from, to> extends infer next ?
+			[v extends () => infer r ? r : v] extends [distill.In<next>] ?
+				withDefault<next, v>
+			:	next
+		:	never
+	: t extends array ? projectArray<t, from, to>
+	: ([keyof t] extends [never] ? false : isSafelyMappable<t>) extends true ?
+		projectMappable<t, from, to>
+	:	t
+
+type projectMappable<o, from extends string, to extends string> =
+	[from, to] extends ["in", "in"] ?
+		show<
+			{
+				[
+					k in keyof o as k extends inferredDefaultKeyOf<o> ? never : k
+				]: _project<o[k], from, to>
+			} & {
+				[k in inferredDefaultKeyOf<o>]?: _project<o[k], from, to>
+			}
+		>
+	:	{ [k in keyof o]: _project<o[k], from, to> }
+
+type projectArray<t extends array, from extends string, to extends string> =
+	t[number][] extends t ?
+		t extends unknown[] ?
+			_project<t[number], from, to>[]
+		:	readonly _project<t[number], from, to>[]
+	:	projectNonArrayKeys<
+			t,
+			alignReadonly<projectArrayFromPrefix<[...t], from, to, []>, t>,
+			from,
+			to
+		>
+
+type projectNonArrayKeys<
+	originalArray extends array,
+	projectedArray,
+	from extends string,
+	to extends string
+> =
+	keyof originalArray extends keyof projectedArray ? projectedArray
+	:	projectedArray &
+			_project<
+				{
+					[
+						k in keyof originalArray as k extends keyof projectedArray ? never
+						:	k
+					]: originalArray[k]
+				},
+				from,
+				to
+			>
+
+type projectArrayFromPrefix<
+	t extends array,
+	from extends string,
+	to extends string,
+	prefix extends array
+> =
+	t extends readonly [infer head, ...infer tail] ?
+		projectArrayFromPrefix<
+			tail,
+			from,
+			to,
+			[from, to] extends ["in", "in"] ?
+				isInferredDefault<head> extends true ?
+					[...prefix, _project<head, from, to>?]
+				:	[...prefix, _project<head, from, to>]
+			:	[...prefix, _project<head, from, to>]
+		>
+	:	[...prefix, ...projectArrayFromPostfix<t, from, to, []>]
+
+type projectArrayFromPostfix<
+	t extends array,
+	from extends string,
+	to extends string,
+	postfix extends array
+> =
+	t extends readonly [...infer init, infer last] ?
+		projectArrayFromPostfix<
+			init,
+			from,
+			to,
+			[_project<last, from, to>, ...postfix]
+		>
+	:	[...{ [i in keyof t]: _project<t[i], from, to> }, ...postfix]
 
 // we have to distribute over morphs to preserve the i/o relationship
 // this avoids stuff like:

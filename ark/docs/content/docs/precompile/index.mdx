@@ -16,6 +16,8 @@ export default {
 }
 ```
 
+By default, precompiling compiles each validator for maximum throughput. For frontend apps where bundle size matters most, pass `{ preset: "smallest" }` (or set `"preset": "smallest"` in `ark.json`) — see [Choosing smallest](/docs/precompile/options#choosing-smallest).
+
 [Setup](/docs/precompile/setup) covers every bundler, test runner and Next.
 
 A precompiled validator accepts and rejects what the Type it replaces does, with the same error messages. The cost is a build step. [Every error it reports names its fix](#with-agents), so an agent can run it.

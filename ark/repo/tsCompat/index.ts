@@ -3,6 +3,7 @@
 import { regex } from "arkregex"
 import { fromJsonSchema, match, scope, type } from "arktype"
 import { codec } from "arktype/codecs"
+import { graph } from "arktype/graph"
 
 type equals<l, r> =
 	(<t>() => t extends l ? 1 : 0) extends <t>() => t extends r ? 1 : 0 ? true
@@ -177,6 +178,39 @@ assertEquals<typeof Integer.infer, number>()
 export const On = codec("1", "true", { decode: () => true, encode: () => 1 })
 
 assertEquals<typeof On.infer, true>()
+
+export const TimestampGraph = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", {
+		to: s => new Date(s),
+		from: d => d.toISOString()
+	})
+	.edge("ms", "date", {
+		to: n => new Date(n),
+		from: d => d.getTime()
+	})
+
+export const GraphEvent = type({ name: "string", at: TimestampGraph })
+export const GraphEventIsoToMs = GraphEvent.project("iso", "ms")
+
+assertEquals<typeof GraphEventIsoToMs.inferIn, { name: string; at: string }>()
+assertEquals<typeof GraphEventIsoToMs.infer, { name: string; at: number }>()
+
+export const LiftedGraph = graph
+	.lift(GraphEvent)
+	.vertex("json", "string.json")
+	.edge("json", "iso", {
+		to: s => JSON.parse(s),
+		from: v => JSON.stringify(v)
+	})
+
+export const LiftedFromJson = LiftedGraph.project("json", "date")
+
+assertEquals<typeof LiftedFromJson.inferIn, string>()
+assertEquals<typeof LiftedFromJson.infer, { name: string; at: Date }>()
 
 export const Mapped = type({ kind: "'a'", a: "string" })
 	.or({ kind: "'b'", b: "number" })

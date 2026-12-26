@@ -297,6 +297,10 @@ export abstract class NodeCompiler extends CompiledFunction<
 	declare readonly reportsFirst?: boolean
 	// whether a build writes for size, so Allows returns where it fails
 	declare readonly shortest?: boolean
+	// whether it writes a check in its fewest bytes over the form a speed
+	// build or a checkers build reads, as a compiled size build does: reading
+	// no key of data first, and a key's failure as its literals
+	declare readonly fewestBytes?: boolean
 	// V8 boxes a field first written a fraction, so a copy filling nulls holds
 	// data's numbers as they are
 	declare readonly copiesValues?: boolean
@@ -307,6 +311,8 @@ export abstract class NodeCompiler extends CompiledFunction<
 	declare readonly readsApplied?: boolean
 	/** whether the transform it compiles checks for errors a transformed child added */
 	checksErrs = false
+	/** the node whose traversal this writes, where units write it */
+	root: BaseNode | undefined
 
 	constructor(ctx: NodeCompiler.Context) {
 		super("data", "ctx")
@@ -327,6 +333,16 @@ export abstract class NodeCompiler extends CompiledFunction<
 	// what a key's value whose condition failed is applied by, if not its Apply
 	failingApplyOf?(value: BaseNode): string | undefined
 	addsNoIssues?(predicate: Predicate): boolean
+	// whether predicate is a keyword's check, which reads only data and holds
+	// no state, so it answers the same when called again as errors are read
+	keywordChecks?(predicate: Predicate): boolean
+	applyPredicate?(
+		predicate: string,
+		says: string | undefined,
+		node: BaseNode
+	): string | undefined
+	requiredEnumHolds?(prop: BaseNode, key: string): string | undefined
+	enumApply?(node: UnionNode): string | undefined
 
 	// returns the call of a function its unit declares for a rare path
 	abstract outline(
@@ -410,14 +426,15 @@ export abstract class NodeCompiler extends CompiledFunction<
 		return this.ref(node.failSite)
 	}
 
-	error(node: BaseNode, key?: string, data = "data"): string {
-		return this.failsSite(this.site(node), data, key)
+	error(node: BaseNode, key?: string, data = "data", value?: string): string {
+		return this.failsSite(this.site(node), data, key, value)
 	}
 
 	// a call failing a site, at a key of data where it's passed one, which
 	// arktype's traversal enters in its _at. A validator's errors take neither
-	// a site nor a key, so its compilers write the call another way
-	failsSite(site: string, data: string, key?: string): string {
+	// a site nor a key, so its compilers write the call another way, and may
+	// pass the key's value as the expression its caller read it by
+	failsSite(site: string, data: string, key?: string, _value?: string): string {
 		return `ctx._at(${site}, ${data}${key === undefined ? "" : `, ${key}`})`
 	}
 
@@ -434,8 +451,13 @@ export abstract class NodeCompiler extends CompiledFunction<
 	}
 
 	// a call applying data's value at a key, by SiteFailureContext's short name
-	failsIn(args: string): string {
+	failsIn(args: string, _opts?: FailsInOptions): string {
 		return `ctx._in(${args})`
+	}
+
+	// negated failsIn when directly checking whether a required key holds
+	passesIn(args: string, opts?: FailsInOptions): string {
+		return `!${this.failsIn(args, opts)}`
 	}
 
 	// what _in takes after data: the key, the site it's missing at and its
@@ -449,6 +471,16 @@ export abstract class NodeCompiler extends CompiledFunction<
 				:	`${key}, ${missing}`
 			:	`${key}, ${missing ?? "void 0"}, ${value}`
 		)
+	}
+
+	// an optional key's value an Apply fails where data holds it
+	optionalKeyHolds(key: string, fails: string): string {
+		return `!(${key} in data) || !(${fails})`
+	}
+
+	// a required key's value an Apply fails, or its missing key
+	requiredKeyHolds(key: string, fails: string, missing: string): string {
+		return `${key} in data ? !(${fails}) : !${missing}`
 	}
 
 	// a case returning what the next one does falls through to it
@@ -543,7 +575,16 @@ export abstract class NodeCompiler extends CompiledFunction<
 		// a refined basis Allows rejected failed its basis or its refinement
 		if (checksAllowsFirst && isRefinedBasis(node))
 			return `${allows}${this.failsEither(node.basis!.jsCond(this, value), this.site(node.preStruct[0]), this.site(node.basis!), "data", key)}`
-		return `${allows}${this.failsIn(`${this.traversal(node, "Apply")}, ${this.data}, ${this.applied(key, value)}`)}`
+		return `${allows}${this.failsIn(
+			`${this.traversal(node, "Apply")}, ${this.data}, ${this.applied(key, value)}`,
+			{
+				checked: !!checksAllowsFirst,
+				allows:
+					checksAllowsFirst || node.allowsCtx ?
+						undefined
+					:	this.allows(node, value)
+			}
+		)}`
 	}
 
 	// a cyclic value is applied inline
@@ -696,10 +737,11 @@ export abstract class NodeCompiler extends CompiledFunction<
 		const fail = () => (opts?.breaks ? this.line("break") : this.return(false))
 		if (condition === undefined)
 			return this.if(`!${this.inv(node, opts)}`, fail)
+		const negated = notJsCond(node, arg, condition)
 		return this.if(
 			this.trav === "Allows" ?
-				`!(${condition})`
-			:	`!(${condition}) && ${this.error(node, undefined, arg)}`,
+				negated
+			:	`${negated} && ${this.error(node, undefined, arg)}`,
 			fail
 		)
 	}
@@ -717,6 +759,29 @@ export abstract class NodeCompiler extends CompiledFunction<
 	traversal(node: BaseNode, kind: TraversalKind): string {
 		return this.refToId(node.id, { kind })
 	}
+}
+
+export type FailsInOptions = {
+	allows?: string | undefined
+	checked?: boolean | undefined
+}
+
+const invertedLengthOps = {
+	">=": "<",
+	">": "<=",
+	"<=": ">",
+	"<": ">="
+} as const
+
+// lengthBoundable values are strings or arrays, whose `.length` is never NaN
+export const notJsCond = (
+	node: BaseNode,
+	arg: string,
+	condition: string
+): string => {
+	if (node.is("minLength") || node.is("maxLength"))
+		return `${arg}.length ${invertedLengthOps[node.comparator]} ${node.numRule}`
+	return `!(${condition})`
 }
 
 export const returnsTransformErrors = (node: BaseNode): boolean =>
@@ -738,3 +803,22 @@ export const isRefinedBasis = (node: BaseNode): node is IntersectionNode =>
 // a pattern's verdict never changes, so Apply reuses Allows'
 export const isRefinedPattern = (node: BaseNode): node is IntersectionNode =>
 	isRefinedBasis(node) && node.preStruct[0].is("pattern")
+
+// V8 folds this once a read of data's key has checked its map
+export const objectCondition =
+	"(data instanceof Object || Object(data) === data)"
+
+/** whether `node.jsCond` evaluates its argument expression at most once */
+export const isSingleReadCond = (node: BaseNode): boolean =>
+	node.is("domain") ?
+		node.domain !== "object" &&
+		!(
+			node.domain === "number" &&
+			(node.numberAllowsNaN || node.numberAllowsInfinity)
+		)
+	: node.is("unit") ? !Number.isNaN(node.unit) && !(node.unit instanceof Date)
+	: node.is("proto") ? node.proto !== Date
+	: node.is("union") ?
+		node.isBoolean && node.branches[0].is("unit") && node.branches[1].is("unit")
+	: node.is("predicate") ? !node.allowsCtx && node.says === undefined
+	: !node.is("intersection") && !node.is("pattern") && node.jsCond !== undefined

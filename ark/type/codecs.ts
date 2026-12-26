@@ -1,48 +1,14 @@
-import {
-	intrinsic,
-	type ArkError,
-	type ArkErrors,
-	type BaseRoot,
-	type Morph
-} from "@ark/schema"
-import type { noInfer, Thunk } from "@ark/util"
+import type { ArkError, ArkErrors, Morph } from "@ark/schema"
 // installs encoding, which .encode requires
-
-import { inverseIns, inverses } from "@ark/schema/codecs"
+import { BaseGraph, inverseIns, inverses } from "@ark/schema/codecs"
+import type { noInfer } from "@ark/util"
 import type { distill, inferPipe, Out } from "./attributes.ts"
-import {
-	capitalizeString,
-	keepFormatted,
-	lowercaseString,
-	normalizationsByForm,
-	parseBoolean,
-	parseDate,
-	parseEpoch,
-	parseInteger,
-	parseIsoDate,
-	parseJson,
-	parseNumeric,
-	parseUrl,
-	stringifyJson,
-	trimString,
-	uppercaseString,
-	writeEpoch,
-	writeIsoDate,
-	writeUrl
-} from "./keywords/functions.ts"
+import { registerKeywordInverses } from "./keywordInverses.ts"
 import { type } from "./keywords/keywords.ts"
-import {
-	normalizedForms,
-	preformattedCapitalize,
-	preformattedLower,
-	preformattedNodes,
-	preformattedTrim,
-	preformattedUpper,
-	safeInteger,
-	urlProto
-} from "./keywords/string.ts"
 import type { inferDefinition } from "./parser/definition.ts"
 import type { instantiateType } from "./variants/instantiate.ts"
+
+registerKeywordInverses(inverses, inverseIns)
 
 export type CodecParser = <
 	const i,
@@ -75,7 +41,7 @@ export type CodecParser = <
 ) => r extends infer _ ? _ : never
 
 /**
- * Create a {@link Type} from a morph and its inverse
+ * Create a {@link Type} from a morph and its inverse (a 2-vertex representation graph)
  * @example
  * const EpochMs = codec("number.integer", "Date", {
  *     decode: n => new Date(n),
@@ -88,38 +54,8 @@ export type CodecParser = <
  */
 export const codec: CodecParser = (i, o, { decode, encode }) => {
 	const In = type(i as never).internal
-	return In.$.node("morph", { morphs: [In, decode], inverse: encode }).pipe(
-		type(o as never)
-	) as never
-}
-
-const registerInverse = (
-	morph: Morph,
-	inverse: Morph,
-	inverseIn: Thunk<BaseRoot>
-): void => {
-	inverses.set(morph, inverse)
-	inverseIns.set(morph, inverseIn)
-}
-
-// keyed by the keywords' morphs, so reading them creates no Type
-registerInverse(parseBoolean, String, () => intrinsic.boolean)
-registerInverse(parseDate, writeIsoDate, () => intrinsic.Date)
-registerInverse(parseIsoDate, writeIsoDate, () => intrinsic.Date)
-registerInverse(parseEpoch, writeEpoch, () => intrinsic.Date)
-registerInverse(parseInteger, String, safeInteger)
-registerInverse(parseNumeric, String, () => intrinsic.number)
-registerInverse(parseJson, stringifyJson, () => intrinsic.jsonData)
-registerInverse(stringifyJson, parseJson, () => intrinsic.string)
-registerInverse(parseUrl, writeUrl, urlProto)
-registerInverse(trimString, keepFormatted, preformattedTrim)
-registerInverse(lowercaseString, keepFormatted, preformattedLower)
-registerInverse(uppercaseString, keepFormatted, preformattedUpper)
-registerInverse(capitalizeString, keepFormatted, preformattedCapitalize)
-for (const form of normalizedForms) {
-	registerInverse(
-		normalizationsByForm[form].morphs,
-		keepFormatted,
-		preformattedNodes[form]
-	)
+	const Out = type(o as never).internal
+	return new BaseGraph({ in: In, out: Out }, new Map(), In.$)
+		.edge("in", "out", decode as never, encode as never)
+		.project("in", "out") as never
 }

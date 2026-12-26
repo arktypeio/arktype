@@ -44,9 +44,10 @@ const builds: Record<string, PrecompileUnpluginOptions> = {
 	"smallest, each module alone": { preset: "smallest", prune: false }
 }
 
-// enough that checkers repay the runtime they read
+// enough that checkers repay the runtime they read: past the 256 modules a
+// build weighs compiled code below, as thirty (122) gzip smaller compiled
 const repaying = Array.from(
-	{ length: 30 },
+	{ length: 70 },
 	(_, i) =>
 		`export const F${i} = type({ a${i}: "string > ${i}", b${i}: "number > ${i}", c${i}: "string < ${i + 9}" })`
 ).join("\n")

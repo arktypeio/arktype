@@ -6,6 +6,7 @@ import {
 	type BaseNode,
 	type BaseRoot
 } from "@ark/schema"
+import { graphsByCarrier } from "@ark/schema/internal"
 import {
 	appendStringifiedKey,
 	cached,
@@ -140,8 +141,12 @@ const indexRuntime = (value: unknown, path: string): void => {
 	else if (hasDomain(value, "object")) {
 		runtimePathsByValue.set(value, path)
 		if (Object.getPrototypeOf(value) === Object.prototype) {
-			for (const [k, v] of Object.entries(value))
-				indexRuntime(v, appendStringifiedKey(path, k))
+			for (const [k, desc] of Object.entries(
+				Object.getOwnPropertyDescriptors(value)
+			)) {
+				if (desc.enumerable && "value" in desc)
+					indexRuntime(desc.value, appendStringifiedKey(path, k))
+			}
 		}
 	}
 }
@@ -278,6 +283,8 @@ export const holdsLocal = (
 		return value.includes(holeNameMarker) && !printsOnlyCells(value, cells)
 	const made = madeMorphs.get(value as never)
 	if (made) return made[1].some(arg => holdsLocal(arg, cells, seen))
+	const graph = graphsByCarrier.get(value as never)
+	if (graph) return graph.edgeMorphs().some(arg => holdsLocal(arg, cells, seen))
 	if (isHole(value)) return true
 	if (!hasDomain(value, "object") || isNode(value) || !isPlainLiteral(value))
 		return false

@@ -139,8 +139,8 @@
 				},
 				"preset": {
 					"type": "string",
-					"enum": ["introspectable", "smallest"],
-					"description": "Named preset of defaults: 'smallest' minimizes bundle size, 'introspectable' keeps all introspection members"
+					"enum": ["fastest", "introspectable", "smallest"],
+					"description": "Named preset of defaults: 'fastest' is the default, compiles each validator for speed; 'smallest' minimizes bundle size for frontend apps; 'introspectable' keeps all introspection members"
 				},
 				"prune": {
 					"type": "boolean",

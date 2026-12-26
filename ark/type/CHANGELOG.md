@@ -1,5 +1,32 @@
 # arktype
 
+## 3.0.11
+
+- Lockstep release with `@ark/aot@3.0.11`, fixing `optimize: "size"` (`preset: "smallest"`) builds that threw on a discriminated union whose branch has a labeled or described required key (#1851).
+
+## 3.0.10
+
+- Lockstep release with `@ark/aot@3.0.10`, shipping all eight Rspack/Rsbuild and `ark check` fixes from #1832 (#1841, #1842, #1848).
+
+## 3.0.9
+
+- Lockstep release with `@ark/aot@3.0.9`: reverted speed-mode (`fastest`) error-path codegen and `issues.ts` summary/path caches that inflated default bundle sizes by ~2x and slowed cold start (-40% to -64% gzipped on default app bundles, -37% cold start), and eliminated the 3.0.7–3.0.8 Moltar valid-path regressions across both default and `preset: "smallest"` builds.
+
+## 3.0.8
+
+- Lockstep release with `@ark/aot@3.0.8`, restoring speed + lazy as the default precompile build (with `preset: "smallest"` recommended for frontend bundles) and fixing multi-property creator unwrapping in `optimize: "size"` bundles.
+
+## 3.0.7
+
+### Standalone & runtime performance
+
+- Optimized standalone validation, error paths, cold start, and bundle size for both default (`optimize: "size"`, `direct.ts`) and `preset: "fastest"` (`optimize: "speed"`, `fastApply.ts`, `fused.ts`) builds: monomorphic flat 4-slot `ao` plans, `""` probe boxes, `dArrU`, fused plain lean summaries, inline `unreadFailOf` construction, closure-free array element error walks, cumulative `summaryLines` caching with 1-issue fast path, 5-deep nested Apply inlining, shared validator prototypes, lazy `issuesClass` parsing, WASM SIMD128 ASCII range scanning (with JS SWAR fallback for `--jitless`/CSP), and faster compact UUID/IPv4/IPv6/ISO-8601/email/URL/date checks (#1843).
+
+### Bug fixes
+
+- Fixed exclusive numeric range checks (`dNRX`) in size-optimized standalone builds accepting `NaN`, nested closed objects (`dClosed`) skipping undeclared-key errors once cached on `_o`, fused `"+": "delete"` structures invoking user narrows twice, `plainUrl` matching consecutive dots, and `indexRuntime` triggering accessor properties on `validatorPrototype`.
+- Fixed a TypeScript `lib: ["dom"]` cast error on `globalThis.WebAssembly` in `ark/schema/shared/traversal.ts`.
+
 ## 3.0.2
 
 ### Bug fixes

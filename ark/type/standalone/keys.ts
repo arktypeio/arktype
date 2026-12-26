@@ -8,6 +8,7 @@ import {
 	type BaseRoot,
 	type BaseScope
 } from "@ark/schema"
+import { graphsByCarrier } from "@ark/schema/internal"
 import {
 	appendStringifiedKey,
 	dateGetTime,
@@ -247,6 +248,10 @@ export const encodeKey = (
 			const [make, args] = madeMorphs.get(value as never)!
 			values.push(`made ${runtimeKeyOf(make)}`)
 			write(args, path, "value")
+		} else if (graphsByCarrier.has(value as never)) {
+			const g = graphsByCarrier.get(value as never)!
+			values.push("graph")
+			write(g.edgeMorphs(), path, "value")
 		}
 		// e.g. a description writer, which arktype calls as it creates each Type
 		else if (mode === "config" && isHole(value)) {

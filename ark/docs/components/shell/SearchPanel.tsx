@@ -159,13 +159,72 @@ type Hit = {
 	href: string
 	/** whether the hit is a whole page rather than a heading on one */
 	page: boolean
+	/** optional Roman numeral or diamond mark for curated quick-jump entries */
+	marker?: string
 	title: ReactNode
 	snippet: ReactNode
 }
 
-type Group = { label: string; hits: Hit[] }
+type Group = { label: string; quick?: boolean; hits: Hit[] }
 
-type Results = { groups: Group[]; count: number }
+type Results = { groups: Group[]; count: number; isQuick?: boolean }
+
+const quickJumpHits: readonly Hit[] = [
+	{
+		key: "quick-setup",
+		href: "/docs/intro/setup",
+		page: true,
+		marker: "I",
+		title: "Setup",
+		snippet: "Install & precompile in a minute"
+	},
+	{
+		key: "quick-first-type",
+		href: "/docs/intro/your-first-type",
+		page: true,
+		marker: "II",
+		title: "Your first type",
+		snippet: "1:1 TypeScript syntax at runtime"
+	},
+	{
+		key: "quick-cheat-sheet",
+		href: "/docs/cheat-sheet",
+		page: true,
+		marker: "III",
+		title: "Cheat sheet",
+		snippet: "All 17 patterns on one page"
+	},
+	{
+		key: "quick-migrating",
+		href: "/docs/migrating",
+		page: true,
+		marker: "IV",
+		title: "Migrating from Zod",
+		snippet: "Side-by-side conversion concordance"
+	},
+	{
+		key: "quick-precompile",
+		href: "/docs/precompile",
+		page: true,
+		marker: "V",
+		title: "Precompile (@ark/aot)",
+		snippet: "Build-time standalone validators"
+	},
+	{
+		key: "quick-playground",
+		href: "/playground",
+		page: true,
+		marker: "◆",
+		title: "Playground ↗",
+		snippet: "Try ArkType live in the browser"
+	}
+]
+
+const quickJumpResults: Results = {
+	groups: [{ label: "Quick jump", quick: true, hits: [...quickJumpHits] }],
+	count: quickJumpHits.length,
+	isQuick: true
+}
 
 const maxGroups = 8
 const hitsPerGroup = 3
@@ -211,8 +270,11 @@ export const SearchPanel = ({
 		element.setSelectionRange(element.value.length, element.value.length)
 	}, [])
 
-	const { groups, count } = useMemo(
-		() => (loaded ? resultsOf(loaded, query, scope) : { groups: [], count: 0 }),
+	const { groups, count, isQuick } = useMemo(
+		() =>
+			!query.trim() && scope === undefined ? quickJumpResults
+			: loaded ? resultsOf(loaded, query, scope)
+			: { groups: [], count: 0 },
 		[loaded, query, scope]
 	)
 	const hits = groups.flatMap(group => group.hits)
@@ -311,9 +373,9 @@ export const SearchPanel = ({
 					</button>
 				))}
 			</div>
-			{failed ?
+			{failed && !isQuick ?
 				<p className="sr-empty">Couldn't load the search index.</p>
-			: !loaded ?
+			: !loaded && !isQuick ?
 				<p className="sr-empty">Loading…</p>
 			: !hits.length ?
 				<p className="sr-empty">
@@ -323,11 +385,16 @@ export const SearchPanel = ({
 			:	<ul
 					id="search-results"
 					role="listbox"
-					aria-label="Results"
+					aria-label={isQuick ? "Quick jump" : "Results"}
 					className="search-results"
+					data-quick={isQuick || undefined}
 				>
 					{groups.map(group => (
-						<li key={group.label} role="presentation">
+						<li
+							key={group.label}
+							role="presentation"
+							data-quick={group.quick || undefined}
+						>
 							<p className="sr-group" aria-hidden>
 								{group.label}
 							</p>
@@ -350,8 +417,14 @@ export const SearchPanel = ({
 												go(hit.href)
 											}}
 										>
-											<span className="sr-kind" aria-hidden>
-												{hit.page ?
+											<span
+												className="sr-kind"
+												data-marker={hit.marker ? "" : undefined}
+												aria-hidden
+											>
+												{hit.marker ?
+													hit.marker
+												: hit.page ?
 													<FileTextIcon />
 												:	"#"}
 											</span>
@@ -377,14 +450,19 @@ export const SearchPanel = ({
 					<kbd>esc</kbd> close
 				</span>
 				<span className="sf-right">
-					{loaded && (
+					{isQuick ?
+						<>
+							<b>{count} quick jumps</b>
+							{" · "}
+						</>
+					: loaded ?
 						<>
 							<b>
 								{count} {count === 1 ? "result" : "results"}
 							</b>
 							{" · "}
 						</>
-					)}
+					:	null}
 					also in{" "}
 					<a className="link" href={withBase("/llms.txt")}>
 						llms.txt

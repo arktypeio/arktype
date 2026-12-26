@@ -1,4 +1,5 @@
 import { receiverPrefix } from "arktype/internal/standalone.ts"
+import { isBuiltin } from "node:module"
 import type {
 	AccessorProperty,
 	MethodDefinition,
@@ -102,6 +103,8 @@ export interface UsageProgram {
 	modules: ReadonlyMap<string, RuntimeModule>
 	// the module a specifier resolves to, if the program holds it
 	resolve: (specifier: string, importer: string) => string | undefined
+	// whether an external specifier's package may import arktype (default true)
+	mayUseArktype?: (specifier: string, importer: string) => boolean
 	// every module the program reaches through its imports, dependencies
 	// included, which code reading a validator through `this` may be in
 	reached?: () => ReachedModules
@@ -212,6 +215,10 @@ class UsageAnalysis {
 
 	private link(runtime: RuntimeModule): void {
 		const { module } = runtime
+		const isExternalArkRisk = (specifier: string): boolean =>
+			!isArkSpecifier(specifier) &&
+			!isBuiltinSpecifier(specifier) &&
+			(this.program.mayUseArktype?.(specifier, module.id) ?? true)
 		const add = (specifier: string, edge: ImportEdge) => {
 			// e.g. `export * as ark from "arktype"`, whose errors class is read unfollowed
 			if (
@@ -223,7 +230,7 @@ class UsageAnalysis {
 			}
 			const id = this.program.resolve(specifier, module.id)
 			if (id === undefined || !this.program.modules.has(id)) {
-				if (!isArkSpecifier(specifier)) this.used.add("external")
+				if (isExternalArkRisk(specifier)) this.used.add("external")
 				return
 			}
 			const edges = this.edgesByTarget.get(id)
@@ -231,7 +238,7 @@ class UsageAnalysis {
 			else this.edgesByTarget.set(id, [edge])
 		}
 		const noteExternal = (specifier: string) => {
-			if (isArkSpecifier(specifier)) return
+			if (!isExternalArkRisk(specifier)) return
 			const id = this.program.resolve(specifier, module.id)
 			if (id === undefined || !this.program.modules.has(id))
 				this.used.add("external")
@@ -429,6 +436,11 @@ class UsageAnalysis {
 		runtime: RuntimeModule
 	): void {
 		if (name !== "type" && name !== "ArkErrors") {
+			if (
+				!binding.exportNames.length &&
+				binding.references.every(({ id }) => isDead(id, runtime))
+			)
+				return
 			this.used.add("errors")
 			// the class itself, or a default or namespace it's read off
 			if (name === undefined || name === "TraversalError")
@@ -687,12 +699,17 @@ class UsageAnalysis {
 				if (name === "traverse") this.used.add("call")
 				// from(input) returns this.assert(input)
 				if (name === "from") this.used.add("assert")
-				// withContext(context) binds a call, assert, allows and ~standard
+				// withContext(context) returns a contextual validator; follow its reads
 				if (name === "withContext") {
-					this.used.add("call")
-					this.used.add("allows")
-					this.used.add("assert")
-					this.used.add("~standard")
+					const [method, call] = operatorOf(parent)
+					if (call?.type === "CallExpression" && call.callee === method)
+						this.readValue(call, runtime)
+					else {
+						this.used.add("call")
+						this.used.add("allows")
+						this.used.add("assert")
+						this.used.add("~standard")
+					}
 				}
 				if (name === "assert" || name === "traverse") {
 					const [method, call] = operatorOf(parent)
@@ -916,6 +933,9 @@ const isPastErrorsTest = (
 
 const isArkSpecifier = (specifier: string): boolean =>
 	specifier === "arktype" || specifier.startsWith("arktype/")
+
+const isBuiltinSpecifier = (specifier: string): boolean =>
+	specifier.startsWith("node:") || isBuiltin(specifier)
 
 // no statement after it in its block runs
 const leaves = (statement: Node): boolean =>

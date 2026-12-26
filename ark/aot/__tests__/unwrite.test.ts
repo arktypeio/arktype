@@ -121,6 +121,36 @@ export const check = (data: unknown) => User(data)
 		).equals(undefined)
 	})
 
+	it("reads a transform dropping parentheses arktype's wrote where it ends the statement", () => {
+		const source = `import { type } from "arktype"
+
+export const User = type("string")
+`
+		const checking = writing(source, [
+			'type("string")',
+			'$ark_create((data) => {\n\treturn ((typeof data === "string" || fail(data)))\n})'
+		])
+		// as Vite's printer writes it, whose `;` takes the place of the `))`
+		attest(
+			unwrite({
+				id: "/types.ts",
+				reached: source,
+				written: checking,
+				built: `import { type } from "arktype";
+export const User = $ark_create((data) => {
+	return typeof data === "string" || fail(data);
+});
+`
+			})
+		).snap(`
+import { type } from "arktype";
+
+
+export const User = type("string")
+;
+`)
+	})
+
 	it("is undefined where the module as built doesn't parse", () => {
 		attest(unwritten("export const = 1")).equals(undefined)
 	})

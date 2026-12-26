@@ -10,6 +10,36 @@ export const minifiedLengthOf = (code: string): number =>
 		.replace(/\s+/g, "")
 		.replace(/[$A-Z_a-z][\w$]{2,}/g, "ab").length
 
+const unrenamed = new Set(
+	"async await break case catch class const continue debugger default delete do else export extends false finally for function get if import in instanceof let new null of return set static super switch this throw true try typeof undefined var void while with yield".split(
+		" "
+	)
+)
+
+// about the text a minifier leaves: no comments, a space only between two
+// words, a runtime's exports read as the locals a bundle makes them, and each
+// name of three or more characters but a property's renamed, the same at
+// each read, as minifiers name locals
+export const compactedOf = (code: string): string => {
+	const names = new Map<string, string>()
+	return code.replace(
+		/"(?:[^\n"\\]|\\.)*"|'(?:[^\n'\\]|\\.)*'|`(?:[^\\`]|\\.)*`|\/\*[\S\s]*?\*\/|\/\/[^\n]*|((?<=[\w$])\s+(?=[\w$]))|\s+|\bruntime\.|(\.?)([$A-Z_a-z][\w$]{2,})/g,
+		(match, between?: string, dot?: string, name?: string) => {
+			if (between) return " "
+			if (name === undefined) return /^["'`]/.test(match) ? match : ""
+			if (dot || unrenamed.has(name)) return match
+			let renamed = names.get(name)
+			if (renamed === undefined) {
+				const i = names.size
+				renamed =
+					String.fromCharCode(97 + (i % 26)) + (i < 26 ? "" : (i / 26) | 0)
+				names.set(name, renamed)
+			}
+			return renamed
+		}
+	)
+}
+
 // as minifiedLengthOf, but a string keeps its text, as a minifier keeps it
 export const minifiedLengthKeepingStrings = (code: string): number =>
 	code.replace(

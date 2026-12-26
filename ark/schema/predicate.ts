@@ -106,6 +106,29 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 		if (!valid && ctx.errN === errN) ctx.nodeError(this.errorCtx, data)
 	}
 
+	override jsCond(js: NodeCompiler, data: string): string | undefined {
+		if (js.trav !== "Allows" || this.allowsCtx || this.says !== undefined)
+			return undefined
+		return returnsReports.has(this.predicate) ?
+				`${js.ref(this.predicate)}(${data}, ${js.ref(silentCtx)})`
+			:	`${js.ref(this.predicate)}(${data})`
+	}
+
+	/**
+	 * its Apply as an expression, where it's a keyword's check that says
+	 * nothing: it reads nothing past data, so it's passed nothing else, and an
+	 * Apply calling it reads no ctx but to fail. Such an Apply is written
+	 * inside its parent's, where one passing ctx is called with its key pushed
+	 * and popped around it (each image's url in an invalid product, issues
+	 * product -7%). Not a callback a build proved reads only its argument:
+	 * one reading no ctx lets its errors wait until they're read, and a
+	 * callback reading state it doesn't own must run when it's called
+	 */
+	jsApplyExpression(js: NodeCompiler): string | undefined {
+		if (this.says !== undefined || !js.keywordChecks?.(this.predicate)) return
+		return `!!${js.ref(this.predicate)}(data) || !${js.error(this)}`
+	}
+
 	compile(js: NodeCompiler): void {
 		const condition = `${js.ref(this.predicate)}(data, ctx${this.says ? `, ${JSON.stringify(this.says)}` : ""})`
 		if (js.trav === "Allows") {
@@ -118,12 +141,25 @@ export class PredicateNode extends BaseConstraint<Predicate.Declaration> {
 		}
 		if (js.addsNoIssues?.(this.predicate)) {
 			// a build may answer `allows` with this, and a narrow returns anything
-			js.return(`!!${condition} || !${js.error(this)}`)
+			js.return(
+				this.jsApplyExpression(js) ?? `!!${condition} || !${js.error(this)}`
+			)
 			return
+		}
+		const label = this.meta.label
+		if (label === undefined && js.applyPredicate) {
+			const call = js.applyPredicate(
+				js.ref(this.predicate),
+				this.says ? JSON.stringify(this.says) : undefined,
+				this
+			)
+			if (call !== undefined) {
+				js.return(call)
+				return
+			}
 		}
 
 		js.initErrCount()
-		const label = this.meta.label
 		// a labeled narrow names its value in what it raises, as in the error
 		// returning false adds: an unlabeled one's call is as it was. The label
 		// it runs under is a callback's that applied it, set again once it returns

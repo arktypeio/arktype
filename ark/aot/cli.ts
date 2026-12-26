@@ -71,7 +71,11 @@ const { checkers, emitDeclarations, sharedDeclarationFile } =
 
 // a host's options and a test's aside, and the CLI's own --declare
 const options = Object.entries(cliOptions).filter(
-	([name]) => name !== "inline" && name !== "declare" && name !== "defers"
+	([name]) =>
+		name !== "inline" &&
+		name !== "declare" &&
+		name !== "defers" &&
+		name !== "esm"
 )
 
 const flagOf = (name: string) =>
@@ -313,10 +317,12 @@ if (values.json) {
 	)
 } else for (const line of report.lines) console.log(line)
 
-// any error fails a build, unless --fail-under holds the project to a rate
+// any error fails a build, unless --fail-under holds the project to a rate.
+// Set as the exit code rather than exiting, as exiting before a pipe's reader
+// takes the report cuts it at the pipe's buffer
 if (
 	failUnder === undefined ?
 		report.errors
 	:	report.rate < failUnder || report.errorsOutsideSites
 )
-	process.exit(1)
+	process.exitCode = 1

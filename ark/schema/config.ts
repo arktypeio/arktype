@@ -37,7 +37,7 @@ import { copyConfig, isSameConfig } from "./shared/configured.ts"
 import { validateToJsonSchemaTarget } from "./shared/jsonSchema.ts"
 import type { Locale } from "./shared/locale.ts"
 import { $ark } from "./shared/registry.ts"
-import type { SetEngine } from "./shared/sets.ts"
+import type { PatternAlgebra, SetEngine } from "./shared/sets.ts"
 import type { InPlaceTransforms } from "./shared/transform.ts"
 import { ToJsonSchema } from "./shared/toJsonSchema.ts"
 import { removedCloneMessage, removedProblemMessage } from "./shared/utils.ts"
@@ -54,7 +54,10 @@ export interface ArkSchemaRegistry extends ArkRegistry {
 	cfgFrozenBy?: string | (() => string | undefined) | undefined
 	nodesById: typeof nodesById
 	sets?: SetEngine
+	// installed by arktype/patterns
+	patterns?: PatternAlgebra | undefined
 	encode?: (node: BaseRoot) => BaseRoot
+	project?: (node: BaseRoot, from: string, to?: string) => BaseRoot
 	inPlace?: InPlaceTransforms
 	// standalone builds check a default where its Type is created
 	deferDefaultCheck?:

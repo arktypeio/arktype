@@ -1,10 +1,12 @@
 import type { StandaloneModules } from "arktype/internal/standalone.ts"
 import { readFileSync } from "node:fs"
 import { createRequire, isBuiltin } from "node:module"
+import { gzipSync } from "node:zlib"
 import { visitorKeys, type Node } from "oxc-parser"
 import { SourceModule } from "./module.ts"
 import { typeKeys, type Binding } from "./scope.ts"
 import {
+	compactedOf,
 	minifiedLengthKeepingStrings,
 	minifiedLengthOf,
 	runtimeReadsOf
@@ -29,17 +31,55 @@ export const minifiedSizeOf = ({
 	)
 }
 
+export type ProgramSizes = {
+	min: number
+	gzip: number
+}
+
 /**
  * about the length a minifier leaves of a program: its code, and what that
  * reaches of its modules and the runtime, each declaration once, as a bundler
- * drops what nothing reads, like the Apply of a validator read only for allows
+ * drops what nothing reads, like the Apply of a validator read only for
+ * allows. And about what gzip leaves of that, which is what a browser
+ * downloads: of one text where the program is one chunk, or where its sites
+ * load apart, of each site with what it alone reaches, and of what more
+ * than one share, as a bundler splits them into chunks each gzipped alone.
+ * Compiled code gzips small for repeating itself, which it does only within
+ * a chunk: gzipped as one text, a page's compiled code is counted as
+ * repeating every other page's
  */
-export const programSizeOf = (written: WrittenModules): number => {
-	const { code, reached } = programReachOf(written)
-	let length = code
-	for (const declared of reached) length += declared.length
-	return length
+export const programSizesOf = (
+	written: WrittenModules,
+	loadsApart = false
+): ProgramSizes => {
+	const { code, codeText, reached, sites } = programReachOf(written)
+	let min = code
+	for (const declared of reached) min += declared.length
+	if (!loadsApart) {
+		let text = codeText
+		for (const declared of reached) text += declared.text + "\n"
+		return { min, gzip: gzippedLengthOf(text) }
+	}
+	const readers = new Map<Declared, number>()
+	for (const site of sites) {
+		for (const declared of site.reached)
+			readers.set(declared, (readers.get(declared) ?? 0) + 1)
+	}
+	let gzip = 0
+	for (const site of sites) {
+		let text = site.code
+		for (const declared of site.reached)
+			if (readers.get(declared) === 1) text += declared.text + "\n"
+		gzip += gzippedLengthOf(text)
+	}
+	let shared = ""
+	for (const declared of reached)
+		if (readers.get(declared) !== 1) shared += declared.text + "\n"
+	return { min, gzip: gzip + gzippedLengthOf(shared) }
 }
+
+const gzippedLengthOf = (code: string): number =>
+	gzipSync(compactedOf(code)).length
 
 /**
  * about how many times the length of arktype a minifier leaves of a program's
@@ -96,12 +136,26 @@ interface WrittenModule extends Pick<StandaloneModules, "code" | "modules"> {
 
 type WrittenModules = Record<string, WrittenModule>
 
+type ProgramReach = {
+	// about the length a minifier leaves of the program's own code
+	code: number
+	codeText: string
+	reached: Set<Declared>
+	// each site's code and what its imports reach
+	sites: SiteReach[]
+}
+
+type SiteReach = {
+	code: string
+	reached: Set<Declared>
+}
+
 // a program's code's length, and what that reaches of its modules and the
 // runtime, from every validator or only those its program chose no strategy for
 const programReachOf = (
 	written: WrittenModules,
 	unchosenOnly = false
-): { code: number; reached: Set<Declared> } => {
+): ProgramReach => {
 	const program = `\0${++programs}:`
 	for (const id in written) {
 		for (const specifier in written[id].modules)
@@ -110,25 +164,34 @@ const programReachOf = (
 	let length = 0
 	let text = ""
 	const reached = new Set<Declared>()
+	const sites: SiteReach[] = []
 	try {
 		for (const id in written) {
 			const { code } = written[id]
 			length += minifiedLengthOf(code)
 			text += code
 			const site = moduleAt(program + id, code)
+			const siteReach: SiteReach = { code, reached: new Set() }
 			const chosen = unchosenOnly ? (written[id].chosen ?? []) : undefined
-			for (const declared of reachedBy(site.id, importedNamesOf(site, chosen)))
+			for (const declared of reachedBy(
+				site.id,
+				importedNamesOf(site, chosen)
+			)) {
 				reached.add(declared)
+				siteReach.reached.add(declared)
+			}
+			sites.push(siteReach)
 		}
 	} finally {
 		for (const file in modulesByFile) if (file.startsWith(program)) forget(file)
 		for (const file of virtualSources.keys())
 			if (file.startsWith(program)) virtualSources.delete(file)
 	}
+	const codeText = text
 	for (const declared of reached) text += declared.text
 	for (const declared of reachedBy(runtimeFileOf(), runtimeReadsOf(text)))
 		reached.add(declared)
-	return { code: length, reached }
+	return { code: length, codeText, reached, sites }
 }
 
 // a program's modules, read by the specifiers its code imports them by

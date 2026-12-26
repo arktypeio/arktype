@@ -1,11 +1,14 @@
 import { throwError } from "./util.ts"
+import { totalmem } from "node:os"
 import { extname } from "node:path"
+import { getHeapStatistics } from "node:v8"
 import {
 	MessageChannel,
 	receiveMessageOnPort,
 	Worker,
 	workerData,
-	type MessagePort
+	type MessagePort,
+	type ResourceLimits
 } from "node:worker_threads"
 import type {
 	PrecompileAnswer,
@@ -51,6 +54,65 @@ export const writeStoppedMessage = (
 	return `@ark/aot's precompiler ${stopped} before it answered, as it does where a module the process preloads ${fails} in a worker thread${preloads.length ? `, like ${preloads.join(" or ")}, which NODE_OPTIONS loads` : ""}. Pass it to node as a flag instead, as \`node --import ${preloads[0] ?? "./setup.ts"}\`, which keeps it out of the precompiler's thread, or return from it early where \`isMainThread\` from node:worker_threads is false. To see its error and stack, run \`node -e 'new (require("node:worker_threads").Worker)(new URL("data:text/javascript,"))'\` with the same NODE_OPTIONS.`
 }
 
+// the heap limit --max-old-space-size sets for every isolate of the process,
+// in MB, which overrides the precompiler's own
+const oldSpaceFlagMb = (): number | undefined => {
+	const flags = [...process.execArgv, process.env.NODE_OPTIONS ?? ""].join(" ")
+	let last: number | undefined
+	for (const [, mb] of flags.matchAll(
+		/--max[-_]old[-_]space[-_]size(?:=|\s+)(\d+)/g
+	))
+		last = Number(mb)
+	return last
+}
+
+// what the precompiler's thread may hold, in MB. A production build's scan
+// holds each module of the program it reads, its tree and scopes about 50
+// times its source, so V8's default of about 4 GB, sized for a page's
+// scripts, is a few dozen MB of source. Its thread takes half the memory the
+// process can use where that's more, which leaves the bundler the rest
+export const precompilerHeapLimitMb = (): number => {
+	const flagged = oldSpaceFlagMb()
+	if (flagged !== undefined) return flagged
+	const constrained = process.constrainedMemory?.() || Infinity
+	const usable = Math.min(totalmem(), constrained)
+	return Math.max(
+		Math.floor(getHeapStatistics().heap_size_limit / 2 ** 20),
+		Math.floor(usable / 2 / 2 ** 20)
+	)
+}
+
+// Bun and Deno take no limit for a worker's heap
+const resourceLimitsOf = (): ResourceLimits | undefined =>
+	"bun" in process.versions || "deno" in process.versions ?
+		undefined
+	:	{ maxOldGenerationSizeMb: precompilerHeapLimitMb() }
+
+export const writeOutOfMemoryMessage = (limitMb: number): string =>
+	`@ark/aot's precompiler ran out of memory at its heap limit of ${limitMb} MB, as it holds each module it reads, about 50 times its source. Give it more with NODE_OPTIONS=--max-old-space-size=${limitMb * 2}.`
+
+const outOfMemoryCode = "ERR_WORKER_OUT_OF_MEMORY"
+
+// a failure of the precompiler's thread that outOfMemoryErrorOf wrote
+export const isOutOfMemory = (e: unknown): e is OutOfMemoryError =>
+	(e as Partial<OutOfMemoryError> | null)?.code === outOfMemoryCode &&
+	typeof (e as OutOfMemoryError).limitMb === "number"
+
+export interface OutOfMemoryError extends Error {
+	code: typeof outOfMemoryCode
+	limitMb: number
+}
+
+// Node's error says only that the thread's heap was full, and a bundler
+// printing it as a build error, without its stack, prints nothing
+const outOfMemoryErrorOf = (e: unknown, limitMb: number): unknown =>
+	(e as { code?: unknown } | null)?.code === outOfMemoryCode ?
+		Object.assign(new Error(writeOutOfMemoryMessage(limitMb)), {
+			code: outOfMemoryCode,
+			limitMb
+		})
+	:	e
+
 const waiting = 0
 const answered = 1
 const stopped = 2
@@ -88,7 +150,8 @@ export const createSyncPrecompiler = (
 				lifeline: lifeline.port2
 			} satisfies PrecompilerWorkerData,
 			transferList: [port2, lifeline.port2],
-			execArgv: driverExecArgv
+			execArgv: driverExecArgv,
+			resourceLimits: resourceLimitsOf()
 		})
 			// its error arrives only once the host is unblocked, after the stop was thrown
 			.on("error", error => process.emitWarning(error))
@@ -117,7 +180,10 @@ export const createSyncPrecompiler = (
 		}
 		const { port, state } = worker
 		port.postMessage(request)
-		Atomics.wait(state, 0, waiting)
+		// a wake-up is only a hint: the driver stores its answer and notifies in
+		// two steps, so a notify late from the previous request can wake this
+		// wait before this request's answer. Wait until the state changes.
+		while (Atomics.load(state, 0) === waiting) Atomics.wait(state, 0, waiting)
 		const answer = receiveMessageOnPort(port)?.message as
 			| PrecompileAnswer
 			| undefined
@@ -177,6 +243,12 @@ const resolvingChannelOf = (
 	return { resolver: port2, resolved, close: () => port1.close() }
 }
 
+interface AsyncWorker {
+	worker: Worker
+	pending: PendingRequest[]
+	sent: number
+}
+
 export const createAsyncPrecompiler = (
 	data: Omit<
 		PrecompilerWorkerData,
@@ -187,19 +259,17 @@ export const createAsyncPrecompiler = (
 	resolve?: BundlerResolve
 ) => Promise<unknown>) => {
 	checkArktypeVersion()
-	const pending: PendingRequest[] = []
-	let worker: Worker | undefined
-	let sent = 0
+	let current: AsyncWorker | undefined
 	return (request, resolve) => {
-		if (!worker) {
+		if (!current) {
 			// one that never started stored nothing
 			if (request[0] === "close" || request[0] === "ended")
 				return Promise.resolve()
-			sent = 0
+			const pending: PendingRequest[] = []
 			const channel = resolvingChannelOf(pending)
-			let started: Worker
+			let worker: Worker
 			try {
-				started = new Worker(driverUrl, {
+				worker = new Worker(driverUrl, {
 					workerData: {
 						...data,
 						...(channel && {
@@ -208,35 +278,43 @@ export const createAsyncPrecompiler = (
 						})
 					} satisfies PrecompilerWorkerData,
 					transferList: channel ? [channel.resolver] : [],
-					execArgv: driverExecArgv
+					execArgv: driverExecArgv,
+					resourceLimits: resourceLimitsOf()
 				})
 			} catch (e) {
 				channel?.close()
 				throw e
 			}
+			const active: AsyncWorker = { worker, pending, sent: 0 }
 			// it keeps the host's process alive only while a request is pending
-			started.on("message", (answer: PrecompileAnswer) => {
+			worker.on("message", (answer: PrecompileAnswer) => {
 				pending.shift()!.settle(answer)
-				if (!pending.length) started.unref()
+				if (!pending.length) worker.unref()
 			})
 			// a stopped worker fails what it was asked, and the next request restarts it
 			let error: unknown
-			started.on("error", e => (error = e))
-			started.on("exit", code => {
+			worker.on(
+				"error",
+				e => (error = outOfMemoryErrorOf(e, precompilerHeapLimitMb()))
+			)
+			worker.on("exit", code => {
 				channel?.close()
-				if (worker === started) worker = undefined
+				if (current === active) current = undefined
 				error ??= new Error(
 					writeStoppedMessage(`exited with code ${code}`, "exits")
 				)
 				for (const { settle } of pending.splice(0)) settle({ error })
 			})
-			worker = started
+			current = active
 		}
-		worker.ref()
-		worker.postMessage(request)
+		const active = current
+		// detach before posting close so any request sent before exit starts a fresh worker
+		if (request[0] === "close") current = undefined
+		active.worker.ref()
+		active.worker.postMessage(request)
 		return new Promise((settled, failed) =>
-			pending.push({
-				index: sent++,
+			active.pending.push({
+				index: active.sent++,
 				settle: answer =>
 					"error" in answer ? failed(answer.error) : settled(answer.result),
 				resolve

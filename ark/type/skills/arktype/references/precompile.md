@@ -20,6 +20,8 @@ The ESLint rule reports the same errors as code is written: add `configs.recomme
 }
 ```
 
+With nothing set, `@ark/aot` compiles each validator for speed and creates it at its first call (`"preset": "fastest"` is an alias for the default). For frontend apps where bundle size matters most, set `"preset": "smallest"` in `ark.json` (`optimize: "size"`, `lazy: false`). Note that a `// @ark-runtime` island or a dependency run on `arktype` requires `"optimizeErrors": "speed"` (the default).
+
 ### Bundlers
 
 Vite, and Vitest, which runs tests through the same plugin:

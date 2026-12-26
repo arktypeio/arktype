@@ -14,7 +14,7 @@
 		"esbuild",
 		"unplugin"
 	],
-	"version": "3.0.4",
+	"version": "3.0.11",
 	"license": "MIT",
 	"homepage": "https://arktype.io/docs/precompile",
 	"author": {
@@ -119,7 +119,7 @@
 		"magic-string": "0.30.19",
 		"oxc-parser": "0.153.0",
 		"oxc-resolver": "11.24.2",
-		"unplugin": "3.4.0"
+		"unplugin": "3.7.0"
 	},
 	"peerDependencies": {
 		"arktype": "workspace:*",
@@ -151,7 +151,7 @@
 		"@orpc/arktype": "1.15.7",
 		"@orpc/openapi": "1.15.7",
 		"@orpc/server": "1.15.7",
-		"@rspack/core": "2.2.9",
+		"@rspack/core": "2.3.7",
 		"@standard-schema/spec": "1.0.0",
 		"@t3-oss/env-core": "0.13.11",
 		"@tanstack/form-core": "1.33.5",

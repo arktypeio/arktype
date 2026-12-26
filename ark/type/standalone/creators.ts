@@ -159,6 +159,7 @@ export const boundApplierOf = (
 
 // the attributes a validator is created with, as its creator takes them
 export const writtenAttributesOf = (
+	baking: Baking,
 	writesId: boolean,
 	form: ValidatorForm,
 	attributes: string[],
@@ -172,7 +173,7 @@ export const writtenAttributesOf = (
 		!onFail &&
 		!form.byRuntime &&
 		attributes.length === 1 &&
-		attributes[0] === "meta: runtime.emptyMeta"
+		attributes[0] === `meta: ${emptyMetaOf(baking)}`
 	) ?
 		[]
 	: !form.isTemplate && !form.byRuntime && holdsOnlyMeta(form.members) ? [meta!]
@@ -212,6 +213,9 @@ export const preciseFormOf = (
 	)
 		return "apply"
 }
+
+export const emptyMetaOf = (baking: Baking): string =>
+	baking.freezes ? "runtime.emptyMeta" : "runtime.unfrozenMeta"
 
 export const frozen = (baking: Baking, expression: string): string =>
 	baking.freezes ? `runtime.freeze(${expression})` : expression
@@ -334,9 +338,19 @@ const creatorCallOf = (baking: Baking, form: CreatorForm): string => {
 	)
 }
 
+const usesValidatorPrototype = (baking: Baking, form: CreatorForm): boolean =>
+	!baking.freezes &&
+	form.isCalled &&
+	form.members.has("methods") &&
+	form.members.has("assert") &&
+	form.members.has("~standard") &&
+	form.members.has("withContext") &&
+	!form.members.has("~standard.jsonSchema")
+
 const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 	const { members, applier, makes, reads, isCalled } = form
 	const metaOf = holdsOnlyMeta(members) ? "meta" : "attributes.meta"
+	const proto = usesValidatorPrototype(baking, form)
 	const standard = frozen(
 		baking,
 		`{
@@ -356,7 +370,13 @@ const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 		: baking.readsConfig ?
 			`const configuredOnFail = ${metaOf}.onFail ?? runtime.runtimeConfig.onFail`
 		:	`const configuredOnFail = ${metaOf}.onFail`,
-		`const validator = ${members.has("methods") ? `runtime.setPrototypeOf(${call}, runtime.freeze(runtime.Validator.prototype))` : call}`,
+		`const validator = ${
+			proto ?
+				`runtime.setPrototypeOf(${call}, runtime.contextualValidatorPrototype)`
+			: members.has("methods") ?
+				`runtime.setPrototypeOf(${call}, ${frozen(baking, "runtime.validatorMethods")})`
+			:	call
+		}`,
 		members.has("assert") && isCalled ?
 			`validator.assert = ${frozen(baking, form.assertion)}`
 		:	"",
@@ -366,8 +386,10 @@ const creatorBodyOf = (baking: Baking, form: CreatorForm): string => {
 		reads.readsAllows && isCalled ? `validator.allows = ${form.allowsOf}`
 		: reads.exposesCheck && isCalled ? `validator._ = ${form.rawAllows}`
 		: "",
-		members.has("~standard") ? `validator["~standard"] = ${standard}` : "",
-		members.has("withContext") && isCalled ?
+		!proto && members.has("~standard") ?
+			`validator["~standard"] = ${standard}`
+		:	"",
+		!proto && members.has("withContext") && isCalled ?
 			`validator.withContext = ${frozen(baking, "context => runtime.withContextOf(validator, context)")}`
 		:	"",
 		baking.holdsIds ?
@@ -386,8 +408,8 @@ const creatorParamsOf = (baking: Baking, form: CreatorForm): string[] => {
 		: applier ? [applier.params]
 		: ["rootApply", "allows"]),
 		...(!form.hasAttributes ? []
-		: holdsOnlyMeta(members) ? ["meta = runtime.emptyMeta"]
-		: form.keepsMeta ? ["attributes = { meta: runtime.emptyMeta }"]
+		: holdsOnlyMeta(members) ? [`meta = ${emptyMetaOf(baking)}`]
+		: form.keepsMeta ? [`attributes = { meta: ${emptyMetaOf(baking)} }`]
 		: ["attributes"]),
 		...(baking.holdsIds ? ["id", "holes = []"] : []),
 		...(!form.configured || form.keepsMeta ? []

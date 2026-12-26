@@ -137,6 +137,7 @@ export class AliasNode extends BaseRoot<Alias.Declaration> {
 				hasArkKind(nodesById.get(this.reference) ?? this.target, "root"))
 		resolvingAliases.push(this)
 		inProgress.resolutions++
+		inProgress.cyclic++
 		if (readsIo) inProgress.ioReads++
 		let resolution: BaseRoot
 		let resolved = false

@@ -1,6 +1,7 @@
 import { attest, contextualize } from "@ark/attest"
 import type { anyOrNever, Fn, propValueOf } from "@ark/util"
 import { declare, type } from "arktype"
+import "arktype/graph"
 import type { Default } from "arktype/internal/attributes.ts"
 
 contextualize(() => {
@@ -107,6 +108,7 @@ contextualize(() => {
 			partial: Base,
 			pick: Base,
 			pipe: Base,
+			project: Base,
 			readonly: Base,
 			required: Base,
 			to: Base
@@ -142,6 +144,7 @@ contextualize(() => {
 			partial: { "base?": "1" },
 			pick: { pick: "1" },
 			pipe: [Base, "=>", pipeFn],
+			project: Base,
 			readonly: Base.readonly(),
 			required: { base: "1", required: "1" },
 			to: { base: "1", to: "1" }
@@ -268,6 +271,11 @@ contextualize(() => {
 					return {
 						key: prop.key,
 						value: prop.value.pipe(pipeFn)
+					}
+				case "project":
+					return {
+						key: prop.key,
+						value: prop.value.project("a")
 					}
 				case "readonly":
 					return {

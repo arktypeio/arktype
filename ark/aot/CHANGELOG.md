@@ -1,5 +1,40 @@
 # @ark/aot
 
+## 3.0.11
+
+- Fixed `optimize: "size"` (`preset: "smallest"`) builds throwing `Cannot read properties of undefined (reading 'description')` on a discriminated union whose branch has a required key labeled or described (e.g. `type("number >= 0").label("X")`), a regression since 3.0.3 (#1851).
+
+## 3.0.10
+
+- Fixed non-ECMA assets (e.g. images) imported in Rspack/Rsbuild builds being mutated by the precompiler plugin (#1841, #1832).
+- Fixed false property-read errors in `ark check` and precompilation by checking module reads only where an import actually binds a `Type`, keeping non-arktype modules on the fast path while still checking `typeof` queries and exported `Type` aliases (#1842, #1832).
+- Sized the precompiler worker heap to 50% of available machine/container RAM (floor: V8 default; `--max-old-space-size` wins), added `prune: off` fallback for post-scan OOM, and surfaced the heap limit with a doubling flag hint (#1848, #1832).
+- Fixed `ark check` truncating piped stdout (sets `process.exitCode` instead of `process.exit`), throwing `EISDIR` on script-named directories, and skipping nested source directories named `build`/`out`/`dist` when not beside `package.json`/`tsconfig.json` or at the checked root (#1848, #1832).
+- Moved pruned module rebuilds from `finishModules` to `compiler.hooks.finishMake` (stage 1000) and updated Rspack batched rebuild error handling for `@rspack/core` 2.3.3+ compatibility (#1848, #1832).
+- Removed top-level `type`/`interface` declarations sharing a pruned `const`'s name in `flat.ts` and `link.ts` so SWC preserves the re-exported runtime binding (#1848, #1832).
+
+## 3.0.9
+
+- Reverted speed-mode (`fastest`, the default build) error-path codegen and runtime caches (`fastApply`, `FastUnread`/`FastFirstIssues`, `unreadFailOf`, 5-deep nested Apply inlining, `directKeyApply`/`checksKeysAllowsFirst`, `readsCallErrors`, and the `summaryLines`/`pathNode` cache tree in `issues.ts`) while keeping all valid-path speedups, cold-start improvements, and `preset: "smallest"` wins. Cuts default (`fastest`) app bundle sizes by 40–64% gzipped (50% geomean; 46–75% minified) and recovers cold-start latency (-37%, 1.39 ms → 0.88 ms).
+- Fixed valid-path regressions on Moltar's benchmark across both default (`fastest`) and `preset: "smallest"` builds: emitted direct `validator.assert` (removing the `validatorPrototype` lazy getter wrapper that allocated a per-call closure), prefilled `null` fields in `fused.ts` to prevent V8 double-boxing on `Number.MAX_VALUE`, used fast `instanceof Object` checks in `compiledForSize`, ordered `for..in` `hasOwnProperty` checks for V8's `ForIn` fast path in `Allows` and switch-first in `Apply`, and kept `=== true || === false` boolean checks in speed-mode `Allows`.
+
+## 3.0.8
+
+- Restored speed + lazy (`optimize: "speed"`, `lazy: true`) as the default precompile build (keeping `preset: "fastest"` as an alias of the default and `preset: "smallest"` for frontend bundles) and restored the automatic browser size-estimate fallback and warning when `optimize` is unset.
+- Fixed `readAssertAsCreated` in `ark/aot/link.ts` unwrapping multi-property creators (`{ assert: ..., allows: allows }`), which emitted invalid JavaScript in `preset: "smallest"` / `optimize: "size"` bundles containing both `.assert`-only and `.allows` validators.
+
+## 3.0.7
+
+- Made size + eager (`{ optimize: "size", lazy: false }`) the default precompile build and added `preset: "fastest"` (`{ optimize: "speed", lazy: true }`), keeping `preset: "smallest"` as an alias of the default. Removed the automatic browser size-estimate fallback now that builds optimize for size by default. Under the new default, `// @ark-runtime` islands and `dependencies: { pkg: "arktype" }` require `optimizeErrors: "speed"` or `preset: "fastest"` (and `ark emit` defaults `optimizeErrors` to `"speed"`).
+- Optimized both the new default (`size`) and `fastest` (`speed`) builds across codegen, linking, error paths, cold start, and pruning (#1843):
+  - **Default (`size`)**: beats Valibot gzipped across all four `n=1000` `sizeScale` corpora (`models` -133 B, `messages` -2,193 B, `narrows` -343 B, `forms` -2,476 B gz; 57–109 KB smaller raw) via `dPre` leading-property factoring, `factorMessages` prefix/suffix factoring, `dNaK`/`dArK` key-form rewrites, reversed leaf clustering, and alias collapsing; achieves sub-2.0 kB gzipped app bundle geomean (`moltar` 1st minified at `2,926 B`, `shop` `4,655 B` gz, `saas` `7,989 B` gz via gzip-aware compiled-for-size selection up to 256 modules, ESM strict-mode omission, and shared validator prototypes); and validates ~1.77x faster than AJV via monomorphic flat 4-slot `ao` plans, `""` probe boxes, `dArrU` specialization, fused plain lean summaries, and read-once-safe map priming.
+  - **`fastest` (`speed`)**: validates ~2.94x faster than AJV (`41.6 ns` 29-row geomean) via step-indexed `fastApply`, lean `FastUnread`/`FastFirstIssues`, inline `unreadFailOf` construction, closure-free `_j` array element error walks, cumulative `summaryLines` caching with 1-issue fast path, 5-deep nested Apply inlining, WASM SIMD128 ASCII range scanning (with CSP/jitless SWAR fallback), Smi-separated fused numeric parsing, and assert-only `readsCallErrors` pruning.
+- Fixed size-mode bugs exposed by making size + eager the default: Vite parenthesized return normalization in `unwrite.ts`, missing local bindings in `declareAsCreated`, cell module folding in `linkBundle`, double-invoking user narrows under `"+": "delete"`, exclusive numeric ranges (`dNRX`) accepting `NaN`, nested `dClosed` undeclared-key checks, accessor-property indexing on `validatorPrototype`, and eager `runtime.interned` callback ordering in `link.ts`.
+
+## 3.0.5
+
+- Optimized both `default` (`optimize: "speed"`) and `smallest` (`{ optimize: "size", lazy: false }`) presets across validation speed, error paths, linker clustering/dedup, and pruning: `default` is 1.49x faster overall (1.10x valid) and 11–20% smaller gzipped at n=1000; `smallest` is 2.10x faster overall (1.63x valid) while staying below Valibot gzipped across all four n=1000 corpora, and `sizeScale` build time is cut ~48% (#1829).
+
 ## 3.0.4
 
 - Compiled `preset: "smallest"` (`optimize: "size"`) to direct monomorphic JS predicate functions with CSP-safe lazy Proxy error probing (`ark/type/direct.ts`, `ark/type/standalone/direct.ts`), speeding up `benchValidate` by 1.97x overall and 3.26x on valid paths (`moltar` 7.2x, `strip` 34x, `allows` 9.9x) while staying smaller than Valibot at `n=1` and `n>=1000` (#1828).

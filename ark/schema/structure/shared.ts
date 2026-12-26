@@ -10,6 +10,6 @@ export const maxArrayLength = 4294967295
  * elements are, so an index signature's error on one is at the same path
  */
 export const arrayPathKeyOf = (k: PropertyKey): PropertyKey =>
-	typeof k === "string" && arrayIndexMatcher.test(k) && +k < maxArrayLength ?
+	typeof k === "string" && `${(k as never) >>> 0}` === k && +k < 4294967295 ?
 		+k
 	:	k

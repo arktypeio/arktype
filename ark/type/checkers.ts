@@ -579,17 +579,19 @@ export const arrayOf = ((
 	return checker
 }) satisfies Fn
 
-const printValue = (value: unknown): string =>
-	typeof value === "string" ? JSON.stringify(value) : `${value}`
+// parenthesized (kept by satisfies) to compile as the module loads, where a
+// unit's description calls them
+export const printValue = ((value: unknown): string =>
+	typeof value === "string" ? JSON.stringify(value) : `${value}`) satisfies Fn
 
-const listed = (printed: string[]): string => {
+const listed = ((printed: string[]): string => {
 	const last = printed.pop()!
 	return printed.length ? `${printed.join(", ")} or ${last}` : last
-}
+}) satisfies Fn
 
 // values as arktype lists them, e.g. "a", "b" or "c"
-export const describeValues = (values: readonly unknown[]): string =>
-	listed(values.map(printValue))
+export const describeValues = ((values: readonly unknown[]): string =>
+	listed(values.map(printValue))) satisfies Fn
 
 export const unit = ((
 	value: unknown,

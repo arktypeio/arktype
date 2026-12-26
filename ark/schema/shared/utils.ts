@@ -72,11 +72,13 @@ export const inProgress: {
 	resolutions: number
 	ioReads: number
 	compositions: number
+	cyclic: number
 } = {
 	definitions: 0,
 	resolutions: 0,
 	ioReads: 0,
-	compositions: 0
+	compositions: 0,
+	cyclic: 0
 }
 
 export const isResolutionFinal = (): boolean =>
@@ -197,6 +199,7 @@ const discardUnchecked = (passed?: boolean): void => {
 
 export const resolving = <t>(resolve: () => t): t => {
 	inProgress.resolutions++
+	inProgress.cyclic++
 	let result: t
 	let resolved = false
 	try {
@@ -216,6 +219,7 @@ export const resolving = <t>(resolve: () => t): t => {
  */
 export const leaveResolution = (resolved: boolean): void => {
 	inProgress.resolutions--
+	inProgress.cyclic--
 	if (!resolved && isResolutionFinal()) discardUnchecked()
 }
 
@@ -223,6 +227,7 @@ export const leaveResolution = (resolved: boolean): void => {
 export const defining = <t>(define: () => t): t => {
 	if (isResolutionFinal()) discardUnchecked()
 	inProgress.definitions++
+	inProgress.cyclic++
 	let defined = false
 	try {
 		const result = define()
@@ -230,6 +235,7 @@ export const defining = <t>(define: () => t): t => {
 		return result
 	} finally {
 		inProgress.definitions--
+		inProgress.cyclic--
 		// nor is its error another Type's, which whatever resolves next would
 		// throw if the checks waited for the next definition to discard them
 		if (!defined && isResolutionFinal()) discardUnchecked()

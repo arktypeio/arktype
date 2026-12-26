@@ -1,6 +1,7 @@
 import {
 	$ark,
 	encodeWithoutCodecsMessage,
+	projectWithoutGraphMessage,
 	hasArkKind,
 	holeNameMarker,
 	writeMissingImportMessage,
@@ -82,6 +83,7 @@ import {
 	type Configured
 } from "arktype/internal/standalone.ts"
 import MagicString, { type SourceMap } from "magic-string"
+import { isBuiltin } from "node:module"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import type {
@@ -240,6 +242,7 @@ import {
 import {
 	linkBundle,
 	prefixOf,
+	unwrapSingleValidatorPrototype,
 	virtualSource,
 	type LinkedBundle,
 	type LinkedSite,
@@ -342,6 +345,7 @@ import {
 	writeVariantOption,
 	withAllowUnsafe,
 	codecsImportHint,
+	graphImportHint,
 	unwrittenHint
 } from "./messages.ts"
 import {
@@ -360,7 +364,7 @@ import {
 	writeUnitTable,
 	writeValidators
 } from "./output.ts"
-import { programSizeOf, validatorsToArktypeOf } from "./runtimeSize.ts"
+import { programSizesOf, validatorsToArktypeOf } from "./runtimeSize.ts"
 import {
 	combinesChecks,
 	shapesPayIn,
@@ -448,6 +452,12 @@ export interface PrecompileOptions extends InterpreterOptions {
 	 * test, whatever it writes and in place of one function
 	 */
 	defers?: boolean | "large" | undefined
+	/**
+	 * @internal true where the bundle is an ES module, strict throughout, as
+	 * esbuild's sets from its format: a writing traversal then needs no
+	 * "use strict" of its own
+	 */
+	esm?: boolean | undefined
 }
 
 type ProgramReads = Pick<
@@ -812,6 +822,7 @@ export class Precompiler {
 	>()
 	private inertByModule = new WeakMap<SourceModule, boolean>()
 	private namesArkById: Record<string, boolean> = Object.create(null)
+	private importsPatternsById: Record<string, boolean> = Object.create(null)
 	private valueSpecifiersById: Record<
 		string,
 		[source: string, specifiers: ReadonlySet<string> | undefined]
@@ -822,6 +833,10 @@ export class Precompiler {
 	private onCycleById: Record<string, [source: string, isOnCycle: boolean]> =
 		Object.create(null)
 	private exportsArkByModule = new WeakMap<SourceModule, boolean>()
+	private arkBindingsById: Record<
+		string,
+		[source: string, bound: Record<string, ArkImportBinding[]> | undefined]
+	> = Object.create(null)
 	private analysesByModule = new WeakMap<SourceModule, ModuleAnalysis>()
 	// the sites of each module being analyzed
 	private sitesByAnalyzing = new WeakMap<SourceModule, Site[]>()
@@ -871,7 +886,11 @@ export class Precompiler {
 			opts,
 			module => this.readsOf(module),
 			// arktype throws reading .encode in a program built on it
-			module => this.mode !== "standalone" || this.importsCodecs(module)
+			module => this.mode !== "standalone" || this.importsCodecs(module),
+			module => this.mode !== "standalone" || this.importsGraph(module),
+			module =>
+				this.importsPatterns(module.id) ||
+				(this.config !== undefined && this.importsPatterns(this.config))
 		)
 		this.mode = opts.runtime === "arktype" ? "cache" : "standalone"
 		this.config = opts.config || undefined
@@ -895,11 +914,10 @@ export class Precompiler {
 			checks,
 			mutatesInput: this.mutatesInput,
 			optimize: opts.optimize ?? "speed",
-			// errors written for size find their issues as a call returns: the
-			// classes that wait to are the ones written for speed
-			defersIssues: (opts.optimizeErrors ?? opts.optimize) !== "size",
+			defersIssues: true,
 			jsonInput: opts.jsonInput,
-			bakedLimit: opts.bakedLimit
+			bakedLimit: opts.bakedLimit,
+			esm: opts.esm
 		}
 		this.optimizeUnset = opts.optimize === undefined
 		this.strategies = new SchemaStrategies(
@@ -1270,32 +1288,42 @@ export class Precompiler {
 			:	this.linkProgram(program, plan, usage, wrote)
 		const { written, runtimes } = wrote
 		// when no callback in the bundle reads context, fold withContext directly to
-		// `() => validator` so bundlers drop runtime.withContextOf during tree-shaking
+		// `() => validator` before unwrapping single-validator prototypes so
+		// unwrapped validators use `validatorMethods` and single-arg standardValidated
 		if (
 			canPrune &&
 			Object.values(written).every(m => !m.issues?.readsContext)
 		) {
 			const withContextCall =
 				"context => runtime.withContextOf(validator, context)"
+			const contextualProto = "runtime.contextualValidatorPrototype"
+			const foldWithContext = (code: string) =>
+				code
+					.split(withContextCall)
+					.join("() => validator")
+					.split(contextualProto)
+					.join("runtime.validatorPrototype")
 			for (const id in written) {
-				if (written[id].code.includes(withContextCall)) {
+				if (
+					written[id].code.includes(withContextCall) ||
+					written[id].code.includes(contextualProto)
+				) {
 					written[id] = {
 						...written[id],
-						code: written[id].code
-							.split(withContextCall)
-							.join("() => validator")
+						code: foldWithContext(written[id].code)
 					}
 				}
 				const { modules } = written[id]
 				for (const specifier in modules) {
-					if (modules[specifier].includes(withContextCall)) {
-						modules[specifier] = modules[specifier]
-							.split(withContextCall)
-							.join("() => validator")
-					}
+					if (
+						modules[specifier].includes(withContextCall) ||
+						modules[specifier].includes(contextualProto)
+					)
+						modules[specifier] = foldWithContext(modules[specifier])
 				}
 			}
 		}
+		if (canPrune) unwrapSingleValidatorPrototype(written)
 		// one function declares the units of each validator it flattens, those a
 		// key or marker chose with the rest, which are told apart only as written
 		// before it: the rest weigh no more than either, so the lesser is theirs
@@ -1872,7 +1900,15 @@ export class Precompiler {
 			if (precompiled.includes(id)) this.runtimesById[id] = runtime
 	}
 
-	// checkers or compiled nodes, whichever the program is smaller written as
+	// checkers or compiled nodes, whichever the program is smaller written
+	// as. Compiled where it's shorter minified, as for a few Types, or where
+	// it's smaller gzipped by more than gzipEstimateMargin, as for a few
+	// dozen: compiled code repeats itself, so it compresses to about a
+	// quarter of its length, where checkers' runtime compresses to about half.
+	// Where its sites load apart, as chunks, each is gzipped alone, as
+	// compiled code repeats itself only within one. Compiled, shop's 23 validators were 5,583 B gzipped to the checkers'
+	// 6,785 (14,589 B minified to 20,311) and started in 1.9ms to 2.7ms,
+	// with no runtime to compile and no transforms to probe at a first parse
 	private writeSmaller(
 		program: ScannedProgram,
 		plan: ProgramPlan,
@@ -1884,14 +1920,20 @@ export class Precompiler {
 		})
 		if (decides) usage.combines = true
 		const wrote = this.writeProgram(program, plan)
-		if (!wrote || !decides) return wrote
+		if (!wrote || !decides || !mayCompiledBeSmaller(wrote.written)) return wrote
 		usage.combines = false
 		const compiled = this.writeProgram(program, plan)
-		if (
-			compiled &&
-			programSizeOf(compiled.written) < programSizeOf(wrote.written)
-		)
-			return compiled
+		if (compiled) {
+			const loadsApart =
+				!program.isOneChunk && !sitesChunkTogether(program, plan.precompiled)
+			const compiledSizes = programSizesOf(compiled.written, loadsApart)
+			const checkersSizes = programSizesOf(wrote.written, loadsApart)
+			if (
+				compiledSizes.min < checkersSizes.min ||
+				compiledSizes.gzip < checkersSizes.gzip * (1 - gzipEstimateMargin)
+			)
+				return compiled
+		}
 		usage.combines = true
 		this.restoreRuntimes(wrote, plan)
 		return wrote
@@ -1908,7 +1950,7 @@ export class Precompiler {
 		const { sources } = plan
 		// units written for size, where the bundle is one chunk, are one module
 		const isOneChunk = !!program.isOneChunk && usage.sizes
-		const sharesCreators = !!usage.combines
+		const sharesCreators = !!usage.sizes
 		// each module as written, before a link writes the units a site reads
 		// once into it
 		let unlinked = { ...wrote.written }
@@ -1937,8 +1979,12 @@ export class Precompiler {
 			}
 		}
 		// checkers write common intersections as shapes where enough do to
-		// repay the runtime they read
-		if (isOneChunk && usage.combines) {
+		// repay the runtime they read (only applies when non-Direct combinators exist)
+		if (
+			isOneChunk &&
+			usage.combines &&
+			hasNonDirectCombinators(wrote.written)
+		) {
 			usage.shapes = true
 			const shaped = this.writeProgram(program, plan)
 			const shapedLink =
@@ -2295,6 +2341,58 @@ export class Precompiler {
 		])
 	}
 
+	private externalUsesArktypeCache = new Map<string, boolean>()
+
+	private externalMayUseArktype(entryId: string): boolean {
+		const cached = this.externalUsesArktypeCache.get(entryId)
+		if (cached !== undefined) return cached
+		const visited = new Set<string>([entryId])
+		const queue = [entryId]
+		const maxChecked = 64
+		for (let i = 0; i < queue.length; i++) {
+			const id = queue[i]
+			const prior = this.externalUsesArktypeCache.get(id)
+			if (prior !== undefined) {
+				if (prior) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				continue
+			}
+			const source = this.graph.host.readFile(id)
+			if (
+				source === undefined ||
+				source.includes("arktype") ||
+				/\b(?:eval|require)\s*\(|\bimport\s*\(/.test(source)
+			) {
+				this.externalUsesArktypeCache.set(entryId, true)
+				return true
+			}
+			for (const [, spec] of source.matchAll(importSpecifier)) {
+				if (spec === "arktype" || spec.startsWith("arktype/")) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				if (spec.startsWith("node:") || isBuiltin(spec)) continue
+				const next = this.graph.host.resolve(spec, id)
+				if (!next) {
+					this.externalUsesArktypeCache.set(entryId, true)
+					return true
+				}
+				if (!visited.has(next)) {
+					if (visited.size >= maxChecked) {
+						this.externalUsesArktypeCache.set(entryId, true)
+						return true
+					}
+					visited.add(next)
+					queue.push(next)
+				}
+			}
+		}
+		this.externalUsesArktypeCache.set(entryId, false)
+		return false
+	}
+
 	private usageProgramOf(
 		program: ScannedProgram,
 		modules: ReadonlyMap<string, RuntimeModule>
@@ -2305,6 +2403,13 @@ export class Precompiler {
 			exposesLoaded: !!program.exposesLoaded,
 			modules,
 			resolve: (specifier, importer) => program.targets[importer]?.[specifier],
+			mayUseArktype: (specifier, importer) => {
+				const target =
+					program.targets[importer]?.[specifier] ??
+					this.graph.host.resolve(specifier, importer)
+				if (!target) return true
+				return this.externalMayUseArktype(target.split("?")[0])
+			},
 			reached: () =>
 				reachedModulesOf(usageProgram, this.graph, this.readModules)
 		}
@@ -2843,6 +2948,7 @@ export class Precompiler {
 		this.interpreter.forget(dropped)
 		if (files.length) {
 			this.namesArkById = Object.create(null)
+			this.importsPatternsById = Object.create(null)
 			this.componentsById = Object.create(null)
 			this.onCycleById = Object.create(null)
 			this.loadedBeforeConfigure = undefined
@@ -2940,24 +3046,117 @@ export class Precompiler {
 					return true
 			}
 		}
-		for (const targetId of this.textImportsOf(source, id)) {
+		let bound: Record<string, ArkImportBinding[]> | undefined | null = null
+		for (const [targetId, specifier] of this.followedImportsOf(source, id)) {
 			if (!this.namesArk(targetId)) continue
 			const target = this.graph.moduleOf(targetId)
-			if (target instanceof SourceModule && this.exportsArk(target)) return true
+			if (!(target instanceof SourceModule) || !this.exportsArk(target))
+				continue
+			if (bound === null) bound = this.arkBindingSpecifiersOf(source, id)
+			// where the text doesn't parse, any import counts
+			if (!bound) return true
+			if (
+				bound[specifier]?.some(({ name, typeOnly }) =>
+					typeOnly ?
+						name === "*" ?
+							this.graph.exportsArkType(target)
+						:	this.graph.isArkTypeExport(target, name)
+					:	name === "*" || this.isArkExport(this.graph.exportOf(target, name))
+				)
+			)
+				return true
 		}
 		return false
 	}
 
+	// for each specifier, the exports a module binds where a Type can reach its
+	// code: a value import it reads, a re-export, a `typeof` query naming an
+	// import (type or value), or an imported type alias that itself names a Type.
+	// An import of a data type alone, like `import type { Shape }` for
+	// `typeof Shape.infer`, binds no Type. Undefined where the text doesn't parse
+	private arkBindingSpecifiersOf(
+		source: string,
+		id: string
+	): Record<string, ArkImportBinding[]> | undefined {
+		const cached = this.arkBindingsById[id]
+		if (cached?.[0] === source) return cached[1]
+		const module = new SourceModule(id, source, this.graph.pathOf(id))
+		let bound: Record<string, ArkImportBinding[]> | undefined
+		if (!module.parseErrors.length) {
+			const names: Record<string, ArkImportBinding[]> = (bound =
+				Object.create(null))
+			const add = (specifier: string, binding: ArkImportBinding) =>
+				(names[specifier] ??= []).push(binding)
+			// read from the text, as a walk of values skips types. One in an
+			// expression counts too, which only checks more. `typeof User.infer`
+			// is data, whatever `User` is
+			const queried = new Set(
+				Array.from(source.matchAll(typeofQuery), match => match[1])
+			)
+			walk(module.program, node => {
+				if (node.type === "ImportDeclaration") {
+					for (const specifier of node.specifiers) {
+						const isType =
+							node.importKind === "type" ||
+							(specifier.type === "ImportSpecifier" &&
+								specifier.importKind === "type")
+						const isValueRead =
+							!isType &&
+							!!module.scopes.bindingsById.get(specifier.local)?.references
+								.length
+						const name =
+							specifier.type === "ImportSpecifier" ?
+								exportNameOf(specifier.imported)
+							: specifier.type === "ImportDefaultSpecifier" ? "default"
+							: "*"
+						add(node.source.value, {
+							name,
+							typeOnly: !(isValueRead || queried.has(specifier.local.name))
+						})
+					}
+				} else if (node.type === "ExportNamedDeclaration" && node.source) {
+					for (const specifier of node.specifiers) {
+						if (node.exportKind !== "type" && specifier.exportKind !== "type") {
+							add(node.source.value, {
+								name: exportNameOf(specifier.local),
+								typeOnly: false
+							})
+						}
+					}
+				} else if (node.type === "ExportAllDeclaration") {
+					if (node.exportKind !== "type")
+						add(node.source.value, { name: "*", typeOnly: false })
+				} else {
+					// e.g. `import("./schemas.ts")` or `require("./schemas.ts")`
+					const loaded = loadedSpecifierOf(node)
+					if (typeof loaded === "string")
+						add(loaded, { name: "*", typeOnly: false })
+				}
+				return true
+			})
+		}
+		this.arkBindingsById[id] = [source, bound]
+		return bound
+	}
+
 	// imports the build follows, other than arktype's
 	textImportsOf(source: string, id: string): string[] {
-		const result: string[] = []
+		return this.followedImportsOf(source, id).map(([targetId]) => targetId)
+	}
+
+	private followedImportsOf(
+		source: string,
+		id: string
+	): [targetId: string, specifier: string][] {
+		const result: [string, string][] = []
 		for (const [, specifier] of source.matchAll(importSpecifier)) {
 			if (arkPackageSpecifier.test(specifier)) continue
 			const targetId = this.graph.host.resolve(specifier, id, () => {
 				const specifiers = this.valueSpecifiersOf(source, id)
 				return !specifiers || specifiers.has(specifier)
 			})
-			if (targetId && this.graph.isFollowed(targetId)) result.push(targetId)
+			if (targetId && this.graph.isFollowed(targetId))
+				result.push([targetId, specifier])
 		}
 		return result
 	}
@@ -7389,6 +7588,8 @@ export class Precompiler {
 			const hint =
 				site.parseError.message === encodeWithoutCodecsMessage ?
 					codecsImportHint
+				: site.parseError.message === projectWithoutGraphMessage ?
+					graphImportHint
 				:	hintsByRule.parse
 			result.push(
 				this.diagnostic(
@@ -7483,14 +7684,29 @@ export class Precompiler {
 	// reading each module alone can't see another loading it first, so a module
 	// encoding imports it itself, as one a test loads alone must
 	private importsCodecs(module: SourceModule): boolean {
-		return this.importClosureOf(module.id).some(id => {
-			const reached = this.graph.moduleOf(id)
+		return this.importsSpecifier(module.id, codecsSpecifier)
+	}
+
+	private importsGraph(module: SourceModule): boolean {
+		return this.importsSpecifier(module.id, graphSpecifier)
+	}
+
+	private importsPatterns(id: string): boolean {
+		return (this.importsPatternsById[id] ??= this.importsSpecifier(
+			id,
+			patternsSpecifier
+		))
+	}
+
+	private importsSpecifier(id: string, specifier: RegExp): boolean {
+		return this.importClosureOf(id).some(reachedId => {
+			const reached = this.graph.moduleOf(reachedId)
 			return (
 				reached instanceof SourceModule &&
 				reached.program.body.some(
 					statement =>
 						"source" in statement &&
-						codecsSpecifier.test(statement.source?.value ?? "") &&
+						specifier.test(statement.source?.value ?? "") &&
 						!isTypeOnly(statement)
 				)
 			)
@@ -7508,6 +7724,19 @@ export class Precompiler {
 		return module instanceof SourceModule ? this.importsIn(module) : []
 	}
 
+	private isErased(statement: Node, module: SourceModule): boolean {
+		return (
+			statement.type === "ImportDeclaration" ? !this.isKept(statement, module)
+			: statement.type === "ExportNamedDeclaration" ?
+				statement.exportKind === "type" ||
+				(!!statement.specifiers.length &&
+					statement.specifiers.every(
+						specifier => specifier.exportKind === "type"
+					))
+			:	isTypeOnly(statement)
+		)
+	}
+
 	private importsIn(
 		module: SourceModule
 	): [target: string, isErased: boolean][] {
@@ -7518,7 +7747,7 @@ export class Precompiler {
 			const target = this.graph.host.resolve(
 				specifier,
 				module.id,
-				() => !isTypeOnly(statement)
+				() => !this.isErased(statement, module)
 			)
 			if (target && this.graph.isFollowed(target))
 				result.push([target, isTypeOnly(statement)])
@@ -8984,16 +9213,28 @@ const sharedSchemaExports = Object.keys(runtimeExports).filter(
 // import of arktype/codecs, either failing the build whatever the build reads
 const isEncodingError = (e: Error) =>
 	e.message.startsWith(writeMissingInverseMessage("")) ||
-	e.message === encodeWithoutCodecsMessage
+	e.message === encodeWithoutCodecsMessage ||
+	e.message === projectWithoutGraphMessage
 
-const codecsSpecifier = /^(?:arktype|@ark\/type)\/codecs$/
+const codecsSpecifier = /^(?:arktype|@ark\/type)\/(?:codecs|graph)$/
+const graphSpecifier = /^(?:arktype|@ark\/type)\/graph$/
+const patternsSpecifier = /^(?:arktype|@ark\/type)\/patterns$/
 
 // e.g. `from "arktype"`, `import("arktype")` or `require("arktype")`
 const arktypeSpecifier =
-	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|regex))?|arkregex|@ark\/regex)["']/
+	/\b(?:from|import\s*\(?|require\s*\()\s*["'](?:(?:arktype|@ark\/type)(?:\/(?:config|codecs|graph|patterns|regex))?|arkregex|@ark\/regex)["']/
 
 // e.g. `from "./a.ts"`, `import "./a.ts"` or `import("./a.ts")`
 const importSpecifier = /\b(?:from|import\s*\(?)\s*["']([^"']+)["']/g
+type ArkImportBinding = {
+	name: string
+	typeOnly: boolean
+}
+
+// a `typeof` query's operand, but not one of a Type's own inferred types,
+// like `typeof User.infer`, which is data
+const typeofQuery =
+	/\btypeof\s+([\w$]+)(?!\s*\.\s*(?:infer|inferIn|inferOut|t)\b)/g
 
 // a .d.ts beside a JavaScript module, which the graph reads for its types
 const declarationFile = /\.d\.[cm]?ts$/
@@ -9120,8 +9361,53 @@ const readsNoIdentity: UsedMember[] = [
 	"issues",
 	"summary",
 	"errors",
+	"thrown",
 	"external"
 ]
+
+// what the gzip estimate leans toward compiled code by, as it counts every
+// branch of the checkers' runtime, where a bundle drops those its issue
+// features rule out: at saas it put compiled 2.7% under checkers, which
+// built 1.4% over them
+const gzipEstimateMargin = 0.05
+
+// compiled nodes can only beat checkers gzipped when the bundle is too small
+// to amortize the checker runtime; skip the redundant compiled pass past that.
+// Checkers are smaller gzipped from about 50 schemas in each corpus of size
+// at scale (by the estimates, 12,042 B compiled to their 12,588 at 50 models,
+// 19,111 to 16,045 at 100), but at saas (121 modules, 92 kB), compiled now
+// builds to 7,877 B to their 9,328, so the pass runs to about twice its size,
+// where writing it again costs well under a second
+const mayCompiledBeSmaller = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	let bytes = 0
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			bytes += written[id].modules[specifier].length
+			if (seen.size >= 256 || bytes >= 256_000) return false
+		}
+	}
+	return true
+}
+
+// writeShape only fires on non-Direct combinators (runtime.allOf(...))
+const hasNonDirectCombinators = (
+	written: Record<string, PrecompiledModule>
+): boolean => {
+	const seen = new Set<string>()
+	for (const id in written) {
+		for (const specifier in written[id].modules) {
+			if (seen.has(specifier)) continue
+			seen.add(specifier)
+			if (written[id].modules[specifier].includes("runtime.allOf(")) return true
+		}
+	}
+	return false
+}
 
 // each may hand a program's code its errors, or throws them
 const readsErrorsWhole: UsedMember[] = ["errors", "assert", "methods", "piped"]
@@ -9194,6 +9480,9 @@ const anyIssues: IssueFeatures = {
 	discriminatesBooleans: true,
 	labelsValues: true,
 	joinsKept: true,
+	reportsUndeclared: true,
+	marksFailedItems: true,
+	testsKeysIn: true,
 	readsContext: true,
 	readsIssues: true,
 	readsSummary: true,

@@ -110,8 +110,8 @@ export const CopyPage = ({ markdownUrl }: CopyPageProps) => {
 
 	const prompt = `Read https://arktype.io${markdownUrl}, I want to ask questions about it.`
 
+	// the page's Markdown itself is linked from its colophon
 	const links = [
-		{ name: "View as Markdown", hint: markdownUrl, href: markdownUrl },
 		{
 			name: "Open in Claude",
 			hint: "ask about this page",

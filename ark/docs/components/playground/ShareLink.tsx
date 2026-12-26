@@ -23,19 +23,16 @@ export const ShareLink = ({ onShare, className }: ShareLinkProps) => {
 
 	return (
 		<button
-			className={cx(
-				"absolute top-4 right-4 p-2 rounded-lg cursor-pointer",
-				"editor-icon-btn bg-blue-900/50 hover:bg-blue-900 transition-colors",
-				"text-white/70 hover:text-white",
-				"backdrop-blur-sm",
-				className
-			)}
+			type="button"
+			className={cx("pg-icon-btn", className)}
+			data-copied={copied || undefined}
 			onClick={handleClick}
 			title="Copy shareable link"
+			aria-label="Copy shareable link"
 		>
 			{copied ?
-				<CheckIcon size={16} />
-			:	<LinkIcon size={16} />}
+				<CheckIcon size={15} />
+			:	<LinkIcon size={15} />}
 		</button>
 	)
 }

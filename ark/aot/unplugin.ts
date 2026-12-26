@@ -132,7 +132,11 @@ import {
 } from "./settings.ts"
 import type { UnseenBuilt } from "./precompile.ts"
 import { unwrite, type WrittenModule } from "./unwrite.ts"
-import { createAsyncPrecompiler, type BundlerResolve } from "./worker.ts"
+import {
+	createAsyncPrecompiler,
+	isOutOfMemory,
+	type BundlerResolve
+} from "./worker.ts"
 
 export type { PrecompilePluginOptions } from "./driver.ts"
 
@@ -240,12 +244,17 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		restart()
 	}
 	const setEnvironment = (bundlerEnvironment: Environment) => {
-		// compilers sharing the plugin, as Rsbuild's environments do, that
-		// build one for a browser and one for a server share its worker, so
-		// what loads the bundle is unknown
+		// compilers sharing the plugin, as Rsbuild's environments do, may not
+		// agree on whether every bundle is an ES module or whether a browser loads it
 		environment =
-			environment && environment.browser !== bundlerEnvironment.browser ?
-				{ ...bundlerEnvironment, browser: undefined }
+			environment ?
+				{
+					...bundlerEnvironment,
+					...(environment.esm !== bundlerEnvironment.esm && { esm: undefined }),
+					...(environment.browser !== bundlerEnvironment.browser && {
+						browser: undefined
+					})
+				}
 			:	bundlerEnvironment
 		updateWorker()
 	}
@@ -518,7 +527,22 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 		// a production build reads its modules once it has built them as they
 		// are, then writes those its validators need written, as only then can it
 		// know what a generated entry or a plugin's import reads. A child
-		// compilation's modules run apart from them, and are written whole
+		// compilation's modules run apart from them, and are written whole, as
+		// finishMake runs for its compiler with no read kept for it.
+		//
+		// It rebuilds them as make finishes rather than in finishModules, as
+		// Rspack 2.3.3 and later refuse a rebuild anywhere else: by finishModules
+		// they've recorded the graph its incremental builds start from. webpack
+		// builds them the same either way, as nothing reads them in between.
+		// Last, after what adds modules as make finishes, e.g. webpack's HTML
+		// entries and shared modules
+		bundler.hooks.finishMake?.tapPromise(
+			{ name: "arktype", stage: 1000 },
+			async compilation => {
+				const read = builtReads.get(compilation)
+				if (read) await answerBuilt(bundler, compilation, read)
+			}
+		)
 		bundler.hooks.thisCompilation.tap("arktype", compilation => {
 			if (!prunesIn(!!environment?.production)) return
 			const read: BuiltRead = {
@@ -527,11 +551,6 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				written: []
 			}
 			builtReads.set(compilation, read)
-			compilation.hooks.finishModules.tapPromise(
-				// ahead of what reads the modules as they end
-				{ name: "arktype", stage: -1000 } as never,
-				() => answerBuilt(bundler, compilation, read)
-			)
 			compilation.hooks.seal.tap("arktype", () => {
 				const unbuilt = unbuiltReadOf(compilation, read.written)
 				if (unbuilt) {
@@ -781,11 +800,11 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			typeof asBuilt === "string" ?
 				[asBuilt, {} as Record<string, string>]
 			:	withoutBuilt(asBuilt)
-		const usage =
+		let usage =
 			typeof program === "string" ?
 				writeUnprunedMessage(program)
 			:	await scanChoosing(resolve, program).catch(unreadMessageOf)
-		const scanned =
+		let scanned =
 			(
 				typeof program !== "string" &&
 				typeof usage !== "string" &&
@@ -793,20 +812,30 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			) ?
 				program
 			:	undefined
+		read.answering = true
+		// a module it leaves as it is needn't build again, which only a read shows
+		let rewritten: Set<string> | undefined
+		if (scanned) {
+			try {
+				rewritten = new Set(await rewrittenIn(scanned, compilation, resolve))
+			} catch (e) {
+				// as where the scan ran out: the thread starts again, holding no
+				// program, and each module is built again whole
+				if (!isOutOfMemory(e)) throw e
+				usage = unreadMessageOf(e)
+				scanned = undefined
+			}
+		}
 		if (typeof usage === "string") warn(usage)
 		else {
 			for (const warning of warningsOf(usage)) warn(warning)
 			if (scanned) read.issues = usage.issues
 		}
 		read.program = scanned
-		read.answering = true
-		// a module it leaves as it is needn't build again, which only a read shows
-		const rewritten =
-			scanned && new Set(await rewrittenIn(scanned, compilation, resolve))
 		const modules = [...(compilation.modules as Iterable<BuiltBundlerModule>)]
 		const written = modules.filter(({ resource }) => {
 			if (!resource) return false
-			const file = fileOf(resource)
+			const file = fileOfResource(resource)
 			return (
 				issueFeaturesFile.test(file) ||
 				// built again whatever it read, as a cache may hold each written
@@ -822,15 +851,29 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			askAgainOf(compilation, written)
 		}
 		await new Promise<void>((resolve, reject) => {
-			// Rspack answers modules rebuilt together at once and by position,
-			// leaving out each that fails, so a callback may never run. So there,
-			// any answer means every module's done, and one nothing changed for,
-			// which can't fail, means there is one
+			// Rspack answers modules rebuilt together at once, in one call after
+			// another. Before 2.3.3 it answers them by position, leaving out each
+			// that fails, so a callback may never run. Since, it answers one that
+			// left the graph, as its rebuilt importer no longer reaches it or
+			// failed to build, with an error. So there, the first answer means
+			// every module's done, and they failed only where each did, as
+			// Rspack fails a whole rebuild: what one module's build refused is
+			// the compilation's own error. One nothing changed for, which can't
+			// fail, means there is an answer
 			const answersAtOnce = meta.framework !== "webpack"
 			let pending = written.length
+			let failed: Error | undefined
+			let rebuilt = false
 			const answered = (error?: Error | null) => {
-				if (error) reject(error)
-				else if (answersAtOnce || !--pending) resolve()
+				if (!answersAtOnce) {
+					if (error) reject(error)
+					else if (!--pending) resolve()
+					return
+				}
+				if (!failed && !rebuilt)
+					queueMicrotask(() => (rebuilt ? resolve() : reject(failed)))
+				if (error) failed ??= error
+				else rebuilt = true
 			}
 			if (!pending) return resolve()
 			for (const module of written)
@@ -862,7 +905,7 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 			unseen.id === undefined ?
 				undefined
 			:	modules.find(
-					({ resource }) => resource && fileOf(resource) === unseen.id
+					({ resource }) => resource && fileOfResource(resource) === unseen.id
 				)
 		const path = unseen.id && printablePathOf(realCwd(), unseen.id)
 		const loaders = module ? loadersAfterPluginOf(module, realCwd()) : []
@@ -1895,11 +1938,16 @@ const unplugin = createUnplugin<Options, boolean>((opts, meta) => {
 				// esbuild has no mode, but a build may resolve for production
 				const production =
 					!!build.initialOptions.conditions?.includes("production")
+				const { format, platform = "browser" } = build.initialOptions
 				setEnvironment({
 					production,
 					testing: false,
+					// a bundle is an ES module where its format says, or by default
+					// for a neutral platform, the format esbuild's splitting requires
+					esm:
+						(format ?? (platform === "neutral" ? "esm" : undefined)) === "esm",
 					// esbuild's platform is a browser unless set
-					browser: (build.initialOptions.platform ?? "browser") === "browser"
+					browser: platform === "browser"
 				})
 				build.onDispose(restart)
 				const esbuildResolve = esbuildResolverOf(build)
@@ -2131,7 +2179,7 @@ interface BuiltDependency {
 const builtIdOf = (module: BuiltBundlerModule): string | undefined => {
 	const { resource } = module
 	if (!resource || !isAbsolute(resource) || !isScriptModule(module)) return
-	const file = fileOf(resource)
+	const file = fileOfResource(resource)
 	return isAsset(file) ? undefined : file
 }
 
@@ -2231,7 +2279,7 @@ const unbuiltReadOf = (
 		if (!unbuilt.length) continue
 		const asked = namesAskedOf(graph, module)
 		const read = unbuilt.find(name => asked === true || asked.has(name))
-		if (read) return [fileOf(module.resource!), read]
+		if (read) return [fileOfResource(module.resource!), read]
 	}
 }
 
@@ -2454,7 +2502,12 @@ const warningsOf = (usage: ScannedUsage): string[] =>
 	)
 
 const unreadMessageOf = (e: unknown): string =>
-	writeUnprunedMessage(`reading the bundle's modules threw ${String(e)}`)
+	isOutOfMemory(e) ?
+		writeUnprunedMessage(
+			`@ark/aot's precompiler ran out of memory reading the bundle's modules, at its heap limit of ${e.limitMb} MB`,
+			`To prune, give it more with NODE_OPTIONS=--max-old-space-size=${e.limitMb * 2}, or set prune: false to build them whole without this warning.`
+		)
+	:	writeUnprunedMessage(`reading the bundle's modules threw ${String(e)}`)
 
 // a plugin after this one may load a module unlike it was read
 const unprunedBeforePlugin = [
@@ -3034,6 +3087,12 @@ interface BundlerCompiler {
 		thisCompilation: Tap<BundlerCompilation>
 		// webpack 5's and Rspack's, which a stand-in compiler may lack
 		shutdown?: Tap<void>
+		finishMake?: {
+			tapPromise(
+				options: { name: string; stage: number },
+				fn: (compilation: BundlerCompilation) => Promise<void>
+			): void
+		}
 	}
 	resolverFactory: {
 		get(
@@ -3106,9 +3165,7 @@ interface RsbuildApi {
 
 interface BundlerCompilation {
 	hooks: {
-		finishModules: Tap<Iterable<unknown>> & {
-			tapPromise(options: never, fn: () => Promise<void>): void
-		}
+		finishModules: Tap<Iterable<unknown>>
 		seal: Tap<void>
 	}
 	moduleGraph: BundlerModuleGraph
@@ -3144,14 +3201,18 @@ const bundlerImportsOf = (
 ): Imports => {
 	const imports: Imports = { entries: [], modules: [], edges: [] }
 	for (const module of modules as { resource?: string }[]) {
-		const target = module.resource
-		if (target === undefined) continue
+		if (module.resource === undefined) continue
+		const target = unescapedResource(module.resource)
 		for (const { originModule } of graph.getIncomingConnections(
 			module as never
 		)) {
 			const importer = originModule as { resource?: string } | null
-			if (importer) imports.edges.push([importer.resource, target])
-			else imports.entries.push(target)
+			if (importer) {
+				imports.edges.push([
+					importer.resource && unescapedResource(importer.resource),
+					target
+				])
+			} else imports.entries.push(target)
 		}
 	}
 	return imports
@@ -3326,6 +3387,16 @@ const storeDirIn = (cache: unknown): string => {
 		: undefined
 	return dir ? join(dir, "arktype") : ""
 }
+
+// a bundler escapes each character of a module's path that would otherwise
+// start its query or fragment, webpack with a NUL and Rspack with a zero width
+// space, so a module of `/c#/main.ts` has the resource `/c\0#/main.ts`, which
+// names no file
+const unescapedResource = (resource: string): string =>
+	resource.replace(/[\0\u200B]([\s\S])/g, "$1")
+
+const fileOfResource = (resource: string): string =>
+	fileOf(unescapedResource(resource))
 
 // webpack's resource for a virtual module, e.g. `arktype:~arktype/<hash>`
 const moduleScheme = "arktype:"

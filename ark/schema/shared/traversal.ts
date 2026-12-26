@@ -32,7 +32,6 @@ import {
 	type CompactApply,
 	type FailureContext,
 	type FailureSite,
-	type MissingText,
 	type SiteContext,
 	type UnionSite
 } from "./issues.ts"
@@ -246,15 +245,21 @@ export class InternalTraversal implements FailureContext {
 		apply: CompactApply,
 		data: unknown,
 		key: PropertyKey,
-		...missing: MissingText
+		expected?: string,
+		message?: string,
+		text?: SiteContext["text"]
 	): boolean | undefined {
 		this.path.push(key)
 		// read first, as only a value that's undefined can be a missing key's,
 		// and whether a key any site passes is in data is a call
 		const value = (data as Record<PropertyKey, unknown>)[key]
 		const stops =
-			value === undefined && missing.length && !(key in (data as object)) ?
-				this._e(data, "required", ...missing)
+			(
+				value === undefined &&
+				arguments.length > 3 &&
+				!(key in (data as object))
+			) ?
+				this._e(data, "required", expected, message, text)
 			:	!apply(value, this)
 		this.path.pop()
 		return stops
@@ -839,22 +844,31 @@ export const withContextOf = (
 	context: ArkEnv.context
 ): ContextualTarget => {
 	const standard = t["~standard"]
-	return Object.assign((data: unknown) => inContext(context, () => t(data)), {
-		assert: (data: unknown) => inContext(context, () => t.assert(data)),
-		allows: (data: unknown) => inContext(context, () => t.allows(data)),
+	const bound = Object.assign(
+		(data: unknown) => inContext(context, () => t(data)),
+		{
+			assert: (data: unknown) => inContext(context, () => t.assert(data)),
+			allows: (data: unknown) => inContext(context, () => t.allows(data))
+		}
+	)
+	if (standard) {
 		// as the Type's, with its vendor's own members like _c, but validating in context
-		"~standard": Object.defineProperties(
-			{},
-			{
-				...Object.getOwnPropertyDescriptors(standard),
-				validate: {
-					value: (value: unknown, options?: StandardSchemaV1.Options) =>
-						inContext(context, () => standard.validate(value, options)),
-					enumerable: true
+		Object.defineProperty(bound, "~standard", {
+			value: Object.defineProperties(
+				{},
+				{
+					...Object.getOwnPropertyDescriptors(standard),
+					validate: {
+						value: (value: unknown, options?: StandardSchemaV1.Options) =>
+							inContext(context, () => standard.validate(value, options)),
+						enumerable: true
+					}
 				}
-			}
-		) as StandardSchemaV1.Props
-	})
+			),
+			enumerable: true
+		})
+	}
+	return bound as never
 }
 
 // takes Allows, since a precompiled validator has no node
@@ -908,18 +922,261 @@ export const rejects = (
 
 // sticky matching only pays off on longer strings
 const minStickyLength = 16
+// charCodeAt loop beats Irregexp call overhead on short ASCII-range strings
+const maxShortAsciiLength = 12
+// SWAR Int32Array scan beats Irregexp sticky unrolling past ~256 chars
+const minSwarLength = 256
+// 4 bytes below buffer size (16384) so written === len implies read === len
+const swarChunkBytes = 16380
+const swarWasmChunkBytes = 65532
+// 0x80808080 | 0 written as a literal so esbuild tree-shakes it when SWAR is unused
+const swarSignMask = -2139062144
 
-const stickyCopies = /* @__PURE__ */ new WeakMap<RegExp, RegExp>()
+// 326-byte WebAssembly SIMD128 ASCII range scanner:
+// (memory (export "m") 1)
+// (func (export "f") (param $len i32) (param $lo i32) (param $span i32) (result i32))
+// returns 1 iff every byte in m[0..len-1] satisfies (byte - lo) u<= span,
+// using 128-byte unrolled aligned v128 i8x16.sub + i8x16.gt_u loops with early exit
+const swarWasmBytes = /* @__PURE__ */ new Uint8Array([
+	0, 97, 115, 109, 1, 0, 0, 0, 1, 8, 1, 96, 3, 127, 127, 127, 1, 127, 3, 2, 1,
+	0, 5, 3, 1, 0, 1, 7, 9, 2, 1, 109, 2, 0, 1, 102, 0, 0, 10, 157, 2, 1, 154, 2,
+	2, 2, 127, 2, 123, 32, 1, 253, 15, 33, 5, 32, 2, 253, 15, 33, 6, 32, 0, 65,
+	128, 1, 79, 4, 64, 32, 0, 65, 255, 0, 107, 33, 4, 3, 64, 32, 3, 253, 0, 4, 0,
+	32, 5, 253, 113, 32, 6, 253, 40, 32, 3, 253, 0, 4, 16, 32, 5, 253, 113, 32, 6,
+	253, 40, 253, 80, 32, 3, 253, 0, 4, 32, 32, 5, 253, 113, 32, 6, 253, 40, 32,
+	3, 253, 0, 4, 48, 32, 5, 253, 113, 32, 6, 253, 40, 253, 80, 253, 80, 32, 3,
+	253, 0, 4, 64, 32, 5, 253, 113, 32, 6, 253, 40, 32, 3, 253, 0, 4, 80, 32, 5,
+	253, 113, 32, 6, 253, 40, 253, 80, 32, 3, 253, 0, 4, 96, 32, 5, 253, 113, 32,
+	6, 253, 40, 32, 3, 253, 0, 4, 112, 32, 5, 253, 113, 32, 6, 253, 40, 253, 80,
+	253, 80, 253, 80, 253, 83, 4, 64, 65, 0, 15, 11, 32, 3, 65, 128, 1, 106, 34,
+	3, 32, 4, 73, 13, 0, 11, 11, 32, 3, 65, 16, 106, 32, 0, 77, 4, 64, 32, 0, 65,
+	15, 107, 33, 4, 3, 64, 32, 3, 253, 0, 4, 0, 32, 5, 253, 113, 32, 6, 253, 40,
+	253, 83, 4, 64, 65, 0, 15, 11, 32, 3, 65, 16, 106, 34, 3, 32, 4, 73, 13, 0,
+	11, 11, 32, 3, 32, 0, 73, 4, 64, 3, 64, 32, 3, 45, 0, 0, 32, 1, 107, 32, 2,
+	75, 4, 64, 65, 0, 15, 11, 32, 3, 65, 1, 106, 34, 3, 32, 0, 73, 13, 0, 11, 11,
+	65, 1, 11
+])
+
+type SwarWasmExports = {
+	m: { buffer: ArrayBufferLike }
+	f: (len: number, lo: number, span: number) => number
+}
+
+type SwarWebAssembly = {
+	Module: new (bytes: Uint8Array) => object
+	Instance: new (mod: object) => { exports: SwarWasmExports }
+}
+
+type RepeatedPlan = {
+	sticky: RegExp
+	min: number
+	lo: number
+	hi: number
+	loM: number
+	hiM: number
+}
+
+type SwarChunkScanner = (
+	s: string,
+	len: number,
+	lo: number,
+	hi: number,
+	loM: number,
+	hiM: number
+) => boolean
+
+const repeatedPlans = /* @__PURE__ */ new WeakMap<RegExp, RepeatedPlan>()
+
+// returns [lo, hi] when atom matches a single contiguous ASCII range [0..127]
+const asciiRangeOf = (
+	atom: string,
+	pattern: RegExp
+): [number, number] | undefined => {
+	if (pattern.ignoreCase) return
+	if (atom === "\\d") return [48, 57]
+	if (atom.length === 1) {
+		if (atom === ".") return
+		const c = atom.charCodeAt(0)
+		return c < 128 ? [c, c] : undefined
+	}
+	if (!atom.startsWith("[") || !atom.endsWith("]") || atom[1] === "^") return
+	for (let i = 1; i < atom.length - 1; i++) {
+		const c = atom.charCodeAt(i)
+		if (c >= 128) return
+		if (c === 92) {
+			const next = atom[++i]
+			if (next !== "\\" && next !== "-" && next !== "]" && next !== "d") return
+		}
+	}
+	const single = new RegExp(`^${atom}$`, pattern.flags)
+	let lo = -1
+	let hi = -1
+	for (let c = 0; c < 128; c++) {
+		if (single.test(String.fromCharCode(c))) {
+			if (lo === -1) lo = c
+			else if (hi !== c - 1) return
+			hi = c
+		}
+	}
+	return lo !== -1 ? [lo, hi] : undefined
+}
+
+const makeRepeatedPlan = (pattern: RegExp): RepeatedPlan => {
+	const body = pattern.source.slice(1, -1)
+	const flags = `${pattern.flags}y`
+	let atom: string
+	let min: number
+	if (body.endsWith("*")) {
+		atom = body.slice(0, -1)
+		min = 0
+	} else if (body.endsWith("+")) {
+		atom = body.slice(0, -1)
+		min = 1
+	} else {
+		const brace = body.lastIndexOf("{")
+		atom = body.slice(0, brace)
+		min = +body.slice(brace + 1, -2)
+	}
+	// unrolling lets V8 Irregexp check bounds once per 16-64 chars instead of
+	// every char; fall back when min > minStickyLength, u-flag needs code-point
+	// count > 1, or atom is large
+	const sticky =
+		min > minStickyLength || (pattern.unicode && min > 1) || atom.length > 32 ?
+			new RegExp(body, flags)
+		:	new RegExp(`(?:${atom.repeat(16)})*${atom}*`, flags)
+	const range =
+		typeof TextEncoder === "function" ? asciiRangeOf(atom, pattern) : undefined
+	const lo = range ? range[0] : -1
+	const hi = range ? range[1] : -1
+	return {
+		sticky,
+		min,
+		lo,
+		hi,
+		loM: lo >= 0 ? (lo * 0x01010101) | 0 : 0,
+		hiM: hi >= 0 ? ((127 - hi) * 0x01010101) | 0 : 0
+	}
+}
+
+let swarScan: SwarChunkScanner | undefined
+
+const initSwarScan = (): SwarChunkScanner => {
+	const te = new TextEncoder()
+	const swarGlobal: { WebAssembly?: SwarWebAssembly } = globalThis as never
+	const wasm = swarGlobal.WebAssembly
+	if (wasm) {
+		try {
+			const exports = new wasm.Instance(new wasm.Module(swarWasmBytes)).exports
+			const mem = new Uint8Array(exports.m.buffer)
+			const scanWasm = exports.f
+			const scanWasmChunk = (
+				s: string,
+				len: number,
+				lo: number,
+				span: number
+			): boolean =>
+				// with len <= 65532 and 65536-byte memory, written === len proves read === len and ASCII-only
+				te.encodeInto(s, mem).written === len && scanWasm(len, lo, span) === 1
+			return (swarScan = (s, len, lo, hi) => {
+				const span = hi - lo
+				if (len <= swarWasmChunkBytes) return scanWasmChunk(s, len, lo, span)
+				for (let off = 0; off < len; off += swarWasmChunkBytes) {
+					const chunk = s.slice(off, off + swarWasmChunkBytes)
+					if (!scanWasmChunk(chunk, chunk.length, lo, span)) return false
+				}
+				return true
+			})
+		} catch {
+			// fall back to JS Int32Array SWAR under --jitless or strict CSP
+		}
+	}
+	const buf = new Uint8Array(16384)
+	const a = new Int32Array(buf.buffer)
+	const scanSwarChunk: SwarChunkScanner = (s, len, lo, hi, loM, hiM) => {
+		// with len <= 16380 and 16384-byte buf, written === len proves read === len and ASCII-only
+		if (te.encodeInto(s, buf).written !== len) return false
+		const n32 = len >> 2
+		const end = n32 - 7
+		let i = 0
+		for (; i < end; i += 8) {
+			const w0 = a[i]
+			const w1 = a[i + 1]
+			const w2 = a[i + 2]
+			const w3 = a[i + 3]
+			const w4 = a[i + 4]
+			const w5 = a[i + 5]
+			const w6 = a[i + 6]
+			const w7 = a[i + 7]
+			const b0 = (w0 - loM) | (w0 + hiM) | ((w1 - loM) | (w1 + hiM))
+			const b1 = (w2 - loM) | (w2 + hiM) | ((w3 - loM) | (w3 + hiM))
+			const b2 = (w4 - loM) | (w4 + hiM) | ((w5 - loM) | (w5 + hiM))
+			const b3 = (w6 - loM) | (w6 + hiM) | ((w7 - loM) | (w7 + hiM))
+			if ((b0 | b1 | (b2 | b3)) & swarSignMask) return false
+		}
+		for (; i < n32; i++) {
+			const w = a[i]
+			if (((w - loM) | (w + hiM)) & swarSignMask) return false
+		}
+		for (let j = n32 << 2; j < len; j++) {
+			const c = buf[j]
+			if (c < lo || c > hi) return false
+		}
+		return true
+	}
+	return (swarScan = (s, len, lo, hi, loM, hiM) => {
+		if (len <= swarChunkBytes) return scanSwarChunk(s, len, lo, hi, loM, hiM)
+		for (let off = 0; off < len; off += swarChunkBytes) {
+			const chunk = s.slice(off, off + swarChunkBytes)
+			if (!scanSwarChunk(chunk, chunk.length, lo, hi, loM, hiM)) return false
+		}
+		return true
+	})
+}
+
+const matchesAsciiRangeSwar = (
+	data: string,
+	len: number,
+	plan: RepeatedPlan
+): boolean => {
+	const { lo, hi, loM, hiM } = plan
+	const c0 = data.charCodeAt(0)
+	if (c0 < lo || c0 > hi) return false
+	return (swarScan ?? initSwarScan())(data, len, lo, hi, loM, hiM)
+}
+
+let lastRepeatedPat: RegExp | undefined
+let lastRepeatedPlan: RepeatedPlan | undefined
 
 export const matchesRepeated = (pattern: RegExp, data: string): boolean => {
-	if (data.length < minStickyLength) return pattern.test(data)
-	let sticky = stickyCopies.get(pattern)
-	if (!sticky) {
-		sticky = new RegExp(pattern.source.slice(1, -1), `${pattern.flags}y`)
-		stickyCopies.set(pattern, sticky)
+	const len = data.length
+	let plan: RepeatedPlan | undefined
+	if (pattern === lastRepeatedPat) plan = lastRepeatedPlan
+	else {
+		plan = repeatedPlans.get(pattern)
+		if (!plan) {
+			plan = makeRepeatedPlan(pattern)
+			repeatedPlans.set(pattern, plan)
+		}
+		lastRepeatedPat = pattern
+		lastRepeatedPlan = plan
 	}
+	if (plan!.lo >= 0) {
+		if (len < maxShortAsciiLength) {
+			if (len < plan!.min) return false
+			const { lo, hi } = plan!
+			for (let i = 0; i < len; i++) {
+				const c = data.charCodeAt(i)
+				if (c < lo || c > hi) return false
+			}
+			return true
+		}
+		if (len >= minSwarLength)
+			return len >= plan!.min && matchesAsciiRangeSwar(data, len, plan!)
+	}
+	if (len < minStickyLength) return pattern.test(data)
+	const sticky = plan!.sticky
 	sticky.lastIndex = 0
-	return sticky.test(data) && sticky.lastIndex === data.length
+	return sticky.test(data) && sticky.lastIndex === len
 }
 
 // a morph that returns ctx.errors has already added them
@@ -1163,10 +1420,17 @@ export const maxAliasVisits = 1000
 let continuation: InternalTraversal | undefined
 let continuationConfig: ResolvedConfig
 
+export { inProgress }
+
 // shared by every root's Allows, which passes an alias depth in place of ctx
 export const aliasVisits = {
 	count: 0,
 	tracked: false,
+	cfg: undefined as ResolvedConfig | undefined,
+	clear: (): void => {
+		aliasVisits.tracked = false
+		continuation = undefined
+	},
 	// data past the depth bound may be cyclic, so every path past it continues one tracked traversal
 	exceed: (data: unknown): InternalTraversal | false => {
 		// a path past the bound costs the visits it took to reach it
@@ -1176,7 +1440,10 @@ export const aliasVisits = {
 			return false
 		}
 		aliasVisits.tracked = true
-		return (continuation ??= new InternalTraversal(data, continuationConfig))
+		return (continuation ??= new InternalTraversal(
+			data,
+			continuationConfig ?? aliasVisits.cfg!
+		))
 	}
 }
 
@@ -1290,20 +1557,16 @@ export const allowsUntracked = (
 	aliasVisits.count = 0
 	continuation = undefined
 	continuationConfig = node.$.cfg
-	let allowed: boolean
+	inProgress.cyclic++
 	try {
-		allowed = node.tAllows(data as never, 0)
-	} catch (e) {
+		const allowed = node.tAllows(data as never, 0)
+		return aliasVisits.count > maxAliasVisits ? undefined : allowed
+	} finally {
+		inProgress.cyclic--
 		aliasVisits.count = outerVisits
 		continuation = outerContinuation
 		continuationConfig = outerConfig
-		throw e
 	}
-	const exceeded = aliasVisits.count > maxAliasVisits
-	aliasVisits.count = outerVisits
-	continuation = outerContinuation
-	continuationConfig = outerConfig
-	return exceeded ? undefined : allowed
 }
 
 // a transform relies on data being acyclic, which past the depth bound it isn't
@@ -1322,12 +1585,14 @@ export const allowsAcyclic = (
 	aliasVisits.count = 0
 	continuation = undefined
 	continuationConfig = node.$.cfg
+	inProgress.cyclic++
 	try {
 		const allowed = node.tAllows(data as never, 0)
 		return aliasVisits.count > maxAliasVisits || aliasVisits.tracked ?
 				undefined
 			:	allowed
 	} finally {
+		inProgress.cyclic--
 		aliasVisits.tracked ||= outerTracked
 		aliasVisits.count = outerVisits
 		continuation = outerContinuation

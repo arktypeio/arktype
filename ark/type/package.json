@@ -15,8 +15,8 @@
 		"json-schema",
 		"precompile"
 	],
-	"version": "3.0.4",
-	"arkAotVersion": "3.0.4",
+	"version": "3.0.11",
+	"arkAotVersion": "3.0.11",
 	"license": "MIT",
 	"homepage": "https://arktype.io",
 	"repository": {
@@ -33,9 +33,11 @@
 	"sideEffects": [
 		"./index.ts",
 		"./codecs.ts",
+		"./graph.ts",
 		"./config.ts",
 		"./errors.ts",
 		"./mutatesInput.ts",
+		"./patterns.ts",
 		"./i18n.ts",
 		"./locales/*.ts",
 		"./schema.ts",
@@ -48,9 +50,11 @@
 		"./runtimeDevelopment.ts",
 		"./out/index.js",
 		"./out/codecs.js",
+		"./out/graph.js",
 		"./out/config.js",
 		"./out/errors.js",
 		"./out/mutatesInput.js",
+		"./out/patterns.js",
 		"./out/i18n.js",
 		"./out/locales/*.js",
 		"./out/schema.js",
@@ -73,6 +77,9 @@
 			"codecs": [
 				"./out/codecs.d.ts"
 			],
+			"graph": [
+				"./out/graph.d.ts"
+			],
 			"config": [
 				"./out/config.d.ts"
 			],
@@ -87,6 +94,9 @@
 			],
 			"mutatesInput": [
 				"./out/mutatesInput.d.ts"
+			],
+			"patterns": [
+				"./out/patterns.d.ts"
 			],
 			"regex": [
 				"./out/regex.d.ts"
@@ -141,6 +151,10 @@
 			"ark-ts": "./codecs.ts",
 			"default": "./out/codecs.js"
 		},
+		"./graph": {
+			"ark-ts": "./graph.ts",
+			"default": "./out/graph.js"
+		},
 		"./config": {
 			"ark-ts": "./config.ts",
 			"default": "./out/config.js"
@@ -164,6 +178,10 @@
 		"./mutatesInput": {
 			"ark-ts": "./mutatesInput.ts",
 			"default": "./out/mutatesInput.js"
+		},
+		"./patterns": {
+			"ark-ts": "./patterns.ts",
+			"default": "./out/patterns.js"
 		},
 		"./regex": {
 			"ark-ts": "./regex.ts",
@@ -307,6 +325,14 @@
 			"ark-ts": "./regex.ts",
 			"default": "./out/regex.js"
 		},
+		"./internal/patternAlgebra.ts": {
+			"ark-ts": "./patternAlgebra.ts",
+			"default": "./out/patternAlgebra.js"
+		},
+		"./internal/patternAlgebra.js": {
+			"ark-ts": "./patternAlgebra.ts",
+			"default": "./out/patternAlgebra.js"
+		},
 		"./internal/schema.ts": {
 			"ark-ts": "./schema.ts",
 			"default": "./out/schema.js"
@@ -389,7 +415,7 @@
 	"scripts": {
 		"build": "ts ../repo/build.ts",
 		"test": "ts ../repo/testPackage.ts; pnpm testIntegration",
-		"testIntegration": "pnpm testSimpleConfig && pnpm testAllConfig && pnpm testOnFailConfig && pnpm testEoptConfig && pnpm testJitlessConfig && pnpm testCsp && pnpm testCspConfiguredAfterImport && pnpm testCspAfterLoad && pnpm testPrecompiled && pnpm testSchemaFirst && pnpm testConfigAfterImport && pnpm testMissingGlobals && pnpm testLocaleConfig && pnpm testLocaleWithoutIntl && pnpm testLocaleWithoutI18n && pnpm testLocaleImportedAfter && pnpm testLocaleNormalizedEarly",
+		"testIntegration": "pnpm testSimpleConfig && pnpm testAllConfig && pnpm testOnFailConfig && pnpm testEoptConfig && pnpm testJitlessConfig && pnpm testCsp && pnpm testCspConfiguredAfterImport && pnpm testCspAfterLoad && pnpm testPrecompiled && pnpm testSchemaFirst && pnpm testConfigAfterImport && pnpm testMissingGlobals && pnpm testLocaleConfig && pnpm testLocaleWithoutIntl && pnpm testLocaleWithoutI18n && pnpm testLocaleImportedAfter && pnpm testLocaleNormalizedEarly && pnpm testPatterns",
 		"testSimpleConfig": "ts ./__tests__/integration/testSimpleConfig.ts",
 		"testAllConfig": "ts ./__tests__/integration/testAllConfig.ts",
 		"testOnFailConfig": "ts ./__tests__/integration/testOnFailConfig.ts",
@@ -406,7 +432,8 @@
 		"testLocaleWithoutIntl": "ts ./__tests__/integration/testLocaleWithoutIntl.ts",
 		"testLocaleWithoutI18n": "ts ./__tests__/integration/testLocaleWithoutI18n.ts",
 		"testLocaleImportedAfter": "ts ./__tests__/integration/testLocaleImportedAfter.ts",
-		"testLocaleNormalizedEarly": "ts ./__tests__/integration/testLocaleNormalizedEarly.ts"
+		"testLocaleNormalizedEarly": "ts ./__tests__/integration/testLocaleNormalizedEarly.ts",
+		"testPatterns": "ts ./__tests__/integration/testPatterns.ts"
 	},
 	"devDependencies": {
 		"@ark/util": "workspace:*",

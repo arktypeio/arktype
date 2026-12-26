@@ -9,6 +9,7 @@ import {
 	type ReactNode
 } from "react"
 import { CopyButton } from "./CopyButton.tsx"
+import { PlaygroundButton } from "./PlaygroundButton.tsx"
 import {
 	prepaintCss,
 	tabsAttribute,
@@ -52,9 +53,11 @@ export const TabGroup = ({
 	const values = labels.map(tabValue)
 	const [selected, setSelected] = useState(values[0])
 	const [ready, setReady] = useState(false)
+	const [whisper, setWhisper] = useState<string | undefined>()
 	const root = useRef<HTMLDivElement>(null)
 	const list = useRef<HTMLDivElement>(null)
 	const anchorTop = useRef<number | undefined>(undefined)
+	const whisperTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 	const valuesKey = values.join(" ")
 
 	useLayoutEffect(() => {
@@ -87,8 +90,11 @@ export const TabGroup = ({
 		const place = () => {
 			const tab = tablist.querySelector<HTMLElement>('[aria-selected="true"]')
 			if (!tab) return
-			tablist.style.setProperty("--ink-x", `${tab.offsetLeft + 6}px`)
-			tablist.style.setProperty("--ink-w", `${tab.offsetWidth - 12}px`)
+			const style = getComputedStyle(tab)
+			const padL = parseFloat(style.paddingLeft) || 6
+			const padR = parseFloat(style.paddingRight) || 6
+			tablist.style.setProperty("--ink-x", `${tab.offsetLeft + padL}px`)
+			tablist.style.setProperty("--ink-w", `${tab.offsetWidth - padL - padR}px`)
 		}
 		place()
 		const observer = new ResizeObserver(place)
@@ -106,6 +112,8 @@ export const TabGroup = ({
 		anchorTop.current = undefined
 	}, [selected])
 
+	useEffect(() => () => clearTimeout(whisperTimer.current), [])
+
 	const select = (value: string, focus = false) => {
 		if (focus)
 			list.current?.querySelector<HTMLElement>(`[data-tab="${value}"]`)?.focus()
@@ -119,6 +127,12 @@ export const TabGroup = ({
 				localStorage.setItem(tabsStorageKey(groupId), value)
 			} catch {
 				// storage can be unavailable, e.g. when cookies are blocked
+			}
+			if (groupId === "syntax") {
+				const chosenLabel = labels[values.indexOf(value)] ?? value
+				setWhisper(`preferred · ${chosenLabel}`)
+				clearTimeout(whisperTimer.current)
+				whisperTimer.current = setTimeout(() => setWhisper(undefined), 1800)
 			}
 		}
 		window.dispatchEvent(
@@ -185,7 +199,21 @@ export const TabGroup = ({
 				))}
 			<div className={code ? "cb-head" : "tabs-bar"}>
 				{tabList}
-				{code && <CopyButton />}
+				{groupId === "syntax" && persist && (
+					<span
+						className="tabs-whisper"
+						data-visible={whisper ? "" : undefined}
+						aria-live="polite"
+					>
+						{whisper}
+					</span>
+				)}
+				{code && (
+					<div className="cb-actions">
+						<PlaygroundButton activeTab={selected} />
+						<CopyButton />
+					</div>
+				)}
 			</div>
 			{panels.map((panel, i) => (
 				<div

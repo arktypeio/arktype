@@ -40,6 +40,15 @@ export const labelsValues: boolean = true
 /** a union whose branches delete different undeclared keys and join what they keep */
 export const joinsKept: boolean = true
 
+/** a structure rejecting undeclared keys, each an issue of its own */
+export const reportsUndeclared: boolean = true
+
+/** an array's loop marking the item it failed at, where its error walk starts (runtime.dAt) */
+export const marksFailedItems: boolean = true
+
+/** a check testing whether data has a key with `in`, which its error walk reads as optional */
+export const testsKeysIn: boolean = true
+
 /** a validator with a callback that may read traversal context */
 export const readsContext: boolean = true
 

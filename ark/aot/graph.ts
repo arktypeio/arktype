@@ -2,6 +2,8 @@ import { Callable, hasDomain, includes } from "arktype/util"
 import * as arkregex from "arktype/regex"
 import * as arktype from "arktype"
 import * as arktypeCodecs from "arktype/codecs"
+import * as arktypeGraph from "arktype/graph"
+import type { Graph } from "arktype/graph"
 // eslint-disable-next-line @typescript-eslint/no-restricted-imports
 import * as arktypeConfig from "arktype/config"
 import type { BaseRoot, GenericRoot } from "arktype/schema"
@@ -93,6 +95,7 @@ interface Reach {
 export type ArkExportName =
 	| keyof typeof arktype
 	| keyof typeof arktypeCodecs
+	| keyof typeof arktypeGraph
 	| keyof typeof arktypeConfig
 	| keyof typeof arkregex
 
@@ -101,6 +104,7 @@ const arktypeNamespacesBySpecifier: Record<string, object> =
 		{
 			arktype,
 			"arktype/codecs": arktypeCodecs,
+			"arktype/graph": arktypeGraph,
 			"arktype/config": arktypeConfig,
 			"arktype/regex": arkregex,
 			arkregex
@@ -212,6 +216,11 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		in: 1,
 		out: 1,
 		encode: 1,
+		project: 1,
+		at: 1,
+		vertex: 1,
+		vertices: 1,
+		edge: 1,
 		brand: 1,
 		array: 1,
 		optional: 1,
@@ -267,6 +276,7 @@ export const nodeMembers: Record<string, 1> = Object.setPrototypeOf(
 		Record<
 			Exclude<
 				| keyof BaseType
+				| keyof Graph
 				| keyof StringType
 				| keyof NumberType
 				| keyof DateType
@@ -916,6 +926,11 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		in: kinds.type,
 		out: kinds.type,
 		encode: kinds.type,
+		project: typeMethod,
+		at: typeMethod,
+		vertex: typeMethod,
+		vertices: kinds.otherArk,
+		edge: typeMethod,
 		and: typeMethod,
 		or: typeMethod,
 		intersect: anyKind,
@@ -972,7 +987,10 @@ const typeMemberKinds: Record<string, KindBits> = Object.setPrototypeOf(
 		internal: kinds.type | kinds.data,
 		$: anyKind,
 		precompilation: kinds.data
-	} satisfies Record<UnavailableMember, KindBits>,
+	} satisfies Record<
+		UnavailableMember | Exclude<keyof Graph, keyof BaseType>,
+		KindBits
+	>,
 	null
 )
 
@@ -984,9 +1002,11 @@ const inferenceMembers: Record<string, 1> = Object.setPrototypeOf(
 
 const exportKindOf = (name: ArkExportName): KindBits =>
 	isRuntimeExport(name) || name in errorReaders ? kinds.data
-	: name === "type" ? kinds.otherArk | kinds.returnsType | kinds.returnsArk
-	: name === "codec" || name === "fromJsonSchema" ? typeMethod
-	: kinds.otherArk | kinds.returnsArk
+	: name === "type" || name === "graph" ?
+		kinds.otherArk | kinds.returnsType | kinds.returnsArk
+	: name === "codec" || name === "project" || name === "fromJsonSchema" ?
+		typeMethod
+	:	kinds.otherArk | kinds.returnsArk
 
 // e.g. a Type for `T.in`, a method for `T.and`, data for `T.expression`
 const memberKindOf = (objectKind: KindBits, name: unknown): KindBits => {
@@ -2939,6 +2959,71 @@ export class ModuleGraph {
 		return result
 	}
 
+	// whether an exported type alias or interface of module names or holds a Type
+	isArkTypeExport(module: SourceModule, name: string): boolean {
+		const target = this.declarationsOf(module) ?? module
+		return this.isArkExportedType(
+			this.findExportedTypeIn(target, name, true, new Set())
+		)
+	}
+
+	// whether any exported type alias or interface of module names or holds a Type
+	exportsArkType(module: SourceModule, seen = new Set<string>()): boolean {
+		const target = this.declarationsOf(module) ?? module
+		if (seen.has(target.id)) return false
+		seen.add(target.id)
+		for (const statement of target.program.body) {
+			if (statement.type === "ExportNamedDeclaration") {
+				const declaration = statement.declaration
+				if (
+					(declaration?.type === "TSInterfaceDeclaration" ||
+						declaration?.type === "TSTypeAliasDeclaration") &&
+					this.isArkExportedType({
+						kind: "local",
+						declaration,
+						module: target
+					})
+				)
+					return true
+				for (const exported of statement.specifiers) {
+					if (this.isArkTypeExport(target, exportNameOf(exported.exported)))
+						return true
+				}
+			} else if (
+				statement.type === "ExportAllDeclaration" &&
+				!statement.exported
+			) {
+				const next = this.resolve(statement.source.value, target, () => false)
+				if (
+					next instanceof SourceModule ?
+						this.exportsArkType(next, seen)
+					:	next.kind === "arktypeNamespace"
+				)
+					return true
+			}
+		}
+		return false
+	}
+
+	private isArkExportedType(resolved: ExportedType): boolean {
+		const kind =
+			resolved.kind === "local" ?
+				this.declaredTypeKindOf(
+					resolved.declaration,
+					resolved.declaration,
+					resolved.module,
+					this.finalKindOfKey,
+					0,
+					undefined,
+					undefined,
+					undefined,
+					newTypeEvalState()
+				)
+			: resolved.kind === "kind" ? resolved.value
+			: undefined
+		return kind !== undefined && !!(kind & ~(kinds.data | opaqueValueBits))
+	}
+
 	private findExportedType(
 		specifier: string,
 		name: string,
@@ -2954,6 +3039,15 @@ export class ModuleGraph {
 				(this.declarationsOf(resolved) ?? resolved)
 			:	resolved
 		if (!(target instanceof SourceModule)) return { kind: "opaque" }
+		return this.findExportedTypeIn(target, name, localOnly, seen)
+	}
+
+	private findExportedTypeIn(
+		target: SourceModule,
+		name: string,
+		localOnly: boolean,
+		seen: Set<string>
+	): ExportedType {
 		if (seen.has(target.id)) return { kind: "missing" }
 		seen.add(target.id)
 		for (const statement of target.program.body) {
@@ -6388,7 +6482,9 @@ const isUnsureRead = (
 
 // e.g. `in`, which reads a Type off any Type
 export const isTypeOnlyMember = (name: PropertyKey): boolean =>
-	typeof name === "string" && typeMemberKinds[name] === kinds.type
+	typeof name === "string" &&
+	(typeMemberKinds[name] === kinds.type ||
+		typeMemberKinds[name] === kinds.otherArk)
 
 // e.g. `or`, which a value the build can't see may read off a Type
 export const isTypeMemberRead = (

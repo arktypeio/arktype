@@ -15,15 +15,18 @@ import {
 	ioOf,
 	uniqueFlatRefs,
 	type BaseNode,
-	type DeepNodeTransformContext,
-	type DeepNodeTransformation
+	type KeyOrKeyNode
 } from "../node.ts"
 import type { ExactLengthNode } from "../refinements/exactLength.ts"
 import type { MaxLengthNode } from "../refinements/maxLength.ts"
 import type { MinLengthNode } from "../refinements/minLength.ts"
 import type { Morph } from "../roots/morph.ts"
 import type { BaseRoot } from "../roots/root.ts"
-import type { NodeCompiler } from "../shared/compile.ts"
+import {
+	isRefinedPattern,
+	isSingleReadCond,
+	type NodeCompiler
+} from "../shared/compile.ts"
 import type { declareNode } from "../shared/declare.ts"
 import {
 	defaultValueSerializer,
@@ -449,9 +452,25 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		// (e.g. inside a union branch) so we don't traverse an element whose
 		// basis has already failed - see
 		// https://github.com/arktypeio/arktype/issues/1458
-		this.jsElements(js, (keyExpr, node) =>
-			js.travKey(keyExpr, `data[${keyExpr}]`, node)
-		)
+		let elVarIdx = 0
+		this.jsElements(js, (keyExpr, node) => {
+			if (
+				js.trav === "Allows" &&
+				!js.shortest &&
+				!isRefinedPattern(node) &&
+				!node.allowsCtx &&
+				!node.hasAlias
+			) {
+				const elVar = `_e${elVarIdx++}`
+				const allowsCond = node.jsAllowsCond?.(js, elVar)
+				if (allowsCond !== undefined) {
+					return js
+						.const(elVar, `data[${keyExpr}]`)
+						.if(`!(${allowsCond})`, () => js.return(false))
+				}
+			}
+			return js.travKey(keyExpr, `data[${keyExpr}]`, node)
+		})
 
 		js.return(true)
 	}
@@ -515,24 +534,25 @@ export class SequenceNode extends BaseConstraint<Sequence.Declaration> {
 		if (postfix.length)
 			js.const("firstPostfixIndex", `data.length - ${postfix.length}`)
 		if (reaches(variadic)) {
-			js.for(
-				`i < ${postfix.length ? "firstPostfixIndex" : "data.length"}`,
-				() => compileElement("i", variadic),
-				this.leading.length
-			)
+			if (js.trav === "Allows" && !js.shortest && !postfix.length) {
+				js.loop(
+					`for (let i = ${this.leading.length}, len = data.length; i < len; i++)`,
+					() => compileElement("i", variadic)
+				)
+			} else {
+				js.for(
+					`i < ${postfix.length ? "firstPostfixIndex" : "data.length"}`,
+					() => compileElement("i", variadic),
+					this.leading.length
+				)
+			}
 		}
 		for (const [i, node] of postfix.entries())
 			if (reaches(node)) compileElement(`firstPostfixIndex + ${i}`, node)
 	}
 
-	protected override _tf(
-		mapper: DeepNodeTransformation,
-		ctx: DeepNodeTransformContext
-	): BaseNode | null {
-		ctx.path.push($ark.kw.nonNegativeIntegerString.internal)
-		const result = super._tf(mapper, ctx)
-		ctx.path.pop()
-		return result
+	protected override get foldPathKey(): KeyOrKeyNode {
+		return $ark.kw.nonNegativeIntegerString.internal
 	}
 
 	get expression(): string {
@@ -553,6 +573,52 @@ const nodeAtIndex = (
 		seq.variadic ??
 		throwInternalError(`Unexpected attempt to access index ${index} on ${seq}`)
 	)
+}
+
+export type VariadicAllowsLoopSpec = {
+	js: NodeCompiler
+	arrExpr: string
+	preConds: readonly BaseNode[]
+	variadic: BaseRoot
+	onArrFail: () => unknown
+	onElemFail: () => unknown
+	skipIsArray?: boolean
+}
+
+export const compileVariadicAllowsLoop = ({
+	js,
+	arrExpr,
+	preConds,
+	variadic,
+	onArrFail,
+	onElemFail,
+	skipIsArray = false
+}: VariadicAllowsLoopSpec): void => {
+	const arrConds = [
+		...(skipIsArray ? [] : [`Array.isArray(${arrExpr})`]),
+		...preConds.map(c => c.jsCond!(js, arrExpr))
+	].join(" && ")
+	if (arrConds) js.if(`!(${arrConds})`, () => (onArrFail(), js))
+	js.loop(`for (let i = 0, len = ${arrExpr}.length; i < len; i++)`, () => {
+		const elExpr = `${arrExpr}[i]`
+		if (
+			isSingleReadCond(variadic) &&
+			variadic.jsAllowsCond?.(js, "_e") === undefined
+		) {
+			return js.if(
+				`!(${variadic.jsCond!(js, elExpr)})`,
+				() => (onElemFail(), js)
+			)
+		}
+		const cond =
+			variadic.jsAllowsCond?.(js, "_e") ?? variadic.jsCond?.(js, "_e")
+		if (cond !== undefined)
+			return js.const("_e", elExpr).if(`!(${cond})`, () => (onElemFail(), js))
+		return js.if(
+			`!${js.inv(variadic, { arg: elExpr, kind: "Allows" })}`,
+			() => (onElemFail(), js)
+		)
+	})
 }
 
 export const Sequence = {

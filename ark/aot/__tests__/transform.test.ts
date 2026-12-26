@@ -243,14 +243,14 @@ export const nameOf = () => $ark#6()`)
 							config: false
 						}
 					).modules
-				).some(module => module.includes("runtime.dNO("))
+				).some(module => module.includes("runtime.dF("))
 			attest([
 				checks(
 					`export const Login = type({ email: "string.email", password: "8 <= string <= 64" })`
 				),
 				checks(
 					Array.from(
-						{ length: 12 },
+						{ length: 40 },
 						(_, i) =>
 							`export const T${i} = type({ a${i}: "string", b${i}: "number", c${i}: "boolean" })`
 					).join("\n")
@@ -277,15 +277,17 @@ export const Trimmed = type({
 export const User = type({ name: "string", age: "number", tags: "string[]" })
 export const Team = type({ id: "string", lead: User, members: User.array() })
 export const Item = type({ sku: "string", price: { amount: "number", currency: "string" } })
-${Array.from({ length: 16 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
+${Array.from({ length: 64 }, (_, i) => `export const T${i} = type({ id${i}: "string", n${i}: "number", on${i}: "boolean" })`).join("\n")}`,
 					{},
 					{ preset: "smallest", creationChecks: "none", config: false }
 				).modules
 			).join("\n")
 			// a morph reading its ctx can't be checkers, so its input Moltar is compiled with it
 			attest([
-				/runtime\.dNO\(/.test(modules),
-				/runtime\.dNO\([^\n]*deeplyNested/.test(modules)
+				/runtime\.dF\(/.test(modules),
+				/runtime\.dF\([^\n]*deeplyNested|deeplyNested[^\n]*runtime\.dF\(/.test(
+					modules
+				)
 			]).equals([true, false])
 		})
 
@@ -739,6 +741,32 @@ const T = type("string.date.iso.parse")
 export const encode = (v: unknown) => T.encode(v)`)
 			attest(result.diagnostics.map(renderDiagnostic)).snap([
 				'/main.ts:3:39  T.encode throws a ParseError\n  .encode requires import "arktype/codecs"\n  Import "arktype/codecs" in this module or one it imports, as arktype throws reading .encode before it loads, or set allowUnsafe: true to build anyway, with a warning.'
+			])
+		})
+
+		it("precompiles graph projections and refuses .project without arktype/graph", () => {
+			const ok = precompile(`import { type } from "arktype"
+import { graph } from "arktype/graph"
+const Ts = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })
+	.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+	.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+const Event = type({ name: "string", at: Ts })
+const Lifted = graph.lift(Event)
+	.vertex("json", "string.json")
+	.edge("json", "iso", { to: s => JSON.parse(s), from: v => JSON.stringify(v) })
+export const isoToMs = Event.project("iso", "ms")
+export const msToIso = isoToMs.encode
+export const fromJson = Lifted.project("json", "date")
+export const checkAt = (v: unknown) => Ts.at("iso")(v)
+export const checkVertex = (v: unknown) => Ts.vertices.iso(v)`)
+			attest(ok.diagnostics).equals([])
+			attest(ok.code.includes('from "arktype/graph"')).equals(false)
+
+			const missing = precompile(`import { type } from "arktype"
+const T = type({ name: "string" })
+export const p = T.project("a", "b")`)
+			attest(missing.diagnostics.map(renderDiagnostic)).snap([
+				'/main.ts:3:18  T.project("a", "b") throws a ParseError\n  .project requires import "arktype/graph"\n  Import "arktype/graph" in this module or one it imports, as arktype throws calling .project before it loads, or set allowUnsafe: true to build anyway, with a warning.'
 			])
 		})
 
@@ -1277,7 +1305,7 @@ export const E = type("strng")`,
 				normalized([...lines.slice(0, declared + 1), ...lines.slice(-7)])
 			).snap([
 				'import "arktype"',
-				'import { freeze as $ark$0$freeze, unreadCallErrors as $ark$0$unreadCallErrors, deepFreeze as $ark$0$deepFreeze, fixConfig as $ark$0$fixConfig, interned as $ark$0$interned, createValidatorWith as $ark$0$createValidatorWith, emptyMeta as $ark$0$emptyMeta, bakedJsonSchema as $ark$0$bakedJsonSchema, bakedStandardJsonSchema as $ark$0$bakedStandardJsonSchema, precompiledForArktype_$version as $ark$0$precompiledForArktype_$version, ParseError as $ark$0$ParseError } from "arktype/runtime"',
+				'import { failsVal as $ark$0$failsVal, freeze as $ark$0$freeze, unreadCallErrors as $ark$0$unreadCallErrors, deepFreeze as $ark$0$deepFreeze, fixConfig as $ark$0$fixConfig, interned as $ark$0$interned, createValidatorWith as $ark$0$createValidatorWith, emptyMeta as $ark$0$emptyMeta, bakedJsonSchema as $ark$0$bakedJsonSchema, bakedStandardJsonSchema as $ark$0$bakedStandardJsonSchema, precompiledForArktype_$version as $ark$0$precompiledForArktype_$version, ParseError as $ark$0$ParseError } from "arktype/runtime"',
 				"var $ark$exports0;",
 				"}",
 				"$ark$load2();",
@@ -1326,10 +1354,21 @@ export const T = type("string[]")`,
 			"/math.ts": "export const add = (a: number, b: number) => a + b"
 		}
 		const precompiler = new Precompiler(memoryHost(files))
+		// what a module reads of each, as an import it doesn't read binds nothing
+		const read: Record<string, string> = {
+			"/ark.ts": "type",
+			"/schemas.ts": "User",
+			"/helpers.ts": "field",
+			"/all.ts": "User",
+			"/forms.ts": "make",
+			"/errors.ts": "ArkErrors",
+			"/check.ts": "isUser",
+			"/math.ts": "add"
+		}
 		attest(
 			Object.keys(files).map(
 				file =>
-					`${file} ${precompiler.importsArk(`import { x } from ".${file}"`, "/main.ts")}`
+					`${file} ${precompiler.importsArk(`import { ${read[file]} } from ".${file}"\nexport const read = ${read[file]}`, "/main.ts")}`
 			)
 		).snap([
 			"/ark.ts true",
@@ -1341,6 +1380,62 @@ export const T = type("string[]")`,
 			"/check.ts false",
 			"/math.ts false"
 		])
+	})
+
+	it("modules binding no Type of one defining Types", () => {
+		const files = {
+			"/schemas.ts": `import { type } from "arktype"
+export const User = type({ name: "string" })
+export type User = typeof User.infer
+export type Box<t> = { value: t }
+export const ROLES = ["admin", "member"] as const`,
+			"/schemaTypes.ts": `import { type } from "arktype"
+export const User = type({ name: "string" })
+export type User = typeof User.infer
+export type UserSchema = typeof User`
+		}
+		const precompiler = new Precompiler(memoryHost(files))
+		const importsArk = (source: string) =>
+			precompiler.importsArk(source, "/main.ts")
+		attest([
+			// a type is data, whatever the module it's from defines
+			importsArk(`import type { User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			importsArk(`import { type User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			importsArk(`import { User } from "./schemas.ts"
+export const nameOf = (user: User) => user.name`),
+			importsArk(`import type { Box, User } from "./schemas.ts"
+export const valueOf = (box: Box<User>) => box.value.name`),
+			importsArk(`import type * as schemas from "./schemas.ts"
+export const nameOf = (user: schemas.User) => user.name`),
+			// as is a value that's no Type
+			importsArk(`import { ROLES } from "./schemas.ts"
+export const count = ROLES.length`),
+			// and an import nothing reads
+			importsArk(`import { User } from "./schemas.ts"`)
+		]).equals([false, false, false, false, false, false, false])
+		attest([
+			// a typeof query names the Type itself, whether imported as a type or value
+			importsArk(`import type { User } from "./schemas.ts"
+export const nullable = (t: typeof User) => t.or("null")`),
+			importsArk(`import { User } from "./schemas.ts"
+export const nullable = (t: typeof User) => t.or("null")`),
+			// a type alias naming a Type itself still exposes a Type to its importers
+			importsArk(`import type { UserSchema } from "./schemaTypes.ts"
+export const nullable = (t: UserSchema) => t.or("null")`),
+			importsArk(`import { UserSchema } from "./schemaTypes.ts"
+export const nullable = (t: UserSchema) => t.or("null")`),
+			importsArk(`import type * as schemas from "./schemaTypes.ts"
+export const nullable = (t: schemas.UserSchema) => t.or("null")`),
+			importsArk(`import { User, ROLES } from "./schemas.ts"
+export const isUser = (data: unknown) => User.allows(data) && ROLES.length`),
+			importsArk(`import * as schemas from "./schemas.ts"
+export const isUser = (data: unknown) => schemas.User.allows(data)`),
+			importsArk(`export { User } from "./schemas.ts"`),
+			importsArk(`export * from "./schemas.ts"`),
+			importsArk(`export const load = () => import("./schemas.ts")`)
+		]).equals([true, true, true, true, true, true, true, true, true, true])
 	})
 
 	it("keeps sites apart by scope config", () => {

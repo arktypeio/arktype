@@ -1,4 +1,5 @@
 import Link from "next/link"
+import type { ReactNode } from "react"
 import type { PageIcon } from "../../lib/content/frontmatter.ts"
 import type {
 	NavFolder,
@@ -8,89 +9,80 @@ import type {
 	PageTree,
 	Section
 } from "../../lib/content/pageTree.ts"
-import { containsPage, docsSectionsOf, type DocsSection } from "./sections.ts"
+import { ReleaseNotice } from "./ReleaseBanner.tsx"
+import { LedgerSearch } from "./SearchTrigger.tsx"
+import { SectionSwitcher } from "./SectionSwitcher.tsx"
+import { ShortcutsTrigger } from "./ShortcutsDialog.tsx"
+import { containsPage, volumesOf } from "./sections.ts"
 import { SidebarEffects } from "./SidebarEffects.tsx"
-import { currentOf, externalLinks } from "./TopNav.tsx"
 
-export type SidebarProps = {
+const githubUrl = "https://github.com/arktypeio/arktype"
+const discordUrl = "https://arktype.io/discord"
+
+export type LedgerProps = {
 	tree: PageTree
 	section: Section
 	page: Page
 }
 
 /**
- * The current section's pages in their groups. In the phone drawer it also
- * gets the section switcher above and the site links below.
+ * What the ledger holds under its brand: search, the section being read (and
+ * the way to the others), that section's chapters in their groups, and the
+ * site's few links. It is the whole of the docs' navigation, so no page needs
+ * a top bar.
  */
-export const Sidebar = ({ tree, section, page }: SidebarProps) => (
+export const Ledger = ({ tree, section, page }: LedgerProps) => (
 	<>
-		<SectionSwitcher
-			sections={docsSectionsOf(tree)}
-			current={section.id}
-			url={page.url}
-		/>
-		<nav className="side-nav" aria-label={section.title}>
-			{groupsOf(section.items).map((group, i) => (
-				<div className="sn-group" key={group.title ?? i}>
-					{group.title && (
-						<p className="sn-label">
-							<span aria-hidden>// </span>
-							{group.title.toLowerCase()}
-						</p>
-					)}
-					<ul>
-						{group.items.map((item, i) => (
-							<SidebarItem key={i} item={item} page={page} />
-						))}
-					</ul>
-				</div>
-			))}
-		</nav>
-		<div className="side-foot">
-			<Link href="/playground" prefetch={false}>
-				Playground
-			</Link>
-			<Link href="/docs/blog" prefetch={false}>
-				Blog
-			</Link>
-			{externalLinks.map(link => (
+		<LedgerSearch />
+		<SectionSwitcher sections={volumesOf(tree)} current={section.id} />
+		<div className="ledger-scroll">
+			<nav className="ledger-index" aria-label={section.title}>
+				{groupsOf(section.items).map((group, i) => (
+					<div className="li-group" key={group.title ?? i}>
+						{group.title && <p className="li-label">{group.title}</p>}
+						<ul>
+							{group.items.map((item, i) => (
+								<LedgerItem key={i} item={item} page={page} />
+							))}
+						</ul>
+					</div>
+				))}
+			</nav>
+		</div>
+		<div className="ledger-foot">
+			<ReleaseNotice />
+			<div className="ledger-links">
+				<Link href="/playground" prefetch={false} className="ledger-play">
+					Playground
+				</Link>
 				<a
-					key={link.title}
-					className="ext"
-					href={link.href}
+					className="ledger-star"
+					href={githubUrl}
 					target="_blank"
 					rel="noreferrer"
+					aria-label="Star ArkType on GitHub"
 				>
-					{link.title}
+					<svg
+						className="star-glyph"
+						viewBox="0 0 16 16"
+						fill="none"
+						stroke="currentColor"
+						strokeWidth="1.25"
+						strokeLinejoin="round"
+						aria-hidden
+					>
+						<path d="M8 1.9 9.85 5.65 14 6.25 11 9.18 11.71 13.3 8 11.35 4.29 13.3 5 9.18 2 6.25 6.15 5.65Z" />
+					</svg>
+					GitHub
 				</a>
-			))}
+				<a className="ext" href={discordUrl} target="_blank" rel="noreferrer">
+					Discord
+				</a>
+				<ShortcutsTrigger />
+			</div>
 		</div>
 		<SidebarEffects />
 	</>
-)
-
-const SectionSwitcher = ({
-	sections,
-	current,
-	url
-}: {
-	sections: DocsSection[]
-	current: string
-	url: string
-}) => (
-	<nav className="drawer-sections" aria-label="Sections">
-		{sections.map(section => (
-			<Link
-				key={section.id}
-				href={section.url}
-				prefetch={false}
-				aria-current={currentOf(section.url === url, section.id === current)}
-			>
-				<span>{section.title}</span>
-				<small>{section.blurb}</small>
-			</Link>
-		))}
-	</nav>
 )
 
 type Group = { title?: string; items: NavItem[] }
@@ -111,48 +103,50 @@ const pageUrlOf = (item: NavItem): string | undefined =>
 		(item.index?.url ?? item.items.map(pageUrlOf).find(Boolean))
 	:	undefined
 
-const SidebarItem = ({ item, page }: { item: NavItem; page: Page }) => {
+type LedgerItemProps = { item: NavItem; page: Page }
+
+const LedgerItem = ({ item, page }: LedgerItemProps) => {
 	if (item.kind === "separator") return null
 	if (item.kind === "page") {
 		return (
 			<li>
-				<SidebarLink
+				<LedgerLink
 					href={item.page.url}
 					current={item.page === page}
 					icon={item.page.frontmatter.icon}
 				>
 					{item.page.frontmatter.title}
-				</SidebarLink>
+				</LedgerLink>
 			</li>
 		)
 	}
 	if (item.kind === "link") {
-		// a heading's link: the TOC lists those
+		// a heading's link: the margin lists those
 		if (item.url.includes("#")) return null
 		return (
 			<li>
-				<SidebarLink href={item.url} current={false}>
+				<LedgerLink href={item.url} current={false}>
 					{item.title}
-				</SidebarLink>
+				</LedgerLink>
 			</li>
 		)
 	}
 	// a folder is one entry; on its own page, its pages are listed under it
-	// (anchor links aren't: the TOC already lists the page's headings)
+	// (anchor links aren't: the margin already lists the page's headings)
 	const href = pageUrlOf(item)
 	if (!href) return null
 	const subs = containsPage(item, page) ? item.items.filter(isSubPage) : []
 	return (
 		<li>
-			<SidebarLink
+			<LedgerLink
 				href={href}
 				current={href === page.url}
 				icon={item.icon ?? item.index?.frontmatter.icon}
 			>
 				{item.title}
-			</SidebarLink>
+			</LedgerLink>
 			{subs.length > 0 && (
-				<ul className="sn-subs">
+				<ul className="li-subs">
 					{subs.map((sub, i) => {
 						const subPage = sub.kind === "page" ? sub.page : sub.index
 						return (
@@ -177,17 +171,14 @@ const SidebarItem = ({ item, page }: { item: NavItem; page: Page }) => {
 const isSubPage = (item: NavItem): item is NavPage | NavFolder =>
 	pageUrlOf(item) !== undefined
 
-const SidebarLink = ({
-	href,
-	current,
-	icon,
-	children
-}: {
+type LedgerLinkProps = {
 	href: string
 	current: boolean
 	icon?: PageIcon | undefined
-	children: React.ReactNode
-}) => (
+	children: ReactNode
+}
+
+const LedgerLink = ({ href, current, icon, children }: LedgerLinkProps) => (
 	<Link
 		href={href}
 		prefetch={false}
@@ -195,7 +186,7 @@ const SidebarLink = ({
 	>
 		{children}
 		{icon && (
-			<span className="sn-tag" data-icon={icon}>
+			<span className="li-tag" data-icon={icon}>
 				{icon === "New" ? "new" : "advanced"}
 			</span>
 		)}

@@ -85,7 +85,7 @@ const bundle = async (
 }
 
 // a factory's parameter destructuring a unit it reads
-const factoryParam = /{ 0: \w+Allows/
+const factoryParam = /{ [01]: \w+(?:Allows|Apply)/
 
 // each unit's allows, declared once unless a validator reads a copy
 const declaredUnits = (js: string) =>
@@ -229,7 +229,7 @@ members[0].name must be a string (was missing)`)
 	it("writes literals where they fail in a program repeating them for few bytes", async () => {
 		const [js] = await bundle()
 		attest(/\bfails\d+\b/.test(js)).equals(false)
-		attest(js).satisfies(/_e\(data, "minLength", "non-empty"\)/)
+		attest(js).satisfies(/, "minLength", "non-empty"\)/)
 	})
 
 	it("writes a program of less text as arrows, holding its checks in place", async () => {
@@ -760,9 +760,7 @@ const unitR0 = runtime.isValidDate
 const unitAllows = (data => unitR0(data))
 const unitApply = (data, ctx) => {
 	if (unitR0(data)) return true
-	{
-	return !ctx.failsAt(runtime.siteOf("proto", "a Date"), data)
-}
+	return (!ctx.failsAt(runtime.siteOf("proto", "a Date"), data))
 }
 
 return [unitAllows, unitApply]
@@ -827,9 +825,9 @@ true
 `)
 		attest(run(js)).equals(run(whole))
 		attest(/const \w+Validator\d* =/.test(js)).equals(false)
-		// Team's own traversals are written into its creation; those of Name,
-		// Email, User and User[], which others read too, keep their names
-		attest(declaredUnits(js)).equals(4)
+		// Team's own traversals are written into its creation; User's Allows,
+		// which User.allows and User[] both read, keeps its name
+		attest(declaredUnits(js)).equals(1)
 		attest(js).satisfies(
 			/return \[\w+\(\[\w+Allows, \w+Apply]\), \w+\(\[\(data, ctx\) =>/
 		)

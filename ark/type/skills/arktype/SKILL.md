@@ -218,6 +218,23 @@ const Env = type({
 
 Other morph keywords: `string.trim`, `string.lower`, `string.upper`, `string.boolean.parse`, `string.numeric.parse`, `string.date.parse`, `string.date.iso.parse`, `string.url.parse`.
 
+For reversible 2-way transforms, use `codec` from `arktype/codecs` (every Type then has `.encode`). For N-representation transforms across formats (e.g. `iso`, `ms`, `date`, `json`, `db`), use `graph` and `graph.lift` from `arktype/graph` and project with `.project(from, to)`:
+
+```ts
+import { graph } from "arktype/graph"
+
+const Timestamp = graph({
+	iso: "string.date.iso",
+	ms: "number.integer",
+	date: "Date"
+})
+	.edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+	.edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+
+const Event = type({ name: "string", at: Timestamp })
+const isoToMs = Event.project("iso", "ms")
+```
+
 - A `.parse` keyword accepts only strings. When the value may already be parsed, keep both in a union: `"number | string.numeric.parse"`.
 - A check after a transform goes in `.to()`: `type("string.trim").to("string > 0")`.
 - A union can't include a morph whose input overlaps another branch, so `type("unknown").pipe(Number).or("undefined")` throws. Start the morph from the narrowest input, like `"string.numeric.parse | undefined"`, or handle the other case inside the pipe.

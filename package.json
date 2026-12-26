@@ -92,6 +92,7 @@
 		"benchBoard": "node ./ark/repo/bench/board.ts",
 		"benchScoreboard": "pnpm benchTypia && pnpm benchSize && pnpm benchImport && pnpm benchValidate",
 		"benchRegex": "ts ./ark/regex/__tests__/regex.bench.ts",
+		"benchGraph": "ts ./ark/type/__tests__/graph.bench.ts",
 		"scratch": "ts ./ark/repo/scratch.ts",
 		"lint": "pnpm checkFormat && pnpm checkLint",
 		"checkFormat": "oxfmt --check",

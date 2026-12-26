@@ -3,7 +3,6 @@ import Link from "next/link"
 import { getPageTree } from "../../lib/content/docs.ts"
 import { BoatLane } from "./BoatLane.tsx"
 import { Brand } from "./Brand.tsx"
-import { MenuButton } from "./MobileNav.tsx"
 import { SearchButton, SearchIconButton } from "./SearchTrigger.tsx"
 import { ThemeToggle } from "./ThemeToggle.tsx"
 import { docsSectionsOf } from "./sections.ts"
@@ -22,16 +21,16 @@ export type TopNavProps = {
 	url?: string
 	/** the area the page belongs to, if the top nav links to it directly */
 	active?: "docs" | "playground" | "blog"
-	/** whether the page has a drawer for the menu button to open */
-	drawer?: boolean
 }
 
-/** the docs top bar: brand, section tabs, search and site links */
-export const TopNav = ({ section, url, active, drawer }: TopNavProps) => (
-	<header className="topbar" data-drawer={drawer || undefined}>
-		<BoatLane className="tb-boat" />
+/**
+ * The top bar of the pages outside the docs (the playground and the 404):
+ * brand, section tabs, search and site links. Docs pages have a ledger and a
+ * running head instead (DocsShell).
+ */
+export const TopNav = ({ section, url, active }: TopNavProps) => (
+	<header className="topbar">
 		<div className="tb-in">
-			{drawer && <MenuButton />}
 			<Brand />
 			<nav className="sections" aria-label="Sections">
 				{docsSectionsOf(getPageTree()).map(s => (
@@ -45,6 +44,7 @@ export const TopNav = ({ section, url, active, drawer }: TopNavProps) => (
 					</Link>
 				))}
 			</nav>
+			<BoatLane className="tb-boat" />
 			<SearchButton />
 			<nav className="tb-links" aria-label="Site">
 				<Link

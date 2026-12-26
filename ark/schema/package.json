@@ -21,6 +21,9 @@
 			"codecs": [
 				"./out/codecs.d.ts"
 			],
+			"graph": [
+				"./out/graph.d.ts"
+			],
 			"config": [
 				"./out/config.d.ts"
 			],
@@ -64,6 +67,10 @@
 		"./codecs": {
 			"ark-ts": "./codecs.ts",
 			"default": "./out/codecs.js"
+		},
+		"./graph": {
+			"ark-ts": "./graph.ts",
+			"default": "./out/graph.js"
 		},
 		"./config": {
 			"ark-ts": "./config.ts",

@@ -29,10 +29,12 @@ import type {
 	inferIntersection,
 	inferNarrow,
 	inferPipe,
+	inferProjection,
 	InferredMorph,
 	isDistillableOn,
 	Out,
-	To
+	To,
+	validateProjectKey
 } from "../attributes.ts"
 import type { ArkAmbient } from "../config.ts"
 import type { type } from "../keywords/keywords.ts"
@@ -406,6 +408,23 @@ export interface Inferred<out t = unknown, in out $ = {}> {
 	 * const encoded = Event.encode({ name: "launch", at: new Date(0) })
 	 */
 	get encode(): instantiateType<inferEncoder<t>, $>
+
+	/**
+	 * #### project embedded representation graphs from one vertex to another
+	 * @remarks requires `import "arktype/graph"`, and throws if no unique shortest path exists
+	 * @example
+	 * import { graph } from "arktype/graph"
+	 *
+	 * const Timestamp = graph({ iso: "string.date.iso", ms: "number.integer", date: "Date" })
+	 *     .edge("iso", "date", { to: s => new Date(s), from: d => d.toISOString() })
+	 *     .edge("ms", "date", { to: n => new Date(n), from: d => d.getTime() })
+	 * const Event = type({ name: "string", at: Timestamp })
+	 * const isoToMs = Event.project("iso", "ms")
+	 */
+	project<const from extends string, const to extends string = from>(
+		from: validateProjectKey<t, from>,
+		to?: validateProjectKey<t, to>
+	): instantiateType<inferProjection<t, from, to>, $>
 
 	/**
 	 * #### add a compile-time brand to output

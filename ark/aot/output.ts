@@ -304,6 +304,26 @@ export const importsEndOf = (program: Program): number => {
 	return end
 }
 
+// a module's top-level declarations of a type by a name, e.g. the
+// `export type Shape = typeof Shape.infer` beside `export const Shape =
+// type(...)`. TypeScript merges a type with a const of its name, but not with
+// an import: once the const is an import of its validator, a transpiler like
+// SWC's reads `export { Shape }` as the type's and erases it with the import,
+// leaving the module with no exports. Its writer removes them with the const,
+// as erasing types would
+export const typeDeclarationsNamed = (program: Program, name: string): Span[] =>
+	program.body.filter(statement => {
+		const declaration =
+			statement.type === "ExportNamedDeclaration" ?
+				statement.declaration
+			:	statement
+		return (
+			(declaration?.type === "TSTypeAliasDeclaration" ||
+				declaration?.type === "TSInterfaceDeclaration") &&
+			declaration.id.name === name
+		)
+	})
+
 // writes imports where the module's code can read them
 export const writeImportsAhead = (
 	s: MagicString,
@@ -319,7 +339,11 @@ export const writeImportsAhead = (
 }
 
 // entries whose exports only sites read, so a standalone build drops them
-const prunedSpecifiers: unknown[] = ["arktype", "arktype/codecs"]
+const prunedSpecifiers: unknown[] = [
+	"arktype",
+	"arktype/codecs",
+	"arktype/graph"
+]
 
 // whether a span is replaced by a folded site rather than surviving in one of
 // its kept runtime holes (accounting for nested folded sites inside holes)
