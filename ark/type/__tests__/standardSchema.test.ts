@@ -421,6 +421,38 @@ contextualize(() => {
 			attest(T({ n: 1 }).toString()).snap("n must be a string")
 		})
 
+		it("fails when a morph from another copy of arktype 3 returns its errors", () => {
+			// its own copy's ArkErrors, which this copy's instanceof can't tell
+			const foreignErrors = {
+				" arkKind": "errors",
+				issues: [
+					{
+						code: "domain",
+						expected: "a number",
+						message: "must be a number",
+						path: []
+					}
+				]
+			}
+			const ForeignMorph = foreign3Type(
+				type("string").pipe(s => (s === "ok" ? 1 : (foreignErrors as never)))
+			)
+			const T = type({ n: ForeignMorph })
+			attest(T({ n: "ok" })).equals({ n: 1 })
+			attest(T({ n: "no" }).toString()).snap("n must be a number")
+			attest(() => T.assert({ n: "no" })).throws()
+			const ForeignNested = foreign3Type(
+				type({
+					n: type("string").pipe(s =>
+						s === "ok" ? 1 : (foreignErrors as never)
+					)
+				})
+			)
+			attest(type({ x: ForeignNested })({ x: { n: "no" } }).toString()).snap(
+				"x.n must be a number"
+			)
+		})
+
 		it("validates a cyclic Type from another copy of arktype 3 as a Standard Schema", () => {
 			const Node = scope({
 				node: { id: "string", "next?": "node" }
