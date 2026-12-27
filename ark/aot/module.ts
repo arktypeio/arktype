@@ -176,6 +176,11 @@ const importsWithinRaw = (source: string): boolean => {
 	return true
 }
 
+export const isRawBufferError = (e: unknown): boolean =>
+	e instanceof RangeError ||
+	(e instanceof Error &&
+		/^Failed to (?:allocate|create) raw transfer buffer\b/.test(e.message))
+
 export const parseCode = (
 	id: string,
 	source: string,
@@ -185,11 +190,11 @@ export const parseCode = (
 		try {
 			return parseSync(id, source, {
 				...options,
-				experimentalRawTransfer: true
-			} as ParserOptions)
+				rawTransfer: true
+			})
 		} catch (e) {
 			// a process that can't reserve the buffer reads JSON
-			if (!(e instanceof RangeError)) throw e
+			if (!isRawBufferError(e)) throw e
 			readsRaw = false
 		}
 	}
