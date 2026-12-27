@@ -11,7 +11,13 @@ import {
 	isKeyword,
 	jsonSchemaPredicateKeywords
 } from "arktype/internal/standalone.ts"
-import type { CallExpression, Node, ObjectProperty, Span } from "oxc-parser"
+import type {
+	CallExpression,
+	Node,
+	ObjectMethodProperty,
+	ObjectProperty,
+	Span
+} from "oxc-parser"
 import { isPlainContainer } from "./builtins.ts"
 import type { Diagnostic, Rule } from "./diagnostics.ts"
 import { contains, enclosingFunctionOf, memberNameOf } from "./graph.ts"
@@ -29,7 +35,7 @@ export type DroppedNarrowOp =
 	| ".map()"
 
 export interface SpreadSource {
-	property: ObjectProperty
+	property: ObjectProperty | ObjectMethodProperty
 	valueNode: Node
 	module: SourceModule
 }

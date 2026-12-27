@@ -117,7 +117,7 @@
 	"dependencies": {
 		"@jridgewell/sourcemap-codec": "1.5.5",
 		"magic-string": "0.30.19",
-		"oxc-parser": "0.153.0",
+		"oxc-parser": "0.164.0",
 		"oxc-resolver": "11.24.2",
 		"unplugin": "3.7.0"
 	},
