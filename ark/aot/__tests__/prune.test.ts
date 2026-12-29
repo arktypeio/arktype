@@ -4513,6 +4513,37 @@ export const top = (data, ctx) => !runtime.failsIn(ctx, isStr, data, "d", "a str
 			attest(
 				dispatched.sites["/main.ts"].code.includes("_$fk[0](ctx, data,")
 			).equals(true)
+
+			// A parenthesized final argument (a record's computed key)
+			// must keep its closing paren in the rewritten call (#1860).
+			const parenthesizedKey = linkBundle(
+				{
+					"/main.ts": {
+						source: "export {}",
+						code: `import { check } from "~arktype/a"
+
+export const top = (data, ctx, k, isArray) => check(data, ctx, k, isArray)
+`
+					}
+				},
+				{
+					"~arktype/a": `import * as runtime from "arktype/runtime"
+
+const isStr = data => typeof data === "string"
+
+const check = (data, ctx, k, isArray) => !runtime.failsIn(ctx, isStr, data, (isArray ? Number(k) : k))
+
+export { isStr, check }
+`
+				},
+				{ isOneChunk: true }
+			)!
+			const parenthesizedOne = Object.values(parenthesizedKey.modules)[0]
+			attest(
+				parenthesizedOne.includes(
+					"ctx?._e ? !ctx._k(isStr, data, isArray ? Number(k) : k) : isStr(data[isArray ? Number(k) : k])"
+				)
+			).equals(true)
 		})
 
 		it("asks an object for its first dispatched key ahead of its dispatched calls", () => {
