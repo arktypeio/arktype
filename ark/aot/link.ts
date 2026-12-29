@@ -453,7 +453,6 @@ const collectFailsInCalls = (
 			parent?.type === "UnaryExpression" &&
 			parent.operator === "!" &&
 			parent.argument === node
-		const lastArg = node.arguments[node.arguments.length - 1]
 		const fnCode = source.slice(fnNode.start, fnNode.end)
 		const rawDataCode = source.slice(dataNode.start, dataNode.end)
 		calls.push({
@@ -463,8 +462,19 @@ const collectFailsInCalls = (
 			fnCallTarget: isCalleeAtom(fnNode) ? fnCode : `(${fnCode})`,
 			dataCode: isCalleeAtom(dataNode) ? rawDataCode : `(${rawDataCode})`,
 			keyNode,
-			argsFromData: source.slice(dataNode.start, lastArg.end),
-			argsFromFn: source.slice(fnNode.start, lastArg.end),
+			// Join each argument's own slice instead of slicing across them:
+			// a parenthesized final argument (e.g. a record's
+			// `(isArray ? parse(k) : k)` key) ends before its closing
+			// paren, so a cross-argument slice drops it and the rewritten
+			// `_k(...)` / dispatched call is left unbalanced (#1860).
+			argsFromData: node.arguments
+				.slice(2)
+				.map(arg => source.slice(arg.start, arg.end))
+				.join(", "),
+			argsFromFn: node.arguments
+				.slice(1)
+				.map(arg => source.slice(arg.start, arg.end))
+				.join(", "),
 			inLoop: isInsideLoop(node),
 			parentNegated,
 			replaceStart: parentNegated ? parent!.start : node.start,
