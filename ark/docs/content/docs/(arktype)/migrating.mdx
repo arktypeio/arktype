@@ -979,7 +979,7 @@ With npm, `@hookform/resolvers` (`<7.0.10`), `@t3-oss/env-core` and other packag
 
 For a library the table doesn't list, pass it the Type, then call it once with invalid data before relying on it: type-checking isn't proof, as LangChain's `tool()` shows. If the invalid data isn't rejected with the Type's errors, keep Zod for that call.
 
-Take the Standard Schema route in the table over an adapter written for arktype 2. `@hono/arktype-validator` before `2.0.2`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5, `@arkenv/core` before `1.0.0-rc.5` and `@typeschema/arktype` [fail on invalid input](/docs/upgrading#adapters-written-for-arktype-2) until they're updated.
+Take the Standard Schema route in the table over an adapter written for arktype 2. `@hono/arktype-validator` before `2.0.2`, Superforms' `arktype()`, `arktypeResolver` before `@hookform/resolvers` 5, `@arkenv/core` before `1.0.0` and `@typeschema/arktype` [fail on invalid input](/docs/upgrading#adapters-written-for-arktype-2) until they're updated.
 
 Without casts:
 
