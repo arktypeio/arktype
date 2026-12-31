@@ -25,6 +25,14 @@ contextualize(() => {
 		attest(deanchoredSource("^(?:^abc$)$")).equals("^abc$")
 	})
 
+	it("deanchoredSource preserves non-wrapping outer groups", () => {
+		attest(deanchoredSource("^(?:a)|(?:b)$")).equals("(?:a)|(?:b)")
+		attest(deanchoredSource(/^(?:a)(?:b)$/)).equals("(?:a)(?:b)")
+		attest(deanchoredSource(/^(?:a(b)c)$/)).equals("a(b)c")
+		attest(deanchoredSource(/^(?:[)])$/)).equals("[)]")
+		attest(deanchoredSource(/^(?:a\))$/)).equals("a\\)")
+	})
+
 	it("deanchoredSource strips bare anchors", () => {
 		attest(deanchoredSource(/^abc$/)).equals("abc")
 		attest(deanchoredSource("abc")).equals("abc")
