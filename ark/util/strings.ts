@@ -40,10 +40,37 @@ export const anchoredSource = (regex: RegExp | string): string => {
 	return `^(?:${source})$`
 }
 
+const hasWrappingNonCapturingGroup = (source: string): boolean => {
+	let depth = 0
+	let inCharClass = false
+	for (let i = 1; i < source.length - 1; i++) {
+		const char = source[i]
+		if (char === "\\") {
+			i++
+			continue
+		}
+		if (inCharClass) {
+			if (char === "]") inCharClass = false
+			continue
+		}
+		if (char === "[") inCharClass = true
+		else if (char === "(") depth++
+		else if (char === ")") {
+			depth--
+			if (depth === 0) return i === source.length - 2
+		}
+	}
+	return false
+}
+
 export const deanchoredSource = (regex: RegExp | string): string => {
 	const source = typeof regex === "string" ? regex : regex.source
 
-	if (source.startsWith("^(?:") && source.endsWith(")$"))
+	if (
+		source.startsWith("^(?:") &&
+		source.endsWith(")$") &&
+		hasWrappingNonCapturingGroup(source)
+	)
 		return source.slice(4, -2)
 
 	return source.slice(
