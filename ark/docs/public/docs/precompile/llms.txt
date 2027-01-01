@@ -39,11 +39,11 @@ A validator that compiles at runtime ships its compiler, and one that interprets
 
 **Bundle size** (bytes gzipped, lower is better): the login form as valibot.dev writes it, with its messages, bundled by us with bundlejs's esbuild settings; each reports an error for every invalid field. ArkType is precompiled with its default options in a production build. Zod Mini's form is written so it runs: as valibot.dev writes it, it throws at its first parse. Source: [the form from valibot.dev's comparison](https://valibot.dev/guides/comparison/)
 
-- ArkType (precompiled): 917
-- Valibot: 1,564
+- ArkType (precompiled): 1,476
+- Valibot: 1,563
 - Zod Mini: 5,124
 - Zod: 25,076
-- ArkType (dynamic): 98,064
+- ArkType (dynamic): 129,551
 
 In our runs of moltar's benchmark, precompiled ArkType is the fastest on parseSafe and assertLoose. Precompiled with its defaults, it reports an error for every invalid field of Valibot's own login form, with the form's messages, in a smaller bundle than Valibot. Each chart names its benchmark and the options ArkType was built with.
 
@@ -642,7 +642,7 @@ src/forms.ts:14:19  type(`string <= ${limit}`) cannot be precompiled
   Write the definition where makeField is called, with the value it passes for `limit`, so the build precompiles each call.
 ```
 
-A directory, like `src`, stands for each JavaScript and TypeScript file it holds. Without a pattern, it checks every JavaScript and TypeScript file under the current directory outside `node_modules`, `dist`, `out` and `build`. It also checks each script outside the current directory that one it checks imports, as the build transforms it too, like a workspace package's source. Where `NODE_ENV` is `production`, it also prints the warning a production bundle of those files would give where it [can't prune](https://arktype.io/docs/precompile/options#prune). It reads no Svelte, Vue or Astro component or MDX page, whose reads of a validator only its framework's compiled code shows, so it names those under the current directory that import a module, which only the build checks.
+A directory, like `src`, stands for each JavaScript and TypeScript file it holds. Without a pattern, it checks every JavaScript and TypeScript file under the current directory outside `node_modules` and a project's `dist`, `out` and `build`, which are its build output where they sit beside its `package.json` or `tsconfig.json`, or at the current directory. A source directory with one of those names, like `src/build`, is checked. It also checks each script outside the current directory that one it checks imports, as the build transforms it too, like a workspace package's source. Where `NODE_ENV` is `production`, it also prints the warning a production bundle of those files would give where it [can't prune](https://arktype.io/docs/precompile/options#prune). It reads no Svelte, Vue or Astro component or MDX page, whose reads of a validator only its framework's compiled code shows, so it names those under the current directory that import a module, which only the build checks.
 
 It reads [`ark.json`](https://arktype.io/docs/precompile/options#arkjson) as a build does, and the options a plugin call passes in a file at the project's root, like `precompile.vite({ config: "src/config.ts" })` in `vite.config.ts`, saying where it found them. An option that isn't a literal there, or a plugin loaded in a way it can't follow, fails it, asking for the option in `ark.json` or as a flag. Each [option](https://arktype.io/docs/precompile/options) is a flag that overrides both, like `--preset smallest`, `--optimize-errors size`, `--no-freeze` or `--members '{"assert":false}'`.
 
@@ -796,12 +796,12 @@ The default build compiles each validator to the code that checks its Type faste
 
 | App, gzipped production bundle | Default | `"smallest"` | Valibot |
 | - | - | - | - |
-| a login form, 1 Type | 1.2 KB | 1.0 KB | 1.7 KB |
-| a shop, 23 Types | 5.1 KB | 3.5 KB | 3.6 KB |
-| 10 Types | 4.1 KB | 3.2 KB | 3.4 KB |
-| 50 Types | 11.5 KB | 5.4 KB | 5.5 KB |
-| 200 Types | 33.7 KB | 11.0 KB | 11.3 KB |
-| 1,000 Types | 139 KB | 37.2 KB | 39.5 KB |
+| a login form, 1 Type | 1.8 KB | 1.3 KB | 1.7 KB |
+| a shop, 23 Types | 6.4 KB | 4.7 KB | 3.6 KB |
+| 10 Types | 4.9 KB | 3.9 KB | 3.4 KB |
+| 50 Types | 12.6 KB | 8.8 KB | 5.5 KB |
+| 200 Types | 34.5 KB | 14.5 KB | 11.3 KB |
+| 1,000 Types | 135 KB | 40.9 KB | 39.5 KB |
 
 What it costs is speed: the compact direct predicates and shared error helpers validate more slowly than fully inlined code, and with [`lazy: false`](https://arktype.io/docs/precompile/options#lazy) the bundle creates every validator as it loads, so it starts more slowly too. Across our 32-scenario benchmark, "smallest" is 7.8x faster than Zod 4 (8.8x on valid data), 7.6x faster than Valibot (15.8x on valid), 17.4x faster than Zod Mini and 3.4x faster than Zod 4's z.compile, while the default build is 2.1x faster than "smallest" (1.9x on valid). [How it was measured](https://github.com/arktypeio/arktype/blob/main/ark/repo/bench/external/README.md#the-smallest-presets-speed). The [benchmarks](https://arktype.io/docs/precompile/benchmarks) measure the default build. Choose `"smallest"` where your bundle holds more than a handful of Types and validates input as it arrives, like a frontend's forms and API responses. Keep the default for a server and for validation on a hot path. A program with both chooses [for each definition](https://arktype.io/docs/precompile/options#strategies-and-schemas). A program reading only [`.allows`](https://arktype.io/docs/type-api) gets each validator written as the function checking it, as the default writes it, so it's no larger built `"smallest"`.
 
@@ -1354,11 +1354,11 @@ Ranked by geometric mean across other projects' public benchmarks and valibot.de
 
 So the headline's words mean these averages, each the first row of a table below:
 
-- Smallest on average across valibot.dev's login form and schemabenchmarks.dev's download: 1.19 kB gzipped against Typia's 1.52 kB, 21.7% lower.
+- 3rd of 12 on average across valibot.dev's login form and schemabenchmarks.dev's download: 1.60 kB gzipped against Typia's 1.52 kB.
 - Fastest on average across 22 results from 2 independent benchmarks: 658 CPU instructions per validation against Typia's 2,097, 68.6% lower.
 - Quickest to start on average across 2 results from 2 independent benchmarks: 38 CPU instructions to create a schema against TypeBox's 4,273, 99.1% lower.
 
-Standings as of November 19, 2026. [When each benchmark was measured](https://arktype.io/docs/precompile/benchmarks#when-each-was-measured) has a date per benchmark.
+Standings as of January 1, 2027. [When each benchmark was measured](https://arktype.io/docs/precompile/benchmarks#when-each-was-measured) has a date per benchmark.
 
 Each choice has a reason:
 
@@ -1461,9 +1461,9 @@ Each library on each result, including the ones that only ran one:
 
 | Place | Library | kB gzipped |
 | - | - | - |
-| 1st | ArkType | 1.19 kB |
-| 2nd | Typia | 1.52 kB |
-| 3rd | ajv | 1.59 kB |
+| 1st | Typia | 1.52 kB |
+| 2nd | ajv | 1.59 kB |
+| 3rd | ArkType | 1.60 kB |
 | 4th | Superstruct | 1.77 kB |
 | 5th | Valibot | 1.79 kB |
 | 6th | runtypes | 4.94 kB |
@@ -1478,9 +1478,9 @@ Each library on each result, including the ones that only ran one:
 
 | Library | valibot.dev's login form | schemabenchmarks.dev's download | Geometric mean | Place | Not averaged: Sury's schema bundled as a check |
 | - | - | - | - | - | - |
-| ArkType | 0.92 kB | 1.55 kB | 1.19 kB | 1st | 0.27 kB |
-| Typia | 1.25 kB | 1.85 kB | 1.52 kB | 2nd | — |
-| ajv | 0.94 kB | 2.72 kB | 1.59 kB | 3rd | — |
+| Typia | 1.25 kB | 1.85 kB | 1.52 kB | 1st | — |
+| ajv | 0.94 kB | 2.72 kB | 1.59 kB | 2nd | — |
+| ArkType | 1.48 kB | 1.73 kB | 1.60 kB | 3rd | 0.27 kB |
 | Superstruct | 1.62 kB | 1.94 kB | 1.77 kB | 4th | — |
 | Valibot | 1.56 kB | 2.06 kB | 1.79 kB | 5th | 1.20 kB |
 | runtypes | 5.05 kB | 4.83 kB | 4.94 kB | 6th | — |
@@ -1508,8 +1508,8 @@ Every library's result on every row, in every suite, is in [`leaderboard.json`](
 | ata's validator-benchmarks | 8 speed results | November 19, 2026 | 591cc38d7 |
 | schemabenchmarks.dev's initialization | 1 startup result | November 19, 2026 | 591cc38d7 |
 | Sury's build and parse once | 1 startup result | November 19, 2026 | 591cc38d7 |
-| valibot.dev's login form | 1 size result | November 19, 2026 | 591cc38d7 |
-| schemabenchmarks.dev's download | 1 size result | November 19, 2026 | 591cc38d7 |
+| valibot.dev's login form | 1 size result | January 1, 2027 | 80b9b8401 |
+| schemabenchmarks.dev's download | 1 size result | January 1, 2027 | 80b9b8401 |
 
 A result is only as current as its last run, so each benchmark has its own date, and ArkType's rows name the commit they were measured at. Each month a job reruns the size benchmarks at each library's newest release and opens a pull request with the updated numbers for review, so a number on this site changes only by a reviewed commit.
 
@@ -1627,9 +1627,9 @@ On valid data, the precompiled build is within 6% of dynamic ArkType in 14 of 16
 | | Precompiled | Dynamic |
 | - | - | - |
 | Cold start, our login form app | 3.34 ms | 31.7 ms |
-| Bundle gzipped, valibot.dev's login form | 0.92 kB | 98.1 kB |
+| Bundle gzipped, valibot.dev's login form | 1.48 kB | 130 kB |
 
-Cold start is our login form app (an email and a password check), bundled and minified with esbuild: the median time for a fresh Node process to import the bundle and validate once, measured 2026-10-23 at 89510709d. Size is valibot.dev's login form, the validators and the library code they import, minified with esbuild and gzipped, at 591cc38d7.
+Cold start is our login form app (an email and a password check), bundled and minified with esbuild: the median time for a fresh Node process to import the bundle and validate once, measured 2026-10-23 at 89510709d. Size is valibot.dev's login form, the validators and the library code they import, minified with esbuild and gzipped, at 80b9b8401.
 
 ### Bundle size
 
@@ -1646,9 +1646,9 @@ Our own apps, each bundled with esbuild as a production build, minified and gzip
 | Zod (compiled) | 32.9 kB | 34.2 kB | 35.9 kB | — | 34.3 kB | 7th |
 | TypeBox | 41.9 kB | 41.9 kB | 42.9 kB | — | 42.2 kB | 8th |
 
-On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 0.92 kB gzipped against 1.56 kB.
+On Valibot's own login form, ArkType's default build reports an error for every invalid field, with the form's messages, in a smaller bundle than Valibot: 1.48 kB gzipped against 1.56 kB.
 
-Dynamic ArkType is 98.1 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
+Dynamic ArkType is 130 kB gzipped, minified with esbuild, up from 47.8 kB in 2.2.9, so precompile to ship less.
 
 With the "smallest" preset, its bundle was smaller than every other library's on 20 of those 22 apps, by 31 B or more; on 11 and 46 Types through webpack with narrows, Valibot's was smaller, by up to 29 B (0.6%). It shipped less than Zod 4 on every one, by 1.18x to 10.28x. The default build, the fastest, shipped 1.25x to 2.48x what "smallest" did.
 
@@ -1920,6 +1920,8 @@ A definition reading one of its Types, like `type({ email: Email })` with `Email
 **`ts-loader compiles src/form.ts to CommonJS after arktype's loader read it, so the build can't check what the program as built reads of its validators`** (webpack or Rspack): a loader after arktype's turned a module's `import`s into `require()` calls, which a pruned build can't follow. Have it emit ES modules, as TypeScript's `module: "esnext"` does, or set `prune: false`. A Vite, Rollup or Rolldown build says the same of a plugin whose transform follows arktype's. A module written as CommonJS, like a workspace package tsc built ahead of the app, isn't reported, as the build keeps each member of what it loads.
 
 **`prune: off, because src/routes.ts:3:1 reads import.meta.glob, which may load modules it can't name`**: a production build couldn't read every module the bundle holds, so it built its validators as `prune: false` does. Set `prune: false` to build them the same without the warning.
+
+**`prune: off, because @ark/aot's precompiler ran out of memory reading the bundle's modules, at its heap limit of 8192 MB`**: a production build reads every module the plugin transforms at once, holding each one's tree in memory, and the precompiler's thread reached its heap limit, so it built the validators whole. That thread may hold half the memory the machine or container gives the process, unless `--max-old-space-size` sets another limit. Give it more with `NODE_OPTIONS=--max-old-space-size=<MB>`, as the message suggests, or set `prune: false` to build them whole without the warning. A build that runs out reading one module at a time fails with `@ark/aot's precompiler ran out of memory at its heap limit of ...`, which the same flag fixes.
 
 **`prune: off, because it built src/types.ts from two codes`** (webpack or Rspack): the bundle holds one file as two modules with different code, as where a loader applies to only one of its importers, so the build can't read the program as one. Have each importer build it the same way, or set `prune: false`. The modules Next.js's `experimental.optimizePackageImports` builds a listed package's entry as aren't reported: the build reads each as the entry's file. The build is right either way, but built whole, every validator keeps each member, and one a module exports its JSON and JSON Schema too, which can make the bundle larger than one that ships arktype, so set the [`members`](https://arktype.io/docs/precompile/options#members) no code reads to `false`, which `ark check --members '{"json":false,"toJsonSchema":false}'` checks in seconds.
 

@@ -1,17 +1,17 @@
 {
-	"measured": "2026-11-19",
+	"measured": "2027-01-01",
 	"runs": {
 		"form": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "80b9b8401",
+			"date": "2027-01-01"
 		},
 		"sb": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "80b9b8401",
+			"date": "2027-01-01"
 		},
 		"sury": {
-			"commit": "591cc38d7",
-			"date": "2026-11-19"
+			"commit": "80b9b8401",
+			"date": "2027-01-01"
 		},
 		"moltar": {
 			"commit": "591cc38d7",
@@ -772,8 +772,8 @@
 				{
 					"id": "login form",
 					"results": {
-						"ArkType": 917,
-						"Valibot": 1564,
+						"ArkType": 1476,
+						"Valibot": 1563,
 						"Zod": 25076,
 						"Zod Mini": 5124,
 						"Typia": 1252,
@@ -788,12 +788,12 @@
 				}
 			],
 			"builds": {
-				"dynamic": 98064,
-				"smallest": 878
+				"dynamic": 129551,
+				"smallest": 1136
 			},
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2027-01-01",
+				"arkType": "80b9b8401"
 			}
 		},
 		{
@@ -1639,7 +1639,7 @@
 						"Superstruct": 1935,
 						"@remix-run/data-schema": 1923,
 						"Typia": 1846,
-						"ArkType": 1547,
+						"ArkType": 1725,
 						"Valibot": 2058,
 						"decoders": 3506,
 						"io-ts": 3617,
@@ -1662,8 +1662,8 @@
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2027-01-01",
+				"arkType": "80b9b8401"
 			}
 		},
 		{
@@ -1684,13 +1684,13 @@
 						"Zod": 64686,
 						"TypeBox": 213,
 						"Valibot": 1198,
-						"ArkType": 270
+						"ArkType": 269
 					}
 				}
 			],
 			"measured": {
-				"rivals": "2026-11-19",
-				"arkType": "591cc38d7"
+				"rivals": "2027-01-01",
+				"arkType": "80b9b8401"
 			}
 		}
 	]
