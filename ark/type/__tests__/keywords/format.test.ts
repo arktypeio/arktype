@@ -24,6 +24,7 @@ contextualize(() => {
 		const Lower = type("string.lower.preformatted")
 		attest(Lower("var")).snap("var")
 		attest(Lower("newVar").toString()).snap("must be lowercase")
+		attest(Lower("Ä").toString()).snap("must be lowercase")
 	})
 
 	it("upper", () => {
@@ -37,11 +38,13 @@ contextualize(() => {
 		attest(Upper("VAR")).snap("VAR")
 		attest(Upper("CONST_VAR")).snap("CONST_VAR")
 		attest(Upper("myVar").toString()).snap("must be uppercase")
+		attest(Upper("ä").toString()).snap("must be uppercase")
 	})
 
 	it("capitalize", () => {
 		const capitalize = type("string.capitalize")
 		attest(capitalize("foo")).equals("Foo")
+		attest(capitalize("𐐨abc")).equals("𐐀abc")
 		attest(capitalize(5).toString()).snap("must be a string")
 	})
 
@@ -49,6 +52,7 @@ contextualize(() => {
 		const Capitalized = type("string.capitalize.preformatted")
 		attest(Capitalized("Foo")).equals("Foo")
 		attest(Capitalized("bar").toString()).snap("must be capitalized")
+		attest(Capitalized("éclair").toString()).snap("must be capitalized")
 	})
 
 	it("normalize", () => {

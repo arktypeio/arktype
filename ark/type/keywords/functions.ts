@@ -48,8 +48,12 @@ export const parseNumeric = (s: string): number => Number(s)
 export const parsesFinite = (s: string): boolean =>
 	s.length < 5 || Number.isFinite(Number(s))
 
-export const capitalizeString = (s: string): string =>
-	s.charAt(0).toUpperCase() + s.slice(1)
+export const capitalizeString = (s: string): string => {
+	const first = s.codePointAt(0)
+	if (first === undefined) return s
+	const firstCharacter = String.fromCodePoint(first)
+	return firstCharacter.toUpperCase() + s.slice(firstCharacter.length)
+}
 
 export const lowercaseString = (s: string): string => s.toLowerCase()
 

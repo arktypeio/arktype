@@ -215,7 +215,7 @@ export declare namespace stringBoolean {
 }
 
 export const preformattedCapitalize = cached(() =>
-	regexStringNode(/^(?:[^a-z][\S\s]*)?$/, "string.capitalize.preformatted")
+	regexStringNode(/^(?:[^\p{Ll}][\S\s]*)?$/u, "string.capitalize.preformatted")
 )
 
 export const capitalize: capitalize.module = keywordModule(
@@ -532,7 +532,7 @@ export declare namespace stringJson {
 }
 
 export const preformattedLower = cached(() =>
-	regexStringNode(/^[^A-Z]*$/, "string.lower.preformatted")
+	regexStringNode(/^[^\p{Lu}\p{Lt}]*$/u, "string.lower.preformatted")
 )
 
 const lower: lower.module = keywordModule(
@@ -791,7 +791,7 @@ export declare namespace trim {
 }
 
 export const preformattedUpper = cached(() =>
-	regexStringNode(/^[^a-z]*$/, "string.upper.preformatted")
+	regexStringNode(/^[^\p{Ll}\p{Lt}]*$/u, "string.upper.preformatted")
 )
 
 const upper: upper.module = keywordModule(
