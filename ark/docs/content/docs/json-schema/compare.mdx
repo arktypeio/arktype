@@ -90,7 +90,7 @@ A `format` like Zod's `z.url()` writes is an annotation, as JSON Schema defaults
 ArkType's `object` includes arrays, like TypeScript's. JSON Schema's `"object"` excludes them. An arktype Type is compared with its own meaning, so it accepts values a JSON Schema with the same properties doesn't:
 
 ```ts
-import { fromJsonSchema } from "arktype"
+import { fromJsonSchema, type } from "arktype"
 
 const User = type({ name: "string" })
 
