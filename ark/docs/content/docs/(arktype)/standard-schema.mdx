@@ -168,7 +168,7 @@ ArkType can't see inside another library's schema, so it treats one as a morph f
 To read what another library's schema accepts, rather than run it, pass a [Standard JSON Schema](https://standardschema.dev/json-schema), like a Zod schema, to [`fromJsonSchema`](/docs/json-schema/from-json-schema). The Type it returns compares with your own Types and with JSON Schemas:
 
 ```ts
-import { fromJsonSchema } from "arktype"
+import { fromJsonSchema, type } from "arktype"
 import { z } from "zod"
 
 const ZodUser = fromJsonSchema(z.object({ name: z.string() }))
