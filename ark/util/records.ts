@@ -380,8 +380,14 @@ export type keyWithValue<t, constraint> =
 export const enumValues = <tsEnum extends object>(
 	tsEnum: tsEnum
 ): tsEnum[keyof tsEnum][] =>
-	Object.values(tsEnum).filter(v => {
-		if (typeof v === "number") return true
-
-		return typeof tsEnum[v as never] !== "number"
-	}) as never
+	Object.entries(tsEnum)
+		// drop only the reverse mapping TS emits for numeric members, e.g.
+		// the `1: "foo"` entry for `foo = 1`, so a string member whose value
+		// happens to equal a numeric member's name is kept
+		.filter(
+			([k, v]) =>
+				typeof v !== "string" ||
+				typeof tsEnum[v as never] !== "number" ||
+				String(tsEnum[v as never]) !== k
+		)
+		.map(([, v]) => v) as never
