@@ -161,6 +161,13 @@ contextualize(() => {
 		])
 	})
 
+	it("enumValues keeps a string member whose value equals a numeric member's name", () => {
+		// enum E { A = 1, B = "A" }
+		const collidingEnum = { A: 1, 1: "A", B: "A" } as const
+
+		attest<(1 | "A")[]>(enumValues(collidingEnum)).snap([1, "A"])
+	})
+
 	it("DynamicBase assignability", () => {
 		let a: DynamicBase<{ foo: 123 }> = { foo: 123 }
 		let b: DynamicBase<{ bar: 456 }> = { bar: 456 }
